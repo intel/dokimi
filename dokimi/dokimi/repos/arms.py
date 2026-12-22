@@ -31,6 +31,7 @@ import yaml
 from dokimi.skills.formats import SPEC_NAME_MAX
 from dokimi.digest_entries import listed_entries
 from dokimi.repos.event_format import followed_path
+from dokimi.repos.shell_glob import shell_glob_matches
 
 from dokimi import process
 
@@ -322,27 +323,38 @@ def skill_unmeasured(installed: list[str], expected: str | None) -> dict[str, An
 
 def skill_usage(events: list[dict[str, Any]], installed: list[str], expected: str | None,
                 resolve: Callable[[str], str | None] | None = None) -> dict[str, Any]:
-    """Which installed skills the agent used: a ``Skill`` tool call naming it, or a read of its ``SKILL.md``; neither
-    refused nor failed. ``resolve`` follows the workspace's links for a read path with a ``..`` in it.
+    """Which installed skills the agent used: a ``Skill`` tool call naming it, a read of its ``SKILL.md``, or a command
+    whose glob operand (``globbed``: ``cat .claude/skills/x/*``) matches its ``SKILL.md`` as the shell matches it
+    (:func:`~dokimi.repos.shell_glob.shell_glob_matches`); neither refused nor failed. ``resolve`` follows the workspace's
+    links for a read path with a ``..`` in it.
 
     ``skill_invoked``: the expected skill was used (any installed one when the task names none);
     ``skill_selected_correct``: the expected skill was the first one used, ``None`` without one.
     """
     used: list[str] = []
     for e in events:
-        name = None
         if e.get("denied") or e.get("rc") not in (0, None):  # a refused or failed call ran or showed no skill
             continue
-        if e.get("kind") == "tool" and e.get("name") == "Skill":
-            name = str(e.get("skill") or "").split(":")[-1]  # a plugin skill is plugin:name
-        elif e.get("kind") == "read":
-            parts = PurePosixPath(followed_path(str(e.get("path") or ""), resolve)).parts
-            if len(parts) == 4 and "/".join(parts[:2]) == SKILLS_DIR and parts[3] == "SKILL.md":
-                name = parts[2]
-        if name in installed and name not in used:
-            used.append(name)
+        for name in _event_skills(e, installed, resolve):
+            if name not in used:
+                used.append(name)
     out: dict[str, Any] = {"measured": True, "skills_installed": installed, "skills_used": used,
                            "expected_skill": expected,
                            "skill_invoked": (expected in used) if expected else bool(used),
                            "skill_selected_correct": (used[:1] == [expected]) if expected else None}
     return out
+
+
+def _event_skills(e: dict[str, Any], installed: list[str], resolve: Callable[[str], str | None] | None) -> list[str]:
+    """The installed skills one event shows: a ``Skill`` call's, a read ``SKILL.md``'s, or those whose ``SKILL.md`` a glob
+    of a command matches, in the order the shell lists them (sorted by path)."""
+    name = None
+    if e.get("kind") == "tool" and e.get("name") == "Skill":  # mutation-ok[drop-clause]: only a Skill event has a skill (events._tool_event)
+        name = str(e.get("skill") or "").split(":")[-1]  # a plugin skill is plugin:name
+    elif e.get("kind") == "read":
+        parts = PurePosixPath(followed_path(str(e.get("path") or ""), resolve)).parts
+        if len(parts) == 4 and "/".join(parts[:2]) == SKILLS_DIR and parts[3] == "SKILL.md":
+            name = parts[2]
+    elif e.get("kind") == "command" and isinstance(globs := e.get("globbed"), list):
+        return sorted(n for n in installed if any(shell_glob_matches(str(g), f"{SKILLS_DIR}/{n}/SKILL.md") for g in globs))
+    return [name] if name in installed else []

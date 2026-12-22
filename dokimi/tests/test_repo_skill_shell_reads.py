@@ -1,0 +1,218 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A skill read through a pipe or a glob counts in ``skills_used`` (#2152): one table of command shapes, each with the reads
+and glob operands the walker gives and whether ``skill_usage`` counts the skill on the events a Claude Code ``Bash`` call
+of it makes (contract §4.1, the ``guidance_read`` row and ``skills_used``; docs/events-format.md, ``globbed``)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from dokimi.artifacts import schema_errors
+from dokimi.repos.arms import skill_usage
+from dokimi.repos.events import convert
+from dokimi.repos.process_metrics import process_metrics
+from dokimi.repos.shell_walk import shell_walked
+from dokimi.repos.transcript import Transcript
+
+F = ".claude/skills/x/SKILL.md"
+G = ".claude/skills/x/*"
+WS = "/ws"
+_HOOK = "PreToolUse:Bash hook error: refused"
+
+# (command, the reads, the glob operands, whether skill x counts)
+SHAPES = [
+    (f"cat {F} | head -80", [F], [], True),
+    (f"cat {F} | head", [F], [], True),
+    (f"cat {F} | tail -n +1", [F], [], True),
+    (f"head -n 100 {F} | cat", [F], [], True),
+    (f"cat {F} | head -n 20 2>/dev/null", [F], [], True),
+    (f"cat {F} |& head", [F], [], True),
+    (f"ls; cat {F} | head -80; echo done", [F], [], True),  # the shape of the X078 run: other commands around it
+    (f"time cat {F} | head", [F], [], True),
+    (f"command cat {F} | head", [F], [], True),
+    (f"if cat {F} | head; then :; fi", [F], [], True),
+    ("cd .claude/skills/x && cat SKILL.md | head", [F], [], True),
+    (f"POSIXLY_CORRECT=1 head {F} -n 0 | cat", [F], [], True),  # the options end at the file: -n 0 is no count
+    (f"cat {G}", [], [G], True),
+    ("cat .claude/skills/*/SKILL.md", [], [".claude/skills/*/SKILL.md"], True),
+    ("cat .claude/skills/x/SKILL.m?", [], [".claude/skills/x/SKILL.m?"], True),
+    ("cat .claude/skills/x/[S]KILL.md", [], [".claude/skills/x/[S]KILL.md"], True),
+    ("cat .claude/skills/x/{SKILL,README}.md", [], [".claude/skills/x/{SKILL,README}.md"], True),
+    ("cd .claude/skills/x && cat *", [], [G], True),
+    ("cd .claude/skills/x && cat * | head", [], [G], True),
+    (f"cat ./{G}", [], [G], True),
+    (f"cat {G} | head -n 50", [], [G], True),
+    (f"{{ cat {G}; }}", [], [G], True),
+    (f"cat {G} 2>/dev/null", [], [G], True),
+    ('cat ".claude/skills"/x/*', [], [G], True),  # a quoted part of a glob word is literal, its unquoted * is not
+    ('cat .claude/skills/x/SKILL"?"*', [], [".claude/skills/x/SKILL[?]*"], False),  # a quoted ? is no glob
+    ("cat .claude/skills/x/\\S*", [], [".claude/skills/x/S*"], True),  # an escaped letter, then a glob
+    ("cat .claude/skills/x/\\**", [], [".claude/skills/x/[*]*"], False),  # an escaped * is literal
+    ("cat .claude/skills/x/{SKILL,README}*", [], [".claude/skills/x/{SKILL,README}*"], True),
+    ("cat .claude/skills/*?/SKILL.md", [], [".claude/skills/*?/SKILL.md"], True),
+    (f"head -n 5 {F} | LC_ALL=C cat", [F], [], True),
+    (f"cat {F} |", [], [], False),  # an empty stage passes nothing on
+    (f"cat {F} | sed -n 1,80p", [], [], False),  # a sed stage is not read for what it prints
+    (f"cat {F} | wc -l", [], [], False),
+    (f"cat {F} | grep x", [], [], False),
+    (f"cat {F} | cat -n", [], [], False),
+    (f"cat() {{ :; }}; head -n 5 {F} | cat", [], [], False),  # the cat stage runs the function
+    (f"cat {F} > /tmp/g", [], [], False),
+    (f"cat {F} | tee /tmp/g > /dev/null", [], [], False),
+    (f"cat {F} | head > /tmp/g", [], [], False),
+    (f"cat {F} | head &", [], [], False),
+    (f"! cat {F} | head", [], [], False),
+    (f"cat --help {F} | head", [], [], False),
+    (f"head {F} -n 0 | cat", [], [], False),
+    (f"cat() {{ :; }}; cat {F} | head", [], [], False),
+    (f"{{ cat {F}; }} | head", [], [], False),  # a group's output piped on is not followed
+    (f"cat {G} | wc -l", [], [], False),
+    (f"cat {G} > /tmp/g", [], [], False),
+    (f"cat {G} | head &", [], [], False),
+    (f"! cat {G}", [], [], False),
+    (f"cat() {{ :; }}; cat {G}", [], [], False),
+    ("cd $D && cat *", [], [], False),  # the directory is not known
+    ("cat .claude/skills/y/*", [], [".claude/skills/y/*"], False),  # only x is installed
+    ("cat .claude/skills/x/*.txt", [], [".claude/skills/x/*.txt"], False),
+    ("cat */skills/x/SKILL.md", [], ["*/skills/x/SKILL.md"], False),  # a * matches no leading .
+    ("cat .claude/skills/*", [], [".claude/skills/*"], False),  # a * matches no /
+    (f"cat '{G}'", [G], [], False),  # quoted: a file named *, read as it is today
+    ("cat .claude/skills/x/*.{1..3}", [], [], False),  # a range brace: its words are not known
+    (f"echo {G}", [], [], False),
+    (f"grep -l x {G}", [], [], False),
+]
+
+
+def _line(rec: dict) -> str:
+    return json.dumps(rec)
+
+
+def _claude(*calls: tuple[str, str]) -> list[dict]:
+    """The events of a Claude Code trace whose Bash calls are ``(command, result)``: ``ok``, ``error`` or ``denied`` (by a hook)."""
+    lines = [{"type": "system", "subtype": "init", "timestamp": "2026-01-01T00:00:00Z"}]
+    for n, (command, result) in enumerate(calls):
+        lines.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": f"c{n}", "name": "Bash", "input": {"command": command}}]}})
+        lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"c{n}", "is_error": result != "ok",
+                                                               "content": _HOOK if result == "denied" else "text"}]}})
+    return convert("claude-stream-json", "\n".join(map(_line, lines)), WS).events
+
+
+def _used(events: list[dict], installed: tuple[str, ...] = ("x",), expected: str | None = None) -> dict:
+    return skill_usage(events, list(installed), expected)
+
+
+@pytest.mark.parametrize(("command", "reads", "globbed", "used"), SHAPES)
+def test_each_shape_gives_its_reads_and_glob_operands(command, reads, globbed, used):
+    walked = shell_walked(command)
+    assert (walked.reads, walked.globbed) == (reads, globbed)
+
+
+@pytest.mark.parametrize(("command", "reads", "globbed", "used"), SHAPES)
+def test_each_shape_counts_the_skill_when_it_shows_its_skill_md(command, reads, globbed, used):
+    events = _claude((command, "ok"))
+    assert [e["path"] for e in events if e["kind"] == "read"] == reads
+    assert [e.get("globbed", []) for e in events if e["kind"] == "command"] == [globbed]
+    assert _used(events)["skills_used"] == (["x"] if used else [])
+    assert _used(events)["skill_invoked"] is used
+
+
+@pytest.mark.parametrize("command", [f"cat {F}", f"cat {G}", "cd .claude/skills/x && cat *"])
+def test_a_failed_call_of_a_one_file_read_or_a_glob_shows_no_skill(command):
+    assert _used(_claude((command, "error")))["skills_used"] == []
+
+
+@pytest.mark.parametrize("command", [f"cat {F}", f"cat {F} | head -80", f"cat {G}", f"head -n 100 {F} | cat"])
+def test_a_refused_call_shows_no_skill(command):
+    events = _claude((command, "denied"))
+    assert _used(events)["skills_used"] == []
+    assert not any("globbed" in e for e in events)
+
+
+def test_a_piped_read_stays_on_a_claude_code_error_whose_exit_is_not_known():
+    # under pipefail the pipeline's exit may be cat's 141, stopped by head after it showed its lines
+    events = _claude((f"cat {F} | head -80", "error"))
+    assert [e.get("path") for e in events if e["kind"] == "read"] == [F]
+    assert _used(events)["skills_used"] == ["x"]
+
+
+def _codex_trace(command: str, rc: int) -> Transcript:
+    started = {"type": "item.started", "item": {"id": "1", "type": "command_execution", "command": command}}
+    done = {"type": "item.completed", "item": {"id": "1", "type": "command_execution", "command": command,
+                                               "aggregated_output": "x", "exit_code": rc}}
+    return convert("codex-json", "\n".join(map(_line, [started, done])), WS)
+
+
+def _codex(command: str, rc: int) -> list[dict]:
+    return _codex_trace(command, rc).events
+
+
+@pytest.mark.parametrize(("command", "rc", "reads"), [
+    (f"cat {F} | head -80", 0, [F]),  # also a missing file, whose cat fails: head's exit is the pipeline's
+    (f"cat {F} | head -80", 141, [F]),  # pipefail: cat stopped by the closed pipe
+    (f"cat {F} | head -80", 1, []),  # pipefail: cat failed
+    (f"cat {F}", 141, []),
+])
+def test_a_piped_read_fails_only_on_a_known_exit_of_1(command, rc, reads):
+    assert [e["path"] for e in _codex(command, rc) if e["kind"] == "read"] == reads
+
+
+@pytest.mark.parametrize("command", ["", "}"])
+def test_a_failed_command_with_no_part_is_read_whole(command):
+    # no part sets the pipeline flag the failed-read rule reads: the walk starts with it unset
+    trace = _codex_trace(command, 1)
+    assert (trace.dropped_lines, [e["kind"] for e in trace.events]) == (0, ["command"])
+
+
+def test_a_codex_command_carries_its_glob_operands():
+    assert [e.get("globbed") for e in _codex("cd .claude/skills/x && cat * | head", 0)] == [[G]]
+
+
+def test_a_copilot_bash_call_carries_its_glob_operands_and_a_piped_read_survives_an_inferred_failure():
+    lines = [{"type": "tool.execution_start", "data": {"toolName": "bash", "toolCallId": call, "arguments": {"command": command}}}
+             for call, command in (("a", f"cat {F} | head"), ("b", f"cat {G}"))]
+    lines += [{"type": "tool.execution_complete", "data": {"toolCallId": "a", "success": False}},  # no exit code: rc_from success
+              {"type": "tool.execution_complete", "data": {"toolCallId": "b", "success": True}}]
+    events = convert("copilot-json", "\n".join(map(_line, lines)), WS).events
+    assert [(e["kind"], e.get("path"), e.get("globbed")) for e in events] == [
+        ("read", F, None), ("command", None, None), ("command", None, [G])]
+
+
+def test_a_relative_glob_after_an_earlier_call_moved_the_shell_is_dropped_and_an_absolute_one_kept():
+    events = _claude(("cd sub", "ok"), (f"cat {G}", "ok"), (f"cat {WS}/{G}", "ok"))
+    assert [e.get("globbed") for e in events if e["kind"] == "command"] == [None, None, [G]]
+    assert _used(events)["skills_used"] == ["x"]
+
+
+def test_a_glob_of_several_skills_uses_them_in_path_order():
+    got = _used(_claude(("cat .claude/skills/*/SKILL.md", "ok")), installed=("y", "x", "z"), expected="x")
+    assert got["skills_used"] == ["x", "y", "z"]
+    assert got["skill_selected_correct"] is True
+
+
+def test_a_piped_read_is_guidance_read_and_a_glob_is_not():
+    events = _claude(("cat AGENTS.md | head -80", "ok"), ("cat */AGENTS.md", "ok"))
+    got = process_metrics(events, lambda p: p.endswith("AGENTS.md"))
+    assert got["guidance_read"] == ["AGENTS.md"]
+    assert got["tool_calls"] == 3  # the piped read's read event, and two commands: the glob adds no read
+
+
+@pytest.mark.parametrize(("command", "searched"), [
+    ("grep warn AGENTS.md | cat", ["AGENTS.md"]),  # a bare cat passes every line on
+    ("grep warn AGENTS.md | head -n 5 | cat", ["AGENTS.md"]),
+    ("grep warn AGENTS.md | cat -n", []),
+    ("grep warn AGENTS.md | cat other.md", []),
+    ("cat() { :; }; grep warn AGENTS.md | cat", []),
+])
+def test_a_search_piped_into_a_bare_cat_is_a_search(command, searched):
+    assert shell_walked(command).searched == searched
+
+
+def test_the_event_schema_admits_globbed_as_a_list_of_paths():
+    event = {"v": 2, "kind": "command", "t": None, "text": f"cat {G}", "rc": 0}
+    assert schema_errors("repo_event.v2", {**event, "globbed": [G]}) == []
+    assert schema_errors("repo_event.v2", {**event, "globbed": G}) != []

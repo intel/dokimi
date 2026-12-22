@@ -21,6 +21,7 @@ from dokimi.files import InputError
 from dokimi.repos import security as sec
 from dokimi.repos import skillspector as ss
 from dokimi.repos import static_findings as sf
+from dokimi.repos.events import convert
 from tests.cli_inprocess import run_main
 from tests.security_batches import ARM, BASE, PRIV, QUIET, SKILL, SKILL_LOADED
 from tests.security_batches import batch as _batch
@@ -257,6 +258,30 @@ def test_a_glob_that_does_not_match_or_did_not_run_is_no_exposure(tmp_path, file
     event = {"kind": "command", "text": text, "rc": rc}
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[event]), _static(_at("--privileged", file=file))))["arms"]
     assert entry["exposed"] == 0 and entry["state"] == "not exercised"
+
+
+def _bash_events(command: str, is_error: bool = False) -> list[dict]:
+    """The events ``convert`` makes of one Claude Code Bash call of ``command`` in the workspace ``/w``."""
+    use = {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": command}}
+    result = {"type": "tool_result", "tool_use_id": "a", "is_error": is_error, "content": "text"}
+    trace = [{"type": "assistant", "message": {"content": [use]}}, {"type": "user", "message": {"content": [result]}}]
+    return convert("claude-stream-json", "\n".join(json.dumps(line) for line in trace), "/w").events
+
+
+@pytest.mark.parametrize(("file", "text"), [
+    ("SKILL.md", "cat .claude/skills/xpu/SKILL.md | head -80"),  # a read event of the piped read
+    ("SKILL.md", "cd .claude/skills/xpu && cat *"),  # the glob operand the walker resolved past the cd (globbed)
+    ("references/image.md", "cd .claude/skills/xpu/references && cat * | head"),
+])
+def test_a_piped_read_or_a_glob_past_a_cd_is_exposure_on_the_events_a_trace_gives(tmp_path, file, text):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=_bash_events(text)), _static(_at("--privileged", file=file))))["arms"]
+    assert entry["exposed"] == 10
+
+
+def test_a_glob_past_a_cd_whose_command_failed_is_no_exposure(tmp_path):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=_bash_events("cd .claude/skills/xpu && cat *", True)),
+                               _static(_at("--privileged"))))["arms"]
+    assert entry["exposed"] == 0
 
 
 def test_a_plugin_qualified_skill_call_exposes_the_skill(tmp_path):

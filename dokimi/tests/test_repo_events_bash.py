@@ -213,8 +213,8 @@ def test_a_read_with_no_path_is_no_read_to_any_consumer():
     assert [(e.action, e.input) for e in run_from_events(events).events if e.tool == "Read"] == [("Read", {})]
 
 
-@pytest.mark.parametrize("command", ["cat AGENTS.md | head", "grep -n rule AGENTS.md", "cat AGENTS.md > copy.md"])
-def test_a_pipe_a_search_or_a_redirect_is_no_read(command):
+@pytest.mark.parametrize("command", ["cat AGENTS.md | wc -l", "grep -n rule AGENTS.md", "cat AGENTS.md > copy.md"])
+def test_a_pipe_a_search_or_a_redirect_is_no_read(command):  # ``cat AGENTS.md | head`` is a read: test_repo_skill_shell_reads.py
     assert _reads(_events(_call("a", command), _result("a"))) == []
 
 

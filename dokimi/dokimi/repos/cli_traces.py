@@ -24,6 +24,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .shell_glob import globbed_field
 from .shell_search import Searched, searched_field
 from .shell_split import split_script
 from .shell_walk import _HEREDOC as _HEREDOC  # re-exported: the walker is defined in shell_walk
@@ -135,12 +136,12 @@ def _codex_command_started(out: Transcript, item: dict[str, Any], workdir: str |
                            by_id: dict[str, dict[str, Any]], cwd: str,
                            event_reads: dict[int, _Derived]) -> None:
     script = unwrap_shell(str(item.get("command") or ""))
-    paths, unknown, searched = _counted_reads(out, script, cwd)
-    read_events = [{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in paths]
+    walked = _counted_reads(out, script, cwd)
+    read_events = [{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in walked.reads]
     out.events.extend(read_events)
     event: dict[str, Any] = {"t": None, "kind": "command", "text": script, "rc": None,
-                             **searched_field(searched, workdir)}
-    event_reads[id(event)] = (read_events, unknown)
+                             **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}
+    event_reads[id(event)] = (read_events, walked.unknown)
     by_id[_codex_key(item, script)] = event
     out.events.append(event)
 
@@ -203,7 +204,7 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
             out.events.append({"t": None, "kind": "read", "path": relative_path(path, workdir)})
     printed = item.get("aggregated_output") != ""  # an empty output: no search of it showed a line
     event = {"t": None, "kind": "command", "text": script, "rc": item.get("exit_code"),
-             **searched_field(walked.searched if printed else [], workdir)}
+             **searched_field(walked.searched if printed else [], workdir), **globbed_field(walked.globbed, workdir)}
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
     out.events.append(event)
@@ -212,12 +213,12 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
 _Derived = tuple[list[dict[str, Any]], int]  # a command's read events, and how many files it named at a directory not known
 
 
-def _counted_reads(out: Transcript, script: str, cwd: str) -> tuple[list[str], int, list[str]]:
-    """:func:`shell_reads`, the files it named at a directory not known, which ``out.unknown_reads`` counts
-    until the command's result says it failed (:func:`_failed_read`), and the files its searches show lines of."""
+def _counted_reads(out: Transcript, script: str, cwd: str) -> Walked:
+    """:func:`shell_walked`, whose ``unknown`` files (named at a directory not known) ``out.unknown_reads`` counts
+    until the command's result says it failed (:func:`_failed_read`)."""
     walked = shell_walked(script, cwd)
     out.unknown_reads += walked.unknown
-    return walked.reads, walked.unknown, walked.searched
+    return walked
 
 
 def drop_failed_searches(events: list[dict[str, Any]]) -> None:
@@ -249,10 +250,12 @@ def failed_search(script: str, rc: Any, exit_known: bool = True) -> bool:
     return not earlier and not walk.passthru and any(isinstance(p, Searched) for p in found[walk.last_start:])
 
 
-def _failed_read(script: str, rc: Any) -> bool:
+def _failed_read(script: str, rc: Any, exit_known: bool = True) -> bool:
     """A non-zero exit of a command that is one part naming one file, alone or after ``cd`` parts or a virtualenv's
     activate (``cd sub && cat AGENTS.md``, ``source .venv/bin/activate && cat AGENTS.md``: it or the cat failed): that
-    file was not read, known or not (``cd -; cat missing``: no read, and no ``unknown_reads``).
+    file was not read, known or not (``cd -; cat missing``: no read, and no ``unknown_reads``). A last part that pipes the
+    printer on (``cat AGENTS.md | head``) failed only on ``rc`` 1 with the exit known (``exit_known`` false: Claude Code says
+    only that the call failed): under ``pipefail`` its 141 is ``cat`` stopped by the closed pipe after it showed lines.
 
     Otherwise the exit code does not say which read failed (``cat a missing`` prints ``a`` and
     exits 1), so the reads are kept: also when only one of the files is known (``cd -; cat missing /ws/a``). A part
@@ -265,6 +268,8 @@ def _failed_read(script: str, rc: Any) -> bool:
     if rc in (None, 0) or not all(_is_cd(p) or _is_activate(p) for p in parts[:-1]):
         return False
     walk = _walk_script(script, "")[1]
+    if walk.cut and not (exit_known and rc == 1):
+        return False
     return walk.operands == 1 and not walk.passthru  # the printer's own operands, not the reads kept of them
 
 
@@ -355,9 +360,10 @@ def _copilot_tool(data: dict[str, Any], t: float | None, workdir: str | None, cw
     if name in _COPILOT_SHELL:
         command = str(obj.get("command", ""))
         # only bash is a POSIX script; a PowerShell command is not parsed for the files it reads
-        scripts, _, searched = _counted_reads(out, command, cwd) if name == "bash" else ([], 0, [])
-        reads = [{"t": t, "kind": "read", "path": relative_path(p, workdir)} for p in scripts]
-        return [*reads, {"t": t, "kind": "command", "text": command, "rc": None, **searched_field(searched, workdir)}]
+        walked = _counted_reads(out, command, cwd) if name == "bash" else Walked([], False, 0, [], [])
+        reads = [{"t": t, "kind": "read", "path": relative_path(p, workdir)} for p in walked.reads]
+        return [*reads, {"t": t, "kind": "command", "text": command, "rc": None,
+                         **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}]
     if name in _COPILOT_READ | _COPILOT_EDIT:
         path = str(obj.get("path") or obj.get("file_path") or "")
         if not path:  # a call without a path names no file
@@ -407,7 +413,7 @@ def _copilot_result(out: Transcript, call: _Derived, data: dict[str, Any]) -> No
         if event["rc"] is None and isinstance(data.get("success"), bool):
             event["rc"] = 0 if data["success"] else 1
             event["rc_from"] = "success"
-        failed = _failed_read(str(event["text"]), event["rc"])
+        failed = _failed_read(str(event["text"]), event["rc"], exit_known="rc_from" not in event)
         result = data.get("result") or {}
         output = result.get("content") if isinstance(result, dict) else None
         if isinstance(output, str) and output:

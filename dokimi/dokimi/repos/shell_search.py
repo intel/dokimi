@@ -3,7 +3,8 @@
 
 """The files a ``grep``, ``egrep``, ``fgrep``, ``rg`` or ``git grep`` command line searches and shows lines of, for
 ``guidance_searched`` (contract §4.1). The walker of :mod:`~dokimi.repos.shell_walk` calls it for each command word it
-follows; the option tables are :mod:`~dokimi.repos.probes`'s."""
+follows; the option tables are :mod:`~dokimi.repos.probes`'s. It also holds the pipeline rule the walker reads a search
+or a printing command through (:func:`first_stage`)."""
 
 from __future__ import annotations
 
@@ -13,9 +14,11 @@ from collections.abc import Container, Sequence
 from typing import Any
 
 from .probes import search_words
+from .shell_redirects import masked, without_stderr
 from .shell_words import ASSIGN, system_program
 from .transcript import relative_path
 
+PIPE = re.compile(r"(?<!\|)\|(?!\|)")  # a pipe, not ||
 _SEARCHERS = frozenset({"grep", "egrep", "fgrep", "rg"})
 # the options after which a search prints no line of a file: quiet, only the names of files, only counts
 _SHOWS_NO_LINE = frozenset({"--quiet", "--silent", "--files-with-matches", "--files-without-match", "--files", "--count",
@@ -168,6 +171,28 @@ def cuts_lines(stage: str, functions: Container[str] = ()) -> bool:
         return False
     sign, digits = match.groups()
     return any(int(c) for c in digits) or (sign == "-" if words[0] == "head" else sign == "+")
+
+
+def passes_lines(stage: str, functions: Container[str] = ()) -> bool:
+    """:func:`cuts_lines`, or a bare ``cat`` (no operand, no option, no shell function of that name), which passes on
+    every line it is fed."""
+    try:
+        words = shlex.split(stage)
+    except ValueError:
+        return False
+    while words and ASSIGN.match(words[0]):
+        words = words[1:]
+    bare_cat = len(words) == 1 and system_program(words[0]) == "cat" and words[0] not in functions
+    return bare_cat or cuts_lines(stage, functions)
+
+
+def first_stage(part: str, functions: Container[str]) -> str | None:
+    """The first stage of a pipeline whose other stages all pass its lines on (:func:`passes_lines`: ``grep x AGENTS.md |
+    head -n 20``, ``cat SKILL.md | head -80``, ``head -n 100 SKILL.md | cat``), else None: what a search or a printing command
+    shows through ``head``, ``tail`` or a bare ``cat`` still reaches the agent."""
+    cuts = [m.start() for m in PIPE.finditer(masked(part))]
+    stages = [part[a:b] for a, b in zip([0, *(c + 1 for c in cuts)], [*cuts, len(part)], strict=True)]
+    return stages[0] if cuts and all(passes_lines(without_stderr(s.removeprefix("&")), functions) for s in stages[1:]) else None  # the ``&`` of ``|&`` is no word
 
 
 def searched_field(searched: list[str], workdir: str | None) -> dict[str, Any]:
