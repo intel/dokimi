@@ -144,6 +144,17 @@ def test_upstream_manifest_refuses_a_deeply_nested_manifest_naming_it(tmp_path):
         load_manifest(path, 0)
 
 
+def test_upstream_manifest_refuses_a_5000_digit_number_naming_the_file(tmp_path):
+    from dokimi.external.upstream import load_manifest
+    from dokimi.files import InputError
+
+    path = tmp_path / "manifest.json"
+    path.write_text('{"n": ' + HUGE_INT + "}", encoding="utf-8")
+    with pytest.raises(InputError, match="not a readable JSON manifest") as exc:
+        load_manifest(path, 0)
+    assert str(path) in str(exc.value)
+
+
 def test_skill_manifest_reports_a_deeply_nested_manifest_as_unreadable(tmp_path):
     from dokimi.skills.formats import _manifest
 
