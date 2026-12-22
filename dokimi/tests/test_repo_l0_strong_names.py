@@ -383,6 +383,37 @@ def test_a_code_span_that_repeats_a_dropped_bold_name_is_kept_as_a_claim(tmp_pat
     assert (code, _rows(data)) == (1, {"recipe/missing.sh": ("path", "fail", 2, "")})
 
 
+def test_a_repeat_of_a_bold_name_is_the_first_code_span_of_its_item_and_a_later_span_is_read_outside_the_list(tmp_path, capsys):
+    files = {**BASE, "other/gone.yaml": "", "AGENTS.md": "- `recipe/`\n  - **build.sh** - also `build.sh`; see `gone.yaml`\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    rows = _rows(data)
+    assert (code, rows["build.sh"], rows["gone.yaml"]) == (0, ("path", "ok", 2, "recipe/build.sh"), ("path", "ok_basename", 2, "other/gone.yaml"))
+    files["AGENTS.md"] = "- `recipe/`\n  - **build.sh** - also `meta.yaml`, `build.sh`; see `gone.yaml`\n  - `gone.yaml`\n"
+    code, data = _scan(capsys, _write(tmp_path / "s", files), "--fail-on", "fail")
+    assert _rows(data)["meta.yaml"] == ("path", "ok", 2, "recipe/meta.yaml")  # a span before the repeat is the first one
+    assert [(c["claim"], c["line"], c["status"]) for c in data["claims"] if c["claim"] == "gone.yaml"] == [("gone.yaml", 2, "ok_basename"), ("gone.yaml", 3, "fail")]
+
+
+def test_a_closed_nested_item_does_not_make_an_over_indented_bold_name_a_claim(tmp_path, capsys):
+    agents = "- outer\n  - inner\n\n  paragraph\n\n      - **recipe/missing.sh**\n"
+    assert _strong(agents) == []
+    assert _strong("- outer\n  - inner\n\n    paragraph\n\n        - **recipe/missing.sh**\n") == []
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+    assert _strong("- outer\n  - inner\n\n    paragraph\n\n      - **recipe/missing.sh**\n") == ["recipe/missing.sh"]
+
+
+def test_a_backtick_in_indented_code_opens_no_code_span_over_a_later_bold_name(tmp_path, capsys):
+    agents = "    literal `\n2. **recipe/missing.sh**\nend`\n"
+    assert _strong(agents) == ["recipe/missing.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+    assert _strong("- item\n\n      literal `\n  2. **recipe/missing.sh**\n  end`\n") == ["recipe/missing.sh"]
+    assert _strong("text\n    literal `\n2. **recipe/missing.sh**\nend`\n") == []
+    assert _strong("    literal `\nplain\n2. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
+    assert _strong("- outer\n     - deep\n\n      literal `\n2. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
+
+
 def test_a_fence_in_a_nested_item_leaves_the_enclosing_items_open_for_a_later_bold_name(tmp_path, capsys):
     agents = "- outer\n  - `recipe/`\n\n    ```text\n    example\n    ```\n\n    - **missing.sh**\n"
     assert _strong(agents) == ["missing.sh"]

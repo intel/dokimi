@@ -62,6 +62,7 @@ class Pieces:
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
     strong: set[int] = field(default_factory=set)  # indexes in ``spans`` of a bold name at the head of a list item, a path span only
+    dropped: list[tuple[int, int]] = field(default_factory=list)  # (index in ``spans`` it came before, line) of a code span left out for repeating a bold name
 
 
 class _Paragraph:
@@ -69,12 +70,14 @@ class _Paragraph:
 
     A blank line, a heading, a thematic break, a setext underline, a fence and a line that opens a list item end the paragraph. An
     ordered item that starts at a number but 1 and is no sibling of an open item (``kinds``) does not: it continues the paragraph,
-    and neither does a marker indented four columns or more past every open item's content.
+    and neither does a marker indented four columns or more past every open item's content. A line indented so far, with no
+    paragraph open, is indented code: it opens no paragraph and holds no backtick run.
     Its runs pair as CommonMark pairs them (``finish``): a run opens a span at the next run of the same length, and a run with none is text.
     """
 
     opens: bool  # whether the last line read opens a list item, set by ``_ends``
     heading: bool  # whether the last line read is a heading, set by ``_ends``
+    code: bool  # whether the last line read is indented code, which no paragraph is open before, set by ``_ends``
 
     def __init__(self) -> None:
         self.kinds: dict[int, tuple[str, int]] = {}  # indent -> the marker kind and the content column of the item last read there
@@ -93,18 +96,22 @@ class _Paragraph:
         indent = len(text) - len(text.lstrip())
         block = text[max((col for _, col in self.kinds.values() if col <= indent), default=0):]
         underline = _UNDERLINE_RE.fullmatch(block) and (not self.kinds or line[:1].isspace())  # at the margin of a list it is text
-        was_open, self.open, self.opens = self.open, False, False
+        was_open, self.open, self.opens, self.code = self.open, False, False, False
         self.heading = bool(_HEADING_RE.match(block))
         if not line.strip() or self.heading or _BREAK_RE.fullmatch(block) or underline:
             if line.strip():  # the items whose content the line does not reach end with the paragraph
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return True
+        base = max((col for _, col in self.kinds.values() if col <= indent), default=0)
+        if not was_open and indent - base >= 4:
+            self.code = True  # indented code: no paragraph, no backtick run, no item
+            return True  # mutation-ok[flip-bool]: no paragraph is open here, and the line holds no run, so ``finish`` has nothing to pair either way
         self.open = True
         if item is not None and len(item[1]) > 3 and not any(col <= len(item[1]) < col + 4 for _, col in self.kinds.values()):
-            item = None  # indented code or text: it opens no item
+            item = None  # indented text: it opens no item
         if item is None:
-            if after_blank and not line[:1].isspace():
-                self.kinds.clear()  # a paragraph at the margin ends the list
+            if after_blank:  # a paragraph after a blank line ends the items whose content it does not reach
+                self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return False  # mutation-ok[return-none]: the only caller tests the result for truth, and None is false
         self.opens = True
         indent, marker = len(item[1]), item[2]
@@ -119,7 +126,7 @@ class _Paragraph:
         """Read line ``n``, outside a fence; the indexes of the bold names that the paragraph it ends held inside a code span."""
         after_blank, self.blank = self.blank, not line.strip()
         gone = self.finish() if self._ends(line, after_blank) else set()
-        if not self.heading:  # a heading is a paragraph of its own, with no name
+        if not (self.heading or self.code):  # a heading is a paragraph of its own, and indented code holds no span
             self.runs.extend((n, len(m[2]), len(m[1]) % 2) for m in _TICKS_RE.finditer(line))
         return gone
 
@@ -214,11 +221,12 @@ def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: 
     return name
 
 
-def _drop(pieces: Pieces, gone: set[int]) -> None:
-    """Remove the spans at the indexes ``gone`` and renumber ``strong``."""
+def _drop(pieces: Pieces, gone: set[int], repeats: set[int]) -> None:
+    """Remove the spans at the indexes ``gone`` and renumber ``strong``; ``repeats`` of them, code spans that repeat a bold name, go to ``dropped``."""
     if not gone:
         return
     keep = [i for i in range(len(pieces.spans)) if i not in gone]
+    pieces.dropped = [(bisect_left(keep, i), pieces.spans[i][0]) for i in sorted(repeats)]
     new = {old: i for i, old in enumerate(keep)}
     pieces.spans = [pieces.spans[i] for i in keep]
     pieces.strong = {new[i] for i in pieces.strong if i in new}
@@ -284,7 +292,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     gone |= para.finish()
     kept = {i for head, found in repeats.items() if head not in gone for i in found}  # the name stands for them
     out.notation.extend(out.spans[i] for i in sorted(kept))  # but each still anchors the workflow a version claim names
-    _drop(out, gone | kept)
+    _drop(out, gone | kept, kept)
     return out
 
 
