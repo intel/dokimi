@@ -104,6 +104,14 @@ def test_parse_keeps_reading_after_a_fence_in_a_quote_that_shows_an_open_comment
     assert rn.parse(text).categories == {"Fixed": ["- **One.** a."], "Added": ["- **Two.** b."]}
 
 
+def test_parse_reads_a_bullet_in_a_raw_html_block_as_text_and_the_bullet_after_it_as_an_entry():
+    """A draft in a ``<div>`` is raw HTML, so it is no entry (the release check reads it so too); the bullet after the block is one."""
+    draft = "### Fixed\n\n<div>\n<!--\n- Draft entry\n-->\n</div>\n"
+    assert rn.parse(draft).categories == {"Fixed": []}
+    after = "### Fixed\n\n<div>\n- Raw bullet\n</div>\n\n- **Real.** x.\n"
+    assert rn.parse(after).categories == {"Fixed": ["- **Real.** x."]}
+
+
 def test_an_indented_top_level_bullet_is_an_entry_and_a_deeper_one_is_nested_in_it(tmp_path):
     text = "### Changed\n\n  - **New default.** Details.\n    - a nested point\n  - **Second.** More.\n"
     section = rn.parse(text)

@@ -31,7 +31,7 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
 
 from markdown_it import MarkdownIt  # noqa: E402 - after the sys.path line, like the import below
 
-from dokimi.markdown_blocks import fenced_lines, read as read_blocks  # noqa: E402 - use the source checkout
+from dokimi.markdown_blocks import Blocks, fenced_lines, read as read_blocks  # noqa: E402 - use the source checkout
 
 _PARAGRAPHS = MarkdownIt("commonmark").disable(["inline", "text_join"])   # the block rules give the paragraphs' lines
 
@@ -63,6 +63,11 @@ def _strip(rows: list[str]) -> tuple[list[str], set[int]]:
     return _INLINE.sub(remove, text).split("\n"), inside
 
 
+def _raw_html(blocks: Blocks) -> set[int]:
+    """The rows of the HTML blocks that are no comment: raw HTML, where a heading or a bullet is text."""
+    return set().union(*blocks.html) - set().union(*blocks.comments)
+
+
 def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
     """For each line, whether it starts outside fenced code, indented code and an HTML comment, and its text.
 
@@ -90,8 +95,7 @@ def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
             inside.update(span[span.index(cut) + 1:])
             shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
     # A line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry (a browser hides a comment in it).
-    raw = set().union(*blocks.html) - set().union(*blocks.comments)
-    for row in raw:
+    for row in _raw_html(blocks):
         shown[row] = ""
     visible = [row not in code and row not in inside for row in range(len(lines))]
     return visible, [line if shown_ else "" for line, shown_ in zip(shown, visible, strict=True)]
@@ -100,6 +104,12 @@ def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
 def _visible(lines: list[str]) -> list[bool]:
     """For each line, whether it starts outside fenced code, indented code and HTML comments, as CommonMark reads them."""
     return _read(lines)[0]
+
+
+def _markup(lines: list[str]) -> list[bool]:
+    """For each line, whether a heading or a bullet may start on it: visible, and not in a raw HTML block."""
+    raw = _raw_html(read_blocks("\n".join(line.replace("\r", "") for line in lines)))
+    return [shown and row not in raw for row, shown in enumerate(_visible(lines))]
 
 
 def _section(changelog: str, version: str) -> tuple[list[str], int, int, list[str]] | None:
