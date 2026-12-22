@@ -233,7 +233,7 @@ def test_identifiers_scan_is_bounded_by_the_regex_timeout(monkeypatch):
     started = time.monotonic()
     result = grade_check(check, "q", "a" * 34 + "!", None)
     assert result.passed is None and "not scored" in result.detail
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 5  # timing-ok: a 0.2 s regex timeout; the scan it cuts takes minutes
 
 
 def test_identifiers_pattern_group_that_did_not_participate_is_the_whole_match():
