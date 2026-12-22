@@ -31,6 +31,8 @@ import pytest
 
 from dokimi import artifacts
 from dokimi.commands.novelty_ground import cmd_novelty_ground
+from dokimi.eval.checklist import load_points_and_asks
+from dokimi.files import InputError
 from tests import cli_faults as faults
 from tests.cli_faults import Case, Result
 
@@ -254,6 +256,72 @@ def test_a_question_record_that_is_not_an_object_is_refused_naming_its_index(com
         assert f"Error: --questions {result.path}: question {index} is {said}, not an object\n" in result.err  # named once
     else:
         assert f"questions[{index}] is not a checklist question" in result.err
+
+
+# ---- A question record whose id is not an id (#2221) -------------------------------------------------------------
+
+NOT_IDS = [("a list", [], "an array"), ("an object", {}, "an object"), ("a boolean", True, "a boolean"),
+           ("false", False, "a boolean"), ("a fraction", 1.5, "a number that is not whole"),
+           ("NaN", float("nan"), "a number that is not whole"), ("infinity", float("inf"), "a number that is not whole")]
+ID_COMMANDS = [("eval score checklist", "--questions"), ("eval judge agreement", "--questions")]
+
+
+def with_id(command: str, value: Any, where: str) -> tuple[dict[str, Any], int]:
+    """The good questions file of ``command`` with ``value`` as the id of its first record, or of one added after it."""
+    doc = good_doc(command, "--questions")
+    records = list(doc["questions"])
+    if where == "first":
+        records[0] = {**records[0], "id": value}
+        return {**doc, "questions": records}, 0
+    return {**doc, "questions": [*records, {**records[0], "id": value}]}, len(records)
+
+
+ID_CASES = [(c, o, label, value, said, where) for c, o in ID_COMMANDS
+            for label, value, said in NOT_IDS for where in ("first", "later")]
+
+
+@pytest.mark.parametrize(("command", "option", "label", "value", "said", "where"), ID_CASES,
+                         ids=[f"{c} {label} {where}" for c, _, label, _, _, where in ID_CASES])
+def test_a_question_record_whose_id_is_not_a_string_or_a_whole_number_is_refused_naming_its_index(
+        command, option, label, value, said, where):
+    """#2221: exit 2 naming the file, the index and what the id is, before any call, where a list or an object ended in a TypeError (exit 5)."""
+    doc, index = with_id(command, value, where)
+    result = run_with(command, option, doc)
+    assert_refused_clean(result)
+    assert (f"Error: --questions {result.path}: question {index} has an id that is {said}, "
+            "not a string or a whole number\n") in result.err  # named once
+
+
+@pytest.mark.parametrize(("command", "option"), ID_COMMANDS)
+@pytest.mark.parametrize("value", [0, 7, 3.0, None, ""], ids=["zero", "integer", "whole float", "null", "empty"])
+def test_a_whole_number_a_null_and_an_empty_id_are_still_read(command, option, value):
+    """#2221: the refusal is of the shapes that are no id; the ids `questions.v1` allows, and the ones numbered by position, read as before."""
+    doc, _ = with_id(command, value, "later")  # after the record the answers file asks about
+    result = run_with(command, option, doc)
+    assert result.code == 0, result.err[-300:]
+
+
+def questions_file(tmp_path, ids: list[Any]) -> str:
+    path = tmp_path / "questions.json"
+    records = [{"id": qid, "question": "q", "expected_topics": ["p"]} for qid in ids]
+    path.write_text(json.dumps({"questions": records}), encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize(("label", "value", "said"), NOT_IDS, ids=[label for label, _, _ in NOT_IDS])
+def test_load_points_and_asks_names_the_file_the_index_and_what_the_id_is(tmp_path, label, value, said):
+    """#2221: the reader both commands share refuses the id itself, as an `InputError` the CLI exits 2 with."""
+    path = questions_file(tmp_path, ["a", value])
+    with pytest.raises(InputError) as caught:
+        load_points_and_asks(path)
+    assert str(caught.value) == f"--questions {path}: question 1 has an id that is {said}, not a string or a whole number"
+
+
+def test_load_points_and_asks_keys_a_string_and_a_whole_number_as_they_are_given(tmp_path):
+    """#2221: `questions.v1` allows a string or an integer as an id, and a whole number written `3.0` is one; none is turned into another."""
+    points, _asks = load_points_and_asks(questions_file(tmp_path, ["s", 0, 7, 3.0]))
+    assert list(points) == ["s", 0, 7, 3.0]
+    assert {type(key) for key in points} == {str, int, float}
 
 
 # ---- The helper --------------------------------------------------------------------------------------------------
