@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import threading
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,7 @@ import pytest
 
 from dokimi import artifacts
 from dokimi.commands.novelty_ground import cmd_novelty_ground
+from dokimi.commands.novelty_view_inputs import load_checked_atoms
 from dokimi.eval.checklist import load_points_and_asks
 from dokimi.files import InputError
 from tests import cli_faults as faults
@@ -208,6 +211,20 @@ def test_a_stamped_file_without_a_required_key_is_refused_at_the_remaining_reade
     flag = "" if option in UNFLAGGED else option + " "
     assert f"{flag}{result.path} is not a valid {kind} artifact" in result.err
     assert f"'{key}' is a required property" in result.err
+
+
+def test_a_stamped_atoms_file_is_read_once_so_a_pipe_can_carry_it(tmp_path):
+    """The check and the atoms come from one parse: a FIFO drains at the first read, and a second one would see EOF."""
+    fifo = tmp_path / "atoms.fifo"
+    os.mkfifo(fifo)
+    writer = threading.Thread(target=lambda: fifo.write_text(json.dumps(ATOMS_RUN), encoding="utf-8"))
+    writer.start()
+    try:
+        atoms, _spans, record = load_checked_atoms(str(fifo))
+    finally:
+        writer.join(timeout=10)
+    assert atoms
+    assert record["schema_version"] == ATOMS_RUN["schema_version"]
 
 
 # ---- A file without its stamp ------------------------------------------------------------------------------------

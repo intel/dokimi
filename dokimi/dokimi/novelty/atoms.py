@@ -779,13 +779,14 @@ def _check_bundle_shape(bundle) -> None:
         _check_rows("bundle.excluded", bundle["excluded"], _EXCLUDED_FIELDS)
 
 
-def load_atoms_record(path) -> tuple[list[Atom], list[Span], dict]:
+def load_atoms_record(path, *parsed) -> tuple[list[Atom], list[Span], dict]:
     """The atoms, the spans and the parsed record of an atoms file: the one entry point to read it.
 
     Raises :class:`~dokimi.files.InputError` naming the file when it cannot be read, is not JSON,
     UTF-8 or an atom set (a ``bundle`` with mistyped fields included), or is marked partial.
+    A caller that already parsed ``path`` passes the record as ``parsed``, so a pipe is read once.
     """
-    data = read_json_input(path)
+    data = parsed[0] if parsed else read_json_input(path)
     if isinstance(data, dict) and ("partial" in data or data.get("status") == "partial"):
         if not isinstance(partial := data.get("partial"), dict) or not partial:  # no run writes this
             raise InputError(f"{path} is marked partial with no `partial` block: truncated or hand-edited")

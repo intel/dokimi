@@ -18,8 +18,9 @@ def load_checked_atoms(path: str, *, flag: str = "--atoms"):
     from dokimi.artifacts import checked_if_stamped
     from dokimi.novelty.atoms import load_atoms_record
 
-    checked_if_stamped("novelty_atoms", read_json_input(path), path, flag=flag)
-    return load_atoms_record(path)
+    data = read_json_input(path)
+    checked_if_stamped("novelty_atoms", data, path, flag=flag)
+    return load_atoms_record(path, data)
 
 
 def load_view_inputs(novelty_path: str, atoms_path: str):
