@@ -59,7 +59,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     r = scan.resolve_path(file, word)
     if r:
         matched, directory = scan.matched, False
-        if (runs or must) and r[0].startswith("ok"):
+        if (runs or must) and r[0] != "fail":  # mutation-ok[drop-clause]: with neither `runs` nor `must` the loop's two conditions are false, so it only re-resolves the alternatives; an unresolved brace (`{a,b*}`) is checked too
             for alt in braces.expand(word) or [word]:
                 if alt != word:
                     scan.resolve_path(file, alt, alt=True)
@@ -176,7 +176,7 @@ def _values(words: list[str], names: tuple[str, ...]) -> list[tuple[str, str]]:
 
 def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tuple[str, ...], bool], text: str) -> None:
     words, names, positional = found
-    files = [(opt, re.sub(r"\[[^\]]*\]$", "", value)) for opt, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`
+    files = [(opt, re.sub(r"\[[^\]]*\]$", "", value) if opt in _EDITABLE else value) for opt, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`; `-r a[dev]` is the file of that name
     if positional:
         rest = iter(words)
         for word in rest:

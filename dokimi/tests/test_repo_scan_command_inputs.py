@@ -610,6 +610,25 @@ def test_a_file_among_the_brace_alternatives_of_a_sphinx_source_fails_whichever_
     assert _scan(capsys, ok, "--fail-on", "fail")[0] == 0
 
 
+@pytest.mark.parametrize(("command", "kind", "word", "files", "why"), [
+    ("pip install -r configs/{a,b*}.txt", "path", "configs/{a,b*}.txt", ("configs/a.txt/keep.txt",), "configs/a.txt is a directory, not a file"),
+    ("python tools/{a,b*}.py", "script_path", "tools/{a,b*}.py", ("tools/a.py/keep.txt",), "tools/a.py is a directory, not a file the command runs"),
+    ("sphinx-build -b html {more,b*}/source _build", "path", "{more,b*}/source", ("more/source",), "more/source is a file, not a directory"),
+], ids=["install", "script", "sphinx"])
+def test_a_wrong_type_brace_alternative_fails_beside_a_wildcard_that_matches_nothing(tmp_path, capsys, command, kind, word, files, why):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", *files)
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [(kind, word, "fail")]
+    assert why in data["claims"][0]["why"]
+
+
+@pytest.mark.parametrize("command", ["pip install -r 'env/requirements[dev]'", "pip install -c env/requirements[dev]", "conda env create --file 'env/requirements[dev]'"])
+def test_a_bracket_suffix_of_a_non_editable_install_operand_is_part_of_the_file_name(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "env/requirements[dev]")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == []  # `env/requirements` is not the operand, and the operand's shape is no path claim
+
+
 @pytest.mark.parametrize("source", ["docsz/", "./docsz", "./docsz/"])
 def test_a_missing_sphinx_source_fails_with_a_trailing_slash_or_a_dot_prefix_as_it_does_bare(tmp_path, capsys, source):
     root = _tree(tmp_path / "r", f"```bash\nsphinx-build -b html {source} _build\n```\n", "docs/conf.py")
