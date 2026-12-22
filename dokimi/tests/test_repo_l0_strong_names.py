@@ -128,6 +128,17 @@ def test_a_bold_name_inside_a_code_span_of_an_earlier_line_is_not_collected(text
     assert _strong(text) == []
 
 
+@pytest.mark.parametrize("text", [
+    "Example:\n\n    - **recipe/missing.sh**\n",
+    "Example:\n    - **recipe/missing.sh**\n",
+    "Example:\n\n\t- **recipe/missing.sh**\n",
+    "- a\n\n      - **recipe/missing.sh**\n",
+    "1. a\n\n       1. **recipe/missing.sh**\n",
+])
+def test_a_bold_name_on_a_line_that_opens_no_item_is_not_collected(text):
+    assert _strong(text) == []
+
+
 @pytest.mark.parametrize("text, names", [
     ("Example: `literal`\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
     ("Example: `literal\n\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
@@ -178,6 +189,14 @@ def test_a_bold_name_inside_a_code_span_of_an_earlier_line_is_not_collected(text
     ("1. a `x\n\n   para `lit\n2. **recipe/build.sh**\n   end`\n", ["recipe/build.sh"]),
     ("1. a\nlazy `x\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
     ("- a\n\t1. b `literal\n    2. **recipe/build.sh**\n    end`\n", ["recipe/build.sh"]),
+    ("- outer\n  - Example: `literal\n    # Files\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    ---\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    ***\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    ===\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    # Files\n    - **recipe/a.sh** `x\n    - **recipe/b.sh**\n    end`\n", ["recipe/a.sh", "recipe/b.sh"]),
+    ("# Files\n2. **recipe/build.sh** - `literal\n3. **recipe/missing.sh**\nend`\n", ["recipe/build.sh", "recipe/missing.sh"]),
+    ("Example: `literal\n***\n2. **recipe/build.sh** `x\n3. **recipe/missing.sh**\nend`\n", ["recipe/build.sh", "recipe/missing.sh"]),
+    ("- a\n\n  - **recipe/build.sh**\n", ["recipe/build.sh"]),
 ])
 def test_a_bold_name_is_collected_where_no_code_span_is_open_across_the_lines(text, names):
     assert _strong(text) == names
@@ -199,6 +218,20 @@ def test_a_bold_name_in_a_multiline_code_span_gives_no_claim_where_one_after_it_
 def test_a_bold_name_fails_the_scan_where_a_block_boundary_or_unpaired_backticks_leave_it_outside_a_code_span(tmp_path, capsys, agents, failing):
     code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
     assert (code, _rows(data)) == ((1, {"recipe/missing.sh": ("path", "fail", 3, "")}) if failing else (0, {}))
+
+
+@pytest.mark.parametrize("agents, line", [
+    ("- outer\n  - Example: `literal\n    # Files\n    2. **recipe/missing.sh**\n    end`\n", 4),
+    ("# Files\n2. **recipe/build.sh** - `literal\n3. **recipe/missing.sh**\nend`\n", 3),
+])
+def test_a_missing_bold_name_after_a_nested_or_a_leading_heading_fails_the_scan(tmp_path, capsys, agents, line):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"]) == (1, ("path", "fail", line, ""))
+
+
+def test_a_bold_name_in_indented_code_after_a_blank_line_gives_no_claim(tmp_path, capsys):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": "Example:\n\n    - **recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
 
 
 def test_a_collected_name_comes_before_the_code_spans_of_its_line_and_takes_the_line_text():
@@ -305,6 +338,17 @@ def test_a_bold_name_and_a_code_span_of_the_same_text_on_one_line_give_one_claim
     (root / "recipe/build.sh").unlink()
     code, data = _scan(capsys, root, "--fail-on", "fail")
     assert code == 1 and [c["status"] for c in data["claims"] if c["line"] == 1] == ["fail"]
+
+
+def test_a_bold_name_repeated_by_a_later_code_span_keeps_the_directory_of_its_parent_item(tmp_path, capsys):
+    files = {**BASE, "other/build.sh": "", "AGENTS.md": "- `recipe/`\n  - **build.sh** reads `gone.yaml`; see `build.sh`\n"}
+    root = _write(tmp_path / "r", files)
+    rows = _rows(_scan(capsys, root)[1])
+    assert rows["build.sh"] == ("path", "ok", 2, "recipe/build.sh")
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _rows(data)["build.sh"][1] == "fail" and _why(data, "build.sh").startswith("recipe/ exists but recipe/build.sh does not")
+    assert [c["claim"] for c in data["claims"] if c["line"] == 2] == ["build.sh", "gone.yaml"]
 
 
 def test_a_code_span_after_a_bold_name_in_a_nested_item_is_read_in_the_parent_directory(tmp_path, capsys):

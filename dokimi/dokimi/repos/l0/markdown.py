@@ -73,31 +73,44 @@ class _Paragraph:
     Its runs pair as CommonMark pairs them (``finish``): a run opens a span at the next run of the same length, and a run with none is text.
     """
 
+    opens: bool  # whether the last line read opens a list item, set by ``_ends``
+    heading: bool  # whether the last line read is a heading, set by ``_ends``
+
     def __init__(self) -> None:
         self.kinds: dict[int, tuple[str, int]] = {}  # indent -> the marker kind and the content column of the item last read there
-        self.blank = True
+        self.blank = True  # mutation-ok[flip-bool]: the first line finds no item in ``kinds``, so after_blank has nothing to clear there
+        self.open = False  # whether a paragraph is open: the last line was text, not a blank line, a heading, a break or an underline
         self.runs: list[tuple[int, int, int]] = []  # (line, length, 1 when an odd run of backslashes escapes its first backtick)
         self.names: list[tuple[int, int]] = []  # (line, index in ``spans``) of the bold names at the head of the lines
 
     def _ends(self, line: str, after_blank: bool) -> bool:
-        """Whether ``line`` ends the paragraph before it; it also tracks the list items in ``kinds``."""
+        """Whether ``line`` ends the paragraph before it; it also tracks the list items in ``kinds``.
+
+        A heading, a thematic break and a setext underline are read relative to the content column of the open item the line reaches.
+        """
         text = line.expandtabs(4)
         item = _ITEM_RE.match(text)
-        underline = _UNDERLINE_RE.fullmatch(text) and (not self.kinds or line[:1].isspace())  # at the margin of a list it is text
-        if not line.strip() or _HEADING_RE.match(text) or _BREAK_RE.fullmatch(text) or underline:
-            if line.strip():
-                self.kinds.clear()
+        indent = len(text) - len(text.lstrip())
+        block = text[max((col for _, col in self.kinds.values() if col <= indent), default=0):]
+        underline = _UNDERLINE_RE.fullmatch(block) and (not self.kinds or line[:1].isspace())  # at the margin of a list it is text
+        was_open, self.open, self.opens = self.open, False, False
+        self.heading = bool(_HEADING_RE.match(block))
+        if not line.strip() or self.heading or _BREAK_RE.fullmatch(block) or underline:
+            if line.strip():  # the items whose content the line does not reach end with the paragraph
+                self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return True
+        self.open = True
         if item is not None and len(item[1]) > 3 and not any(col <= len(item[1]) < col + 4 for _, col in self.kinds.values()):
             item = None  # indented code or text: it opens no item
         if item is None:
             if after_blank and not line[:1].isspace():
                 self.kinds.clear()  # a paragraph at the margin ends the list
             return False  # mutation-ok[return-none]: the only caller tests the result for truth, and None is false
+        self.opens = True
         indent, marker = len(item[1]), item[2]
         for deeper in [i for i in self.kinds if i > indent]:
             del self.kinds[deeper]
-        carries = not after_blank and marker[0].isdigit() and int(marker[:-1]) != 1 and (self.kinds.get(indent) or ("",))[0] != marker[-1]
+        carries = was_open and marker[0].isdigit() and int(marker[:-1]) != 1 and (self.kinds.get(indent) or ("",))[0] != marker[-1]
         if not carries:
             self.kinds[indent] = (marker[-1], _content_col(item))
         return not carries
@@ -106,7 +119,7 @@ class _Paragraph:
         """Read line ``n``, outside a fence; the indexes of the bold names that the paragraph it ends held inside a code span."""
         after_blank, self.blank = self.blank, not line.strip()
         gone = self.finish() if self._ends(line, after_blank) else set()
-        if not _HEADING_RE.match(line.expandtabs(4)):  # a heading is a paragraph of its own, with no name
+        if not self.heading:  # a heading is a paragraph of its own, with no name
             self.runs.extend((n, len(m[2]), len(m[1]) % 2) for m in _TICKS_RE.finditer(line))
         return gone
 
@@ -176,18 +189,20 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: str, root_files: Container[str]) -> None:
+def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: str, root_files: Container[str]) -> str | None:
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
     A name waits in the paragraph until it ends: it is in ``gone`` when a code span that began on an earlier line closes at or
-    after it, and stays when the backticks are text. A name that a code span of the same line repeats is not added, so the line gives one claim.
+    after it, and stays when the backticks are text. A line that opens no item (indented code, a paragraph's continuation) has no name.
+    A code span of the line that repeats the name is left out, so the line gives one claim, the name, which keeps the directory its parent item names.
     """
     gone.update(para.feed(line, n))
-    name = strong_names.head(line, root_files)
-    if name is not None and name not in {s.strip() for s in _SPAN_RE.findall(_PATH_NOTATION.sub("", line))}:  # a code span of the line with the same text is the claim
+    name = strong_names.head(line, root_files) if para.opens else None
+    if name is not None:
         pieces.strong.add(len(pieces.spans))
         pieces.spans.append((n, name, line))
         para.names.append((n, len(pieces.spans) - 1))
+    return name
 
 
 def _drop(pieces: Pieces, gone: set[int]) -> None:
@@ -252,9 +267,9 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        _add_strong(out, para, gone, n, line, root_files)
+        name = _add_strong(out, para, gone, n, line, root_files)
         spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
-        out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
+        out.spans.extend((n, s.strip(), line) for s in spans if s.strip() and s.strip() != name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
