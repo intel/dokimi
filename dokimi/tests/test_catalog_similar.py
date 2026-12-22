@@ -44,14 +44,26 @@ def test_different_bodies_do_not_collapse():
     assert plan.rep_of == (0, 1)
 
 
-def test_unrelated_skills_with_the_same_short_body_stay_separate():
-    body = "Read references/guide.md first."
+@pytest.mark.parametrize("body", [
+    "Read references/guide.md first.",
+    "Read the guide in the references directory before starting and follow the instructions in it to finish the task.",
+])
+def test_unrelated_skills_with_the_same_body_stay_separate(body):
     units = [_unit("a/pdf", "Convert PDF files to PNG images when asked for page renders", body),
              _unit("b/cloud", "Deploy Kubernetes clusters on AWS using eksctl", body),
              _unit("c/pdf-copy", "Convert PDF files to PNG images when asked for page renders", body)]
     result = similar.similar(units)
     assert result.plan.rep_of == (0, 1, 0)
     assert result.plan.kind == ("original", "original", "exact")
+
+
+def test_edited_body_can_match_one_description_in_a_shared_body_group():
+    descriptions = ["Deploy Kubernetes clusters on AWS using eksctl", "Port NumPy code to dpnp",
+                    "Port NumPy code to dpnp on GPUs"]
+    edited = PORT_BODY.replace("call number 3", "call number three", 1)
+    plan = similar_copies.collapse(descriptions, [PORT_BODY, PORT_BODY, edited])
+    assert plan.rep_of == (0, 1, 1)
+    assert plan.kind == ("original", "original", "near")
 
 
 def test_shingle_hashes_of_short_and_empty_bodies():
@@ -61,8 +73,9 @@ def test_shingle_hashes_of_short_and_empty_bodies():
 
 
 def test_minhash_confirms_a_pair_only_above_the_jaccard_floor():
-    assert similar_copies.near_copy_edges([PORT_BODY, PORT_BODY], [0, 1]) == [(0, 1)]
-    assert similar_copies.near_copy_edges([PORT_BODY, OTHER_BODY], [0, 1]) == []
+    descriptions = ["Port NumPy code"] * 2
+    assert similar_copies.near_copy_edges(descriptions, [PORT_BODY, PORT_BODY], [0, 1]) == [(0, 1)]
+    assert similar_copies.near_copy_edges(descriptions, [PORT_BODY, OTHER_BODY], [0, 1]) == []
 
 
 def test_top_k_pairs_is_empty_for_a_single_skill():
@@ -269,7 +282,7 @@ def test_cli_reports_conflicting_output_path_as_bad_input(tmp_path: Path, monkey
 
 def test_exact_copy_of_a_near_copy_is_near_to_the_reported_representative():
     edited = PORT_BODY.replace("call number 3", "call number three", 1)
-    descriptions = ["Port NumPy code.", "Use when porting NumPy.", "Use when porting NumPy."]
+    descriptions = ["Port NumPy code.", "Port NumPy code to dpnp.", "Port NumPy code to dpnp."]
     plan = similar_copies.collapse(descriptions, [PORT_BODY, edited, edited])
     assert plan.rep_of == (0, 0, 0)
     assert plan.kind == ("original", "near", "near")

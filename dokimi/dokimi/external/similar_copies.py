@@ -5,7 +5,7 @@
 
 Exact copies share a SHA-256 of the whitespace-normalised description and body. Near copies (a fork
 that edited a few lines) are found by MinHash LSH over word shingles of the body and confirmed by the
-exact shingle Jaccard. Short bodies only participate in exact copy detection.
+exact shingle Jaccard and description word overlap. Short bodies only participate in exact copy detection.
 The caller keeps one representative per group.
 """
 
@@ -15,9 +15,14 @@ import hashlib
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import chain, combinations, product
 from typing import Sequence
 
 import numpy as np
+
+from dokimi.external.description_overlap import NEAR_DUPLICATE_JACCARD
+from dokimi.external.description_overlap import _jaccard as _description_jaccard
+from dokimi.external.description_overlap import _tokens as _description_tokens
 
 NEAR_COPY_JACCARD = 0.8  # exact shingle Jaccard of two bodies that count as one skill
 SHINGLE_WORDS = 8  # words per shingle
@@ -124,12 +129,27 @@ def _jaccard(a: np.ndarray, b: np.ndarray) -> float:
     return common / (a.size + b.size - common)
 
 
-def near_copy_edges(bodies: Sequence[str], candidates: Sequence[int]) -> list[tuple[int, int]]:
-    """Near-copy edges connecting the groups among *candidates* (indices into *bodies*)."""
+def _description_edges(
+    groups: dict[int, dict[frozenset[str], int]], body_pairs: Sequence[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    same_body = (combinations(group.items(), 2) for group in groups.values())
+    similar_body = (product(groups[i].items(), groups[j].items()) for i, j in body_pairs)
+    return [
+        (i, j)
+        for (left, i), (right, j) in chain.from_iterable(chain(same_body, similar_body))
+        if _description_jaccard(left, right) >= NEAR_DUPLICATE_JACCARD
+    ]
+
+
+def near_copy_edges(
+    descriptions: Sequence[str], bodies: Sequence[str], candidates: Sequence[int]
+) -> list[tuple[int, int]]:
+    """Find pairs with both similar bodies and similar descriptions."""
     memo: dict[str, int] = {}
     perm_a, perm_b = _permutations()
     first: dict[bytes, int] = {}
     hashes: dict[int, np.ndarray] = {}
+    groups: dict[int, dict[frozenset[str], int]] = defaultdict(dict)
     edges = []
     for i in candidates:
         body = bodies[i]
@@ -139,14 +159,18 @@ def near_copy_edges(bodies: Sequence[str], candidates: Sequence[int]) -> list[tu
         representative = first.setdefault(shingles.tobytes(), i)
         if representative == i:
             hashes[i] = shingles
-        else:
-            edges.append((min(i, representative), max(i, representative)))
+        description = descriptions[i]
+        words = _description_tokens(description) or frozenset({" ".join(description.lower().split())})
+        previous = groups[representative].setdefault(words, i)
+        if previous != i:
+            edges.append((i, previous))
     signatures = {i: minhash_signature(h, perm_a, perm_b) for i, h in hashes.items()}
-    edges.extend(
+    body_pairs = [
         (i, j) for i, j in _candidate_pairs(signatures)
         if _jaccard(hashes[i], hashes[j]) >= NEAR_COPY_JACCARD
-    )
-    return sorted(edges)
+    ]
+    edges.extend(_description_edges(groups, body_pairs))
+    return sorted((min(i, j), max(i, j)) for i, j in edges)
 
 
 def collapse(descriptions: Sequence[str], bodies: Sequence[str]) -> CopyPlan:
@@ -164,7 +188,7 @@ def collapse(descriptions: Sequence[str], bodies: Sequence[str]) -> CopyPlan:
         else:
             first[key] = i
     originals = sorted(first.values())
-    for i, j in near_copy_edges(bodies, originals):
+    for i, j in near_copy_edges(descriptions, bodies, originals):
         _union(parent, i, j)
     rep_of = tuple(find_root(parent, i) for i in range(n))
     return CopyPlan(rep_of=rep_of, kind=tuple(_kind(i, rep_of[i], keys) for i in range(n)))
