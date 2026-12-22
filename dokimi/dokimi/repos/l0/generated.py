@@ -538,27 +538,37 @@ def _template_rule(scan: Any, paths: list[str]) -> str:
 BUILD_DIRS = ("build", "_build", "builddir", "out")  # the build directory of a path with no ignored leading directory (#2121)
 
 
-def _below_build_dir(scan: Any, path: str) -> str:
-    """``path`` without its leading build directory, or ``""`` when it has none (#2121).
+def _below_build_dir(scan: Any, base: str, path: str) -> str:
+    """``path``, which starts with the directory ``base``, without the build directory right below ``base``, or ``""`` when it has none (#2121).
 
-    The directory is the shortest leading one a tracked ``.gitignore`` ignores (not the path itself), else a first segment
-    of :data:`BUILD_DIRS` that the tree does not hold. A path that is only that directory has nothing left to name an output.
+    The directory is the shortest leading one a tracked ``.gitignore`` ignores (not the path itself) that no directory
+    of the tree starts, else a first segment below ``base`` of :data:`BUILD_DIRS` that the tree does not hold, a link
+    to a directory included. What is left stays below ``base``, where the build file of that directory declares its outputs.
+    A path that is only that directory has nothing left to name an output.
     """
-    found, first = scan.gitignore().ignored_at(path, False), path.split("/")[0]
-    head = found[1] if found and found[1] != path else first if first in BUILD_DIRS and first not in scan.dir_set else ""
-    return path[len(head) + 1:] if head and path.startswith(head + "/") else ""
+    if base and not path.startswith(base + "/"):
+        return ""
+    under = path[len(base) + 1:] if base else path
+    found, first = scan.gitignore().ignored_at(path, False), under.split("/")[0]
+    head = found[1] if found and found[1] != path and found[1].startswith(f"{base}/" if base else "") else ""
+    parts = head[len(base) + 1:].split("/") if head and base else head.split("/")
+    if head and any(scan._is_dir(posixpath.join(base, *parts[:i])) for i in range(1, len(parts))):
+        head = ""
+    head = head or (posixpath.join(base, first) if first in BUILD_DIRS and not scan._is_dir(posixpath.join(base, first)) else "")
+    rest = path[len(head) + 1:] if head and path.startswith(head + "/") else ""
+    return posixpath.join(base, rest) if rest else ""
 
 
 def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) -> str:
     """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``.
 
-    A path is also read without its leading build directory (:func:`_below_build_dir`): ``build/tests/toy_tests`` is the
-    output ``tests/toy_tests`` of the build. A declared output wins; failing that, a tracked ``<path>.in`` is the rule (:func:`_template_rule`).
+    A path is also read without the build directory right below the directory it is tried from (:func:`_below_build_dir`):
+    ``build/tests/toy_tests`` is the output ``tests/toy_tests`` of the build, and ``sub/build/gen.h`` of a claim in ``sub/AGENTS.md`` the output ``sub/gen.h``. A declared output wins; failing that, a tracked ``<path>.in`` is the rule (:func:`_template_rule`).
     """
     by_name, by_path = outputs(scan, build_names)
     if bare and bare in by_name:
         return by_name[bare].rule()
-    below = [b for b in (_below_build_dir(scan, p) for p in paths) if b]
+    below = [b for p in paths for base in scan.bases if (b := _below_build_dir(scan, base, p))]
     return next((by_path[p].rule() for p in [*paths, *below] if p in by_path), "") or _template_rule(scan, paths)
 
 

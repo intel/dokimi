@@ -674,3 +674,27 @@ def test_a_path_through_the_build_directory_that_no_output_declares_stays_as_it_
     code, status, why = _status(tmp_path, capsys, {**GEN_H, ".gitignore": "build/\n"}, "build/other.h", 'generated = "ignore"\n')
     assert (code, status) == (0, "unresolved")
     assert GEN_H_RULE not in why
+
+
+def test_a_tracked_link_to_a_directory_named_build_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys):
+    # contract: "any other path under a directory the tree holds is a rename": a link to a directory is a directory the tree holds
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "tool.sh").write_text("", encoding="utf-8")
+    (tmp_path / "build").symlink_to("tools", target_is_directory=True)
+    code, status, why = _status(tmp_path, capsys, GEN_H, "build/gen.h", 'generated = "ignore"\n')
+    assert (code, status, why) == (1, "fail", "build/ exists but build/gen.h does not")
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_nested_guidance_path_through_the_build_directory_keeps_its_directory(tmp_path, capsys, gitignore):
+    # contract: ".gitignore paragraph": the build directory below the directory a path is tried from is taken off, and what is left stays below that directory
+    ignore = {".gitignore": gitignore} if gitignore else {}
+    nested = {"sub/AGENTS.md": "- See `build/gen.h`.\n", "sub/meson.build": "custom_target('g', output: 'gen.h', command: [p])\n", "sub/a.c": "", **ignore}
+    rule = "sub/meson.build:1 (`custom_target` `g`)"
+    code, claims = _run(tmp_path, capsys, nested, 'generated = "ignore"\n')
+    assert (code, claims["build/gen.h"]["status"], claims["build/gen.h"]["generated"]) == (0, "unresolved_ignored", rule)
+    near = {**nested, "meson.build": "custom_target('r', output: 'gen.h', command: [p])\n"}
+    assert _run(tmp_path / "n", capsys, near)[1]["build/gen.h"]["generated"] == rule
+    root_claim = {"AGENTS.md": "- See `sub/build/gen.h`.\n", "sub/a.c": "", "meson.build": "custom_target('r', output: 'gen.h', command: [p])\n", **ignore}
+    code, claims = _run(tmp_path / "r", capsys, root_claim, 'generated = "ignore"\n')
+    assert (code, claims["sub/build/gen.h"]["status"], "generated" in claims["sub/build/gen.h"]) == (0, "unresolved", False)

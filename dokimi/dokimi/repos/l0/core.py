@@ -129,6 +129,7 @@ class Scan:
         self._own_slug, self._own_link = own_repo.patterns(self.repo_url)
         self._cd: list[str] | None = None  # directories a shell fence has `cd`-ed to; [] when not in the tree
         self._cd_stack: list[list[str] | None] = []  # saved at `(`
+        self.bases: list[str] = [""]  # the directories the path claim being judged is tried from
 
     # ---------- reading ----------
     def preload(self, paths: list[str], skipped: dict[str, str] | None = None) -> None:
@@ -292,6 +293,7 @@ class Scan:
             if not self._cd:
                 return "unresolved", "after a `cd` to a directory this tree does not hold (or not a literal one)"
             bases = self._cd
+        self.bases = bases
         rel = re.sub(r"(^|/)\.\.\.(?=/|$)", r"\1**", p.lstrip("/"))  # `a/.../b` elides directories
         cands = list(dict.fromkeys(posixpath.normpath(posixpath.join(b, rel)) for b in bases))
         if _ACTION_REF.match(p) and not any(self.exists(c) for c in cands):
