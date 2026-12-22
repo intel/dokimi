@@ -198,7 +198,8 @@ takes the report beside each of its artifacts there (`arms.v1.md` beside
 `arms.v1.json`, `cells/c1.md`; none beside `run.json`, `plan.v1.json` or
 `result.v1.json`) and the subdirectories it leaves empty, so the
 directory is empty and its name free for the next run; a file of yours in it stays,
-and so does the directory itself.
+and so does the directory itself. So does the cells' output of a `tasks run`, `agent run`
+or `explore run` directory, which is no artifact (docs/run-directories.md).
 
 ```text
 $ python cli.py runs rm 20261028T093512Z-77c2e0b4

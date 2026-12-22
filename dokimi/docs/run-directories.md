@@ -360,6 +360,11 @@ out/                                     explore run --out-dir out
   <task>/<arm>/                          a command arm's output
 ```
 
+The cells' output (`<task>/<harness>/run<rep>/`, `swe-bench-tasks/`, `session-<n>/`,
+`<task>/<arm>/`) is not an artifact and run.json does not list it: `runs rm` removes the
+artifacts above and leaves it, so the directory is not empty and its name stays taken until
+you remove it.
+
 A `tasks run` cell is one harness on one task and rep (arm `<harness>`, its model
 `--model`): `pass` or `fail` by the task's verifier, `infra_error` for a cell with
 no verdict (the harness raised, the solver made no attempt), `not_run` under

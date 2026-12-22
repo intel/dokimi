@@ -678,6 +678,9 @@ def test_runs_list_show_export_and_rm_treat_the_directory_as_one_run(leaf, cwd, 
     out("rm", "run-a")
     assert not (cwd / "results" / "run-a" / "run.json").exists()
     assert (cwd / "results" / "run-b" / "run.json").is_file()
+    left = {p.relative_to(cwd / "results" / "run-a").parts[0] for p in (cwd / "results" / "run-a").rglob("*")}
+    assert left == {"task_runs": {"toy-a", "toy-b"}, "agent_run": {"session-00001", "session-00002"},
+                    "explore_runs": set()}[leaf]  # the cells' output is no artifact: it stays (run-directories.md)
 
 
 def test_a_run_reference_resolves_to_its_artifact(leaf, cwd, monkeypatch):
