@@ -7,19 +7,24 @@ import select
 import subprocess
 import sys
 
+from tests.waiting import wait_until
 
-def test_progress_line_is_flushed_under_a_pipe():
-    code = ("import sys, time\n"
+
+def test_progress_line_is_flushed_under_a_pipe(tmp_path):
+    said = tmp_path / "said"
+    code = ("import pathlib, sys, time\n"
             "from dokimi.commands.repo_run import _progress\n"
             "_progress('t1: OK')\n"
+            "pathlib.Path(sys.argv[1]).write_text('1')\n"
             "time.sleep(30)\n")
-    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
+    proc = subprocess.Popen([sys.executable, "-c", code, str(said)], stdout=subprocess.PIPE, text=True,
                             env={"PATH": "", "PYTHONPATH": ":".join(sys.path)})
     try:
         assert proc.stdout is not None
-        # A flushed line arrives at once; a buffered one stays in the child until it exits (30 s).
-        ready, _, _ = select.select([proc.stdout], [], [], 5)
-        assert ready, "no progress line within 5 s: the line was not flushed"
+        # the imports take what they take on a busy runner; the line then is in the pipe, or still in the child
+        wait_until(lambda: said.exists() or proc.poll() is not None, 60, what="the child to call _progress")
+        ready, _, _ = select.select([proc.stdout], [], [], 0)
+        assert ready, "no progress line once _progress returned: the line was not flushed"
         assert proc.stdout.readline() == "t1: OK\n"
     finally:
         proc.kill()
