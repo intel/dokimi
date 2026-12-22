@@ -1,0 +1,3 @@
+### Fixed
+
+- **`eval skill-coverage` exits 1, not 5, on a permanent provider error.** An authentication or permission error, an unknown model ID or a parameter the provider does not take stopped the requirement or mapping call with an uncaught exception: a traceback on stderr and exit 5 (a crash). The command now prints `Error: permanent error: <the provider's message>; nothing was written` and exits 1, writes no `--out` file, and with `--json` reports a `failed` document with the cost of the calls made. An error nobody expects is still a crash (exit 5), and a run with no provider error, a cap stop (exit 1 mid-run, 3 before the first call) and a reply the client cannot use are unchanged. A script that read exit 5 here as an infrastructure failure now sees exit 1.
