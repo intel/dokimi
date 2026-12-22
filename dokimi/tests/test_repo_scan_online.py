@@ -283,6 +283,14 @@ def test_an_entity_encoded_template_variable_in_a_destination_makes_no_request(t
     assert code == 0 and web.requests == [] and _dead(doc) == []
 
 
+def test_a_template_variable_after_a_space_in_an_angle_bracket_destination_makes_no_request(tmp_path, capsys, monkeypatch):
+    agents = ("- [a](<https://docs.acme.dev/a {id}>) and [b](<https://docs.acme.dev/a &#123;id&#125;>)\n"
+              "- [c](<https://docs.acme.dev/a <id>>) and [d](<https://docs.acme.dev/a ${V}>)\n")
+    web = Web(default=404)
+    code, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert code == 0 and web.requests == [] and _dead(doc) == []
+
+
 def test_an_escaped_or_entity_encoded_scheme_is_decoded_before_it_is_read_as_http(tmp_path, capsys, monkeypatch):
     escaped, entity = "https://docs.acme.dev/escaped", "https://docs.acme.dev/entity"
     agents = ("- [a](https\\://docs.acme.dev/escaped)\n\n[r]: https&#58;//docs.acme.dev/entity\n"

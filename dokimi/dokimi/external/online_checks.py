@@ -710,12 +710,11 @@ def link_url(target: str) -> Optional[str]:
     fragment goes: anchors of one page are one request."""
     angled = len(target) > 1 and target.startswith("<") and target.endswith(">")
     raw = target[1:-1] if angled else target
-    words = raw.split(maxsplit=1) if angled else [raw]
-    if not words or _LINK_TEMPLATE_RE.search(words[0]):
+    if not raw.strip() or _LINK_TEMPLATE_RE.search(raw):
         return None
     url = _clean_url(raw, literal=True, decode=True, delimited=True)  # the parser gave the whole destination
     url = url.partition("#")[0] if url else ""  # the scheme is read after the decoding: ``https\://x`` is ``https://x``
-    if not _SCHEME_RE.match(url) or _placeholder_url(url) or _LINK_TEMPLATE_RE.search(url.split(maxsplit=1)[0]):
+    if not _SCHEME_RE.match(url) or _placeholder_url(url) or _LINK_TEMPLATE_RE.search(url):
         return None  # the template is read again after the decoding: ``&#123;id&#125;`` is ``{id}``
     try:
         parts = urlsplit(url)
