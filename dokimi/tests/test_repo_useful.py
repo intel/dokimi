@@ -934,7 +934,7 @@ def test_a_catastrophic_pattern_on_a_long_non_matching_command_does_not_hang():
     started = time.monotonic()
     assert first_useful(parse_useful({"command": "(a+)+$"}), events) == {
         "kind": "command", "reason": "never", "issued_s": None, "steps": None}
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 5  # timing-ok: an exponential match of 40 a's takes minutes
 
 
 def test_the_command_search_is_bounded_by_the_budget_constant(monkeypatch):

@@ -38,6 +38,7 @@ from dokimi.repos.workspace import (
     source_git_dir,
 )
 from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo
+from tests.waiting import fire_timeout_once_written
 
 
 @pytest.fixture
@@ -184,9 +185,10 @@ def test_run_refuses_a_budget_that_caps_nothing(value, capsys):
         assert "positive number of USD" in capsys.readouterr().err
 
 
-def test_timeout_kills_the_whole_process_group(tmp_path):
+def test_timeout_kills_the_whole_process_group(tmp_path, monkeypatch):
     marker = tmp_path / "child.pid"
     script = f"import os,subprocess,time; p=subprocess.Popen(['sleep','60']); open('{marker}','w').write(str(p.pid)); time.sleep(60)"
+    fire_timeout_once_written(monkeypatch, marker)  # once the child runs: a cold python start can outlast 2 s
     res = run_process(["python3", "-c", script], env=dict(os.environ), stdout=tmp_path / "o", stderr=tmp_path / "e",
                       timeout_s=2)
     assert res.timed_out and res.returncode is None

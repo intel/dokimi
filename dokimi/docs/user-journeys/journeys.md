@@ -488,7 +488,7 @@ down in the PR.
 
 #### UC-J07-004 State coverage gaps
 
-- **AC-J07-007** An eval set's report lists the capabilities or areas it has no task for. *Partial: `eval coverage` lists the core and rare_critical nodes of a frozen need graph that no eval's `needs` names; `eval graph` builds that graph from the skill's name and description and refuses to overwrite it. The user interview and drafting labels are #331.*
+- **AC-J07-007** An eval set's report lists the capabilities or areas it has no task for. *Partial: `eval coverage` lists the core and rare_critical nodes of a frozen need graph that no eval maps to, the mapping being a dokimi-owned sidecar; `eval graph` builds that graph from the skill's name and description and refuses to overwrite it. The user interview is #331; drafting is `eval draft-evals` (paid, one draft per uncovered core or rare_critical node, kept only when the mapper maps it back).*
 
 ---
 

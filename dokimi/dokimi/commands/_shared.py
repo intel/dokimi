@@ -90,8 +90,11 @@ def judge_ref(text: str) -> tuple[str, str]:
 
 
 def unscanned_note(payload: dict) -> str | None:
-    """The one line naming the docs the guidance names and the scan does not read, or None when there are none."""
-    listed = payload.get("referenced_unscanned") or []  # mutation-ok[drop-clause]: None and [] both end at `not listed`
+    """The one line naming the docs the guidance names and the scan does not read, or None when there are none.
+
+    A doc an ``[[unscanned]]`` entry acknowledges, and one whose ``counts`` give no claim, is left out (#1753)."""
+    listed = [item for item in payload.get("referenced_unscanned") or []
+              if not item.get("acknowledged") and (item.get("counts") or {}).get("total") != 0]
     if not listed:
         return None
     parts = []
@@ -103,11 +106,21 @@ def unscanned_note(payload: dict) -> str | None:
     return f"named by the guidance, not scanned: {', '.join(parts)}; list {pronoun} under guidance.also_scan to check {pronoun}"
 
 
+def acknowledged_note(scan_config: object) -> str | None:
+    """``acknowledged in .github/dokimi/scan.toml, not scanned: CHANGELOG.md, vendor/CLAUDE.md``: the files the
+    ``[[unscanned]]`` entries matched (#1753), or None when they matched none."""
+    if not isinstance(scan_config, dict):
+        return None
+    matched = [f for entry in scan_config.get("unscanned") or [] if isinstance(entry, dict) for f in entry.get("matched") or []]
+    return f"acknowledged in {scan_config.get('source')}, not scanned: {', '.join(matched)}" if matched else None
+
+
 def _print_notes(payload: dict) -> None:
     """The lines after the claim counts: the settings applied, the docs the guidance names and the scan does not read,
-    and the settings that are off."""
+    the files ``scan.toml`` acknowledges, and the settings that are off."""
     config = payload.get("scan_config")
-    for note in (applied_settings_note(config), unscanned_note(payload), open_settings_note(config)):
+    for note in (applied_settings_note(config), unscanned_note(payload), acknowledged_note(config),
+                 open_settings_note(config)):
         if note:
             print(f"  {note}")
 
@@ -121,6 +134,7 @@ def _baseline_lines(base: dict | None) -> list[str]:
     if not base:
         return []
     line = f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed"
+    line += f", {base['demoted']} demoted" if base.get("demoted") else ""  # held by weaker settings (#2108)
     if "n_added" not in base:
         return [line]
     by = ", ".join(f"{pair}: {n}" for pair, n in (base.get("changed_by") or {}).items())
@@ -141,14 +155,19 @@ def _scanned_files_text(payload: dict) -> str:
 
 
 def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
-    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
-    then a ``wrote`` line for each of ``written``."""
+    """The text report of ``repo scan``: the adapters that are off while the guidance names their commands, the counts,
+    the warnings, the typecheck and static lines, the FAIL lines, then a ``wrote`` line for each of ``written``."""
+    from dokimi.repos.l0.adapters_off import adapters_off_notes
+
     c = payload["counts"]
     detected = " (detected)" if payload["adapters_detected"] else ""
     print(f"{manifest.id}: {_scanned_files_text(payload)} in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
+    for note, _ in adapters_off_notes(payload):  # #1750
+        print(f"  {note}")
     ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
-    by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
+    by_name = [f"{c[key]} {what}" for key, what in (("basename", "by bare name"), ("suffix", "by suffix"),
+                                                     ("comment", "only in a comment")) if c.get(key)]
     unguarded = f" ({', '.join(by_name)})" if by_name else ""
     print(f"  claims: {c['total']} (ok {c['ok']}{unguarded}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
     _print_notes(payload)

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -163,7 +164,7 @@ class NeedGraph:
 
 
 def build_need_graph(name: str, description: str, *, client: LLMClient, strict: bool = False,
-                     failed: list[str] | None = None) -> NeedGraph:
+                     failed: list[str] | None = None, draw: int = 0) -> NeedGraph:
     """Build a need graph from an artifact's name and description **only**.
 
     The signature is the guarantee: there is no parameter through which the body could
@@ -181,6 +182,7 @@ def build_need_graph(name: str, description: str, *, client: LLMClient, strict: 
             system=_GRAPH_SYSTEM,
             usable=_has_a_node,
             strict=False,
+            draw=draw,
         )
     except Exception as exc:
         if strict:
@@ -222,6 +224,23 @@ def graph_from_reply(name: str, description: str, data: dict) -> NeedGraph:
     return graph
 
 
+GOAL_LABEL = re.compile(r"\s*goal\s*:", re.IGNORECASE)
+
+
+def drop_goal_nodes(graph: NeedGraph) -> int:
+    """Remove the node the model labels as the task's overall goal (``Goal: ...``); return how many went.
+
+    The node restates the description, so no eval grades it as a sub-need. In the intel/skills graphs
+    (#2182 run) it was n1, a core node, in 13 of 17 skills, and uncovered in 15 of 17. The prompt is shared
+    with the novelty command, which is why the fix is a filter here and not a change to the prompt.
+    """
+    goals = {n.id for n in graph.nodes if GOAL_LABEL.match(n.text)}
+    if goals:
+        graph.nodes = [n for n in graph.nodes if n.id not in goals]
+        graph.edges = [e for e in graph.edges if e["from"] not in goals and e["to"] not in goals]
+    return len(goals)
+
+
 def _label(value) -> str:
     """``"Rare-Critical"`` as ``rare_critical``: a model's casing must not cost a node its weight."""
     return str(value).strip().lower().replace("-", "_").replace(" ", "_")
@@ -229,7 +248,7 @@ def _label(value) -> str:
 
 def _unique_id(node_id: str, index: int, taken: set[str], reserved: set[str], *,
                explicit: bool) -> str:
-    """The model's id, or a fresh ``n<index>[-k]`` when it repeats one: ``needs`` labels need one node per id.
+    """The model's id, or a fresh ``n<index>[-k]`` when it repeats one: the coverage map points at one node per id.
 
     A fresh or default (not ``explicit``) id is never one of the ``reserved`` explicit ids of the
     graph, so an edge that names that explicit id still lands on the node that owns it."""

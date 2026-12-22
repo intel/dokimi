@@ -384,17 +384,11 @@ class DockerSolverHarness:
         cpus_raw = task.environment.get("cpus")
         cpus = str(cpus_raw) if cpus_raw is not None else "4"
 
-        # A malformed external task.toml (e.g. memory_mb as a string with a
-        # unit already attached) must not crash the whole run -- fall back
-        # to the historical default instead.
         memory_mb_raw = task.environment.get("memory_mb")
-        try:
-            memory = f"{int(memory_mb_raw)}m" if memory_mb_raw is not None else "2g"
-        except (TypeError, ValueError):
-            memory = "2g"
+        memory = f"{int(memory_mb_raw)}m" if memory_mb_raw is not None else "2g"  # count-ok: load_task refuses a non-finite or negative memory_mb (#2100)
         # PID 1 must outlive the solve and the verifier: when it exits, an
         # in-container agent dies mid-solve and the verifier finds no container.
-        lifetime = int(max(1800.0, (task.timeout_sec or _DEFAULT_SOLVE_TIMEOUT)
+        lifetime = int(max(1800.0, (task.timeout_sec or _DEFAULT_SOLVE_TIMEOUT)  # count-ok: load_task refuses a non-finite timeout_sec (#2100)
                            + _task_verify_timeout(task) + 600))
         self._docker(["rm", "-f", container], log, check=False)
         network = sandbox.network if sandbox else start_network(plan, solve_in_container=inside)
