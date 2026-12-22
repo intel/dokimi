@@ -125,6 +125,20 @@ def test_a_line_indented_by_a_tab_before_its_quote_marker_is_no_quote() -> None:
     assert fenced_view("a\n\t> b\n \t> c\n   > d\n") == [(0, "a"), (1, "\t> b"), (2, " \t> c"), (-1, ""), (3, "d")]
 
 
+def test_a_tab_after_a_quote_marker_counts_from_its_own_column() -> None:
+    """A tab after `> ` runs from column 2 to 4, so the inner `>` has two columns of indentation and is a marker, and
+    its reference definition is read; a second tab reaches column 8, past the three a marker may sit at."""
+    text = "> \t> [guide]: references/missing.md\n"
+    assert fenced_view(text) == [(-1, ""), (0, "[guide]: references/missing.md")]
+    assert link_pieces(outside_fences(text))[0] == ["references/missing.md"]
+    assert fenced_view("> \t\t> [g]: a.md\n") == [(-1, ""), (0, "\t\t> [g]: a.md")]
+    assert fenced_view(">\t > [g]: a.md\n") == [(-1, ""), (0, "[g]: a.md")]
+    assert fenced_view(">\t  > [g]: a.md\n") == [(-1, ""), (0, "  > [g]: a.md")]
+    assert fenced_view("> \t > [g]: a.md\n") == [(-1, ""), (0, "[g]: a.md")]
+    assert fenced_view("> \t  > [g]: a.md\n") == [(-1, ""), (0, "\t  > [g]: a.md")]
+    assert fenced_view(">a\n") == [(-1, ""), (0, "a")]
+
+
 @pytest.mark.parametrize("name", sorted(ref.LINE_BREAK_DOCUMENTS))
 def test_the_lines_fenced_view_drops_are_the_fence_lines_of_markdown_it_after_any_line_break(name: str) -> None:
     """#2211: `fenced_view` gives indices into `splitlines()` and the block reader counts CR LF, CR and LF only; a

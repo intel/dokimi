@@ -119,13 +119,24 @@ def _fence_of_pieces(body: str) -> list[markdown_blocks.Fence | None]:
 
 def _unquote(line: str) -> tuple[str, int]:
     """``line`` without its blockquote markers, and how many it lost. A marker sits at most three columns in, a tab
-    counting to the next multiple of four, so a tab before ``>`` makes no marker (CommonMark reads indented code)."""
+    counting to the next multiple of four from its physical column, so a tab before ``>`` makes no marker
+    (CommonMark reads indented code) but one after an outer marker may."""
     count = 0
-    # mutation-ok[bump-int]: a tab before the marker reaches column 4 or more at any tab width of 4 up, past the 3 allowed
-    while (mark := QUOTE_MARK_RE.match(line)) is not None and len(line[:mark.group().index(">")].expandtabs(4)) <= 3:
-        line = line[mark.end():]
-        count += 1
-    return line, count
+    pos = col = start = 0  # the next character, its physical column, and the column where the quote's content starts
+    while True:
+        end, at = pos, col
+        while end < len(line) and line[end] in " \t":
+            at += 4 - at % 4 if line[end] == "\t" else 1
+            end += 1
+        if end >= len(line) or line[end] != ">" or at - start > 3:
+            return line[pos:], count
+        pos, col = end + 1, at + 1
+        start = col
+        if pos < len(line) and line[pos] in " \t":
+            start = col + 1  # the one column a marker takes after it; a tab's other columns stay as indentation
+            col += 4 - col % 4 if line[pos] == "\t" else 1
+            pos += 1
+        count += 1  # mutation-ok[bump-int]: the callers only compare depths for equality, which a step of 2 keeps
 
 
 def _comment_end(lines: list[str], index: int) -> int:
