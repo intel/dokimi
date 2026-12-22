@@ -14,6 +14,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.external import online_checks, read_skill_manifest, review_skills
 from dokimi.files import InputError
+from tests.fake_web import Web, dns_failure as _dns_failure
 from tests.growth_timing import GROWTH_LIMIT, growth
 from tests.test_catalog_validate import _skill
 
@@ -21,40 +22,11 @@ PYPI = "https://pypi.org/simple/{name}/"
 NPM = "https://registry.npmjs.org/{name}"
 
 
-class Web:
-    """A fake network. ``answers`` maps ``(method, url)`` or ``url`` to a status code or an exception."""
-
-    def __init__(self, answers=None, default=200):
-        self.answers = answers or {}
-        self.default = default
-        self.requests: list[tuple[str, str]] = []
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        self.requests.append((request.method, url))
-        answer = self.answers.get((request.method, url), self.answers.get(url, self.default))
-        if isinstance(answer, Exception):
-            raise answer
-        return httpx.Response(answer)
-
-    def client(self) -> httpx.Client:
-        return httpx.Client(transport=httpx.MockTransport(self.handle), follow_redirects=True)
-
-    def hits(self, url: str) -> int:
-        return sum(1 for _, seen in self.requests if seen == url)
-
-
 @pytest.fixture(autouse=True)
 def _no_environment_proxy(monkeypatch):
     """The fake network takes no proxy, so a proxy in the environment must not change a probe verdict."""
     for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(name, raising=False)
-
-
-def _dns_failure() -> httpx.ConnectError:
-    error = httpx.ConnectError("[Errno -2] Name or service not known")
-    error.__cause__ = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
-    return error
 
 
 def _run(root, web: Web):

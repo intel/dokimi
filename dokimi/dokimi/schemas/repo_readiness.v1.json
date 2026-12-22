@@ -91,6 +91,29 @@
     },
     "typecheck": {"oneOf": [{"type": "null"}, {"type": "object", "description": "The Python-fence check (§8.2): tool and its version, the interpreter (null: unknown), fence counts."}], "description": "null when the check was not requested."},
     "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, an alternative of a brace in `guidance.globs` (`guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)`) that matches no file while the glob matches one, a missing also_scan file, no guidance at all. Also `instruction file not scanned: <path> (<harnesses>)` for a tracked instruction file (one `repo inspect` lists, local-private ones excepted) that no guidance glob or also_scan entry matches; that warning changes no count and is no reason for `incomplete`, and a scan.toml [[unscanned]] entry that matches the file drops it (the file is then in `scan_config.unscanned`)."},
+    "online": {
+      "type": "object",
+      "description": "Only a `repo scan --online` report has it (#2109). The `http(s)` links of the scanned files that the run requested, one request per distinct URL: `checked` URLs and `unchecked` ones (`not_checked` counts them by reason: `network` error, `dns` failure with no answer in the run, `internal` redirect into a non-public host, `over_cap` URLs past the 100 of the run); `dead_links`, each link that answered 404 or 410, or whose host does not resolve while another probe got an answer, at its file and line. A dead link is a `warn` finding `link-dead`, never a claim: no count, status, baseline comparison, verdict or exit code depends on it.",
+      "required": ["checked", "unchecked", "not_checked", "dead_links"],
+      "properties": {
+        "checked": {"type": "integer", "minimum": 0},
+        "unchecked": {"type": "integer", "minimum": 0},
+        "not_checked": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "dead_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "line", "url", "why"],
+            "properties": {
+              "file": {"type": "string"},
+              "line": {"type": "integer", "minimum": 1},
+              "url": {"type": "string"},
+              "why": {"type": "string", "description": "`link <url> returned <404|410>`, or that the link does not resolve (DNS failure)."}
+            }
+          }
+        }
+      }
+    },
     "incomplete": {"type": "boolean", "description": "True when an also_scan file is missing, a guidance file or Bazel build input cannot be read, or no guidance file was scanned; `repo scan --fail-on fail` then exits 1."},
     "incomplete_reasons": {"type": "array", "items": {"type": "string"}, "description": "The warnings that make the scan incomplete, as they appear in `warnings` and in its order; empty when the scan is complete. Absent from reports written before it was added."},
     "referenced_unscanned": {

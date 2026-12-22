@@ -17,6 +17,7 @@ import re
 import sys
 from typing import Any
 
+from dokimi.commands.repo_online import dead_link_findings
 from dokimi.files import InputError, read_json_input
 
 
@@ -540,6 +541,8 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
         else:
             continue
         by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
+    for file, dead in dead_link_findings(payload).items():  # --online: a warning, whatever the gate (#2109)
+        by_file.setdefault(file, []).extend(dead)
     _changed_findings(payload.get("baseline"), by_file)
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
