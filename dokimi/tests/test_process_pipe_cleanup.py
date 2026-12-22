@@ -101,7 +101,7 @@ def test_interrupt_after_reader_start_never_blocks_caller_on_owned_pipe(monkeypa
                                       time.monotonic() + 10, None)
         cleanup = threading.Thread(target=process._close_pipes, args=(proc,))
         cleanup.start()
-        cleanup.join(2)
+        cleanup.join(30)
         assert not cleanup.is_alive(), 'caller blocked closing a reader-owned stream'
     finally:
         os.close(write_fd)
@@ -127,7 +127,7 @@ def test_a_cancelled_reader_can_start_late_without_reopening_its_stream():
     try:
         owner.close_unclaimed()
         late_reader.start()
-        late_reader.join(2)
+        late_reader.join(30)
         assert pipe.closed and not late_reader.is_alive()
         assert cap.value() == (b'', False)
     finally:

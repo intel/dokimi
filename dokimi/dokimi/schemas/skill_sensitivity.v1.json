@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/skill_sensitivity.v1.json",
   "title": "Skill sentence sensitivity v1",
-  "description": "What `skill sensitivity SKILL` saves at --out (docs/skill-novelty.md): the model's selection rate with each sentence of the description left out, against the baseline. `status` ok is a measurement; partial (the model arm stopped early: `partial` says why) and failed (model call failures left no shared queries) are not finished ones, and dokimi.artifacts.load_artifact refuses them. Files saved before this schema have no schema_version and no envelope.",
+  "description": "What `skill sensitivity SKILL` saves at --out (docs/skill-novelty.md): the model's selection rate with each sentence of the description left out, against the baseline. `status` ok is a measurement; partial (the model arm stopped early, and `partial` says why, or some model calls failed and the rates leave them out) and failed (model call failures left no shared queries) are not finished ones, and dokimi.artifacts.load_artifact refuses them. Files saved before this schema have no schema_version and no envelope.",
   "type": "object",
   "required": [
     "schema_version",
@@ -183,20 +183,6 @@
             "const": "partial"
           }
         }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "status": {
-            "const": "partial"
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "partial"
-        ]
       }
     }
   ]
