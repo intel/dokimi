@@ -426,7 +426,7 @@ jobs:
           dokimi-ref: ${{ needs.validate.outputs.dokimi-sha }}
           dokimi-repository: ${{ needs.validate.outputs.package-repository }}
           python-version: '3.13'
-          deps: core
+          deps: ${{ inputs.scan-online == 'true' && 'full' || 'core' }}  # --online imports httpx, which the core lock lacks
       # Report only by default; `scan-fail-on: fail` makes a failed claim fail the job
       # (an unreadable manifest fails it either way).
       - name: repo scan

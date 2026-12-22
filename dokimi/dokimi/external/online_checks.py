@@ -111,6 +111,7 @@ _ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")  # a backslash escape of ASCII p
 _DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 _SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
 _TEMPLATE_RE = re.compile(r"[{}$]")  # a template variable, such as ``{id}`` or ``${VERSION}``
+_LINK_TEMPLATE_RE = re.compile(r"[{}$<]")  # as _TEMPLATE_RE, and ``<id>``: a destination holds the whole template
 _EXAMPLE_DOMAINS = ("example.com", "example.org", "example.net")
 _RESERVED_SUFFIXES = (".localhost", ".test", ".invalid", ".example")
 _PLACEHOLDER_HOST_RE = re.compile(r"(?:^|[./])your[-_]")  # a host or a path segment that starts with ``your-`` or ``your_``
@@ -708,9 +709,9 @@ def link_url(target: str) -> Optional[str]:
     fragment goes: anchors of one page are one request."""
     angled = len(target) > 1 and target.startswith("<") and target.endswith(">")
     raw = target[1:-1] if angled else target
-    if not _SCHEME_RE.match(raw) or _TEMPLATE_RE.search(raw.split(maxsplit=1)[0] if angled else raw):
+    if not _SCHEME_RE.match(raw) or _LINK_TEMPLATE_RE.search(raw.split(maxsplit=1)[0] if angled else raw):
         return None
-    url = _clean_url(raw, literal=True, decode=True, delimited=angled)
+    url = _clean_url(raw, literal=True, decode=True, delimited=True)  # the parser gave the whole destination
     url = url.partition("#")[0] if url else ""
     return None if not url or _placeholder_url(url) else url
 

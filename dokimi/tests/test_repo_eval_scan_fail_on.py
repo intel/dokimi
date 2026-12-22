@@ -476,9 +476,17 @@ def test_the_online_input_is_an_optional_string_that_defaults_to_offline() -> No
     assert declared["required"] is False
 
 
-def test_the_online_value_reaches_the_step_through_env_and_nowhere_else() -> None:
+def test_the_online_value_reaches_the_step_through_env_and_the_lock_choice_only() -> None:
     assert _scan_step()["env"]["SCAN_ONLINE"] == "${{ inputs.scan-online }}"
-    assert REPO_EVAL.read_text(encoding="utf-8").count("inputs.scan-online") == 1
+    assert REPO_EVAL.read_text(encoding="utf-8").count("inputs.scan-online") == 2  # the env, and the deps of the install
+
+
+def test_the_scan_job_installs_the_full_lock_only_when_online_is_true() -> None:
+    """--online imports httpx, which requirements-core.lock.txt lacks: the job installs the full lock for it."""
+    core_lock = (ROOT / "dokimi/requirements-core.lock.txt").read_text(encoding="utf-8")
+    assert "\nhttpx==" not in core_lock
+    setup = next(s for s in _workflow()["jobs"]["scan"]["steps"] if s.get("name") == "Set up dokimi")
+    assert setup["with"]["deps"] == "${{ inputs.scan-online == 'true' && 'full' || 'core' }}"
 
 
 def test_an_empty_online_value_makes_no_scan_online(tmp_path: Path) -> None:

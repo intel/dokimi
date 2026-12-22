@@ -252,6 +252,22 @@ def test_a_private_host_a_template_and_another_scheme_make_no_request(tmp_path, 
     assert code == 0 and web.requests == [] and _dead(doc) == []
 
 
+def test_an_angle_bracket_template_variable_in_a_destination_makes_no_request(tmp_path, capsys, monkeypatch):
+    agents = "- [a](https://docs.acme.dev/<id>) and [b][r]\n\n[r]: https://docs.acme.dev/users/<id>/keys\n"
+    web = Web(default=404)
+    code, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert code == 0 and web.requests == [] and _dead(doc) == []
+
+
+def test_a_destination_with_a_bracket_or_a_pipe_is_probed_whole(tmp_path, capsys, monkeypatch):
+    bracket, pipe = "https://docs.acme.dev/a]b", "https://docs.acme.dev/c|d"
+    agents = f"- [a]({bracket}) and [b]({pipe})\n"
+    web = Web(default=200)
+    _, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert {url for _, url in web.requests} == {bracket, pipe}
+    assert _dead(doc) == []
+
+
 def test_a_redirect_into_a_private_host_is_not_requested_and_counted_unchecked(tmp_path, capsys, monkeypatch):
     start = "https://docs.acme.dev/old"
 

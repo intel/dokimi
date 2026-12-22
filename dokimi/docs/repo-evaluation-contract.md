@@ -3479,7 +3479,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
   that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
-  same framework and dependencies. `validate` and `scan` install the core lock,
+  same framework and dependencies. `validate` and `scan` install the core lock (`scan` with `scan-online: true` installs the full lock, since `--online` imports httpx),
   `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
   markdown-it-py, packaging and their dependencies. This lock covers
   `eval check --schema-only`, `repo scan`, `report summary`, and offline `skill drift` replay.
