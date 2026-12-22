@@ -433,6 +433,10 @@ def test_a_program_the_build_makes_is_unresolved_but_a_missing_script_with_an_ex
     ("python -u -c 'print(1)' gen.py", []),
     ("python -u data.txt gen.py", []),
     ("python -c gen.py", []),
+    ("python -um pkg", [("script_path", "pkg", "ok")]),
+    ("python -umpkg.tool", [("script_path", "pkg.tool", "ok")]),
+    ("python -uW ignore gen.py", [("script_path", "gen.py", "ok")]),
+    ("python -uXdev gen.py", [("script_path", "gen.py", "ok")]),
     ("python -mpytest gen.py", []),
     ("python -mpkg", [("script_path", "pkg", "ok")]),
     ("python3 -u -mpkg.tool", [("script_path", "pkg.tool", "ok")]),
@@ -500,7 +504,19 @@ def test_the_value_of_a_combined_bash_flag_ending_in_o_is_skipped_so_the_script_
     assert code == 1 and _claims(data) == [("script_path", "ci/build.sh", "fail")] * 2
 
 
-@pytest.mark.parametrize("command", ["python -cpass -m pkg", "python -c pass -m pkg", "python - ci/missing.py", "python - -m pkg", "python3 -u - ci/missing.py"])
+def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_so_a_rename_keeps_the_baseline(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npython tools/*.py\n```\n", "tools/a.py/__main__.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and [(c["status"], c.get("match", "")) for c in before["claims"] if c["kind"] == "script_path"] == [("ok", "")]
+    (root / "tools/a.py/__main__.py").rename(root / "tools/a.py/keep.py")
+    (root / "tools/a.py").rename(root / "tools/b.py")
+    (root / "tools/b.py/keep.py").rename(root / "tools/b.py/__main__.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 0 and [(c["status"], c.get("match", "")) for c in data["claims"] if c["kind"] == "script_path"] == [("ok", "")]
+
+
+@pytest.mark.parametrize("command", ["python -cpass -m pkg", "python -c pass -m pkg", "python - ci/missing.py", "python - -m pkg", "python3 -u - ci/missing.py",
+                                     "python -ucpass -m pkg", "python -ucpass ci/missing.py", "python -uc pass -m pkg", "python -Bc pass ci/missing.py"])
 def test_python_code_and_stdin_end_the_script_and_module_search_so_a_later_word_is_an_argument(tmp_path, capsys, command):
     root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "pkg/__init__.py", "ci/other.py")
     code, data = _scan(capsys, root, "--fail-on", "fail")

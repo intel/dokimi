@@ -67,7 +67,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
                 if found and runs and not scan.is_file(found):
                     main = posixpath.join(found, "__main__.py")
                     if package and scan.is_file(main):
-                        matched = main
+                        matched = main if scan.matched else ""  # a wildcard is no single-match claim, so its entry point is not recorded
                     else:
                         r, directory = ("fail", f"{found} is a directory, not a file the command runs"), True
                         break
@@ -195,20 +195,33 @@ def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tup
 
 
 _MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
-_INTERPRETER_VALUE = frozenset({"-X", "-W", "-Q"})  # the options of `python` that take a value
+_INTERPRETER_VALUE = "cmWXQ"  # the short options of `python` that take a value, `-c` and `-m` among them
+
+
+def _option(word: str) -> tuple[str, str]:
+    """The first short option of ``word`` that takes a value and the rest of the word after it (``-ucpass``: ``c``, ``pass``; ``-um``: ``m``, empty);
+    empty for a long option, a word that is no option and a cluster of flags."""
+    if not word.startswith("-") or word.startswith("--"):
+        return "", ""
+    for i, char in enumerate(word[1:], 2):
+        if char in _INTERPRETER_VALUE:
+            return char, word[i:]
+    return "", ""
 
 
 def _module_args(toks: list[str]) -> tuple[str, list[str]]:
     """The module of ``python [options] -m MODULE`` and the words after it; none when the command runs a script, ``-c`` or ``pytest`` (the pytest adapter reads that)."""
     words = iter(toks[1:])
     for word in words:
-        if word == "-m" or word.startswith("-m") and not word.startswith("--"):  # `-m tools.gen` or `-mtools.gen`
-            name = next(words, "") if word == "-m" else word[2:]
+        option, value = _option(word)
+        if option == "m":  # `-m tools.gen`, `-mtools.gen` or `-um tools.gen`
+            name = value or next(words, "")
             return (name, list(words)) if _MODULE.fullmatch(name) and name != "pytest" else ("", [])
-        if word == "-" or word.startswith("-c"):
+        if word == "-" or option == "c":
             return "", []  # mutation-ok[return-none]: the caller reads a falsy name as no module; after `-c CODE`, `-cCODE` and stdin a later `-m` is an argument
-        if word in _INTERPRETER_VALUE:
-            next(words, None)
+        if option:
+            if not value:
+                next(words, None)  # the value of `-X`, `-W` or `-Q` is the next word
         elif not word.startswith("-"):
             return "", []  # mutation-ok[return-none]: the caller reads a falsy name as no module
     return "", []  # mutation-ok[return-none]: the same
@@ -224,10 +237,12 @@ def _script_index(toks: list[str]) -> int:
     (``-c`` and ``-m`` end the options, and a word that is no ``.py`` file is not a script this reads)."""
     words = enumerate(toks[1:], 1)
     for i, word in words:
-        if word in _INTERPRETER_VALUE:
-            next(words, None)
-        elif word == "-" or word.startswith(("-c", "-m")):
-            return 0  # stdin ends the options as `-c` and `-m` do
+        option, value = _option(word)
+        if option in ("c", "m") or word == "-":
+            return 0  # stdin ends the options as `-c` and `-m` do, also inside a cluster (`-ucpass`)
+        if option:
+            if not value:
+                next(words, None)
         elif not word.startswith("-"):
             return i if word.endswith(".py") else 0
     return 0  # mutation-ok[bump-int]: with only options left, `toks[1]` is an option or its value, which `resolve_path` reads as no claim, and no later word is an input
