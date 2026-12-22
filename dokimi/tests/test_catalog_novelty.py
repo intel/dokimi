@@ -862,16 +862,16 @@ def test_an_unlistable_out_dir_refuses_the_flag_with_exit_2_before_any_work(unli
 
 def test_a_second_signal_inside_the_poll_wait_waits_for_no_skill_and_writes_no_row():
     import threading
-    import time
 
     from dokimi.commands.catalog_novelty import _Item, _run_sweep
 
-    started, release = threading.Event(), threading.Event()
+    started, release, returned = threading.Event(), threading.Event(), threading.Event()
     written: list[str] = []
 
     def review(item):
         started.set()
-        release.wait(5)
+        release.wait(30)
+        returned.set()
         return {"key": item.key}
 
     def stop_requested():  # the main thread's poll sees the second signal while the skill is in flight
@@ -880,12 +880,11 @@ def test_a_second_signal_inside_the_poll_wait_waits_for_no_skill_and_writes_no_r
         return False
 
     items = [_Item(key="a", name="a", skill_md=Path("a/SKILL.md"), sha256=None)]
-    begun = time.monotonic()
     try:
         with pytest.raises(KeyboardInterrupt):
             _run_sweep(items, jobs=1, review=review, write=lambda row: written.append(row["key"]),
                        out_of_budget=lambda: False, stop_requested=stop_requested)
-        assert time.monotonic() - begun < 2  # the skill in flight is not waited for
+        assert not returned.is_set()  # the skill in flight is not waited for: it is still in release.wait
         assert written == []
     finally:
         release.set()
