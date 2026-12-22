@@ -213,6 +213,7 @@ def test_a_stamped_file_without_a_required_key_is_refused_at_the_remaining_reade
     assert f"'{key}' is a required property" in result.err
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
 def test_a_stamped_atoms_file_is_read_once_so_a_pipe_can_carry_it(tmp_path):
     """The check and the atoms come from one parse: a FIFO drains at the first read, and a second one would see EOF."""
     fifo = tmp_path / "atoms.fifo"
