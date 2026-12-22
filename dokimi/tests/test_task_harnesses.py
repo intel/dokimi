@@ -23,7 +23,7 @@ from dokimi.harnesses.operations import load_operations
 from dokimi.harnesses.registry import create_harness, known_harnesses
 from dokimi.harnesses.runner import summarize_task_results
 from dokimi.process import FakeRunner, reply
-from tests.waiting import poll_until
+from tests.waiting import fire_timeout_once_written, poll_until
 
 
 def _fixture_task(tmp_path: Path) -> Path:
@@ -716,20 +716,23 @@ _AGENT_WITH_HELPER = (
     "import subprocess, sys, time; "
     "h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
     "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
-    "open(sys.argv[1], 'w').write(str(h.pid)); print('working', flush=True); "
+    "print('working', flush=True); open(sys.argv[1], 'w').write(str(h.pid)); "
 )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the pid probe is POSIX")
 @pytest.mark.parametrize("ends", ["timeout", "exit"])
-def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, ends):
+def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, monkeypatch, ends):
     """A timed-out agent's helper used to outlive the cell (only the agent was killed), and so
     did a helper left behind by an agent that exited; both are killed with the agent's tree."""
     task = load_task(_fixture_task(tmp_path / "tasks"))
     pid_file = tmp_path / "helper.pid"
     script = _AGENT_WITH_HELPER + ("time.sleep(60)" if ends == "timeout" else "print('reward: 1')")
     template = f"{shlex.quote(sys.executable)} -c {shlex.quote(script)} {shlex.quote(str(pid_file))}"
-    result = CommandHarness("fake", template).run(task, output_dir=tmp_path / "out", timeout_sec=2)
+    if ends == "timeout":  # once the helper runs and the agent printed; the exiting agent gets all the time it needs
+        fire_timeout_once_written(monkeypatch, pid_file)
+    timeout = 2 if ends == "timeout" else 60
+    result = CommandHarness("fake", template).run(task, output_dir=tmp_path / "out", timeout_sec=timeout)
     helper = int(pid_file.read_text())
     try:
         assert _pid_gone(helper), "the agent's helper outlived the cell"
@@ -743,12 +746,13 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, ends):
         assert (result.returncode, result.reward, result.passed) == (0, 1.0, True)
 
 
-# A `harbor` that, on SIGTERM, takes a moment to remove its trial container (a marker
-# file) before it exits; sh prints at once, so the 1 s timeout races no interpreter start.
+# A `harbor` that on SIGTERM takes a moment to remove its trial container (a marker file); `up` fires the
+# timeout once its trap, line and trial exist (a SIGTERM before `sleep` misses it, which holds the 60 s grace).
 _HARBOR_THAT_CLEANS_UP = """for a; do last=$a; done
 trap 'sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
 echo "trial running"
 sleep 60 &
+echo u > "$last/up"
 wait $!
 """
 
@@ -765,6 +769,7 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     task = load_task(_fixture_task(tmp_path / "tasks"))
     out = tmp_path / "out"
+    fire_timeout_once_written(monkeypatch, out / "up")
     result = create_harness("terminal-bench:aider").run(task, model="m", output_dir=out, timeout_sec=1)
     assert (result.returncode, result.metrics["timed_out"]) == (124, True)
     assert "trial running" in result.stdout_tail

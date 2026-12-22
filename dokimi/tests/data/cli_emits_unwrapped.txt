@@ -62,7 +62,6 @@ eval triggers generate
 evaluate
 explore run
 repo hits sheet
-repo security
 runs export
 skill check
 subjects evidence

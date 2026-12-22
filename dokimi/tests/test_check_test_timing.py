@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,24 +37,24 @@ def entries(tmp_path: Path) -> dict[str, int]:
 def test_a_sleep_in_a_file_with_no_entry_fails_naming_the_file(tmp_path, capsys):
     assert run(tmp_path, {"test_new.py": SLEEP}, {}) == 1
     out = capsys.readouterr().out
-    assert "tests/test_new.py: 1 sleep/Timer call(s), above no baseline entry" in out
+    assert "tests/test_new.py: 1 timed wait(s) or clock bound(s), above no baseline entry" in out
 
 
 def test_a_count_at_its_entry_passes(tmp_path, capsys):
     assert run(tmp_path, {"test_old.py": SLEEP}, {"tests/test_old.py": 1}) == 0
-    assert "1 sleep/Timer call(s) in 1 file(s): 1 time.sleep" in capsys.readouterr().out
+    assert "1 timed wait(s) or clock bound(s) in 1 file(s): 1 time.sleep" in capsys.readouterr().out
 
 
 def test_a_count_over_its_entry_fails(tmp_path, capsys):
     assert run(tmp_path, {"test_old.py": SLEEP + "    time.sleep(2)\n"}, {"tests/test_old.py": 1}) == 1
-    assert "tests/test_old.py: 2 sleep/Timer call(s), above its baseline 1" in capsys.readouterr().out
+    assert "tests/test_old.py: 2 timed wait(s) or clock bound(s), above its baseline 1" in capsys.readouterr().out
 
 
 def test_a_count_under_its_entry_fails_until_update_lowers_it(tmp_path, capsys):
     files = {"test_old.py": SLEEP, "test_gone.py": "def test_b():\n    pass\n"}
     baseline = {"tests/test_old.py": 2, "tests/test_gone.py": 1}
     assert run(tmp_path, files, baseline) == 1
-    assert "tests/test_old.py: 1 sleep/Timer call(s), below its baseline 2" in capsys.readouterr().out
+    assert "tests/test_old.py: 1 timed wait(s) or clock bound(s), below its baseline 2" in capsys.readouterr().out
     assert run(tmp_path, files, baseline, "--update") == 0
     assert entries(tmp_path) == {"tests/test_old.py": 1}
     assert run(tmp_path, files, entries(tmp_path)) == 0
@@ -322,11 +323,14 @@ def test_a_module_loaded_by_a_literal_name_counts_like_an_imported_one(source, e
     ("x = 1  # timing-ok\n", ({}, [1])),
     ("import time\ntime.ｓleep(1)\n", ({"time.sleep": 1}, [])),
     ("from threading import Ｔimer\nＴimer(1, print)\n", ({"threading.Timer": 1}, [])),
+    ("import time\nassert time.ｍonotonic() - 0 < 2\n", ({"clock-bound assert": 1}, [])),
+    ("timeout = 1\nassert timeout - 0 < 2  # sleeps, Timers: words inside others\n", ({}, [])),
 ])
 def test_a_file_that_cannot_hold_a_call_is_not_walked_and_scans_as_if_it_were(source, expected, monkeypatch):
     assert ctt.count(ast.parse(source), source) == expected
     assert ctt.scan(source, "x.py") == expected
-    if source.isascii() and not any(word in source for word in ("sleep", "Timer", "timing-ok")):
+    words = ("sleep", "Timer", "Event", "monotonic", "perf_counter", "time", "timing-ok")
+    if source.isascii() and not any(re.search(rf"\b{word}\b", source) for word in words):
         monkeypatch.setattr(ctt, "_calls", lambda tree: pytest.fail("walked a file with no marker"))
         assert ctt.scan(source, "x.py") == expected
 
@@ -334,6 +338,54 @@ def test_a_file_that_cannot_hold_a_call_is_not_walked_and_scans_as_if_it_were(so
 def test_a_file_with_no_marker_is_still_parsed_for_its_syntax():
     with pytest.raises(SyntaxError):
         ctt.scan("def (:\n", "x.py")
+
+
+@pytest.mark.parametrize(("source", "kind"), [
+    ("import time\nt = time.monotonic()\nassert time.monotonic() - t < 2\n", "clock-bound assert"),
+    ("from time import perf_counter as pc\nt = pc()\nassert pc() - t <= 2\n", "clock-bound assert"),
+    ("import time\nt = time.time()\nassert 5 > time.time() - t\n", "clock-bound assert"),
+    ("import time as t\nassert 0 < t.monotonic() - 1 < 2\n", "clock-bound assert"),
+    ("import time\nassert done and (time.monotonic() - 1 < 2)\n", "clock-bound assert"),
+    ("import time\nassert all(time.monotonic() - t < 2 for t in starts)\n", "clock-bound assert"),
+    ("import time\nassert time.monotonic() - 1 < 2 and time.monotonic() - 1 < 3\n", "clock-bound assert"),
+    ("import time\nassert not (time.monotonic() - 1 >= 2)\n", "clock-bound assert"),
+    ("import time\nassert not (ok or 2 <= time.monotonic() - 1)\n", "clock-bound assert"),
+    ("import time\nassert not not (time.monotonic() - 1 < 2)\n", "clock-bound assert"),
+    ("import time\nassert not (1 < 2 <= time.monotonic() - 1)\n", "clock-bound assert"),
+    ("import time\nassert not (ok and 2 <= time.monotonic() - 1)\n", "clock-bound assert"),
+    ("import time\nassert not (ok and (ok and 2 <= time.monotonic() - 1))\n", "clock-bound assert"),
+    ("import threading\nthreading.Event().wait(0.05)\n", "Event().wait"),
+    ("from threading import Event\nEvent().wait(1)\n", "Event().wait"),
+])
+def test_a_wall_clock_bound_or_a_wait_on_a_fresh_event_is_counted(source, kind):
+    assert ctt.scan(source, "x.py") == ({kind: 1}, [])
+
+
+@pytest.mark.parametrize("source", [
+    "import time\nassert time.monotonic() - 1 > 1\n",  # a lower bound waits for nothing
+    "import time\nelapsed = time.monotonic() - 1\nassert elapsed < 2\n",  # a name is not followed
+    "import time\nok = time.monotonic() - 1 < 2\n",  # not an assert
+    "import time\nassert time.monotonic() + 5 < deadline\n",  # a sum: no time elapsed since anything
+    "import time\nassert time.process_time() - 1 < 2\n",  # CPU time, which a busy host does not inflate
+    "def monotonic():\n    return 0\n\n\nassert monotonic() - 1 < 2\n",
+    "import threading\ndone = threading.Event()\ndone.wait(1)\n",  # an event something can set
+    # a comprehension's or a lambda's own name shadows the module
+    "import time\nassert all(time.monotonic() - 1 < 2 for time in clocks)\n",
+    "import time\nassert check(lambda time: time.monotonic() - 1 < 2)\n",
+    "import time\nassert ok, time.monotonic() - 1 < 2\n",  # the message bounds nothing
+    "import time\nassert not (time.monotonic() - 1 < 1)\n",  # a lower bound, negated
+    "import time\nassert not (0 < time.monotonic() - 1 < 2)\n",  # outside a range: a large time passes
+    "import time\nassert not (time.monotonic() - 1 > 0 and time.monotonic() - 1 < 2)\n",  # the same with `and`
+    "import time\nassert not (time.monotonic() - 1 > 0 and (ok and time.monotonic() - 1 < 2))\n",  # nested `and`
+    "import time\nassert not check(time.monotonic() - 1 >= 2)\n",  # a `not` of a call says nothing of its argument
+])
+def test_a_bound_on_a_name_a_lower_bound_or_a_wait_on_a_kept_event_is_not_counted(source):
+    assert ctt.scan(source, "x.py") == ({}, [])
+
+
+def test_a_waiver_on_a_clock_bound_assert_is_not_counted():
+    source = "import time\nassert time.monotonic() - 1 < 60  # timing-ok: a hang takes minutes\n"
+    assert ctt.scan(source, "x.py") == ({}, [])
 
 
 def test_a_waiver_with_a_reason_is_not_counted():
