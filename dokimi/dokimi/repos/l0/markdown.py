@@ -10,7 +10,7 @@ checks. Line numbers are 1-based, as in an editor.
 from __future__ import annotations
 
 import re
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections.abc import Container
 from dataclasses import dataclass, field
 
@@ -39,7 +39,6 @@ _PATH_NOTATION = re.compile(
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 _ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])([ \t]+)\S")
 _HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
-_TICKS_RE = re.compile(r"(\\*)(`+)")
 _BREAK_RE = re.compile(r" {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*")  # a thematic break
 _UNDERLINE_RE = re.compile(r" {0,3}[-=]+[ \t]*")  # a setext heading's underline
 
@@ -66,53 +65,47 @@ class Pieces:
 
 
 class _Paragraph:
-    """The backtick runs of a paragraph, which pair into code spans that hide a bold name at the head of a later line.
+    """Whether a line opens a list item, which decides if a bold name at its head is a claim, or continues a paragraph.
 
     A blank line, a heading, a thematic break, a setext underline, a fence and a line that opens a list item end the paragraph. An
     ordered item that starts at a number but 1 and is no sibling of an open item (``kinds``) does not: it continues the paragraph,
     and neither does a marker indented four columns or more past every open item's content. A line indented so far, with no
-    paragraph open, is indented code: it opens no paragraph and holds no backtick run.
-    Its runs pair as CommonMark pairs them (``finish``): a run opens a span at the next run of the same length, and a run with none is text.
+    paragraph open, is indented code: it opens no paragraph and no item.
     """
 
-    opens: bool  # whether the last line read opens a list item, set by ``_ends``
-    heading: bool  # whether the last line read is a heading, set by ``_ends``
-    code: bool  # whether the last line read is indented code, which no paragraph is open before, set by ``_ends``
+    opens: bool  # whether the last line read opens a list item, set by ``feed``
 
     def __init__(self) -> None:
         self.kinds: dict[int, tuple[str, int]] = {}  # indent -> the marker kind and the content column of the item last read there
         self.blank = True  # mutation-ok[flip-bool]: the first line finds no item in ``kinds``, so after_blank has nothing to clear there
         self.open = False  # whether a paragraph is open: the last line was text, not a blank line, a heading, a break or an underline
-        self.runs: list[tuple[int, int, int]] = []  # (line, length, 1 when an odd run of backslashes escapes its first backtick)
-        self.names: list[tuple[int, int]] = []  # (line, index in ``spans``) of the bold names at the head of the lines
 
-    def _ends(self, line: str, after_blank: bool) -> bool:
-        """Whether ``line`` ends the paragraph before it; it also tracks the list items in ``kinds``.
+    def feed(self, line: str) -> None:
+        """Read a line outside a fence: set ``opens``, and track the list items in ``kinds``.
 
         A heading, a thematic break and a setext underline are read relative to the content column of the open item the line reaches.
         """
+        after_blank, self.blank = self.blank, not line.strip()
         text = line.expandtabs(4)
         item = _ITEM_RE.match(text)
         indent = len(text) - len(text.lstrip())
         block = text[max((col for _, col in self.kinds.values() if col <= indent), default=0):]
         underline = _UNDERLINE_RE.fullmatch(block) and (not self.kinds or line[:1].isspace())  # at the margin of a list it is text
-        was_open, self.open, self.opens, self.code = self.open, False, False, False
-        self.heading = bool(_HEADING_RE.match(block))
-        if not line.strip() or self.heading or _BREAK_RE.fullmatch(block) or underline:
+        was_open, self.open, self.opens = self.open, False, False
+        if not line.strip() or _HEADING_RE.match(block) or _BREAK_RE.fullmatch(block) or underline:
             if line.strip():  # the items whose content the line does not reach end with the paragraph
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
-            return True
+            return
         base = max((col for _, col in self.kinds.values() if col <= indent), default=0)
         if not was_open and indent - base >= 4:
-            self.code = True  # indented code: no paragraph, no backtick run, no item
-            return True  # mutation-ok[flip-bool]: no paragraph is open here, and the line holds no run, so ``finish`` has nothing to pair either way
+            return  # indented code: no paragraph, no item
         self.open = True
         if item is not None and len(item[1]) > 3 and not any(col <= len(item[1]) < col + 4 for _, col in self.kinds.values()):
             item = None  # indented text: it opens no item
         if item is None:
             if after_blank:  # a paragraph after a blank line ends the items whose content it does not reach
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
-            return False  # mutation-ok[return-none]: the only caller tests the result for truth, and None is false
+            return
         indent, marker = len(item[1]), item[2]
         for deeper in [i for i in self.kinds if i > indent]:
             del self.kinds[deeper]
@@ -120,44 +113,12 @@ class _Paragraph:
         self.opens = not carries  # a carried line is text of the paragraph, no item
         if not carries:
             self.kinds[indent] = (marker[-1], _content_col(item))
-        return not carries
 
-    def feed(self, line: str, n: int) -> set[int]:
-        """Read line ``n``, outside a fence; the indexes of the bold names that the paragraph it ends held inside a code span."""
-        after_blank, self.blank = self.blank, not line.strip()
-        gone = self.finish() if self._ends(line, after_blank) else set()
-        if not (self.heading or self.code):  # a heading is a paragraph of its own, and indented code holds no span
-            self.runs.extend((n, len(m[2]), len(m[1]) % 2) for m in _TICKS_RE.finditer(line))
-        return gone
-
-    def end_at_fence(self, line: str) -> set[int]:
+    def end_at_fence(self, line: str) -> None:
         """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""
-        gone = self.finish()
         indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
         self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
         self.open, self.blank = False, True
-        return gone
-
-    def finish(self) -> set[int]:
-        """End the paragraph: the indexes of the bold names that lie inside one of its code spans, from a line before it to its closer."""
-        runs, names = self.runs, self.names
-        self.runs, self.names = [], []
-        by_length: dict[int, list[int]] = {}
-        for k, (_, length, _) in enumerate(runs):
-            by_length.setdefault(length, []).append(k)
-        opened: list[int] = []  # the lines where a span opens, and where it closes, in order
-        closed: list[int] = []
-        k = 0
-        while k < len(runs):
-            line, length, escaped = runs[k]
-            same = by_length.get(length - escaped, [])  # a backtick escaped outside a span opens none
-            after = bisect_right(same, k)
-            if after < len(same):
-                opened.append(line)
-                closed.append(runs[same[after]][0])
-                k = same[after]
-            k += 1
-        return {i for n, i in names if (s := bisect_left(opened, n) - 1) >= 0 and n <= closed[s]}
 
 
 def _content_col(item: re.Match[str]) -> int:
@@ -204,28 +165,26 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: str, body: str, root_files: Container[str]) -> str | None:
+def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, body: str, root_files: Container[str]) -> str | None:
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
-    A name waits in the paragraph until it ends: it is in ``gone`` when a code span that began on an earlier line closes at or
-    after it, and stays when the backticks are text. A line that opens no item (indented code, a paragraph's continuation) has no name.
-    A code span of the line that repeats the name is left out of ``spans`` once the name stays, so the line gives one claim, the
+    A line that opens no item (indented code, a paragraph's continuation) has no name.
+    A code span of the line that repeats the name is left out of ``spans``, so the line gives one claim, the
     name, which keeps the directory its parent item names; it goes to ``notation``, since it still anchors a workflow.
     """
-    gone.update(para.feed(body, n))
+    para.feed(body)
     name = strong_names.head(line, root_files) if para.opens else None
     if name is not None:
         pieces.strong.add(len(pieces.spans))
         pieces.spans.append((n, name, line))
-        para.names.append((n, len(pieces.spans) - 1))
     return name
 
 
-def _drop(pieces: Pieces, gone: set[int], repeats: set[int]) -> None:
-    """Remove the spans at the indexes ``gone`` and renumber ``strong``; ``repeats`` of them, code spans that repeat a bold name, go to ``dropped``."""
-    if not gone:
+def _drop(pieces: Pieces, repeats: set[int]) -> None:
+    """Remove the spans at the indexes ``repeats``, code spans that repeat a bold name, renumber ``strong`` and note them in ``dropped``."""
+    if not repeats:
         return
-    keep = [i for i in range(len(pieces.spans)) if i not in gone]
+    keep = [i for i in range(len(pieces.spans)) if i not in repeats]
     pieces.dropped = [(bisect_left(keep, i), pieces.spans[i][0]) for i in sorted(repeats)]
     new = {old: i for i, old in enumerate(keep)}
     pieces.spans = [pieces.spans[i] for i in keep]
@@ -246,8 +205,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     marker = ""
     items: list[tuple[int, int]] = []
     para = _Paragraph()
-    gone: set[int] = set()  # the bold names that a code span of an earlier line closed over
-    repeats: dict[int, list[int]] = {}  # index of a bold name in ``spans`` -> the indexes of the code spans of its line that repeat it
+    repeats: list[int] = []  # the indexes in ``spans`` of the code spans that repeat the bold name of their line
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
@@ -270,7 +228,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
             _close_items(items, line)
-            gone.update(para.end_at_fence(line))
+            para.end_at_fence(line)
             continue
         if fence is not None:
             # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
@@ -284,23 +242,20 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        name = _add_strong(out, para, gone, n, line, body, root_files)
+        name = _add_strong(out, para, n, line, body, root_files)
         _add_spans(out, repeats, n, line, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
-    gone |= para.finish()
-    kept = {i for head, found in repeats.items() if head not in gone for i in found}  # the name stands for them
-    out.notation.extend(out.spans[i] for i in sorted(kept))  # but each still anchors the workflow a version claim names
-    _drop(out, gone | kept, kept)
+    out.notation.extend(out.spans[i] for i in repeats)  # the name stands for them, but each still anchors the workflow a version claim names
+    _drop(out, set(repeats))
     return out
 
 
-def _add_spans(pieces: Pieces, repeats: dict[int, list[int]], n: int, line: str, name: str | None) -> None:
-    """Add the code spans of line ``n`` to ``spans``, and note in ``repeats`` those that repeat its bold ``name``, the last span added."""
-    head = len(pieces.spans) - 1
+def _add_spans(pieces: Pieces, repeats: list[int], n: int, line: str, name: str | None) -> None:
+    """Add the code spans of line ``n`` to ``spans``, and note in ``repeats`` the indexes of those that repeat its bold ``name``."""
     for s in _SPAN_RE.findall(_PATH_NOTATION.sub("", line)):
         if s.strip():
             if s.strip() == name:
-                repeats.setdefault(head, []).append(len(pieces.spans))
+                repeats.append(len(pieces.spans))
             pieces.spans.append((n, s.strip(), line))

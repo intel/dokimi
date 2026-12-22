@@ -265,6 +265,11 @@ def test_a_collected_name_comes_before_the_code_spans_of_its_line_and_takes_the_
     assert pieces.strong == {0}
 
 
+def test_a_dropped_repeat_renumbers_the_bold_names_after_it():
+    pieces = split("- **a/b.sh** `a/b.sh`\n- **c/d.sh**\n", ROOT_FILES)
+    assert [pieces.spans[i][1] for i in sorted(pieces.strong)] == ["a/b.sh", "c/d.sh"]
+
+
 def test_the_issue_repro_deleting_the_bold_name_fails_the_scan(tmp_path, capsys):
     agents = "# AGENTS.md\n\n- **recipe/build.sh** - the Linux build script\n- `recipe/meta.yaml` - the package metadata\n"
     root = _write(tmp_path / "r", {**BASE, "AGENTS.md": agents})
