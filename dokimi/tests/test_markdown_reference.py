@@ -169,9 +169,14 @@ def test_the_baseline_only_shrinks() -> None:
     ("text\n\n```sh\nx\n```",
      {"code": {3}, "code_any": {2, 3, 4}, "fence_content": {3}, "fence_any": {2, 3, 4}}),
     ("text\n\n```sh\n", {"code_any": {2}, "fence_any": {2}}),
+    ("x\r## Alpha beta\r\r```\rc\r```\r", {"code": {4}, "code_any": {3, 4, 5}, "fence_content": {4},
+                                           "fence_any": {3, 4, 5}, "headings": {1: (2, "Alpha beta")},
+                                           "heading_any": {1}}),
+    ("<!--\rc\r-->\r", {"comment": {0, 1, 2}}),
 ], ids=["fence-info", "longer-fence", "open-fence", "indented-code", "atx", "setext", "comment", "html-no-comment",
         "open-fence-no-final-newline", "open-fence-two-lines-no-final-newline", "open-tilde-fence-no-final-newline",
-        "open-fence-crlf-no-final-newline", "closed-fence-no-final-newline", "open-fence-no-content"])
+        "open-fence-crlf-no-final-newline", "closed-fence-no-final-newline", "open-fence-no-content", "cr-fence",
+        "cr-comment"])
 def test_the_reference_reads_blocks_as_commonmark_does(text: str, expected: dict[str, Any]) -> None:
     """#1672: reference() takes fences, indented code, headings and comment blocks as CommonMark does."""
     assert ref.reference(text) == {**EMPTY, **expected}
@@ -378,6 +383,39 @@ def test_a_standalone_cr_ends_a_line_of_the_reference_and_not_of_guidance_format
         text: str, want: list[ref.Discrepancy]) -> None:
     """#1672: markdown-it ends a line at a lone CR, the reader only at LF; places are lines of markdown-it."""
     assert ref.discrepancies(GUIDANCE, text) == want
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("# A\r# B\r", []),
+    ("x\r## Alpha beta\r\r```\rc\r```\r", []),
+    ("a\rb\n```\nx\n```\n## Alpha beta\n", []),
+    ("<!--\rc\r-->\r    code\r", [("code-read-as-text", 4)]),
+], ids=["cr-headings", "cr-heading-and-fence", "cr-then-fence", "cr-comment-then-indented-code"])
+def test_segment_is_compared_on_the_lines_of_markdown_it_where_a_lone_cr_ends_one(
+        text: str, want: list[ref.Discrepancy]) -> None:
+    """#2237: markdown-it ends a line at a lone CR; the spans of `segment` are read on its lines, so the check neither
+    raises nor reports a line of one side against a line of the other. Indented code right after a comment is
+    read as text by design (the `pair` group of the baseline)."""
+    assert ref.discrepancies("novelty.spans.segment", text) == want
+
+
+@pytest.mark.parametrize("reader", READER_NAMES)
+@pytest.mark.parametrize("text", list(ref.LINE_BREAK_DOCUMENTS.values()), ids=list(ref.LINE_BREAK_DOCUMENTS))
+def test_every_reader_is_compared_on_a_document_with_a_lone_cr_or_another_line_break_python_knows(
+        reader: str, text: str) -> None:
+    """#2237: a lone CR, a form feed, a vertical tab, U+001C, U+0085 or U+2028 raises in no check, and every row names
+    a kind the reader reports and, for a line, a line of markdown-it's reading of the document."""
+    found = _run(reader, repr(text), text)
+    lines = len(ref.md_lines(text))
+    assert all(kind in ref.READERS[reader][1] and (not isinstance(place, int) or 1 <= place <= lines)
+               for kind, place in found), found
+
+
+@pytest.mark.parametrize("name", sorted(ref.LINE_BREAK_DOCUMENTS))
+def test_the_shared_reader_and_the_reference_count_the_same_lines_after_a_line_break(name: str) -> None:
+    """#2237: `check_blocks` keeps the non-blank code and comment lines on markdown-it's lines, as `reference()` does,
+    so the shared reader, which reads the same tokens, differs in none."""
+    assert ref.discrepancies("markdown_blocks.read", ref.LINE_BREAK_DOCUMENTS[name]) == []
 
 
 def test_a_heading_spelling_that_guidance_format_does_section_is_not_reported_as_unsectioned(
