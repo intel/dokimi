@@ -113,6 +113,7 @@ class _Paragraph:
         if not carries:
             self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}  # the sibling it replaces, at whatever indent
             self.kinds[indent] = (marker[-1], _content_col(item))
+            self.open = not _HEADING_RE.match(text[_content_col(item):])  # a heading that opens the item leaves no paragraph open
 
     def end_at_fence(self, line: str) -> None:
         """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""

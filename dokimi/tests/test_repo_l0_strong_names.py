@@ -473,6 +473,23 @@ def test_an_ordered_line_that_is_no_sibling_of_an_open_item_continues_its_paragr
     assert _strong(text) == []
 
 
+@pytest.mark.parametrize("text, names", [
+    ("- # Files\n  2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("1. ## Files\n   2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("- #\n  2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("- #Files\n  2. **recipe/missing.sh**\n", []),
+    ("- Files\n  2. **recipe/missing.sh**\n", []),
+])
+def test_a_heading_that_opens_a_list_item_leaves_no_paragraph_open_for_an_ordered_name(text, names):
+    assert _strong(text) == names
+
+
+def test_a_missing_bold_name_after_a_heading_that_opens_an_item_fails_the_scan(tmp_path, capsys):
+    agents = "- # Files\n  2. **recipe/missing.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+
+
 def test_a_missing_bold_name_in_an_ordered_sibling_indented_differently_fails_the_scan(tmp_path, capsys):
     agents = "1. Files\n 2. **recipe/missing.sh**\n"
     code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
