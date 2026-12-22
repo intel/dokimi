@@ -327,6 +327,21 @@ def test_connected_descriptions_skip_redundant_overlap_checks(monkeypatch):
     assert len(comparisons) == len(descriptions) - 1
 
 
+def test_shared_boilerplate_skips_disjoint_description_pairs(monkeypatch):
+    def unexpected_comparison(left, right):
+        pytest.fail(f"Disjoint descriptions reached Jaccard: {left}, {right}")
+
+    monkeypatch.setattr(similar_copies, "_description_jaccard", unexpected_comparison)
+    descriptions = ["Convert PDF", "Deploy Kubernetes", "Forecast Inventory"]
+    plan = similar_copies.collapse(descriptions, [PORT_BODY] * len(descriptions))
+    assert plan.rep_of == (0, 1, 2)
+
+
+def test_description_jaccard_cutoff_is_inclusive():
+    descriptions = ["Port NumPy code", "Port NumPy code dpnp gpus arrays"]
+    assert similar_copies.collapse(descriptions, [PORT_BODY] * 2).rep_of == (0, 0)
+
+
 def test_neighbour_search_and_trigger_frequencies_use_only_representatives():
     first = _unit("a/one", "Port NumPy code to dpnp. Use when the user asks to migrate NumPy arrays.")
     final = _unit("c/two", "Port NumPy code to dpnp on GPUs. Use when the user asks to migrate arrays.", OTHER_BODY)

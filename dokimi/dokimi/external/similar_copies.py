@@ -12,10 +12,11 @@ The caller keeps one representative per group.
 from __future__ import annotations
 
 import hashlib
+import math
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
-from itertools import chain, combinations, product
+from itertools import chain
 from typing import Sequence
 
 import numpy as np
@@ -129,14 +130,40 @@ def _jaccard(a: np.ndarray, b: np.ndarray) -> float:
     return common / (a.size + b.size - common)
 
 
+def _description_prefixes(descriptions: set[frozenset[str]]) -> dict[frozenset[str], list[str]]:
+    """Order words rarest-first so each qualifying pair shares at least one prefix word."""
+    frequency = Counter(word for words in descriptions for word in words)
+    return {
+        words: sorted(words, key=lambda word: (frequency[word], word))[
+            : len(words) - math.ceil(NEAR_DUPLICATE_JACCARD * len(words)) + 1
+        ]
+        for words in descriptions
+    }
+
+
+def _description_postings(
+    group: dict[frozenset[str], int], prefixes: dict[frozenset[str], list[str]]
+) -> dict[str, list[tuple[frozenset[str], int]]]:
+    postings: dict[str, list[tuple[frozenset[str], int]]] = defaultdict(list)
+    for words, i in group.items():
+        for word in prefixes[words]:
+            postings[word].append((words, i))
+    return postings
+
+
 def _merge_description_pairs(
     parent: list[int], groups: dict[int, dict[frozenset[str], int]], body_pairs: Sequence[tuple[int, int]]
 ) -> None:
-    same_body = (combinations(group.items(), 2) for group in groups.values())
-    similar_body = (product(groups[i].items(), groups[j].items()) for i, j in body_pairs)
-    for (left, i), (right, j) in chain.from_iterable(chain(same_body, similar_body)):
-        if find_root(parent, i) != find_root(parent, j) and _description_jaccard(left, right) >= NEAR_DUPLICATE_JACCARD:
-            _union(parent, i, j)
+    prefixes = _description_prefixes({words for group in groups.values() for words in group})
+    postings = {i: _description_postings(group, prefixes) for i, group in groups.items()}
+    for a, b in chain(((i, i) for i in groups), body_pairs):
+        for left, i in groups[a].items():
+            candidates = {candidate for word in prefixes[left] for candidate in postings[b].get(word, ())}
+            for right, j in candidates:
+                if a == b and i >= j:
+                    continue
+                if find_root(parent, i) != find_root(parent, j) and _description_jaccard(left, right) >= NEAR_DUPLICATE_JACCARD:
+                    _union(parent, i, j)
 
 
 def _merge_near_copies(
