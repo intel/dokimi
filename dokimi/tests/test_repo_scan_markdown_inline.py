@@ -95,6 +95,37 @@ def test_a_nul_in_the_line_does_not_unblank_its_code():
     assert split("Read ``[x](docs/missing.md)`` \x00 here.\n").links == []
 
 
+@pytest.mark.parametrize("text", [
+    "See <https://example.invalid/[x](docs/missing.md)>.",
+    "See <https://example.invalid/`docs/missing.md`>.",
+    'See <a title="[x](docs/missing.md)">the page</a>.',
+    "See <!-- [x](docs/missing.md) --> here.",
+    "See <!-- a comment\nover two lines: [x](docs/missing.md) --> here.",
+    "<!-- [x](docs/missing.md) and `docs/missing.md` -->",
+    "<div>\n[x](docs/missing.md) and `docs/missing.md`\n</div>",
+], ids=["autolink", "a-span-in-an-autolink", "html-attribute", "html-comment", "html-comment-over-two-lines",
+        "html-comment-block", "html-block"])
+def test_an_autolink_and_raw_html_hold_no_link_and_no_path(capsys, tmp_path, text):
+    """#2246: CommonMark reads an autolink as one URI and raw HTML as HTML, so a link or a span written inside is neither."""
+    claims, code = _scan(capsys, tmp_path, text + KEPT)
+    assert claims == _kept(text.count("\n") + 3)
+    assert code == 0
+
+
+def test_a_link_next_to_an_autolink_is_still_read(capsys, tmp_path):
+    """#2246: blanking an autolink and a tag leaves the link and the span after them on the same line claims."""
+    claims, code = _scan(capsys, tmp_path, "See <https://example.invalid/a> and [x](docs/missing.md) and <b>`docs/guide.md`</b>.\n")
+    assert claims == [(1, "link", "docs/missing.md", "fail"), (1, "path", "docs/guide.md", "ok")]
+    assert code == 1
+
+
+def test_a_blanked_tag_inside_a_broken_angle_bracket_destination_makes_no_link(capsys, tmp_path):
+    """#2246: `<docs/missing.md <id> >` is no destination (it holds a `<`); blanking the tag inside it must not make it one."""
+    claims, code = _scan(capsys, tmp_path, "See [c](<docs/missing.md <id> >) here.\n")
+    assert claims == []
+    assert code == 0
+
+
 def test_a_blanked_span_inside_a_broken_angle_bracket_destination_makes_no_link(capsys, tmp_path):
     """#2245: `<docs/missing.md ``<`` >` is no destination (it holds a `<`); blanking the span inside it must not make it one."""
     claims, code = _scan(capsys, tmp_path, "See [c](<docs/missing.md ``<`` >) here.\n")

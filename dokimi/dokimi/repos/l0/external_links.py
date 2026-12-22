@@ -4,8 +4,8 @@
 """The ``http(s)`` links of the scanned files, for ``repo scan --online`` (#2109).
 
 ``Scan.check_link`` gives no claim for a link to another site, so these links are read here, apart from it: the
-inline links and reference definitions of :func:`~dokimi.repos.l0.markdown.split` (a link in a code span or a
-fence is not one), without a link into the repository itself, which has a claim of its own.
+inline links and reference definitions of :func:`~dokimi.repos.l0.markdown.split` (a link in code, in an
+autolink or in raw HTML is not one), without a link into the repository itself, which has a claim of its own.
 """
 
 from __future__ import annotations

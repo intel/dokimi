@@ -1,10 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A guidance file with what CommonMark reads as code blanked, for :func:`~dokimi.repos.l0.markdown.split` to read no link and no path in it.
+"""A guidance file with what CommonMark reads as code, an autolink or raw HTML blanked, for :func:`~dokimi.repos.l0.markdown.split` to read no link and no path in it.
 
 markdown-it-py reads the file: the lines of an indented code block, and a code span that the single-backtick pattern of
-``split`` does not read (two or more backticks, a backtick inside, a line end inside), are blanked (#2245). A code span
+``split`` does not read (two or more backticks, a backtick inside, a line end inside), are blanked (#2245), and so are
+an autolink, inline raw HTML (a tag with its attributes, a comment) and the lines of an HTML block (#2246). A code span
 of one backtick stays, for ``split`` to read as a span. Every line end stays where it is, so ``split`` reads the same lines.
 """
 
@@ -16,7 +17,9 @@ from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import StateInline
+from markdown_it.rules_inline.autolink import autolink
 from markdown_it.rules_inline.backticks import backtick
+from markdown_it.rules_inline.html_inline import html_inline
 from markdown_it.token import Token
 
 from dokimi import markdown_blocks
@@ -52,7 +55,14 @@ def _recorded(rule: Rule, blanks: Blanks) -> Rule:
     return run
 
 
+def _read(pushed: list[Token], read: str) -> bool:
+    """An autolink or raw HTML the rule read is blanked whole: its text is a URI or a tag, never a Markdown link."""
+    return bool(pushed)
+
+
 _PARSER.inline.ruler.at("backticks", _recorded(backtick, _code))
+_PARSER.inline.ruler.at("autolink", _recorded(autolink, _read))
+_PARSER.inline.ruler.at("html_inline", _recorded(html_inline, _read))
 
 
 def _offsets(content: str, first: int, lines: list[str], starts: list[int]) -> list[int | None]:
@@ -88,7 +98,7 @@ def masked(text: str) -> str:
     for tok in _PARSER.parse(text, env):
         if tok.map is None:
             continue  # mutation-ok[delete-statement]: every token blanked below has a map; this only keeps the type checker sure
-        if tok.type == "code_block":
+        if tok.type in ("code_block", "html_block"):
             for k in range(*tok.map):
                 _blank(chars, range(starts[k], starts[k] + len(lines[k])))
         elif tok.type == "inline":
