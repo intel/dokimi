@@ -111,6 +111,18 @@ def test_a_bold_span_that_is_no_name_at_the_head_of_an_item_is_not_collected(tex
     "Example: `a\nb\n3. **recipe/missing.sh**\nend`\n",
     "1. Example: `literal\n   2. **recipe/missing.sh**\n   end`\n",
     "1. a\n\n# H\n\nExample: `literal\n2. **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n    - **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n\t- **recipe/missing.sh**\nend`\n",
+    "- a `literal\n      - **recipe/missing.sh**\n  end`\n",
+    "Example: `unmatched ``literal\n2. **recipe/missing.sh**\nend``\n",
+    "Example: ```a `` b\n2. **recipe/missing.sh**\nend```\n",
+    "Example: \\``literal\n2. **recipe/missing.sh**\nend`\n",
+    "- a `literal\n--\n3. **recipe/missing.sh**\nend`\n",
+    "- a `literal\n===\n3. **recipe/missing.sh**\nend`\n",
+    "Title `literal\n    ---\n2. **recipe/missing.sh**\nend`\n",
+    "Title `literal\n*-*\n2. **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n2. **recipe/missing.sh** end`\n",
+    "Example: `literal\n2. **recipe/missing.sh**\nend`\n```\ncode\n```\n",
 ])
 def test_a_bold_name_inside_a_code_span_of_an_earlier_line_is_not_collected(text):
     assert _strong(text) == []
@@ -142,6 +154,30 @@ def test_a_bold_name_inside_a_code_span_of_an_earlier_line_is_not_collected(text
     ("1. a\n2. b\n\nText\n\n# H\n\n1. c `literal\n2. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
     ("1. a `x\n\n# H\n\nExample: `literal\n2. **recipe/build.sh**\nend`\n", []),
     ("1. a\n   1. b\n2. c\n   2. d `literal\n   3. **recipe/build.sh**\n   end`\n", []),
+    ("Title `literal\n---\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n===\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n  --\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n***\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n_ _ _\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a `literal\n---\n3. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a `literal\n   ===\n3. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a `literal\n  - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("- a `literal\n     - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("- a `literal\n\t- **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("1. a `literal\n      - **recipe/build.sh**\n   end`\n", ["recipe/build.sh"]),
+    ("-   a `literal\n    - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("-    a `literal\n      - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("-      a `literal\n    - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("Example: `a ``b` c\n2. **recipe/build.sh**\nend `\n", ["recipe/build.sh"]),
+    ("Example: ``a ` b ``\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a`` b\n- **recipe/build.sh**\n- **recipe/meta.yaml**\nc``\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("Example: `a ``b` c\n2. **recipe/build.sh**\n`d` e``\n", ["recipe/build.sh"]),
+    ("Example: ``a ` b ``\n2. **recipe/build.sh**\nend`\n\n- **recipe/meta.yaml**\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("# Head `literal\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("2. **recipe/build.sh** `x\n3. **recipe/meta.yaml** y`\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("1. a `x\n\n   para `lit\n2. **recipe/build.sh**\n   end`\n", ["recipe/build.sh"]),
+    ("1. a\nlazy `x\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a\n\t1. b `literal\n    2. **recipe/build.sh**\n    end`\n", ["recipe/build.sh"]),
 ])
 def test_a_bold_name_is_collected_where_no_code_span_is_open_across_the_lines(text, names):
     assert _strong(text) == names
@@ -153,6 +189,16 @@ def test_a_bold_name_in_a_multiline_code_span_gives_no_claim_where_one_after_it_
     assert (code, _rows(data)) == (1, {"recipe/gone.sh": ("path", "fail", 5, "")})
     code, data = _scan(capsys, _write(tmp_path / "s", {**BASE, "AGENTS.md": agents.replace("\n\n2. **recipe/gone.sh**", "")}), "--fail-on", "fail")
     assert (code, _rows(data)) == (0, {})
+
+
+@pytest.mark.parametrize("agents, failing", [
+    ("Title `literal\n---\n2. **recipe/missing.sh**\nend`\n", True),
+    ("Example: `literal\n    - **recipe/missing.sh**\nend`\n", False),
+    ("Example: `unmatched ``literal\n2. **recipe/missing.sh**\nend``\n", False),
+])
+def test_a_bold_name_fails_the_scan_where_a_block_boundary_or_unpaired_backticks_leave_it_outside_a_code_span(tmp_path, capsys, agents, failing):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == ((1, {"recipe/missing.sh": ("path", "fail", 3, "")}) if failing else (0, {}))
 
 
 def test_a_collected_name_comes_before_the_code_spans_of_its_line_and_takes_the_line_text():
