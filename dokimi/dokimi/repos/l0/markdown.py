@@ -55,7 +55,7 @@ class Fence:
 class Pieces:
     links: list[tuple[int, str, str]] = field(default_factory=list)  # (line, target, line text)
     spans: list[tuple[int, str, str]] = field(default_factory=list)  # (line, span, line text)
-    # the spans of a path-notation example: no path claim, but still a workflow a version claim on the line names
+    # the spans of a path-notation example, and a code span that repeats the bold name of its line: no path claim, but still a workflow a version claim on the line names
     notation: list[tuple[int, str, str]] = field(default_factory=list)
     fences: list[Fence] = field(default_factory=list)
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
@@ -121,6 +121,14 @@ class _Paragraph:
         gone = self.finish() if self._ends(line, after_blank) else set()
         if not self.heading:  # a heading is a paragraph of its own, with no name
             self.runs.extend((n, len(m[2]), len(m[1]) % 2) for m in _TICKS_RE.finditer(line))
+        return gone
+
+    def end_at_fence(self, line: str) -> set[int]:
+        """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""
+        gone = self.finish()
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+        self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
+        self.open, self.blank = False, True
         return gone
 
     def finish(self) -> set[int]:
@@ -194,7 +202,8 @@ def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: 
 
     A name waits in the paragraph until it ends: it is in ``gone`` when a code span that began on an earlier line closes at or
     after it, and stays when the backticks are text. A line that opens no item (indented code, a paragraph's continuation) has no name.
-    A code span of the line that repeats the name is left out, so the line gives one claim, the name, which keeps the directory its parent item names.
+    A code span of the line that repeats the name is left out of ``spans`` once the name stays, so the line gives one claim, the
+    name, which keeps the directory its parent item names; it goes to ``notation``, since it still anchors a workflow.
     """
     gone.update(para.feed(line, n))
     name = strong_names.head(line, root_files) if para.opens else None
@@ -230,6 +239,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     items: list[tuple[int, int]] = []
     para = _Paragraph()
     gone: set[int] = set()  # the bold names that a code span of an earlier line closed over
+    repeats: dict[int, list[int]] = {}  # index of a bold name in ``spans`` -> the indexes of the code spans of its line that repeat it
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
@@ -252,8 +262,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
             _close_items(items, line)
-            gone.update(para.finish())
-            para = _Paragraph()
+            gone.update(para.end_at_fence(line))
             continue
         if fence is not None:
             # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
@@ -268,10 +277,22 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
         name = _add_strong(out, para, gone, n, line, root_files)
-        spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
-        out.spans.extend((n, s.strip(), line) for s in spans if s.strip() and s.strip() != name)
+        _add_spans(out, repeats, n, line, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
-    _drop(out, gone | para.finish())
+    gone |= para.finish()
+    kept = {i for head, found in repeats.items() if head not in gone for i in found}  # the name stands for them
+    out.notation.extend(out.spans[i] for i in sorted(kept))  # but each still anchors the workflow a version claim names
+    _drop(out, gone | kept)
     return out
+
+
+def _add_spans(pieces: Pieces, repeats: dict[int, list[int]], n: int, line: str, name: str | None) -> None:
+    """Add the code spans of line ``n`` to ``spans``, and note in ``repeats`` those that repeat its bold ``name``, the last span added."""
+    head = len(pieces.spans) - 1
+    for s in _SPAN_RE.findall(_PATH_NOTATION.sub("", line)):
+        if s.strip():
+            if s.strip() == name:
+                repeats.setdefault(head, []).append(len(pieces.spans))
+            pieces.spans.append((n, s.strip(), line))

@@ -366,3 +366,27 @@ def test_a_bold_workflow_name_gives_no_python_version_claim(tmp_path, capsys):
     files = {**BASE, ".github/workflows/ci.yml": flow, ".github/AGENTS.md": "- **ci.yml** - runs py3.9-3.10\n- `ci.yml` - runs py3.9-3.10\n"}
     rows = [(c["kind"], c["claim"], c["status"], c["line"]) for c in _scan(capsys, _write(tmp_path / "r", files))[1]["claims"] if c["file"] == ".github/AGENTS.md"]
     assert sorted(rows) == [("path", "ci.yml", "ok", 1), ("path", "ci.yml", "ok", 2), ("python_versions", "py3.9-3.10", "fail", 2)]
+
+
+def test_a_code_span_that_a_bold_name_replaces_still_anchors_the_workflow_of_a_version_claim(tmp_path, capsys):
+    flow = "on: push\njobs:\n  t:\n    strategy: {matrix: {python: ['3.11', '3.12']}}\n    runs-on: ubuntu-latest\n    steps: []\n"
+    files = {**BASE, ".github/workflows/ci.yml": flow, ".github/AGENTS.md": "- **ci.yml** - also `ci.yml`, runs py3.9-3.10\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    rows = [(c["kind"], c["claim"], c["status"]) for c in data["claims"] if c["file"] == ".github/AGENTS.md"]
+    assert (code, sorted(rows)) == (1, [("path", "ci.yml", "ok"), ("python_versions", "py3.9-3.10", "fail")])
+
+
+def test_a_code_span_that_repeats_a_dropped_bold_name_is_kept_as_a_claim(tmp_path, capsys):
+    agents = "Example: ``literal\n2. **recipe/missing.sh** end``; see `recipe/missing.sh`\n"
+    assert split(agents, ROOT_FILES).spans == [(2, "recipe/missing.sh", agents.splitlines()[1])]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (1, {"recipe/missing.sh": ("path", "fail", 2, "")})
+
+
+def test_a_fence_in_a_nested_item_leaves_the_enclosing_items_open_for_a_later_bold_name(tmp_path, capsys):
+    agents = "- outer\n  - `recipe/`\n\n    ```text\n    example\n    ```\n\n    - **missing.sh**\n"
+    assert _strong(agents) == ["missing.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["missing.sh"][:3]) == (1, ("path", "fail", 8))
+    assert _strong("- outer\n  - `recipe/`\n\n    ```text\n    example\n    ```\n\n- **missing.sh**\n") == ["missing.sh"]
+    assert _strong("- outer\n  - x\n```text\nexample\n```\n\n    - **missing.sh**\n") == []
