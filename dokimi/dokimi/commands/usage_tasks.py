@@ -108,7 +108,8 @@ def _propose(args: Namespace) -> None:
             if not args.evals.exists():
                 raise FileNotFoundError(args.evals)
             map_path = args.map or default_map_path(args.graph)
-            covered = covered_nodes(graph, read_eval_rows(args.evals), map_path)
+            eval_rows = read_eval_rows(args.evals, source_root=args.graph.resolve().parent)
+            covered = covered_nodes(graph, eval_rows, map_path)
         rows = propose(graph, covered, args.out_dir, args.group)
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot draft Usage tasks: {exc}") from exc

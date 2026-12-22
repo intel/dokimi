@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from dokimi.cli import main
-from dokimi.eval_coverage_map import default_map_path, read_map, read_pending
+from dokimi.eval_coverage import load_graph, read_eval_rows
+from dokimi.eval_coverage_map import default_map_path, fresh_entries, read_map, read_pending
 from dokimi.llm import FakeAdapter, use_adapter
 
 _REPLY = '{"nodes": ["n1"]}'
@@ -52,7 +53,82 @@ def test_mapping_another_suite_keeps_prior_corrections_and_paid_draws(tmp_path, 
     assert len(mapper.requests) == before + 1 and "large file" in mapper.prompts[-1]
     assert "| css |" not in capsys.readouterr().out
     entries = read_map(default_map_path(graph))
-    assert len(entries) == 4 and entries[("evals.json", "save")]["confirmed_by"] == "user"
+    assert len(entries) == 4 and entries[("evals.json", "save", "first/evals.json")]["confirmed_by"] == "user"
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["separate-manifests", "linked-manifest"])
+def test_matching_suite_ids_keep_distinct_corrections_and_draws(tmp_path, graph, monkeypatch, linked):
+    first = _suite(tmp_path / "first" / "evals.json", "1", "2")
+    second = _suite(tmp_path / "second" / "evals.json", "1", "2")
+    if linked:
+        second.unlink()
+        try:
+            second.symlink_to(first)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
+        options = ("--draws", "3")
+        assert _run(monkeypatch, graph, first.parent, *options, "--set", "1=", "--max-calls", "2") == 3
+        assert len(mapper.requests) == 2
+
+        assert _run(monkeypatch, graph, second.parent, *options) == 0
+        assert len(mapper.requests) == 8
+
+        assert _run(monkeypatch, graph, first, *options) == 0
+        assert len(mapper.requests) == 9
+
+    graph_doc = load_graph(graph)
+    map_path = default_map_path(graph)
+    first_entries = fresh_entries(graph_doc, read_eval_rows(first.parent, source_root=graph.parent), map_path)
+    second_entries = fresh_entries(graph_doc, read_eval_rows(second, source_root=graph.parent), map_path)
+    assert [(e["id"], e["nodes"], e["confirmed_by"]) for e in first_entries] == [
+        ("1", [], "user"), ("2", ["n1"], "model"),
+    ]
+    assert [(e["id"], e["nodes"], e["confirmed_by"]) for e in second_entries] == [
+        ("1", ["n1"], "model"), ("2", ["n1"], "model"),
+    ]
+
+
+def test_pathless_map_reuses_model_work_and_keeps_old_corrections_unassigned(tmp_path, graph, monkeypatch, capsys):
+    suite = _suite(tmp_path / "evals.json", "correction", "complete", "pending")
+    map_path = default_map_path(graph)
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)):
+        assert _run(monkeypatch, graph, suite, "--draws", "3", "--set", "correction=", "--max-calls", "5") == 3
+    old_map = json.loads(map_path.read_text())
+    for entry in old_map["entries"] + old_map["pending"]:
+        del entry["source_path"]
+    map_path.write_text(json.dumps(old_map))
+
+    complete = read_eval_rows(suite, source_root=graph.parent)[1:2]
+    assert fresh_entries(load_graph(graph), complete, map_path)[0]["nodes"] == ["n1"]
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
+        assert _run(monkeypatch, graph, suite, "--draws", "3") == 0
+    assert len(mapper.requests) == 4  # three fresh draws for the correction, one to complete the paid row
+    assert "1 legacy correction(s) lack a source path" in capsys.readouterr().err
+    entries = read_map(map_path)
+    assert entries[("evals.json", "correction")]["confirmed_by"] == "user"
+    assert entries[("evals.json", "correction", "evals.json")]["confirmed_by"] == "model"
+
+
+@pytest.mark.parametrize("external_map", [False, True], ids=["default-map", "external-map"])
+def test_moving_suite_with_graph_keeps_map_reusable(tmp_path, graph, monkeypatch, external_map):
+    project = tmp_path / "project"
+    suite = _suite(project / "skill" / "evals.json", "corrected", "paid")
+    old_graph = graph.rename(project / graph.name)
+    options = ("--map", str(tmp_path / "external.json")) if external_map else ()
+    with use_adapter(FakeAdapter(_REPLY)):
+        assert _run(monkeypatch, old_graph, suite, *options, "--set", "corrected=") == 0
+
+    relocated = project.rename(tmp_path / "relocated")
+    new_graph = relocated / graph.name
+    new_suite = relocated / suite.relative_to(project)
+    out = tmp_path / "proposed"
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "propose", "--graph", str(new_graph),
+                                    "--evals", str(new_suite), "--out-dir", str(out), *options])
+    with use_adapter(FakeAdapter()) as mapper:
+        main()
+        assert _run(monkeypatch, new_graph, new_suite, *options) == 0
+    assert mapper.requests == []
 
 
 def test_ctrl_c_preserves_complete_mappings_and_completed_draws(tmp_path, graph, monkeypatch, capsys):
@@ -63,8 +139,8 @@ def test_ctrl_c_preserves_complete_mappings_and_completed_draws(tmp_path, graph,
         except KeyboardInterrupt:
             status = None
 
-    assert list(read_map(default_map_path(graph))) == [("evals.json", "first")]
-    assert read_pending(default_map_path(graph))[("evals.json", "second")]["sets"] == [["n1"]]
+    assert list(read_map(default_map_path(graph))) == [("evals.json", "first", "evals.json")]
+    assert read_pending(default_map_path(graph))[("evals.json", "second", "evals.json")]["sets"] == [["n1"]]
     assert status == 3
     assert "interrupted" in capsys.readouterr().out
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +46,8 @@ _VERIFIER_TEXT_LIMIT = MAPPER_TEXT_LIMIT // 2
 _VERIFIER_TEXT_EXTENSIONS = {".sh", ".bat", ".ps1", ".py", ".js", ".ts", ".rb", ".json", ".yaml", ".yml", ".toml"}
 _EXPECTATION_KEYS = ("expectations", "assertions", "checks")
 
+MapKey = tuple[str, str] | tuple[str, str, str]
+
 
 @dataclass(frozen=True)
 class EvalRow:
@@ -57,6 +60,13 @@ class EvalRow:
     files: tuple[Path, ...] = ()
     grader: str = ""
     verifier_dirs: tuple[Path, ...] = ()
+    source_path: str | None = None
+
+    @property
+    def map_key(self) -> MapKey:
+        if self.source_path is None:
+            return self.source, self.id
+        return self.source, self.id, self.source_path
 
 
 @dataclass(frozen=True)
@@ -238,7 +248,16 @@ def _verifier_text(files: list[tuple[str, Path | None]]) -> str:
     return "\n".join(excerpts)
 
 
-def _task_row(task_dir: Path) -> EvalRow:
+def _source_path(path: Path, source_root: Path | None) -> str | None:
+    if source_root is None:
+        return None
+    try:
+        return Path(os.path.relpath(path, source_root)).as_posix()
+    except ValueError:  # Windows paths on different drives have no relative path.
+        return path.as_posix()
+
+
+def _task_row(task_dir: Path, source_root: Path | None) -> EvalRow:
     text = _task_text(task_dir)
     configs = _task_config_files(task_dir)
     fmt = task_format(task_dir)
@@ -249,19 +268,20 @@ def _task_row(task_dir: Path) -> EvalRow:
     grader = _verifier_text(files[len(configs):])
     verifier_dirs = tuple(directory.resolve() for directory in task_verifier_dirs(task_dir, fmt)) if fmt else ()
     return EvalRow(task_dir.name, "task", text, digest, tuple(p.resolve() for p in [*configs, *checks]),
-                   grader, verifier_dirs)
+                   grader, verifier_dirs, source_path=_source_path(task_dir.parent.resolve() / task_dir.name, source_root))
 
 
-def read_eval_rows(root: Path) -> list[EvalRow]:
+def read_eval_rows(root: Path, *, source_root: Path | None = None) -> list[EvalRow]:
     """Every eval under ``root``: skill-creator ``evals.json`` rows, then tasks.
 
     ``root`` is an ``evals.json`` file, a skill directory (its ``evals/evals.json``) or a tasks
     root whose child directories are tasks. Raises ``ValueError`` on an unreadable ``evals.json``
-    or task. Nothing here reads a label from the user's files.
+    or task. For maps, ``source_root`` is the graph's directory and anchors each row's source path.
     """
     out: list[EvalRow] = []
     for path in _evals_files(root):
         base = path.parent.parent if path.parent.name == "evals" else path.parent
+        source_path = _source_path(base.resolve() / path.relative_to(base), source_root)
         for index, row in enumerate(read_evals_rows(path)):
             if not isinstance(row, dict):
                 continue
@@ -270,10 +290,10 @@ def read_eval_rows(root: Path) -> list[EvalRow]:
             files = [(name, _local_file(base, name)) for name in names]
             out.append(EvalRow(str(row.get("id", index)), path.name, text,
                                _digest(text, [(name, _file_digest(file)) for name, file in files]),
-                               tuple(file for _, file in files if file is not None)))
+                               tuple(file for _, file in files if file is not None), source_path=source_path))
     if root.is_dir():
         for task_dir in sorted(p for p in root.iterdir() if _is_task(p)):
-            out.append(_task_row(task_dir))
+            out.append(_task_row(task_dir, source_root))
     return out
 
 

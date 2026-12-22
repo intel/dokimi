@@ -303,7 +303,7 @@ def test_covered_nodes_refuses_an_unmapped_eval(tmp_path, monkeypatch, capsys):
     _stub(monkeypatch)
     graph_path = _graph(tmp_path)
     skill = _skill(tmp_path)
-    rows = read_eval_rows(skill)
+    rows = read_eval_rows(skill, source_root=graph_path.parent)
     with pytest.raises(InputError, match="not mapped to this graph"):
         covered_nodes(load_graph(graph_path), rows, tmp_path / "coverage-map.json")
     _run(capsys, str(skill), "--graph", str(graph_path))

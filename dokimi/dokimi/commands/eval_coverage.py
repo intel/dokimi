@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from dokimi.eval_coverage import EvalRow
+    from dokimi.eval_coverage import EvalRow, MapKey
     from dokimi.eval_coverage_map import Built
     from dokimi.novelty.client import LLMClient
 
@@ -129,9 +129,9 @@ def _controlled(rows, root: Path, path: str):
     return kept, summary
 
 
-def _resolve_corrections(pairs, rows, graph: dict) -> dict[tuple[str, str], list[str]]:
+def _resolve_corrections(pairs, rows, graph: dict) -> dict[MapKey, list[str]]:
     nodes = {n["id"] for n in graph["nodes"]}
-    out: dict[tuple[str, str], list[str]] = {}
+    out: dict[MapKey, list[str]] = {}
     for eval_id, chosen in pairs:
         matches = [r for r in rows if r.id == eval_id]
         if not matches:
@@ -141,7 +141,7 @@ def _resolve_corrections(pairs, rows, graph: dict) -> dict[tuple[str, str], list
         unknown = [n for n in chosen if n not in nodes]
         if unknown:
             raise InputError(f"--set {eval_id}: no node {', '.join(unknown)} in the graph")
-        out[(matches[0].source, matches[0].id)] = chosen
+        out[matches[0].map_key] = chosen
     return out
 
 
@@ -160,7 +160,7 @@ def _inputs(args: argparse.Namespace):
     graph_path = Path(args.graph)
     try:
         graph = load_graph(graph_path)
-        rows = read_eval_rows(root)
+        rows = read_eval_rows(root, source_root=graph_path.resolve().parent)
         map_path = Path(args.map) if args.map else default_map_path(graph_path)
     except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
@@ -252,6 +252,9 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
                   corrections=corrections, pending=pending)
+    if built.unassigned_corrections:
+        print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path. "
+              "Reapply them to their intended suite with --set.", file=sys.stderr)
     _publish_map(map_path, built, args, client)
     spend = client.spend()
     if spend.calls:
