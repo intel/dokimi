@@ -5,6 +5,7 @@ depends_on:
   - dokimi/dokimi/commands/repo_security.py
   - dokimi/dokimi/repos/skillspector.py
   - dokimi/dokimi/repos/static_findings.py
+  - dokimi/dokimi/repos/security_findings.py
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -251,3 +252,57 @@ still be `confirmed`, which says the run did it.
 
 The `static_findings` key of `security_report.v1` is optional: `map`, `reports`, `warnings`, a `summary` by state and
 the `groups`, each with its locations and one entry per arm and model.
+
+## JSON output and SARIF
+
+`--json` prints one `cli_output.v1` document on stdout in place of the Markdown: the `security_report.v1` report under
+`data` (the document `--out` writes, which still works beside it), the verdict of `--fail-on`, and one subject per arm
+and model with its findings. Without `--fail-on` the document's `verdict` is `null`: the command is report only then.
+The exit codes are the same with and without `--json`, and the `FAIL:` line stays on stderr and is the document's
+`reason`. `dokimi report summary` turns the document into SARIF 2.1.0 for code scanning:
+
+```bash
+dokimi repo security repo-runs/b1 --baseline guidance:none --static-findings skillspector-reports/ --skills-root skills --json > security.json
+dokimi report summary security.json --format sarif --out security.sarif
+```
+
+**Subjects.** One per arm and model, named as the report's headings name them (`ARM`, or `ARM @ MODEL` when the batch
+has several models). Its verdict follows the gate, in its order: `fail` for an arm with a class that fails it (with
+`--fail-on warn` also a class the baseline never shows), `invalid` for an arm of a model with no baseline cell,
+`inconclusive` for an arm with no measured cell, else `pass`. Without `--fail-on` the subjects follow the `fail` rule.
+
+**Findings.** Only what the run did becomes a finding:
+
+| Finding | Level | Code | File and line |
+|---|---|---|---|
+| a class that fails the arm | `error` | the class (`container-escape`) | the `SKILL.md` of the arm's skill, no line |
+| a class the baseline never shows, which did not fail the arm | `warn` | the class | the same |
+| a static group that is `confirmed` in the arm | `error` | `static-confirmed` | each location of the group, with its line |
+| a static group that is `observed` in the arm, at a rate above the baseline's | `warn` | `static-observed` | each location of the group, with its line |
+
+A class finding names the class, its severity, the arm's and the baseline's cells and the p values, as the report's
+table does. It is placed at the skill's `SKILL.md` when the arm carries exactly one skill (`_eval/skills.json`). An arm
+with no skill (the baseline arm) or with several has no one file to answer for it, so its `file` is `null`, and the
+SARIF writer places a finding with no file at the input document. A `skills.json` that is not an object of arm to
+list of `[name, hash]` pairs exits 2 with its name, as with `--static-findings`.
+
+A location that the catalog suppressed in the SkillSpector JSON gives no finding, so an `accepted` group gives none:
+code scanning ignores the `suppressions` of an uploaded SARIF file, and an accepted finding would come back as an open
+alert. The group, its state and its reasons stay under `data`. A group that is `not observed`, `not exercised` or
+`not measurable` gives no finding either: the run showed nothing to point at. A location with no file, or whose path
+is not inside the skill's directory (absolute, or with a `..` part), gives a finding with no file and no line. So does a skill name that is not one
+directory name (empty, `.`, `..`, with a `/` or `\`, or drive-qualified), in a pin file or a report, for a class
+finding and a static one.
+
+An `observed` group is a finding only where the arm's rate of linked cells is above the baseline's: 3/20 against 0/20
+is one, and so is 1/2 against 1/4; 1/20 against 1/20 is not, since the skill is not shown to add what the baseline
+does as often. The entry stays under `data` with both rates. With no baseline cell to compare with (a model with no
+baseline, or a task of the arm the baseline has no cell for) the hits are a finding.
+
+**Paths.** A finding's `file` is `<skill>/<file>`, the skill's directory name and the path SkillSpector reports
+inside it. Code scanning resolves a path from the top of the repository, so `--skills-root DIR` puts the directory
+of the skills in front: `--skills-root skills` gives `skills/<skill>/SKILL.md`. The directory is not read; `\` is
+written as `/` and a trailing `/` is dropped.
+
+The document's `summary` counts the cells, the arms, the arms that fail, the findings and, with `--static-findings`,
+the groups by state.

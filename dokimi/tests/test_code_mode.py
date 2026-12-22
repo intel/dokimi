@@ -31,6 +31,7 @@ from dokimi.treatments.code_mode import CodeLimits, RunCodeTool, _Bridge, _handl
 from dokimi.treatments.specs import CODE_MODE_KIND, ArmSpecError, combine_specs, content_refs, parse_arm_spec
 from dokimi.treatments.tools import ViewSkillTool
 from tests.test_agent_runner import _FakeMessage, _FakeToolCall, _scripted_completion
+from tests.waiting import fire_timeout_once
 
 FASTCONTEXT = str(Path(__file__).resolve().parent.parent / "data" / "skills" / "fastcontext")
 LIMITS = CodeLimits(timeout_sec=20.0, max_inner_calls=50, max_output_chars=4000)
@@ -208,8 +209,10 @@ def test_timeout_stops_the_snippet():
 
 
 @needs_code_mode
-def test_timeout_preserves_output_already_printed():
-    text, side = _run("print(echo(x='ready'))\nwhile True:\n    pass", [_Echo()],
+def test_timeout_preserves_output_already_printed(monkeypatch):
+    echo = _Echo()  # its second call comes after the print: the timeout fires then, not at a sandbox's slow start
+    fire_timeout_once(monkeypatch, lambda: len(echo.seen) >= 2, what="the second echo", argv_has=code_mode._CHILD)
+    text, side = _run("print(echo(x='ready'))\necho(x='printed')\nwhile True:\n    pass", [echo],
                       CodeLimits(timeout_sec=3.0))
     assert text == "E:ready\n[timed out after 3s]"
     assert side["inner"][0]["reached_model"] is True
