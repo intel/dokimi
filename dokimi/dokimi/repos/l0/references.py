@@ -90,7 +90,7 @@ def _reference(state: StateInline) -> tuple[int, str, str] | None:
         return None
     label, text = src[text_end + 2:label_end], src[start + 1:text_end]
     label = label or text
-    if "[" in _ESCAPE.sub("", label) or not normalizeReference(label):
+    if label.startswith("^") or "[" in _ESCAPE.sub("", label) or not normalizeReference(label):
         return None
     if src[label_end + 1:label_end + 2] == "(":
         if normalizeReference(label) in state.env.get("references", {}):

@@ -77,6 +77,7 @@ def test_labels_match_case_folded_with_inner_white_space_collapsed(capsys, tmp_p
     "```\n[t][nope]\n[nope][]\n```\n",
     "A shortcut [giude] and [WIP] and [1].\n",
     "A footnote[^1] and [^note][].\n\n[^1]: text\n",
+    "Set it [optional][^note] here.\n\n[^note]: Only on Linux hosts.\n",
     "An image ![alt][nope] and ![nope][].\n",
     "A definition has no use:\n\n[nope]: docs/guide.md\n[Other]: docs/guide.md \"see [t][nope]\"\n",
     "An escaped \\[t][nope] bracket.\n",
