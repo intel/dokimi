@@ -523,6 +523,21 @@ def test_python_code_and_stdin_end_the_script_and_module_search_so_a_later_word_
     assert code == 0 and _claims(data) == []
 
 
+@pytest.mark.parametrize(("command", "target", "kind", "gone"), [
+    ("python --check-hash-based-pycs always ci/gen.py", "ci/gen.py", "script_path", "ci/gen.py"),
+    ("python3 -u --check-hash-based-pycs never ci/gen.py", "ci/gen.py", "script_path", "ci/gen.py"),
+    ("python --check-hash-based-pycs always -m pkg", "pkg", "script_path", "pkg/__main__.py"),
+    ("python --check-hash-based-pycs always -m pip install -r env/a.txt", "env/a.txt", "path", "env/a.txt"),
+])
+def test_a_python_long_option_with_a_separate_value_does_not_hide_the_target_so_its_deletion_fails(tmp_path, capsys, command, target, kind, gone):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "ci/gen.py", "pkg/__init__.py", "pkg/__main__.py", "env/a.txt")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [(kind, target, "ok")] * 2
+    (root / gone).unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and {c[:2] for c in _claims(data)} == {(kind, target)} and {c[2] for c in _claims(data)} <= {"fail", "fail_regressed"}
+
+
 @pytest.mark.parametrize(("module", "files"), [
     ("pkg", ["pkg/__init__.py", "pkg/__main__.py/keep.txt"]),
     ("pkg.mod", ["pkg/__init__.py", "pkg/mod.py/keep.txt"]),

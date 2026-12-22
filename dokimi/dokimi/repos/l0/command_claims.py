@@ -200,7 +200,10 @@ _INTERPRETER_VALUE = "cmWXQ"  # the short options of `python` that take a value,
 
 def _option(word: str) -> tuple[str, str]:
     """The first short option of ``word`` that takes a value and the rest of the word after it (``-ucpass``: ``c``, ``pass``; ``-um``: ``m``, empty);
-    empty for a long option, a word that is no option and a cluster of flags."""
+    ``--check-hash-based-pycs``, the one long option that takes its value as the next word, is ``-``, empty (the value is skipped like ``-X``'s);
+    empty for another long option, a word that is no option and a cluster of flags."""
+    if word == "--check-hash-based-pycs":
+        return "-", ""
     if not word.startswith("-") or word.startswith("--"):
         return "", ""
     for i, char in enumerate(word[1:], 2):
