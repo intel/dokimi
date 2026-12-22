@@ -709,11 +709,11 @@ def link_url(target: str) -> Optional[str]:
     fragment goes: anchors of one page are one request."""
     angled = len(target) > 1 and target.startswith("<") and target.endswith(">")
     raw = target[1:-1] if angled else target
-    if not _SCHEME_RE.match(raw) or _LINK_TEMPLATE_RE.search(raw.split(maxsplit=1)[0] if angled else raw):
+    if _LINK_TEMPLATE_RE.search(raw.split(maxsplit=1)[0] if angled else raw):
         return None
     url = _clean_url(raw, literal=True, decode=True, delimited=True)  # the parser gave the whole destination
-    url = url.partition("#")[0] if url else ""
-    return None if not url or _placeholder_url(url) else url
+    url = url.partition("#")[0] if url else ""  # the scheme is read after the decoding: ``https\://x`` is ``https://x``
+    return None if not _SCHEME_RE.match(url) or _placeholder_url(url) else url
 
 
 def check_links(urls: Sequence[str], *, cap: int = MAX_URLS_PER_SKILL,

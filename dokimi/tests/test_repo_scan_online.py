@@ -259,6 +259,17 @@ def test_an_angle_bracket_template_variable_in_a_destination_makes_no_request(tm
     assert code == 0 and web.requests == [] and _dead(doc) == []
 
 
+def test_an_escaped_or_entity_encoded_scheme_is_decoded_before_it_is_read_as_http(tmp_path, capsys, monkeypatch):
+    escaped, entity = "https://docs.acme.dev/escaped", "https://docs.acme.dev/entity"
+    agents = ("- [a](https\\://docs.acme.dev/escaped)\n\n[r]: https&#58;//docs.acme.dev/entity\n"
+              "- [b](ftp&#58;//docs.acme.dev/f)\n")
+    web = Web(default=404)
+    _, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert {url for _, url in web.requests} == {escaped, entity}
+    assert [(file, line) for file, line, _ in _dead(doc)] == [("AGENTS.md", 1), ("AGENTS.md", 3)]
+    assert doc["data"]["online"]["checked"] == 2
+
+
 def test_a_destination_with_a_bracket_or_a_pipe_is_probed_whole(tmp_path, capsys, monkeypatch):
     bracket, pipe = "https://docs.acme.dev/a]b", "https://docs.acme.dev/c|d"
     agents = f"- [a]({bracket}) and [b]({pipe})\n"

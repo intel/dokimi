@@ -25,14 +25,14 @@ Probe = Callable[[list[Link]], dict[str, Any]]
 
 
 def external_links(scan: Scan, files: Iterable[str]) -> list[Link]:
-    """The ``http(s)`` link targets of ``files`` in file and line order, each as written; a target the scan checked
+    """The link targets of ``files`` in file and line order, each as written (the probe keeps the ``http(s)`` ones, after
+    decoding their escapes and character references); a target written as ``http(s)://`` that the scan checked
     as a link into this repository (it has a ``link`` claim) or to any page of the repository named by
     ``source.url`` (an issue, a pull request, the wiki: a private one answers 404 to a request with no credentials)
-    is left out."""
+    is left out. A target whose scheme is escaped (``https\\://x``) is no such link: the scan reads it as a path."""
     # mutation-ok[drop-filter]: a code span that holds a URL gives no claim, so no other kind has a target as its text
-    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link"}
+    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link" and _HTTP_RE.match(c.claim)}
     slug, _ = own_repo.patterns(scan.repo_url)
     page = re.compile(rf"<?https?://(?:www\.)?github\.com/{re.escape(slug)}(?:[/?#>]|$)", re.IGNORECASE) if slug else None
     return [(f, n, target) for f in files for n, target, _ in split(scan.text(f)).links
-            # mutation-ok[drop-clause]: the probe's link_url drops a target that is no http(s) link; this only spares the call
-            if _HTTP_RE.match(target) and (f, n, target) not in own and not (page and page.match(target))]
+            if (f, n, target) not in own and not (page and page.match(target))]
