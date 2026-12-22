@@ -777,6 +777,19 @@ def test_each_rule_has_its_own_baseline_and_a_site_the_other_does_not_see(tmp_pa
     assert deep.main(argv) == 0
 
 
+def test_the_digit_limit_advice_keeps_a_yaml_handler_for_the_yaml_errors():
+    import yaml
+
+    from dokimi.yaml_safe import YamlRefused
+    assert not issubclass(yaml.YAMLError, ValueError) and not issubclass(YamlRefused, ValueError)
+    advice = deep.describe_digits("m.py", 1)[2]
+    assert "add ValueError next to the parse's own error, keeping that handler" in advice
+    assert "YAMLError and YamlRefused are not" in advice and "the decode errors are subclasses" not in advice
+    fix = report.CHECKS["digit_limit"][3]
+    assert "keep that handler" in fix and "`YAMLError` and `YamlRefused` are not" in fix
+    assert "the parser's own errors are subclasses" not in fix
+
+
 def test_a_baseline_flag_needs_the_rule_it_belongs_to(tmp_path):
     with pytest.raises(SystemExit):
         deep.main(["--root", str(tmp_path), "--baseline", str(tmp_path / "b.json")])

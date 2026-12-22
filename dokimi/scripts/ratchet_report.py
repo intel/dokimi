@@ -46,7 +46,8 @@ CHECKS = {
         "A JSON, YAML or TOML file holding an integer of more than 4300 digits makes the parser fail with a plain "
         "`ValueError` (Python's \"Exceeds the limit for integer string conversion\"), not with the parser's own error, "
         "so a handler that names only the parser's error lets it reach the user as a crash.",
-        "Catch `ValueError` next to the parse (the parser's own errors are subclasses of it) and turn it into a clear "
+        "Add `ValueError` next to the parser's own error and keep that handler (`JSONDecodeError` and `TOMLDecodeError` are "
+        "subclasses of `ValueError`, `YAMLError` and `YamlRefused` are not), and turn it into a clear "
         "refusal. If the file is not untrusted, end the line with `# digits-ok: <reason>`."),
     "test_only_code": (
         "Function that only tests use",

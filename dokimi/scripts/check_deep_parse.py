@@ -210,8 +210,9 @@ def describe(file: str, hit: int) -> tuple[int, str, str]:
 def describe_digits(file: str, hit: int) -> tuple[int, str, str]:
     return (hit, "This reads JSON, YAML or TOML and would crash on a number of thousands of digits, which the parser "
             "refuses with a plain ValueError, not its decode error",
-            "catch ValueError next to the parse (the decode errors are subclasses of it) and turn it into this caller's "
-            "own refusal; a document that is not untrusted ends the line with # digits-ok: <reason>")
+            "add ValueError next to the parse's own error, keeping that handler (JSONDecodeError and TOMLDecodeError are "
+            "subclasses of ValueError, YAMLError and YamlRefused are not), and turn it into this caller's own refusal; "
+            "a document that is not untrusted ends the line with # digits-ok: <reason>")
 
 
 if __name__ == "__main__":
