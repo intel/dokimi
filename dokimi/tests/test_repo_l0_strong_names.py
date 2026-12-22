@@ -515,3 +515,63 @@ def test_a_bold_name_in_indented_code_after_a_marker_gives_no_claim_on_the_scan(
     assert (code, _rows(data)) == (0, {})
     code, data = _scan(capsys, _write(tmp_path / "t", {**BASE, "AGENTS.md": "-\t\t**recipe/missing.sh**\n"}), "--fail-on", "fail")
     assert (code, _rows(data)) == (0, {})
+
+
+NAME = "**recipe/missing.sh**"
+NO_PARAGRAPH = ["{m}", "{m} ***", "{m} - - -", "{m}     example", "{m} # H", "{m} >", "{m} >***", "{m} > # H", "{m} >     code", "{m} - ", "{m} - ***", "{m} > > "]
+PARAGRAPH = ["{m} x", "{m} > x", "{m} - x", "{m} - > x", "{m} ```"]
+
+
+def _after(head: str, first: str, nxt: str, nested: bool) -> str:
+    return head.format(m=first) + "\n" + (" " * (len(first) + 1) if nested else "") + f"{nxt} {NAME}\n"
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("nxt", ["2.", "3)"])
+@pytest.mark.parametrize("first", ["-", "2.", "2)"])
+@pytest.mark.parametrize("head", NO_PARAGRAPH)
+def test_an_item_line_with_no_paragraph_leaves_an_ordered_name_after_it_a_name(head, first, nxt, nested):
+    assert _strong(_after(head, first, nxt, nested)) == ["recipe/missing.sh"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("nxt", ["2.", "3)"])
+@pytest.mark.parametrize("head", PARAGRAPH)
+def test_an_item_line_that_opens_a_paragraph_makes_an_ordered_name_after_it_text(head, nxt, nested):
+    assert _strong(_after(head, "-", nxt, nested)) == []
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Files\n1.\n2. **recipe/missing.sh**\n", []),
+    ("Files\n-\n- **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("1. Files\n2.\n3. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("1. Files\n2.\n   3. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("-\n  -\n  2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+])
+def test_an_empty_item_opens_no_paragraph_and_interrupts_one_only_as_a_sibling(text, names):
+    assert _strong(text) == names
+
+
+@pytest.mark.parametrize("text, parents", [
+    ("-\n - x\n", {}),
+    ("-\n  - x\n", {2: [1]}),
+    ("2.\n  3. x\n", {}),
+    ("2.\n   3. x\n", {2: [1]}),
+])
+def test_an_item_with_an_empty_opening_line_holds_the_items_at_its_content_column(text, parents):
+    assert split(text).parents == parents
+
+
+@pytest.mark.parametrize("agents, line", [
+    ("2.\n3. **recipe/missing.sh**\n", 2),
+    ("2)\n3) **recipe/missing.sh**\n", 2),
+    ("- ***\n  2. **recipe/missing.sh**\n", 2),
+    ("- ***\n  2) **recipe/missing.sh**\n", 2),
+    ("-     example\n2. **recipe/missing.sh**\n", 2),
+    ("-     example\n2) **recipe/missing.sh**\n", 2),
+    ("- - -\n  2. **recipe/missing.sh**\n", 2),
+    ("- >\n  2. **recipe/missing.sh**\n", 2),
+])
+def test_a_missing_bold_name_after_an_item_line_with_no_paragraph_fails_the_scan(tmp_path, capsys, agents, line):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", line))

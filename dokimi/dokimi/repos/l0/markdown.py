@@ -37,7 +37,7 @@ _PATH_NOTATION = re.compile(
     r"`(?:(?!://)[^`\s])+/(?-i:(?P=path))`", re.I,  # a directory prefix: a URL (``https://host/``) is not one
 )
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
-_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])([ \t]+)\S")
+_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])(?:([ \t]+)\S|[ \t]*$)")  # group 3 is None for an empty item
 _HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _BREAK_RE = re.compile(r" {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*")  # a thematic break
 _UNDERLINE_RE = re.compile(r" {0,3}[-=]+[ \t]*")  # a setext heading's underline
@@ -70,7 +70,8 @@ class _Paragraph:
     A blank line, a heading, a thematic break, a setext underline, a fence and a line that opens a list item end the paragraph. An
     ordered item that starts at a number but 1 and is no sibling of an open item (``kinds``) does not: it continues the paragraph,
     and neither does a marker indented four columns or more past every open item's content. A line indented so far, with no
-    paragraph open, is indented code: it opens no paragraph and no item.
+    paragraph open, is indented code: it opens no paragraph and no item. An empty item cannot interrupt a paragraph either, but
+    its sibling can; what opens an item's own line decides if a paragraph stays open (``_holds_paragraph``).
     """
 
     opens: bool  # whether the last line read opens a list item, set by ``feed``
@@ -108,12 +109,13 @@ class _Paragraph:
             return
         indent, marker = len(item[1]), item[2]
         sibling = min(((i, kind) for i, kind in self.kinds.items() if kind[1] > indent), default=(0, ("", 0)))[1]  # the open item whose content the marker precedes
-        carries = was_open and marker[0].isdigit() and int(marker[:-1]) != 1 and sibling[0] != marker[-1]
+        first = was_open and sibling[0] != marker[-1]  # it would interrupt the paragraph as the first item of a list
+        carries = first and (item[3] is None or (marker[0].isdigit() and int(marker[:-1]) != 1))  # an empty item or a number but 1 cannot
         self.opens = not carries  # a carried line is text of the paragraph, no item
         if not carries:
             self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}  # the sibling it replaces, at whatever indent
             self.kinds[indent] = (marker[-1], _content_col(item))
-            self.open = not _HEADING_RE.match(text[_content_col(item):])  # a heading that opens the item leaves no paragraph open
+            self.open = _holds_paragraph(text[_content_col(item):])
 
     def end_at_fence(self, line: str) -> None:
         """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""
@@ -124,8 +126,26 @@ class _Paragraph:
 
 def _content_col(item: re.Match[str]) -> int:
     """The column where the content of the list item that ``_ITEM_RE`` matched starts."""
-    gap = len(item[3])
-    return len(item[1]) + len(item[2]) + (gap if gap <= 4 else 1)
+    gap = len(item[3] or "")
+    return len(item[1]) + len(item[2]) + (gap if 1 <= gap <= 4 else 1)
+
+
+def _holds_paragraph(content: str) -> bool:
+    """Whether the content of a list item's opening line, from its content column, starts a paragraph.
+
+    An empty item, a heading, a thematic break and indented code do not. A block quote or a nested item holds what its own content does.
+    """
+    while True:
+        if not content.strip() or _HEADING_RE.match(content) or _BREAK_RE.fullmatch(content) or content.startswith("    "):
+            return False
+        nested = _ITEM_RE.match(content)
+        if nested is not None:
+            content = content[_content_col(nested):]
+        elif content.lstrip().startswith(">"):
+            content = content.lstrip()[1:]
+            content = content[content.startswith(" "):]
+        else:
+            return True
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
