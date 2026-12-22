@@ -105,6 +105,8 @@ INSTALLS = [
     ("pip-sync env/a.txt", "env/a.txt"), ("pip install -e env/a.txt", "env/a.txt"), ("pip install --editable ./env/a.txt[dev]", "./env/a.txt"),
     ("conda env create -f env/a.txt", "env/a.txt"), ("conda env update --file env/a.txt", "env/a.txt"), ("mamba env create -f env/a.txt", "env/a.txt"),
     ("micromamba env update -f env/a.txt", "env/a.txt"), ("conda install -n x --file env/a.txt", "env/a.txt"), ("conda create -n x --file env/a.txt", "env/a.txt"),
+    ("python -u -m pip install -r env/a.txt", "env/a.txt"), ("python3 -X dev -m pip install -r env/a.txt", "env/a.txt"), ("python -mpip install -r env/a.txt", "env/a.txt"),
+    ("python -W error -m pip install --upgrade -r env/a.txt", "env/a.txt"),
 ]
 
 
@@ -620,6 +622,32 @@ def test_a_wrong_type_brace_alternative_fails_beside_a_wildcard_that_matches_not
     code, data = _scan(capsys, root, "--fail-on", "fail")
     assert code == 1 and _claims(data) == [(kind, word, "fail")]
     assert why in data["claims"][0]["why"]
+
+
+@pytest.mark.parametrize(("command", "kind", "word", "files", "why"), [
+    ("python tools/*.py", "script_path", "tools/*.py", ("tools/bad.py/keep.txt",), "tools/bad.py is a directory, not a file the command runs"),
+    ("sphinx-build docs/* out", "path", "docs/*", ("docs/source",), "docs/source is a file, not a directory"),
+    ("pip install -r env/*.txt", "path", "env/*.txt", ("env/a.txt/keep.txt",), "env/a.txt is a directory, not a file"),
+], ids=["script", "sphinx", "install"])
+def test_a_wildcard_whose_first_match_is_the_wrong_type_fails(tmp_path, capsys, command, kind, word, files, why):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", *files)
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [(kind, word, "fail")]
+    assert why in data["claims"][0]["why"]
+
+
+@pytest.mark.parametrize("command", ["python tools/*.py", "sphinx-build docs/* out", "pip install -r env/*.txt"])
+def test_a_wildcard_whose_first_match_is_the_right_type_is_ok(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tools/a.py", "docs/source/conf.py", "env/a.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c[2] for c in _claims(data)] == ["ok"]
+
+
+@pytest.mark.parametrize("command", ["python -c 'import pip' -m pip install -r env/a.txt", "python -m pip list -r env/a.txt"])
+def test_a_python_command_that_is_no_pip_install_gives_no_install_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "env/other.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == []
 
 
 @pytest.mark.parametrize("command", ["pip install -r 'env/requirements[dev]'", "pip install -c env/requirements[dev]", "conda env create --file 'env/requirements[dev]'"])

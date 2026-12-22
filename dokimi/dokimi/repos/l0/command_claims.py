@@ -55,7 +55,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
     of that name is ``fail``, even where ``may_be_output`` makes a missing file ``unresolved``, unless ``package``: ``python DIR`` runs
     the ``__main__.py`` of a directory, which is then the match. ``must``: ``file`` or ``directory``, what the command needs the word to be,
-    else ``fail``. A brace is judged for each alternative of a script a command runs and of a word with ``must``, as the combined verdict keeps only the last match."""
+    else ``fail``; a wildcard is judged by its first match. A brace is judged for each alternative of a script a command runs and of a word with ``must``, as the combined verdict keeps only the last match."""
     r = scan.resolve_path(file, word)
     if r:
         matched, directory = scan.matched, False
@@ -63,7 +63,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
             for alt in braces.expand(word) or [word]:
                 if alt != word:
                     scan.resolve_path(file, alt, alt=True)
-                found = scan.matched
+                found = scan.matched or scan.glob_hit  # a wildcard is judged by the first path it matches, as the shell passes it first
                 if found and runs and not scan.is_file(found):
                     main = posixpath.join(found, "__main__.py")
                     if package and scan.is_file(main):
@@ -153,7 +153,12 @@ _INSTALLS: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {
 
 
 def _install(toks: list[str]) -> tuple[list[str], tuple[str, ...], bool] | None:
-    """The words after an install command, the options whose value is a file and whether its other words are; ``None`` for another command."""
+    """The words after an install command, the options whose value is a file and whether its other words are; ``None`` for another command.
+    ``python`` may take options and spell the module ``-mpip`` (``python -u -m pip install``), as :func:`_module_args` reads them."""
+    if toks[0] in ("python", "python3"):
+        name, rest = _module_args(toks)
+        if name == "pip" and rest[:1] == ["install"]:
+            return rest[1:], _PIP, False
     for head, (names, positional) in _INSTALLS.items():
         if tuple(toks[:len(head)]) == head:
             return toks[len(head):], names, positional
@@ -193,20 +198,25 @@ _MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _INTERPRETER_VALUE = frozenset({"-X", "-W", "-Q"})  # the options of `python` that take a value
 
 
-def _module_of(toks: list[str]) -> str:
-    """The module of ``python [options] -m MODULE``; none when the command runs a script, ``-c`` or ``pytest`` (the pytest adapter reads that)."""
+def _module_args(toks: list[str]) -> tuple[str, list[str]]:
+    """The module of ``python [options] -m MODULE`` and the words after it; none when the command runs a script, ``-c`` or ``pytest`` (the pytest adapter reads that)."""
     words = iter(toks[1:])
     for word in words:
         if word == "-m" or word.startswith("-m") and not word.startswith("--"):  # `-m tools.gen` or `-mtools.gen`
             name = next(words, "") if word == "-m" else word[2:]
-            return name if _MODULE.fullmatch(name) and name != "pytest" else ""
+            return (name, list(words)) if _MODULE.fullmatch(name) and name != "pytest" else ("", [])
         if word == "-" or word.startswith("-c"):
-            return ""  # mutation-ok[return-none]: the caller reads a falsy name as no module; after `-c CODE`, `-cCODE` and stdin a later `-m` is an argument
+            return "", []  # mutation-ok[return-none]: the caller reads a falsy name as no module; after `-c CODE`, `-cCODE` and stdin a later `-m` is an argument
         if word in _INTERPRETER_VALUE:
             next(words, None)
         elif not word.startswith("-"):
-            return ""  # mutation-ok[return-none]: the caller reads a falsy name, `""` or `None`, as no module
-    return ""  # mutation-ok[return-none]: the same
+            return "", []  # mutation-ok[return-none]: the caller reads a falsy name as no module
+    return "", []  # mutation-ok[return-none]: the same
+
+
+def _module_of(toks: list[str]) -> str:
+    """The module ``python [options] -m MODULE`` runs (see :func:`_module_args`)."""
+    return _module_args(toks)[0]
 
 
 def _script_index(toks: list[str]) -> int:

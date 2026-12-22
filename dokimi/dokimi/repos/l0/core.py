@@ -274,7 +274,7 @@ class Scan:
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
-        self.matched = ""
+        self.matched = self.glob_hit = ""
         p = raw.strip().rstrip(".,:;")
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
@@ -366,7 +366,7 @@ class Scan:
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
         if branch:
-            self.matched = ""  # a branch is no file of the tree: the suffix match is not the claim's
+            self.matched = self.glob_hit = ""  # a branch is no file of the tree: the suffix match is not the claim's
             return "ok", branch
         notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
@@ -400,6 +400,7 @@ class Scan:
             full = posixpath.normpath(posixpath.join(b, pat))
             hit = self._match(glob_regex(full), is_dir)
             if hit:
+                self.glob_hit = hit
                 return "ok", f"glob {full} -> e.g. {hit}"
         parent = posixpath.dirname(pat)
         if parent and not template and not any(c in parent for c in "*?["):  # a literal parent directory
@@ -408,6 +409,7 @@ class Scan:
         if parent:
             hit = self._match(glob_regex("*/" + pat), is_dir)
             if hit:
+                self.glob_hit = hit
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
         elif bare := self._bare_glob(pat, is_dir, file, near):
             return bare
@@ -437,7 +439,8 @@ class Scan:
                 rx, pre = glob_regex(name), "" if real in ("", ".") else real + "/"  # `real` is literal, no glob
                 hit = self._match(rx, is_dir, pre)
                 if hit:
-                    return "ok", f"glob {full} -> e.g. {posixpath.join(d, posixpath.relpath(hit, real))}"
+                    self.glob_hit = posixpath.join(d, posixpath.relpath(hit, real))
+                    return "ok", f"glob {full} -> e.g. {self.glob_hit}"
             below = [posixpath.normpath(posixpath.join(real, n)) for n in self._probes(name)]  # only the name is filled
             probes = self._probes(full) + below
             failed = failed or self._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
@@ -457,6 +460,7 @@ class Scan:
         rx = glob_regex(pat)
         if not (hits := bare_names.nearest(self, [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n] if not is_dir or self._is_dir(x)], file, near)):
             return None
+        self.glob_hit = hits[0]
         dirs = len({posixpath.dirname(x) for x in hits})
         return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"
 
