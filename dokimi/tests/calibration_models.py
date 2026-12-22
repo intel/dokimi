@@ -336,9 +336,9 @@ def draw_degraded_within_noise(p: Params, seed: int) -> bool:
     return novelty_controls(p, seed)["degraded_within_noise"] is False
 
 
-def draw_added_net_of_noise(p: Params, seed: int) -> bool:
-    """``added_net_of_noise`` above 0.05, which reads as a gain of a few points beyond noise."""
-    return novelty_controls(p, seed)["added_net_of_noise"] > 0.05
+def draw_added_beyond_noise(p: Params, seed: int) -> bool:
+    """The gain is called beyond noise (``added_beyond_noise`` True), the reading the docs give the field (#2116)."""
+    return novelty_controls(p, seed)["added_beyond_noise"] is True
 
 
 def draw_sprt(p: Params, seed: int) -> bool:

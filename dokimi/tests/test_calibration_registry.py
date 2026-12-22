@@ -23,9 +23,7 @@ from tests import calibration_registry as reg
 BASELINE_ROWS = frozenset({
     "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5", "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9",
     "interaction.interval | 8 tasks, base 0.9", "interaction.interval | 12 tasks, base 0.9",
-    "interaction.interval | 8 tasks, base 0.1",
-    "added_net_of_noise | 5 probes", "added_net_of_noise | 12 probes", "added_net_of_noise | 30 probes",
-    "added_net_of_noise | 100 probes", "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5",
+    "interaction.interval | 8 tasks, base 0.1", "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5",
     "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9", "mcnemar.level | 8 tasks x 5 runs, tau 3",
     "mcnemar.level | 12 tasks x 5 runs, tau 1.5", "wilson.interval | 5 trials, rate 0.02",
     "wilson.interval | 5 trials, rate 0.1", "wilson.interval | 8 trials, rate 0.02", "wilson.interval | 8 trials, rate 0.5",
@@ -170,7 +168,8 @@ def test_a_field_or_a_line_that_names_no_property_or_no_entry_is_stale() -> None
 
 @pytest.mark.parametrize("name", ["ci", "ci95", "ci95_added", "ci_lo", "ci_hi", "pass_rate_ci", "pass_rate_ci95", "p",
                                   "p_exact", "p_holm", "p_value", "significant", "significant_adjusted", "noise_floor",
-                                  "degraded_within_noise", "added_net_of_noise", "accuracy_interval", "floor",
+                                  "degraded_within_noise", "added_net_of_noise", "added_beyond_noise",
+                                  "accuracy_interval", "floor",
                                   "n_below_floor", "verdict", "failed"])
 def test_the_name_rule_matches_the_names_of_a_statistic(name: str) -> None:
     assert reg.NAME_RULE.fullmatch(name)

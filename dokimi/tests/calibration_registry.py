@@ -206,11 +206,10 @@ ENTRIES: tuple[Entry, ...] = (
           "content novelty analyze: degraded_within_noise per scoring",
           "one probe an atom of pass probability U(0.1, 0.9); baseline, full and the repeat are three draws, no effect",
           "level", m.draw_degraded_within_noise, tuple(_scores(f"{n} probes", probes=n) for n in (8, 12, 20, 30))),
-    Entry("added_net_of_noise", "novelty/controls.py control_fields",
-          "content novelty analyze: added_net_of_noise per scoring",
-          "the probes of degraded_within_noise; the claim is the docs' reading, that a value above 0.05 is a gain beyond "
-          "noise, so it holds when no-effect runs give one in at most 5%", "level", m.draw_added_net_of_noise,
-          tuple(_scores(f"{n} probes", probes=n) for n in (5, 12, 30, 100))),
+    Entry("added_beyond_noise", "novelty/controls.py control_fields (_beyond_noise)",
+          "content novelty analyze: added_beyond_noise per scoring, beside the point estimate added_net_of_noise",
+          "the probes of degraded_within_noise, no effect; the field calls the gain beyond noise (true)", "level",
+          m.draw_added_beyond_noise, tuple(_scores(f"{n} probes", probes=n) for n in (5, 12, 30, 100))),
     Entry("sprt.errors", "eval/judge_sequential.py sprt",
           "eval judge validate --sequential: PASS or FAIL per variant and the exit code",
           "batches of 10 outcomes at the accuracy p0 (a PASS is the error) or p1 (a FAIL is), up to 120", "level",
@@ -223,9 +222,6 @@ ENTRIES: tuple[Entry, ...] = (
 
 BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
 
-_BOX_2116 = ("#2046 box \"Quantify uncertainty for novelty added net of noise under repeated no-effect draws\" (#2116): "
-             "a difference of two single draws with no interval; the docs say \"`added_net_of_noise` is a point estimate\" "
-             "(docs/skill-novelty.md)")
 _BOX_2118 = ("#2046 box \"Calibrate pass/fail rows with multiple runs per task and disclose coverage where no candidate "
              "meets the target\" (#2118): values in thirds keep the inversion, which \"is not a 95% interval when few tasks "
              "change\" (docs/repo-evaluation-contract.md) and \"is not a 95% interval when few pairs change\" "
@@ -246,10 +242,6 @@ BASELINE: dict[str, str] = {
     "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets in #2119)",
     "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% in #2119)",
     "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% in #2119)",
-    "added_net_of_noise | 5 probes": _BOX_2116,
-    "added_net_of_noise | 12 probes": _BOX_2116,
-    "added_net_of_noise | 30 probes": _BOX_2116,
-    "added_net_of_noise | 100 probes": _BOX_2116,
     "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5": _POOLED,
     "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9": _POOLED,
     "mcnemar.level | 8 tasks x 5 runs, tau 3": _REPEATS,
@@ -279,7 +271,7 @@ def baseline_cases() -> Iterator[tuple[Entry, Cell]]:
 #: A property name that says interval, p, significance, a verdict or a floor of noise, one alternative per form; it
 #: leaves out ``path``, ``prompt``, ``ci_confidence`` and ``ci_method`` (test_the_name_rule_* lists both sides).
 NAME_RULE = re.compile(r"ci|ci95.*|ci_(?:lo|hi).*|.*_ci|.*_ci95|.*interval.*|p|p_.*|.*_p|significan.*"
-                       r"|.*_within_noise|.*_net_of_noise|.*floor|verdict|failed")
+                       r"|.*_within_noise|.*_net_of_noise|.*_beyond_noise|.*floor|verdict|failed")
 
 
 def schema_properties(node: Any, path: str = "") -> Iterator[str]:
@@ -338,6 +330,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "novelty.v1.json:paired.ci95_added": ("clustered_ci.interval",),
     "novelty_retest.v1.json:floor": ("retest.floor",), "novelty_retest.v1.json:n_below_floor": ("retest.floor",),
     "novelty_retest.v1.json:below_floor": ("retest.floor",),
+    "novelty.v1.json:paired.added_beyond_noise": ("added_beyond_noise",),
     "security_report.v1.json:failed": ("repo_security.failed",),
     "security_report.v1.json:arms[].failed": ("repo_security.failed",),
     f"{_SEC}static_arm.ci95": ("wilson.interval",), f"{_SEC}class.ci95": ("wilson.interval",),
@@ -458,11 +451,11 @@ def _retest(firsts: list[float], seconds: list[float]) -> tuple[float | None, in
     return r["floor"], r["n_below_floor"]
 
 
-def _controls(base: bool, full: bool, repeat: bool) -> tuple[float, bool | None]:
+def _controls(base: bool, full: bool, repeat: bool) -> tuple[float, bool | None, bool | None]:
     runs = [m.Run(f"a{i}", arm, ok) for i in range(8)
             for arm, ok in zip(("no_artifact", "full", "no_artifact_repeat"), (base, full, repeat), strict=True)]
     f = control_fields(runs, baseline_arm="no_artifact", with_arm="full", scoring="lenient")
-    return f["added_net_of_noise"], f["degraded_within_noise"]
+    return f["added_net_of_noise"], f["added_beyond_noise"], f["degraded_within_noise"]
 
 
 def _security(base_hits: bool, treat_hits: bool) -> list[str]:
@@ -524,9 +517,14 @@ DEGENERATE: tuple[Degenerate, ...] = (
     Degenerate("sensitivity.significant", "4 queries, every one lost", lambda: _sensitivity([1] * 4, [0] * 4), (None, None, False)),
     Degenerate("retest.floor", "6 items, identical runs", lambda: _retest([i / 10 for i in range(6)], [i / 10 for i in range(6)]), (0.0, 0)),
     Degenerate("retest.floor", "one item", lambda: _retest([0.5], [0.6]), (None, 0)),
-    Degenerate("degraded_within_noise", "8 probes, every answer right", lambda: _controls(True, True, True), (0.0, None)),
-    Degenerate("degraded_within_noise", "8 probes, lost only with the artifact", lambda: _controls(True, False, True), (0.0, False)),
-    Degenerate("added_net_of_noise", "8 probes, no success in any arm", lambda: _controls(False, False, False), (0.0, None)),
+    Degenerate("degraded_within_noise", "8 probes, every answer right", lambda: _controls(True, True, True), (0.0, None, None)),
+    Degenerate("degraded_within_noise", "8 probes, lost only with the artifact", lambda: _controls(True, False, True),
+               (0.0, None, False)),
+    Degenerate("added_beyond_noise", "8 probes, no success in any arm", lambda: _controls(False, False, False), (0.0, None, None)),
+    Degenerate("added_beyond_noise", "8 probes, gained only with the artifact", lambda: _controls(False, True, False),
+               (1.0, True, None)),
+    Degenerate("added_beyond_noise", "8 probes, gained only in the repeat", lambda: _controls(False, False, True),
+               (-1.0, False, None)),
     Degenerate("sprt.errors", "no outcome", lambda: sprt([], 0.8), ("continue", 0)),
     Degenerate("sprt.errors", "20 misses at gate 0.8", lambda: sprt([0.0] * 20, 0.8)[0], "FAIL"),
     Degenerate("repo_security.failed", "no finding in either arm", lambda: _security(False, False), []),

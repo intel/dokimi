@@ -1199,6 +1199,19 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
 
     - `added_net_of_noise` subtracts the floor's `added` from the measured one, over the
       probes that all three arms answered. It is omitted when there are none.
+    - `added_beyond_noise` says whether that gain is beyond noise; read it, not
+      `added_net_of_noise` (#2116). It is `true` when, over the same probes, the atoms with
+      more probes wrong at baseline that are right with the artifact and wrong in the repeat
+      draw than the reverse outnumber the atoms with the reverse, by an exact one-sided sign
+      test below 0.05 (the test of `degraded_within_noise` below, on the gains). It is `false`
+      when they do not, and `null` when fewer than 5 atoms have a sign. In the simulated runs
+      described below, an artifact that does nothing gives an `added_net_of_noise` above 0.05
+      in 11% to 37% of runs at 5 to 100 probes, and `added_beyond_noise` `true` in at most 3.3%.
+      The field is `null` in nearly every run at 5 or 8 probes, 93% at 12, 64% at 20 and 26% at
+      30, and never at 100. When the artifact makes a probe that is wrong at baseline right
+      with a probability of 0.2 beyond its own draw, the field is `true` in 30% of runs at
+      100 probes, 8% at 30, 4% at 20 and about 1% at 12 or fewer: a `false` is no evidence
+      that nothing was added.
     - `degraded_within_noise` is `false` when, over the same probes, the atoms with more
       probes right at baseline that degrade with the artifact and not in the repeat draw
       than the reverse outnumber the atoms with the reverse, by an exact one-sided sign test
@@ -1215,8 +1228,9 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
       91% at 12 probes and 56% at 20. Read `degraded` itself then, not the flag alone.
     - In the review rerun the floor was 5–10% in each direction, and every model's
       `degraded` fell inside it.
-    - `added_net_of_noise` is a point estimate; the floor carries its own `ci95_added` to
-      read it against. The floor is only as wide as the answerer's sampling: at temperature
+    - `added_net_of_noise` is a point estimate with no level (its sd over those runs is 0.20
+      at 5 probes and 0.045 at 100); `added_beyond_noise` is its test, and the floor carries
+      its own `ci95_added`. The floor is only as wide as the answerer's sampling: at temperature
       0 it can read 0.
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
