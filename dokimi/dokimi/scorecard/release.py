@@ -26,6 +26,7 @@ from dokimi.files import InputError
 
 from .release_blocks import quickstart_block
 from .release_sources import EvidenceError, is_html_document, page_lead, read_source, source_url
+from .run_output import log_tail
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -146,7 +147,10 @@ def _failure(exc: EvidenceError) -> dict[str, Any]:
         result["location"] = exc.location
     if exc.http_status is not None:
         result["http_status"] = exc.http_status
-    return {**result, "status": exc.status, "reason": str(exc)}
+    result = {**result, "status": exc.status, "reason": str(exc)}
+    if exc.log_tail:
+        result["log_tail"] = exc.log_tail
+    return result
 
 
 def _status(items: list[dict[str, Any]]) -> str:
@@ -162,9 +166,11 @@ def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
         shell = _selected_shell(spec)
         commands = [_command(text, spec[phase].get("language"), workspace, phase, shell) for phase, text in texts.items()]
         env, _ = _venv(workspace, runner)
-        preflight = spec.get("preflight")
-        if preflight and not runner(preflight, cwd=workspace, env=env, timeout=30).ok:
-            raise EvidenceError("INCONCLUSIVE", "required release hardware or environment is unavailable")
+        if preflight := spec.get("preflight"):
+            probe = runner(preflight, cwd=workspace, env=env, timeout=30)
+            if not probe.ok:
+                raise EvidenceError("INCONCLUSIVE", "required release hardware or environment is unavailable",
+                                    log_tail=_output_tail(probe, workspace))
         _quickstart_command(commands, workspace, env, runner, spec)
 
 
@@ -206,8 +212,10 @@ def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:
     settings = {"HOME": str(home), "USERPROFILE": str(home), "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
                 "PYTHONNOUSERSITE": "1", "VIRTUAL_ENV": str(venv)}
     env = process.Env.only(SYSTEM_ENV, settings)
-    if not runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120).ok:
-        raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment")
+    created = runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120)
+    if not created.ok:
+        raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment",
+                            log_tail=_output_tail(created, workspace))
     bindir = venv_bin(venv)
     interpreter = bindir / ("python.exe" if os.name == "nt" else "python")
     env = process.Env.only(SYSTEM_ENV, {**settings, "PATH": os.pathsep.join([str(bindir), *_host_path()])})
@@ -259,11 +267,12 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
         argv = [selected, "-e", "-c", "\n".join([install, ': > "$DOKIMI_RELEASE_PHASE"', quickstart])]
     result = runner(argv, cwd=workspace, env=env, timeout=600, input=shell_input)
     if phase.is_file():
-        _require_success(result, "documented quickstart", infer_environment=False, location=spec["run"]["source"])
+        _require_success(result, "documented quickstart", workspace, infer_environment=False, location=spec["run"]["source"])
     else:
         source = spec["install"]["source"]
-        _require_success(result, "documented install", location=source)
-        raise EvidenceError("FAIL", "install ended before the documented quickstart ran", location=source)
+        _require_success(result, "documented install", workspace, location=source)
+        raise EvidenceError("FAIL", "install ended before the documented quickstart ran", location=source,
+                            log_tail=_output_tail(result, workspace))
 
 
 def _cmd_script(commands: list[str]) -> str:
@@ -289,13 +298,20 @@ def _cmd_script(commands: list[str]) -> str:
     return "\r\n".join([*lines, "exit 0", ""])
 
 
-def _require_success(result: process.Completed, name: str, *, infer_environment: bool = True,
+def _require_success(result: process.Completed, name: str, workspace: Path, *, infer_environment: bool = True,
                      location: str | None = None) -> None:
     if result.ok:
         return
+    tail = _output_tail(result, workspace)
     if result.timed_out or (infer_environment and _ENV_ERROR.search(result.stderr + result.stdout)):
-        raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}", location=location)
-    raise EvidenceError("FAIL", f"{name} exited {result.returncode}", location=location)
+        raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}", location=location, log_tail=tail)
+    raise EvidenceError("FAIL", f"{name} exited {result.returncode}", location=location, log_tail=tail)
+
+
+def _output_tail(result: process.Completed, workspace: Path) -> str:
+    """The end of stdout then stderr, the workspace path replaced; empty, so no row field, when the run printed nothing
+    (automation.md, `quickstart`)."""
+    return log_tail(result.stdout + result.stderr, workspaces=(str(workspace), str(workspace.resolve())))
 
 
 def _pypi_status_source(item: dict[str, Any]) -> str:
@@ -323,9 +339,9 @@ def _warning(item: dict[str, Any], runner: process.Runner) -> None:
         env, interpreter = _venv(work, runner)
         installed = runner([interpreter, "-m", "pip", "install", "--", f"{item['package']}=={item['final_version']}"],
                            cwd=work, env=env, timeout=600)
-        _require_success(installed, "final release install")
+        _require_success(installed, "final release install", work)
         imported = runner([interpreter, "-W", "always", "-c", _IMPORT_WITH_WARNINGS, item["module"]], cwd=work, env=env, timeout=60)
-        _require_success(imported, "import of final release")
+        _require_success(imported, "import of final release", work)
         successor = item["successor"].casefold()
         if not any(_retirement_warning(line, successor) for line in imported.stderr.splitlines()):
             raise EvidenceError("FAIL", "final release import emitted no warning naming the successor")

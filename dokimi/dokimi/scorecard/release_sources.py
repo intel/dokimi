@@ -45,11 +45,12 @@ _ASCII_SPACES = re.compile(f"[{_ASCII_SPACE}]+")
 
 class EvidenceError(RuntimeError):
     def __init__(self, status: str, reason: str, *, http_status: int | None = None,
-                 location: str | None = None):
+                 location: str | None = None, log_tail: str | None = None):
         super().__init__(reason)
         self.status = status
         self.http_status = http_status
         self.location = location
+        self.log_tail = log_tail
 
 
 def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:

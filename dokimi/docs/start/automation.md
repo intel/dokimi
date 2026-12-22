@@ -78,6 +78,13 @@ these fields. Relative source paths are relative to the specification.
   fail the check.
   Optional `preflight` lists the arguments of a hardware probe. Set
   `workaround` if the corresponding agent install required a command change.
+  When a run fails (the preflight, the creation of the Python environment, the
+  install or the quickstart), its row keeps the end of the output in
+  `log_tail`: the last 15 lines of stdout then stderr, which are captured
+  apart, so their interleaving is lost, each line cut at 500 characters, with
+  URL credentials replaced by `***` and the run's temporary workspace path by
+  `<workspace>`. A run that printed nothing has no `log_tail`. The text output
+  prints the kept lines under the row.
 - `retirements` lists the `package`, `module`, `final_version`, `successor`,
   `readme` and `docs` for each retirement. The check uses PyPI's Simple API
   project status, the opening text on both pages and a clean import of the
@@ -88,7 +95,9 @@ these fields. Relative source paths are relative to the specification.
   inside it, so the theme's links, sidebars and announcement bars outside it
   fall outside the check. Place the retirement banner in the page's main
   content. Use `Archived` as the page title or explicit wording such as
-  `is archived` or `replaced by`. The import warning must name the successor. The
+  `is archived` or `replaced by`. The import warning must name the successor.
+  A failed install or import of the final release keeps its `log_tail`, as
+  for the quickstart. The
   categories `DeprecationWarning` and `PendingDeprecationWarning` qualify by
   category. Other warnings must include retirement wording. An empty list
   explicitly declares no retirements.

@@ -36,6 +36,7 @@ from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
 from .install_golden import field_errors as golden_field_errors
 from .install_golden import matches, slow_reason, unsupported
+from .run_output import log_tail
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -663,7 +664,7 @@ def run_profile(manifest: dict[str, Any], profile: dict[str, Any], *, os_name: s
                                             packages, runner=runner, timeout=install_timeout)
         if timed_out:
             return {**row, "status": "INCONCLUSIVE", "reason": f"install timed out after {install_timeout:g} s",
-                    "log_tail": _tail(log)}
+                    "log_tail": log_tail(log)}
         if rc is None or python is None:
             return {**row, "status": "INCONCLUSIVE", "reason": log}
         if rc:
@@ -673,8 +674,8 @@ def run_profile(manifest: dict[str, Any], profile: dict[str, Any], *, os_name: s
 
 def _install_failure(log: str) -> dict[str, Any]:
     if _ENV_ERROR.search(log):
-        return {"status": "INCONCLUSIVE", "reason": "install hit a network or disk error", "log_tail": _tail(log)}
-    return {"status": "FAIL", "reason": "install through the channel failed", "log_tail": _tail(log)}
+        return {"status": "INCONCLUSIVE", "reason": "install hit a network or disk error", "log_tail": log_tail(log)}
+    return {"status": "FAIL", "reason": "install through the channel failed", "log_tail": log_tail(log)}
 
 
 def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: process.Runner = process.run,
@@ -691,20 +692,16 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
     if found:
         return {"status": "PASS"}
     if found is None:
-        return {"status": "INCONCLUSIVE", "reason": slow_reason(str(golden["success"])), "log_tail": _tail(output)}
+        return {"status": "INCONCLUSIVE", "reason": slow_reason(str(golden["success"])), "log_tail": log_tail(output)}
     if _ENV_ERROR.search(output):
-        return {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error", "log_tail": _tail(output)}
+        return {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error", "log_tail": log_tail(output)}
     if done.timed_out:
         reason = "golden path timed out"
     elif not done.ok:
         reason = f"golden path failed with exit {done.returncode}"
     else:
         reason = f"success pattern {golden['success']!r} does not match the output"
-    return {"status": "FAIL", "reason": reason, "log_tail": _tail(output)}
-
-
-def _tail(text: str, lines: int = 15) -> str:
-    return redact_url_credentials("\n".join(text.strip().splitlines()[-lines:]))
+    return {"status": "FAIL", "reason": reason, "log_tail": log_tail(output)}
 
 
 def worst(rows: list[dict[str, Any]]) -> str:
