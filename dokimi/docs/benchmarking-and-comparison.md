@@ -436,8 +436,13 @@ Tango's in at least 97% from 2 to 30 pairs
 so it can exclude 0 where p is 0.05 or more; p and the Holm correction still
 give the verdict. Values in thirds or halves are not pass/fail and keep the
 inversion: over the mean pass rate of 3 runs a pair, that interval is not a 95%
-interval when few pairs change (90% to 97% coverage with an effect at 8 to 30
-pairs in a simulation). `ci_method` is `sign_flip_inversion` otherwise; an
+interval when few pairs change (in 2,000 simulated arms a cell, 90.1% coverage
+with an effect at 12 pairs near a pass rate of 0.9 and 93.1% near 0.5; over 2,
+3 and 5 runs at 8 to 30 pairs, short of 94.03% in 10 of 36 cells, 92.0% at 12
+pairs over 5 runs). An arm does not record how many runs a value pools, so it cannot
+take the interval a `repo compare` gate row of several cells a task takes
+(`tango_score_clustered`, which covers at least 96.0% of those cells,
+[#2118](https://github.com/intel/dokimi/issues/2118)). `ci_method` is `sign_flip_inversion` otherwise; an
 `arms.json` written before this method holds `student_t`, `percentile_bootstrap`
 or `degenerate` there, and `p_ttest` (with `p_wilcoxon`, `n_wilcoxon`) instead of
 `p`, and the report still renders it.

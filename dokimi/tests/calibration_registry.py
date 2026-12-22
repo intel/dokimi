@@ -31,6 +31,7 @@ from dokimi.novelty.controls import clustered_ci, control_fields
 from dokimi.novelty.retest import retest_summary
 from dokimi.novelty.sensitivity import paired_delta
 from dokimi.repos import security
+from dokimi.repos.compare import sign_flip_summary
 from tests import calibration_models as m
 
 Claim = Literal["coverage", "level"]
@@ -109,10 +110,16 @@ ENTRIES: tuple[Entry, ...] = (
           "the population delta E[expit(z + 1) - expit(z)]", "coverage", m.draw_pass_fail_interval,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=1) for b in (0.1, 0.5, 0.9) for n in (8, 12))),
     Entry("paired_test.runs_in_thirds_interval", "eval/sign_flip.py sign_flip_row (sign_flip_interval)",
-          "repo compare: a gate row of 3 runs a task, delta [95% CI] with delta.method sign_flip_inversion",
+          "arms run: ci_lo and ci_hi of an arm whose values are pass rates over 3 reps, ci_method sign_flip_inversion",
           "the tasks of paired_test.pass_fail_interval with 3 runs a task and arm, each value a pass rate in thirds",
           "coverage", m.draw_pass_fail_interval,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=3) for b in (0.5, 0.9) for n in (8, 12))),
+    Entry("compare.gate_runs_interval", "repos/compare.py sign_flip_summary (pass_rate_interval.score_counts)",
+          "repo compare: a gate row of 2 or more runs a task, delta [95% CI] with delta.method tango_score_clustered",
+          "the tasks of paired_test.runs_in_thirds_interval, each pair counting its runs as repo compare's do",
+          "coverage", m.draw_gate_runs_interval,
+          tuple(_scores(f"{n} tasks x {r} runs, base {b}", n=n, base=b, effect=1.0, runs=r)
+                for r in (3, 5) for b in (0.5, 0.9) for n in (8, 12))),
     Entry("arm_significance.holm", "eval/stats.py apply_correction (adjust_pvalues, Holm)",
           "arms run: summary.per_arm.<arm>.significance.p_adjusted and significant_adjusted",
           "k arms with no effect against one baseline on the scores of paired_test.level; the claim is family-wise",
@@ -223,9 +230,9 @@ ENTRIES: tuple[Entry, ...] = (
 BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
 
 _BOX_2118 = ("#2046 box \"Calibrate pass/fail rows with multiple runs per task and disclose coverage where no candidate "
-             "meets the target\" (#2118): values in thirds keep the inversion, which \"is not a 95% interval when few tasks "
-             "change\" (docs/repo-evaluation-contract.md) and \"is not a 95% interval when few pairs change\" "
-             "(docs/benchmarking-and-comparison.md)")
+             "meets the target\" (#2118): an arm's values in thirds keep the inversion, which \"is not a 95% interval "
+             "when few pairs change\" (docs/benchmarking-and-comparison.md); \"An arm does not record how many runs a "
+             "value pools\" (docs/benchmarking-and-comparison.md), so it cannot take compare.gate_runs_interval's")
 _BOX_2119 = ("#2046 box \"Test the 2-by-2 interaction contrast under tied or near-ceiling pass/fail outcomes\" (#2119): "
              "near a pass rate of 0 or 1 the contrasts are mostly ties and one-sided")
 _POOLED = ("documented: a pass rate pooled over repeats of a task; \"with repeats of one task it is too narrow\" "
@@ -237,8 +244,8 @@ _REPEATS = ("documented: McNemar over (task, repeat) cells when the effect diffe
 #: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
 #: when its cell passes.
 BASELINE: dict[str, str] = {
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5": _BOX_2118 + " (93.1% at 2,000 datasets in #2118)",
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9": _BOX_2118 + " (90.1% at 2,000 datasets in #2118)",
+    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5": _BOX_2118 + " (93.1% at 2,000 datasets, seeds 1000..2999)",
+    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9": _BOX_2118 + " (90.1% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets in #2119)",
     "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% in #2119)",
     "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% in #2119)",
@@ -396,6 +403,13 @@ def _paired(t: list[float], c: list[float]) -> dict:
     return {k: r[k] for k in SHOWN}
 
 
+def _gate(t: list[float], c: list[float], runs: int = 3) -> dict:
+    pairs = [{"task": f"t{i}", "baseline": b, "treatment": a, "delta": a - b, "n_baseline": runs, "n_treatment": runs}
+             for i, (a, b) in enumerate(zip(t, c, strict=True))]
+    r = sign_flip_summary(pairs, "gate")
+    return {"lo": r["delta"]["lo"], "hi": r["delta"]["hi"], "p": r["p"], "method": r["delta"]["method"]}
+
+
 def _mcnemar(t: list[bool], c: list[bool]) -> dict:
     r = binary_stats.mcnemar_test(t, c)
     return {k: r[k] for k in ("ci_lo", "ci_hi", "p_exact", "significant")}
@@ -480,6 +494,12 @@ DEGENERATE: tuple[Degenerate, ...] = (
                {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),
     Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task at 2/3 in both arms",
                lambda: _paired([2 / 3] * 8, [2 / 3] * 8), OPEN),
+    # compare.gate_runs_interval: every task tied keeps the inversion's open ends; a constant shift is no spread, so
+    # the design effect is 1 and the interval is the run pairs' (#2118)
+    Degenerate("compare.gate_runs_interval", "8 tasks, every task at 2/3 in both arms", lambda: _gate([2 / 3] * 8, [2 / 3] * 8),
+               {"lo": None, "hi": None, "p": None, "method": "sign_flip_inversion"}),
+    Degenerate("compare.gate_runs_interval", "8 tasks, every task from 1/3 to 2/3", lambda: _gate([2 / 3] * 8, [1 / 3] * 8),
+               {"lo": 0.0154, "hi": 0.5888, "p": 0.007812, "method": "tango_score_clustered"}),
     Degenerate("arm_significance.holm", "3 arms of 8 equal scores", lambda: _holm(5.0),
                {"a0": (None, None), "a1": (None, None)}),
     Degenerate("interaction.level", "8 questions, all scores equal", lambda: _interaction(5.0), OPEN),

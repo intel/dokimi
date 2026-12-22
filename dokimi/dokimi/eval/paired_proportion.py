@@ -34,7 +34,7 @@ def pass_fail_counts(treatment: Sequence[float], baseline: Sequence[float]) -> t
     return sum(t > b for t, b in pairs), sum(t < b for t, b in pairs)
 
 
-def _tango_statistic(d: float, gained: int, lost: int, n: int) -> float:
+def _tango_statistic(d: float, gained: float, lost: float, n: float) -> float:
     """Tango's continuity-corrected score statistic for ``p10 - p01 = d``; it decreases in ``d``."""
     b, c = gained, lost
     a2 = 2 * n
@@ -73,8 +73,9 @@ def paired_delta_interval(gained: int, lost: int, n: int, confidence: float = 0.
     return round(lo, 4), round(hi, 4)
 
 
-def paired_delta_ends(gained: int, lost: int, n: int, confidence: float = 0.95) -> tuple[float, float]:
-    """The ends of :func:`paired_delta_interval` before rounding, for a caller that rounds them off zero itself."""
+def paired_delta_ends(gained: float, lost: float, n: float, confidence: float = 0.95) -> tuple[float, float]:
+    """The ends of :func:`paired_delta_interval` before rounding, for a caller that rounds them off zero itself.
+    The counts may be fractional: :func:`dokimi.eval.pass_rate_interval.score_counts` scales them (#2118)."""
     if n < 1 or gained < 0 or lost < 0 or gained + lost > n:
         raise ValueError(
             f"need n >= 1 and 0 <= gained, 0 <= lost, gained + lost <= n: got {gained}, {lost} of {n}"
