@@ -221,6 +221,21 @@ def test_role_main_is_the_first_role_token_in_any_ascii_case(role, landmark):
     assert _lead(f"<p>Before</p><div role='{role}'><p>Inside</p></div><p>After</p>") == ("Page", expected)
 
 
+def test_text_after_a_landmark_closed_over_an_open_paragraph_is_outside_it(tmp_path):
+    """automation.md, `retirements`: "announcement bars outside it fall outside the check": `</main>` ends a `<p>` whose
+    end tag HTML lets a page omit, so a banner that follows it does not join the landmark's block."""
+    html = ("<html><body><div><main><p>Introduction</main> This package is deprecated and replaced by example.next."
+            "</div></body></html>")
+    assert page_lead(html) == ("", "Introduction")
+    assert _banner(tmp_path, html) == {"action": 2, "item": "example docs banner", **BANNER_FAIL}
+
+
+def test_text_before_a_landmark_opened_over_an_open_paragraph_is_outside_it():
+    """automation.md, `retirements`: the blocks are read "from inside" the landmark, so the text of an open `<p>` before
+    `<main>` is not joined to the text inside it."""
+    assert _lead("<div><p>Before<main>Inside text</main></div>") == ("Page", "Inside text")
+
+
 def test_a_role_attribute_with_no_value_is_no_landmark():
     """automation.md, `retirements`: only `role="main"` marks the content: a bare `role` does not."""
     assert _lead("<p>Before</p><div role><p>Inside</p></div>") == ("Page", "Before Inside")

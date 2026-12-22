@@ -253,6 +253,7 @@ class _Lead(HTMLParser):
         if self._landmark is None:
             if tag not in self._VOID and _main_landmark(tag, attrs):
                 self._landmark, self._landmark_depth = tag, 1
+                self._active = None  # The text before the landmark ends here, so none of what follows joins it.
         elif tag == self._landmark:
             self._landmark_depth += 1
 
@@ -261,6 +262,7 @@ class _Lead(HTMLParser):
             self._landmark_depth -= 1
             if not self._landmark_depth:
                 self._landmark = None
+                self._active = None  # An omitted `</p>` ends here: the text after the landmark is its own block.
 
     def _add_part(self, text: str) -> None:
         if self._landmark is not None:

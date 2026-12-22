@@ -26,7 +26,7 @@ from dokimi.files import InputError
 
 from .release_blocks import quickstart_block
 from .release_sources import EvidenceError, is_html_document, page_lead, read_source, source_url
-from .run_output import log_tail
+from .run_output import joined, log_tail
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -311,7 +311,7 @@ def _require_success(result: process.Completed, name: str, workspace: Path, *, i
 def _output_tail(result: process.Completed, workspace: Path) -> str:
     """The end of stdout then stderr, the workspace path replaced; empty, so no row field, when the run printed nothing
     (automation.md, `quickstart`)."""
-    return log_tail(result.stdout + result.stderr, workspaces=(str(workspace), str(workspace.resolve())))
+    return log_tail(joined(result.stdout, result.stderr), workspaces=(str(workspace), str(workspace.resolve())))
 
 
 def _pypi_status_source(item: dict[str, Any]) -> str:

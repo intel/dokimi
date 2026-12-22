@@ -36,7 +36,7 @@ from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
 from .install_golden import field_errors as golden_field_errors
 from .install_golden import matches, slow_reason, unsupported
-from .run_output import log_tail
+from .run_output import joined, log_tail
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -298,7 +298,7 @@ def create(spec: dict[str, Any], env: Path, python: str, packages: list[str], *,
         if left <= 0:
             return env_python(env, spec["kind"]), 1, log, True
         done = runner(cmd, timeout=left, env=tool_env())
-        log += done.stdout + done.stderr
+        log = joined(log, done.stdout, done.stderr)
         if not done.ok:
             return env_python(env, spec["kind"]), done.returncode, log, done.timed_out
     return env_python(env, spec["kind"]), 0, log, False
@@ -687,7 +687,7 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
     """
     done = runner([str(python), "-c", str(golden["run"])], cwd=cwd, timeout=golden.get("timeout") or timeout,
                   env=tool_env(golden.get("env")))
-    output = done.stdout + done.stderr
+    output = joined(done.stdout, done.stderr)
     found = matches(str(golden["success"]), output) if done.ok else False
     if found:
         return {"status": "PASS"}

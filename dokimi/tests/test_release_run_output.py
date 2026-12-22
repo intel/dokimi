@@ -21,7 +21,7 @@ from dokimi import process
 from dokimi.artifacts import load_artifact
 from dokimi.cli import parse_args
 from dokimi.scorecard.build import Evidence, Inputs, build
-from dokimi.scorecard.install import golden_check
+from dokimi.scorecard.install import create, golden_check
 from dokimi.scorecard.record_findings import verify_release_item
 from dokimi.scorecard.release import check_items
 from dokimi.scorecard.run_output import LINE_CUT, WORKSPACE, log_tail
@@ -135,6 +135,23 @@ def test_a_failed_quickstart_keeps_either_stream_and_no_field_when_nothing_was_p
     assert ("log_tail" in row) == (kept is not None)
 
 
+def test_stderr_after_unterminated_stdout_starts_its_own_line(tmp_path):
+    """automation.md, `quickstart`: "the last 15 lines of stdout then stderr": stdout that ends without a newline does not
+    take the first stderr line into its own, which the 500-character cut would then drop with the diagnostic."""
+    row = _row(tmp_path, {"shell": (1, "x" * 500, "ImportError: example\n", False)})
+    assert row["log_tail"] == "x" * 500 + "\nImportError: example"
+    row = _row(tmp_path, {"shell": (1, "x" * 501, "ImportError: example\n", False)})
+    assert row["log_tail"] == "x" * 500 + LINE_CUT + "\nImportError: example"
+
+
+def test_a_passing_preflight_lets_the_quickstart_run(tmp_path):
+    """automation.md, `quickstart`: only a failed preflight keeps its output and ends the row: a probe that exits 0
+    is followed by the install and the quickstart."""
+    row = _row(tmp_path, {"preflight": (0, "device found\n", "", False), "shell": (1, "", "boom\n", False)},
+               preflight=["probe"])
+    assert (row["reason"], row["log_tail"]) == ("documented quickstart exited 1", "boom")
+
+
 def test_a_timed_out_quickstart_is_inconclusive_with_what_it_printed_before_the_kill(tmp_path):
     """automation.md: "an execution timeout leaves an inconclusive record"; it keeps the output printed before the kill."""
     row = _row(tmp_path, {"shell": (process.TIMEOUT_RC, "downloading model\n", "50%\r75%\r", True)})
@@ -217,6 +234,30 @@ def test_eval_install_cuts_a_line_over_the_bound(tmp_path, line, kept):
 
     row = golden_check(Path("python"), {"run": "import example", "success": "ok"}, tmp_path, runner=run)
     assert (row["status"], row["log_tail"]) == ("FAIL", f"{kept}\nexit")
+
+
+def test_eval_install_keeps_a_network_error_of_the_golden_path_inconclusive_with_its_output(tmp_path):
+    """docs/start/automation.md, `quickstart`: `eval install` keeps `log_tail` through the same helper, here for a golden
+    path that fails on a network error; stderr starts its own line after stdout that has no final newline."""
+    def run(argv, **kwargs):
+        return process.Completed(tuple(map(str, argv)), 1, b"fetching", b"Could not resolve host: pypi.example.invalid\n")
+
+    row = golden_check(Path("python"), {"run": "import example", "success": "ok"}, tmp_path, runner=run)
+    assert row == {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error",
+                   "log_tail": "fetching\nCould not resolve host: pypi.example.invalid"}
+
+
+def test_the_output_of_the_install_commands_keeps_a_line_boundary_between_them():
+    """docs/start/automation.md, `quickstart`: the output of the install step is kept by line: a command that ends its
+    output without a newline does not share a line with the next one's."""
+    outputs = iter([(b"created", b""), (b"", b"ERROR: no matching distribution\n")])
+
+    def run(argv, **kwargs):
+        stdout, stderr = next(outputs)
+        return process.Completed(tuple(map(str, argv)), 0 if stdout else 1, stdout, stderr)
+
+    _, rc, log, _ = create({"kind": "pip"}, Path("env"), "python", ["example"], runner=run)
+    assert (rc, log) == (1, "created\nERROR: no matching distribution\n")
 
 
 @POSIX_SHELL

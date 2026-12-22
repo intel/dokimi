@@ -15,6 +15,16 @@ LINE_CUT = " [line cut at 500 characters]"
 WORKSPACE = "<workspace>"
 
 
+def joined(*streams: str) -> str:
+    """The captured ``streams`` one after another, a newline between two that would otherwise share a line."""
+    text = ""
+    for stream in streams:
+        if text and stream and not text.endswith("\n"):
+            text += "\n"
+        text += stream
+    return text
+
+
 def log_tail(text: str, lines: int = TAIL_LINES, *, workspaces: Iterable[str] = ()) -> str:
     """The last ``lines`` lines of ``text``, split as `str.splitlines` does, URL credentials redacted.
 
