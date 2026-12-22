@@ -15,7 +15,7 @@ from dokimi.artifacts import schema_errors
 from dokimi.repos.arms import skill_usage
 from dokimi.repos.events import convert
 from dokimi.repos.process_metrics import process_metrics
-from dokimi.repos.shell_glob import shell_glob_matches
+from dokimi.repos.shell_glob import glob_words, shell_glob_matches
 from dokimi.repos.shell_walk import shell_walked
 from dokimi.repos.transcript import Transcript
 
@@ -231,6 +231,24 @@ def test_a_brace_of_more_alternatives_than_a_path_is_read_with_still_names_each_
     names = [chr(ord("a") + n) for n in range(17)]
     got = _used(_claude((f"cat .claude/skills/{{{','.join(names)}}}/SKILL.md", "ok")), installed=tuple(reversed(names)))
     assert got["skills_used"] == names
+
+
+def test_a_brace_of_the_cap_of_alternatives_is_expanded_and_one_over_it_is_literal():
+    def brace(n: int) -> str:
+        return "x/{" + ",".join(f"a{i}" for i in range(n)) + "}"
+
+    assert shell_glob_matches(brace(256), "x/a255")
+    assert not shell_glob_matches(brace(257), "x/a256")
+
+
+def test_a_command_with_a_glob_and_an_unclosed_quote_has_no_glob_words():
+    assert glob_words("cat x/* 'unclosed") is None
+    assert glob_words("cat x/*") == ["cat", "x/\ue000"]
+
+
+def test_a_brace_with_a_space_is_no_comma_brace():
+    assert glob_words("cat x/{a, b}") is None
+    assert glob_words("cat x/{a,b}") == ["cat", "x/\ue003a\ue004b\ue005"]
 
 
 Y_GLOB, X_READ = ".claude/skills/y/*", ".claude/skills/x/SKILL.md"
