@@ -223,8 +223,6 @@ ENTRIES: tuple[Entry, ...] = (
 
 BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
 
-_BOX_2114 = ("#2046 box \"Check the skill sensitivity interval under constant per-query deltas and few queries\" (#2114): "
-             "at 5 queries x 1 repeat many samples move every query alike and give a zero-width interval")
 _BOX_2116 = ("#2046 box \"Quantify uncertainty for novelty added net of noise under repeated no-effect draws\" (#2116): "
              "a difference of two single draws with no interval; the docs say \"`added_net_of_noise` is a point estimate\" "
              "(docs/skill-novelty.md)")
@@ -248,7 +246,6 @@ BASELINE: dict[str, str] = {
     "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets in #2119)",
     "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% in #2119)",
     "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% in #2119)",
-    "sensitivity.interval | 5 queries x 1, delta -0.2": _BOX_2114 + " (92.0% at 2,000 datasets in #2114)",
     "added_net_of_noise | 5 probes": _BOX_2116,
     "added_net_of_noise | 12 probes": _BOX_2116,
     "added_net_of_noise | 30 probes": _BOX_2116,
@@ -521,9 +518,10 @@ DEGENERATE: tuple[Degenerate, ...] = (
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, all successes",
                lambda: clustered_ci({f"a{i}": [1.0] * 3 for i in range(5)}), [0.2904, 1.0]),
-    Degenerate("sensitivity.interval", "8 queries, every rate equal", lambda: _sensitivity([1] * 8, [1] * 8), (0.0, 0.0, False)),
-    Degenerate("sensitivity.significant", "8 queries, every one lost", lambda: _sensitivity([1] * 8, [0] * 8), (-1.0, -1.0, True)),
-    Degenerate("sensitivity.significant", "4 queries, every one lost", lambda: _sensitivity([1] * 4, [0] * 4), (-1.0, -1.0, False)),
+    # every query moving alike opens both ends (#2114); significant stays the sign test of 6 or more queries
+    Degenerate("sensitivity.interval", "8 queries, every rate equal", lambda: _sensitivity([1] * 8, [1] * 8), (None, None, False)),
+    Degenerate("sensitivity.significant", "8 queries, every one lost", lambda: _sensitivity([1] * 8, [0] * 8), (None, None, True)),
+    Degenerate("sensitivity.significant", "4 queries, every one lost", lambda: _sensitivity([1] * 4, [0] * 4), (None, None, False)),
     Degenerate("retest.floor", "6 items, identical runs", lambda: _retest([i / 10 for i in range(6)], [i / 10 for i in range(6)]), (0.0, 0)),
     Degenerate("retest.floor", "one item", lambda: _retest([0.5], [0.6]), (None, 0)),
     Degenerate("degraded_within_noise", "8 probes, every answer right", lambda: _controls(True, True, True), (0.0, None)),

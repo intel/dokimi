@@ -23,7 +23,7 @@ from tests import calibration_registry as reg
 BASELINE_ROWS = frozenset({
     "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5", "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9",
     "interaction.interval | 8 tasks, base 0.9", "interaction.interval | 12 tasks, base 0.9",
-    "interaction.interval | 8 tasks, base 0.1", "sensitivity.interval | 5 queries x 1, delta -0.2",
+    "interaction.interval | 8 tasks, base 0.1",
     "added_net_of_noise | 5 probes", "added_net_of_noise | 12 probes", "added_net_of_noise | 30 probes",
     "added_net_of_noise | 100 probes", "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5",
     "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9", "mcnemar.level | 8 tasks x 5 runs, tau 3",
