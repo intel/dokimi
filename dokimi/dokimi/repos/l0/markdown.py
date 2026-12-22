@@ -37,6 +37,8 @@ _PATH_NOTATION = re.compile(
 )
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 _ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])([ \t]+)\S")
+_HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+_TICKS_RE = re.compile(r"(\\*)(`+)")
 
 
 @dataclass
@@ -57,6 +59,60 @@ class Pieces:
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
     strong: set[int] = field(default_factory=set)  # indexes in ``spans`` of a bold name at the head of a list item, a path span only
+
+
+class _Paragraph:
+    """The code span a paragraph leaves open across its lines, which hides a bold name at the head of a later line.
+
+    A blank line, a heading, a fence and a line that opens a list item end the paragraph and the span with it. An
+    ordered item that starts at a number but 1 and is no sibling of an open item (``kinds``) does not: it continues the paragraph.
+    A span that no backtick run closes before the paragraph ends is no span (``ended``): its backticks are text.
+    """
+
+    def __init__(self) -> None:
+        self.ticks = 0  # the length of the backtick run that opened the span, 0 when none is open
+        self.kinds: dict[int, str] = {}  # indent -> the marker kind of the item last read there
+        self.blank = True
+        self.ended = False  # the last line ended a paragraph that held an open span, which no backtick run closed
+        self.closed = False  # the last line closed the span that was open at its start
+
+    def _ends(self, line: str, after_blank: bool) -> bool:
+        """Whether ``line`` ends the paragraph before it; it also tracks the list items in ``kinds``."""
+        text = line.expandtabs(4)
+        item = _ITEM_RE.match(text)
+        if not line.strip() or _HEADING_RE.match(text):
+            if line.strip():
+                self.kinds.clear()
+            return True
+        if item is None:
+            if after_blank and not line[:1].isspace():
+                self.kinds.clear()  # a paragraph at the margin ends the list
+            return False
+        indent, marker = len(item[1]), item[2]
+        for deeper in [i for i in self.kinds if i > indent]:
+            del self.kinds[deeper]
+        carries = not after_blank and marker[0].isdigit() and int(marker[:-1]) != 1 and self.kinds.get(indent) != marker[-1]
+        if not carries:
+            self.kinds[indent] = marker[-1]
+        return not carries
+
+    def feed(self, line: str) -> bool:
+        """Read a line outside a fence; whether it starts inside a code span of the paragraph before it."""
+        after_blank, self.blank = self.blank, not line.strip()
+        end = self._ends(line, after_blank)
+        self.ended = end and bool(self.ticks)
+        if end:
+            self.ticks = 0
+        start = carried = self.ticks
+        self.closed = False
+        for m in _TICKS_RE.finditer(line):
+            run = len(m[2]) - (not self.ticks and len(m[1]) % 2)  # a backtick escaped outside a span opens none
+            if run and not self.ticks:
+                self.ticks = run
+            elif run == self.ticks:
+                self.closed = self.closed or bool(carried)
+                carried = self.ticks = 0
+        return bool(start)
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -98,11 +154,34 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _add_strong(pieces: Pieces, n: int, line: str, root_files: Container[str]) -> None:
-    """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line."""
-    if name := strong_names.head(line, root_files):
+def _add_strong(pieces: Pieces, para: _Paragraph, held: list[int], gone: set[int], n: int, line: str, root_files: Container[str]) -> None:
+    """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
+
+    A name read inside a code span that began on an earlier line waits in ``held`` until the span closes (then it is in ``gone``)
+    or the paragraph ends first, when the backticks are text and the name stays.
+    """
+    inside = para.feed(line)
+    if para.ended:
+        held.clear()
+    name = strong_names.head(line, root_files)
+    if name is not None:
         pieces.strong.add(len(pieces.spans))
         pieces.spans.append((n, name, line))
+        if inside:
+            held.append(len(pieces.spans) - 1)
+    if para.closed:
+        gone.update(held)
+        held.clear()
+
+
+def _drop(pieces: Pieces, gone: set[int]) -> None:
+    """Remove the spans at the indexes ``gone`` and renumber ``strong``."""
+    if not gone:
+        return
+    keep = [i for i in range(len(pieces.spans)) if i not in gone]
+    new = {old: i for i, old in enumerate(keep)}
+    pieces.spans = [pieces.spans[i] for i in keep]
+    pieces.strong = {new[i] for i in pieces.strong if i in new}
 
 
 def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
@@ -118,6 +197,9 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     fence: Fence | None = None
     marker = ""
     items: list[tuple[int, int]] = []
+    para = _Paragraph()
+    held: list[int] = []  # the bold names read inside a code span that has not closed yet
+    gone: set[int] = set()  # those that the span then closed over
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
@@ -140,6 +222,8 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
             _close_items(items, line)
+            para = _Paragraph()
+            held.clear()
             continue
         if fence is not None:
             # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
@@ -153,10 +237,11 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        _add_strong(out, n, line, root_files)
+        _add_strong(out, para, held, gone, n, line, root_files)
         spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
         out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
+    _drop(out, gone)
     return out
