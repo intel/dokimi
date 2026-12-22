@@ -405,7 +405,8 @@ directory takes a new run only once they are removed too. `content novelty retes
 A planned cell is one arm (`--arms`) over the artifact: its model the answerer
 (`PROVIDER/MODEL`), its task the `--artifact` reference. The plan's subject is the artifact, pinned by the
 digest of the files it measures; its suite, the probes the run makes from it, is pinned
-by that digest, the extractor and the settings that decide them (`run_config`: the
+by that digest, the artifact's name, description and frontmatter (the extractor is sent
+the first two, a shortened candidate keeps the third), the extractor and the settings that decide them (`run_config`: the
 seed, the atom cap, the probe kinds, the arms, the prompts' digest, ...); its grader by
 the judges, `--judge-aggregate`, `--judge2` and the prompts' digest. An arm has no
 verdict of its own, so an arm that answered a probe is `inconclusive` (its detail

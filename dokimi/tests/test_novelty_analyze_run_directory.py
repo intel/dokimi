@@ -351,3 +351,20 @@ def test_the_answerer_s_provider_is_part_of_the_plan_s_cells_and_digest(skill, t
     assert {c["model"] for c in cli_plan["cells"]} == {"claude-cli/answerer-m"}
     assert not {c["cell_id"] for c in api["cells"]} & {c["cell_id"] for c in cli_plan["cells"]}
     assert api_digest != cli_digest
+
+
+def test_the_skill_s_name_and_description_are_part_of_the_suite_and_the_plan_digest(skill, tmp_path, monkeypatch):
+    """#1944 review: the extractor is sent the skill's name and description and the shortened candidates keep
+    its frontmatter, so a skill whose body is the same under another description is another measurement."""
+    def plan(name: str) -> tuple[dict, str]:
+        _models(monkeypatch)
+        _analyze(monkeypatch, "--out-dir", name)
+        return (load_artifact("plan", tmp_path / name / "plan.v1.json"),
+                load_artifact("result", tmp_path / name / "result.v1.json")["plan_digest"])
+
+    first, first_digest = plan("first")
+    (skill / "SKILL.md").write_text(SKILL.replace("for training runs", "for inference"), encoding="utf-8")
+    described, described_digest = plan("described")
+    assert described["subjects"] == first["subjects"]  # the measured body is the same
+    assert described["suites"][0]["hash"] != first["suites"][0]["hash"]
+    assert described_digest != first_digest
