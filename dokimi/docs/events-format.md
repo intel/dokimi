@@ -92,7 +92,7 @@ shell moved leave it out.
 `read` event since their files are not known (`cat .claude/skills/x/*` gives
 `.claude/skills/x/*`; `cd .claude/skills/x && cat *` gives the same). Each is made
 workspace-relative with the `cd` before the part applied, unquoted: a quoted `*`,
-`?` or `[` is written in brackets (`[*]`), as a literal one. A relative operand
+`?`, `[`, `{` or `}` (and a brace that is no comma brace) is written in brackets (`[*]`), as a literal one. A relative operand
 after the shell moved, or at a directory the walker cannot follow, is left out, as
 a relative read is; a `Bash` call Claude Code refused has none. `skills_used` matches it against each
 installed skill's `SKILL.md` ([contract §4.1](repo-evaluation-contract.md#41-eventsjsonl)),

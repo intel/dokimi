@@ -13,13 +13,19 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Callable
 from fnmatch import fnmatchcase
 from typing import Any
 
 from dokimi.brace_alternatives import expand as expand_braces
 
+from .event_format import followed_path
 from .transcript import relative_path
 
+MAX_BRACE_ALTERNATIVES = 256  # a comma brace spells more than the 16 of dokimi.brace_alternatives: ``{a,b,...}`` of 17 skills
+_CLASS = re.compile(r"\[[!^]?\]?[^\]]*\]")  # a bracket class, whole: a ``[^`` inside one is no negation
+_WILD = re.compile(r"[*?\[{]")
+_OPEN, _CLOSE = "\ue006", "\ue007"  # a literal brace, out of the way of the brace expansion
 _MAGIC = {"*": "\ue000", "?": "\ue001", "[": "\ue002", "{": "\ue003", ",": "\ue004", "}": "\ue005"}
 _UNMARK = {v: k for k, v in _MAGIC.items()}
 _COMMA_BRACE = re.compile(r"\{[^\s{}'\"\\$`]*,[^\s{}'\"\\$`]*\}")
@@ -71,23 +77,44 @@ def is_glob(word: str) -> bool:
 
 
 def pattern(word: str) -> str:
-    """A word of :func:`glob_words` as a pattern of :func:`shell_glob_matches`: its quoted ``*``, ``?`` and ``[`` are literal."""
-    return "".join(_UNMARK[c] if c in _UNMARK else f"[{c}]" if c in "*?[" else c for c in word)
+    """A word of :func:`glob_words` as a pattern of :func:`shell_glob_matches`: its quoted ``*``, ``?``, ``[``, ``{`` and
+    ``}`` are literal, as is a brace that is no comma brace."""
+    return "".join(_UNMARK[c] if c in _UNMARK else f"[{c}]" if c in "*?[{}" else c for c in word)
 
 
 def glob_matches(pattern: str, path: str) -> bool:
     """``pattern`` as a shell reads an unquoted glob: ``*``, ``?`` and ``[...]`` match inside one path part and never
-    a ``/`` or a leading ``.``."""
+    a ``/`` or a leading ``.``; ``[^...]`` negates a class as ``[!...]`` does."""
     parts, names = pattern.split("/"), path.split("/")
     return len(parts) == len(names) and all(
-        fnmatchcase(name, part) and not (name.startswith(".") and not part.startswith("."))
+        fnmatchcase(name, _CLASS.sub(_negated, part)) and not (name.startswith(".") and not part.startswith("."))
         for part, name in zip(parts, names, strict=True))  # mutation-ok[flip-bool]: the lengths are equal, compared just before
 
 
-def shell_glob_matches(pattern: str, path: str) -> bool:
+def _negated(match: re.Match[str]) -> str:
+    """A bracket class with Bash's ``^`` negation as the ``!`` of :func:`~fnmatch.fnmatchcase`."""
+    text = match.group()
+    return "[!" + text[2:] if text.startswith("[^") else text
+
+
+def shell_glob_matches(pattern: str, path: str, resolve: Callable[[str], str | None] | None = None) -> bool:
     """:func:`glob_matches` after the comma braces of ``pattern`` are expanded, as the shell expands them first
-    (``.claude/skills/x/{SKILL,README}.md``)."""
-    return any(glob_matches(alt, path) for alt in expand_braces(pattern) or [pattern])
+    (``.claude/skills/x/{SKILL,README}.md``, up to :data:`MAX_BRACE_ALTERNATIVES` alternatives, a quoted brace staying literal),
+    and the ``..`` of its literal directories followed (with the workspace's ``resolve`` for links)."""
+    hidden = _followed(pattern, resolve).replace("[{]", _OPEN).replace("[}]", _CLOSE)
+    return any(glob_matches(alt.replace(_OPEN, "[{]").replace(_CLOSE, "[}]"), path)
+               for alt in expand_braces(hidden, MAX_BRACE_ALTERNATIVES) or [hidden])
+
+
+def _followed(pattern: str, resolve: Callable[[str], str | None] | None) -> str:
+    """``pattern`` with the ``..`` among its leading literal directories followed (:func:`~dokimi.repos.event_format.followed_path`:
+    ``.claude/skills/x/../x/*`` is ``.claude/skills/x/*``); one after a glob part, or a pattern leaving the workspace, is kept."""
+    parts = pattern.split("/")
+    literal = next((n for n, part in enumerate(parts) if _WILD.search(part)), len(parts))
+    if ".." not in parts[:literal] or parts[0] == "":
+        return pattern
+    head = followed_path("/".join([*parts[:literal], "_"]), resolve).removesuffix("_")
+    return head + "/".join(parts[literal:]) if literal < len(parts) else head.rstrip("/")
 
 
 def globbed_field(globbed: list[str], workdir: str | None) -> dict[str, Any]:

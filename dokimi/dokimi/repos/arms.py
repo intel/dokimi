@@ -347,7 +347,7 @@ def skill_usage(events: list[dict[str, Any]], installed: list[str], expected: st
 
 def _event_skills(e: dict[str, Any], installed: list[str], resolve: Callable[[str], str | None] | None) -> list[str]:
     """The installed skills one event shows: a ``Skill`` call's, a read ``SKILL.md``'s, or those whose ``SKILL.md`` a glob
-    of a command matches, in the order the shell lists them (sorted by path)."""
+    of a command matches, in the order the shell lists them: each operand's by path, the operands in the command's order."""
     name = None
     if e.get("kind") == "tool" and e.get("name") == "Skill":  # mutation-ok[drop-clause]: only a Skill event has a skill (events._tool_event)
         name = str(e.get("skill") or "").split(":")[-1]  # a plugin skill is plugin:name
@@ -356,5 +356,5 @@ def _event_skills(e: dict[str, Any], installed: list[str], resolve: Callable[[st
         if len(parts) == 4 and "/".join(parts[:2]) == SKILLS_DIR and parts[3] == "SKILL.md":
             name = parts[2]
     elif e.get("kind") == "command" and isinstance(globs := e.get("globbed"), list):
-        return sorted(n for n in installed if any(shell_glob_matches(str(g), f"{SKILLS_DIR}/{n}/SKILL.md") for g in globs))
+        return [n for g in globs for n in sorted(s for s in installed if shell_glob_matches(str(g), f"{SKILLS_DIR}/{s}/SKILL.md", resolve))]
     return [name] if name in installed else []

@@ -15,6 +15,7 @@ from dokimi.artifacts import schema_errors
 from dokimi.repos.arms import skill_usage
 from dokimi.repos.events import convert
 from dokimi.repos.process_metrics import process_metrics
+from dokimi.repos.shell_glob import shell_glob_matches
 from dokimi.repos.shell_walk import shell_walked
 from dokimi.repos.transcript import Transcript
 
@@ -54,6 +55,10 @@ SHAPES = [
     ("cat .claude/skills/x/\\**", [], [".claude/skills/x/[*]*"], False),  # an escaped * is literal
     ("cat .claude/skills/x/{SKILL,README}*", [], [".claude/skills/x/{SKILL,README}*"], True),
     ("cat .claude/skills/*?/SKILL.md", [], [".claude/skills/*?/SKILL.md"], True),
+    ("cd .claude/skills/x && cat ../x/*", [], [".claude/skills/x/../x/*"], True),  # the .. is followed when the glob is matched
+    ('cat ".claude/skills/x/{SKILL,README}"*', [], [".claude/skills/x/[{]SKILL,README[}]*"], False),  # a quoted brace is no brace
+    ("cat .claude/skills/x/[^R]KILL.md", [], [".claude/skills/x/[^R]KILL.md"], True),  # Bash negates with ^ too
+    ("cat .claude/skills/x/[^S]KILL.md", [], [".claude/skills/x/[^S]KILL.md"], False),
     (f"head -n 5 {F} | LC_ALL=C cat", [F], [], True),
     (f"cat {F} |", [], [], False),  # an empty stage passes nothing on
     (f"cat {F} | sed -n 1,80p", [], [], False),  # a sed stage is not read for what it prints
@@ -192,6 +197,34 @@ def test_a_glob_of_several_skills_uses_them_in_path_order():
     got = _used(_claude(("cat .claude/skills/*/SKILL.md", "ok")), installed=("y", "x", "z"), expected="x")
     assert got["skills_used"] == ["x", "y", "z"]
     assert got["skill_selected_correct"] is True
+
+
+def test_the_operands_of_one_command_give_their_skills_in_the_command_order():
+    got = _used(_claude((f"cat .claude/skills/y/* {G}", "ok")), installed=("x", "y"), expected="y")
+    assert got["skills_used"] == ["y", "x"]
+    assert got["skill_selected_correct"] is True
+
+
+def test_a_brace_of_more_alternatives_than_a_path_is_read_with_still_names_each_skill():
+    names = [chr(ord("a") + n) for n in range(17)]
+    got = _used(_claude((f"cat .claude/skills/{{{','.join(names)}}}/SKILL.md", "ok")), installed=tuple(reversed(names)))
+    assert got["skills_used"] == names
+
+
+def test_a_literal_brace_of_a_glob_word_is_no_brace_expansion():
+    glob = ".claude/skills/x/[{]SKILL,README[}]*"
+    assert not shell_glob_matches(glob, F)
+    assert shell_glob_matches(glob, ".claude/skills/x/{SKILL,README}.md")
+    assert shell_glob_matches(".claude/skills/x/{SKILL,README}*", F)
+
+
+def test_a_dotdot_of_the_literal_directories_follows_the_workspace_links():
+    links = {".claude/skills/link/../x": "elsewhere/x"}  # ``link`` is a link to a directory elsewhere
+    assert shell_glob_matches(".claude/skills/x/../x/*", F)
+    assert shell_glob_matches(".claude/skills/link/../x/*", F)
+    assert not shell_glob_matches(".claude/skills/link/../x/*", F, links.get)
+    assert not shell_glob_matches(".claude/skills/*/../x/*", F)  # past a glob part the .. is kept
+    assert not shell_glob_matches("../skills/x/*", F)
 
 
 def test_a_piped_read_is_guidance_read_and_a_glob_is_not():
