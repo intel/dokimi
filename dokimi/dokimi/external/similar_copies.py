@@ -129,28 +129,25 @@ def _jaccard(a: np.ndarray, b: np.ndarray) -> float:
     return common / (a.size + b.size - common)
 
 
-def _description_edges(
-    groups: dict[int, dict[frozenset[str], int]], body_pairs: Sequence[tuple[int, int]]
-) -> list[tuple[int, int]]:
+def _merge_description_pairs(
+    parent: list[int], groups: dict[int, dict[frozenset[str], int]], body_pairs: Sequence[tuple[int, int]]
+) -> None:
     same_body = (combinations(group.items(), 2) for group in groups.values())
     similar_body = (product(groups[i].items(), groups[j].items()) for i, j in body_pairs)
-    return [
-        (i, j)
-        for (left, i), (right, j) in chain.from_iterable(chain(same_body, similar_body))
-        if _description_jaccard(left, right) >= NEAR_DUPLICATE_JACCARD
-    ]
+    for (left, i), (right, j) in chain.from_iterable(chain(same_body, similar_body)):
+        if find_root(parent, i) != find_root(parent, j) and _description_jaccard(left, right) >= NEAR_DUPLICATE_JACCARD:
+            _union(parent, i, j)
 
 
-def near_copy_edges(
-    descriptions: Sequence[str], bodies: Sequence[str], candidates: Sequence[int]
-) -> list[tuple[int, int]]:
-    """Find pairs with both similar bodies and similar descriptions."""
+def _merge_near_copies(
+    parent: list[int], descriptions: Sequence[str], bodies: Sequence[str], candidates: Sequence[int]
+) -> None:
+    """Connect pairs with both similar bodies and similar descriptions."""
     memo: dict[str, int] = {}
     perm_a, perm_b = _permutations()
     first: dict[bytes, int] = {}
     hashes: dict[int, np.ndarray] = {}
     groups: dict[int, dict[frozenset[str], int]] = defaultdict(dict)
-    edges = []
     for i in candidates:
         body = bodies[i]
         if len(body.split(maxsplit=SHINGLE_WORDS - 1)) < SHINGLE_WORDS:
@@ -162,15 +159,13 @@ def near_copy_edges(
         description = descriptions[i]
         words = _description_tokens(description) or frozenset({" ".join(description.lower().split())})
         previous = groups[representative].setdefault(words, i)
-        if previous != i:
-            edges.append((i, previous))
+        _union(parent, i, previous)
     signatures = {i: minhash_signature(h, perm_a, perm_b) for i, h in hashes.items()}
     body_pairs = [
         (i, j) for i, j in _candidate_pairs(signatures)
         if _jaccard(hashes[i], hashes[j]) >= NEAR_COPY_JACCARD
     ]
-    edges.extend(_description_edges(groups, body_pairs))
-    return sorted((min(i, j), max(i, j)) for i, j in edges)
+    _merge_description_pairs(parent, groups, body_pairs)
 
 
 def collapse(descriptions: Sequence[str], bodies: Sequence[str]) -> CopyPlan:
@@ -188,8 +183,7 @@ def collapse(descriptions: Sequence[str], bodies: Sequence[str]) -> CopyPlan:
         else:
             first[key] = i
     originals = sorted(first.values())
-    for i, j in near_copy_edges(descriptions, bodies, originals):
-        _union(parent, i, j)
+    _merge_near_copies(parent, descriptions, bodies, originals)
     rep_of = tuple(find_root(parent, i) for i in range(n))
     return CopyPlan(rep_of=rep_of, kind=tuple(_kind(i, rep_of[i], keys) for i in range(n)))
 

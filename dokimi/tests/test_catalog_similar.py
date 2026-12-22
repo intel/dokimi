@@ -74,8 +74,9 @@ def test_shingle_hashes_of_short_and_empty_bodies():
 
 def test_minhash_confirms_a_pair_only_above_the_jaccard_floor():
     descriptions = ["Port NumPy code"] * 2
-    assert similar_copies.near_copy_edges(descriptions, [PORT_BODY, PORT_BODY], [0, 1]) == [(0, 1)]
-    assert similar_copies.near_copy_edges(descriptions, [PORT_BODY, OTHER_BODY], [0, 1]) == []
+    edited = PORT_BODY.replace("call number 3", "call number three", 1)
+    assert similar_copies.collapse(descriptions, [PORT_BODY, edited]).rep_of == (0, 0)
+    assert similar_copies.collapse(descriptions, [PORT_BODY, OTHER_BODY]).rep_of == (0, 1)
 
 
 def test_top_k_pairs_is_empty_for_a_single_skill():
@@ -308,6 +309,22 @@ def test_body_copies_with_distinct_descriptions_enter_lsh_once(monkeypatch):
     assert candidate_counts == [1]
     assert plan.rep_of == (0,) * len(bodies)
     assert plan.kind == ("original",) + ("near",) * (len(bodies) - 1)
+
+
+def test_connected_descriptions_skip_redundant_overlap_checks(monkeypatch):
+    original_jaccard = similar_copies._description_jaccard
+    comparisons = []
+
+    def count_comparisons(left, right):
+        comparisons.append((left, right))
+        return original_jaccard(left, right)
+
+    monkeypatch.setattr(similar_copies, "_description_jaccard", count_comparisons)
+    variants = ["classic", "compact", "complete", "current", "portable", "standard"]
+    descriptions = [f"Port NumPy arrays to the device with the {variant} wrapper" for variant in variants]
+    plan = similar_copies.collapse(descriptions, [PORT_BODY] * len(descriptions))
+    assert plan.rep_of == (0,) * len(descriptions)
+    assert len(comparisons) == len(descriptions) - 1
 
 
 def test_neighbour_search_and_trigger_frequencies_use_only_representatives():
