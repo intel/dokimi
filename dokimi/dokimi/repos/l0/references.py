@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
 from markdown_it.rules_inline import StateInline
+from markdown_it.rules_inline.link import link as _link
 
 from dokimi import markdown_blocks
 
@@ -50,17 +51,36 @@ def _image_opener(src: str, start: int) -> bool:
     return (end - begin) % 2 == 0
 
 
+def _link_at(state: StateInline, at: int) -> bool:
+    """Whether markdown-it's link rule reads a link that starts at ``at``; the position of the state stays."""
+    kept = state.pos
+    state.pos = at
+    found = _link(state, True)
+    state.pos = kept
+    return found
+
+
+def _note_literal(state: StateInline, label_end: int) -> None:
+    """Record the target of the parentheses after a defined reference, which are text; spans are cut out as `split` cuts them, to match its link."""
+    src = state.src
+    literal = _LINK_RE.match(_SPAN_RE.sub("", src[label_end:]))
+    if literal is not None and "\n" not in literal.group(0):  # `split` reads a link on one physical line, so a target over two lines is no entry of its links
+        # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
+        line_of_bracket = state.env["dokimi_line"] + src.count("\n", 0, label_end)
+        state.env["dokimi_literal"].append((line_of_bracket, literal.group(1)))
+
+
 def _reference(state: StateInline) -> tuple[int, str, str] | None:
     """The full or collapsed reference that starts at the position, as (line, label, reference as written), else None.
 
-    A shortcut ``[label]``, an image, a footnote, a link ``[text][a](b)`` whose ``a`` is not defined and a label with a bracket in it are no use.
+    A shortcut ``[label]``, an image, a footnote, a link ``[text][a](b)`` whose ``a`` is not defined and ``[a](b)`` parses as an inline link, and a label with a bracket in it are no use.
     """
     src, start = state.src, state.pos
     if src[start] != "[" or src[start + 1:start + 2] == "^" or _image_opener(src, start):
         return None
     if src is not state.env["dokimi_content"]:  # the alt text of an image is read on its own, apart from the line count
         return None
-    if state.env["dokimi_label_span"][0] <= start <= state.env["dokimi_label_span"][1]:  # the label of the reference just recorded
+    if any(first <= start <= last for first, last in state.env["dokimi_label_spans"]):  # the label of a reference recorded in this block
         return None
     text_end = state.md.helpers.parseLinkLabel(state, start, True)
     if text_end < 0 or src[text_end + 1:text_end + 2] != "[":
@@ -73,18 +93,14 @@ def _reference(state: StateInline) -> tuple[int, str, str] | None:
     if "[" in _ESCAPE.sub("", label) or not normalizeReference(label):
         return None
     if src[label_end + 1:label_end + 2] == "(":
-        if normalizeReference(label) not in state.env.get("references", {}):
-            return None  # an undefined label before "(" is the text of an inline link
-        # a defined one is a reference, and the parentheses after it are text; spans are cut out as `split` cuts them, to match its link
-        literal = _LINK_RE.match(_SPAN_RE.sub("", src[label_end:]))
-        if literal is not None and "\n" not in literal.group(0):  # `split` reads a link on one physical line, so a target over two lines is no entry of its links
-            # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
-            line_of_bracket = state.env["dokimi_line"] + src.count("\n", 0, label_end)
-            state.env["dokimi_literal"].append((line_of_bracket, literal.group(1)))
+        if normalizeReference(label) in state.env.get("references", {}):
+            _note_literal(state, label_end)
+        elif _link_at(state, text_end + 1):
+            return None  # an undefined label before "(" that parses as an inline link is the text of that link
     # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
     line = state.env["dokimi_line"] + src.count("\n", 0, start)
     # mutation-ok[swap-addsub]: a later `[` cannot start at text_end - 1: the `]` at text_end would close its text, leaving no `[` of this label
-    state.env["dokimi_label_span"] = (text_end + 1, label_end)
+    state.env["dokimi_label_spans"].append((text_end + 1, label_end))
     return line, _LINE_BREAK.sub(" ", label), _LINE_BREAK.sub(" ", src[start:label_end + 1])
 
 
@@ -112,7 +128,7 @@ def read_references(text: str) -> References:
         # mutation-ok[drop-clause]: every inline token of the block pass has a line range; the test is for the type checker
         if tok.type == "inline" and tok.map is not None:
             env["dokimi_content"], env["dokimi_line"] = tok.content, tok.map[0] + 1
-            env["dokimi_label_span"] = (-1, -1)
+            env["dokimi_label_spans"] = []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
     found.literal = env["dokimi_literal"]
     found.uses = [(n, label, written, lines[n - 1]) for n, label, written in env["dokimi_uses"]]

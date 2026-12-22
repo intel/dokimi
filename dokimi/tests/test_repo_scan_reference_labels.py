@@ -164,6 +164,22 @@ def test_adjacent_undefined_references_make_no_claim_across_their_labels(capsys,
     assert [(c[3], c[4]) for c in claims] == [("[a][missing]", "fail"), ("[b][gone]", "fail")] and code == 1
 
 
+def test_a_reference_in_the_text_of_a_reference_keeps_the_outer_label_out_of_a_pair(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[see [a][x]][y][b][z]\n")
+    assert [(c[3], c[4]) for c in claims] == [("[see [a][x]][y]", "fail"), ("[a][x]", "fail"), ("[b][z]", "fail")] and code == 1
+
+
+@pytest.mark.parametrize("rest", ["(unclosed", "(two words)"])
+def test_an_undefined_reference_followed_by_parentheses_that_are_no_link_is_a_failed_use(capsys, tmp_path, rest):
+    claims, code = _scan(capsys, tmp_path, f"[guide][missing]{rest}\n")
+    assert [(c[3], c[4], c[5]) for c in claims] == [("[guide][missing]", "fail", "no reference definition [missing] in AGENTS.md")] and code == 1
+
+
+def test_an_undefined_label_before_parentheses_that_are_a_link_is_the_text_of_that_link(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[guide][missing](docs/guide.md)\n")
+    assert [(c[3], c[4]) for c in claims] == [("docs/guide.md", "ok")] and code == 0
+
+
 @pytest.mark.parametrize("use", ["[guide][ok](appendix)", "[ok][](appendix)", "[ok][ok](appendix)"])
 def test_a_defined_reference_followed_by_parentheses_is_a_use_and_the_parentheses_are_text(capsys, tmp_path, use):
     claims, code = _scan(capsys, tmp_path, f"{use}\n\n[ok]: docs/guide.md\n")
