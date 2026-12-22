@@ -18,6 +18,7 @@ import statistics
 from pathlib import Path
 from typing import TypeGuard
 
+from dokimi.artifacts import checked_if_stamped
 from dokimi.digest_entries import listed_entries
 from dokimi.eval.correlation import pearson
 from dokimi.novelty.measure import BASELINE_ARM
@@ -85,9 +86,10 @@ def _artifact_files(path: Path) -> list[Path]:
     return sorted(p for p in entries if p.match(FILE_NAME) or p.match(RUN_FILE_NAME))
 
 
-def load_runs(path: Path) -> dict[str, dict]:
+def load_runs(path: Path, flag: str = "") -> dict[str, dict]:
     """The novelty artifacts under ``path`` (a directory, searched recursively, or one file),
-    keyed by the artifact ref. A ref that appears twice is ambiguous and refused."""
+    keyed by the artifact ref. A ref that appears twice is ambiguous and refused, and so is a file
+    stamped ``novelty.v1`` that lacks a key its schema requires (named with ``flag``, the option ``path`` was given to)."""
     files = [path] if path.is_file() else _artifact_files(path)
     if not files:
         raise InputError(f"no {FILE_NAME} or {RUN_FILE_NAME} under {path}; point at `content novelty analyze` output")
@@ -106,7 +108,7 @@ def load_runs(path: Path) -> dict[str, dict]:
             raise InputError(f"{file} has no non-empty string artifact ref; it is not a novelty artifact")
         if ref in runs:
             raise InputError(f"artifact {ref} appears twice under {path}; keep one run per item")
-        runs[ref] = artifact
+        runs[ref] = checked_if_stamped("novelty", artifact, file, flag=flag)
     return runs
 
 

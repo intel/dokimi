@@ -13,9 +13,13 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable
 import sys
+from typing import TYPE_CHECKING
 
 from dokimi.files import InputError
 from dokimi.model_names import UNKNOWN_VENDOR, vendor_of
+
+if TYPE_CHECKING:
+    from dokimi.novelty.client import LLMClient
 
 
 def judge_refs(args: argparse.Namespace) -> list[tuple[str, str]]:
@@ -236,6 +240,15 @@ def measure_less(args: argparse.Namespace) -> str:
     flags = [text for name, text in (("tier", "a cheaper --tier"), ("max_atoms", "a lower --max-atoms"))
              if hasattr(args, name)]
     return f"measure less ({', '.join(flags)})" if flags else "measure less"
+
+
+def cost_block(client: LLMClient, cap: float | None) -> dict:
+    """The cli_output cost block of a command's model calls (``eval graph`` and ``eval coverage`` emit it)."""
+    spend = client.spend()
+    spent = round(spend.spent_usd, 6)
+    return {"spent_usd": spent, "cap_usd": cap, "calls": spend.calls,
+            "priced": not spend.unpriced_calls if spend.calls else None,
+            "remaining_usd": round(cap - spent, 6) if cap is not None and not spend.unpriced_calls else None}
 
 
 def spend_cap(args: argparse.Namespace, provider: str | None = None):

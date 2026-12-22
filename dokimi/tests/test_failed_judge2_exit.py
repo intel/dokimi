@@ -89,12 +89,13 @@ def test_regrade_samples_with_seed_0_unless_told_otherwise():
 
 def test_regrade_asks_five_calls_at_a_time_unless_told_otherwise():
     lock = threading.Lock()
-    state = {"now": 0, "peak": 0}
+    state = {"now": 0, "peak": 0, "seen": 0}
 
     def transport(prompt, system):
         with lock:
-            state["now"] += 1
+            state["now"], state["seen"] = state["now"] + 1, state["seen"] + 1
             state["peak"] = max(state["peak"], state["now"])
+        poll_until(lambda: state["now"] >= 5 or state["seen"] > 5, 30)  # the first five in at once, however slowly
         poll_until(lambda: state["now"] >= 6, 0.5)  # a sixth worker, if the pool has one, joins within this
         with lock:
             state["now"] -= 1

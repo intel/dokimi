@@ -94,10 +94,40 @@ class InputError(ValueError):
     error_code = "input"  # the cli_output.v1 error code of its --json document (cli_output.ERROR_CODES)
 
 
+JSON_TYPES = {list: "an array", dict: "an object", bool: "a boolean", int: "a number", float: "a number",
+              type(None): "null", str: "a string"}  # a parsed JSON value's type -> how a message names it
+
+
 class CredentialsError(InputError):
     """A harness that is not signed in: still exit 2, but its --json document says ``no_credentials``."""
 
     error_code = "no_credentials"
+
+
+def unlistable(path: str | os.PathLike[str]) -> str | None:
+    """Why the directory at ``path`` cannot be listed or searched, as ``cannot be listed (Permission denied)``, or None.
+
+    A path that is not there or is not a directory gives None: the caller's own refusal names it. Before Python 3.14
+    ``Path.is_file()`` and its kin raise ``PermissionError`` under a directory like this where they answer False from 3.14,
+    so a command that reads a file under a directory it was given checks it here first (#2020).
+    """
+    try:
+        with os.scandir(path):
+            pass
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        return f"cannot be listed ({exc.strerror or exc})"
+    if not os.access(path, os.X_OK):  # listed, but no child can be statted
+        return "cannot be searched (Permission denied)"
+    return None
+
+
+def refuse_unlistable_dir(path: str | os.PathLike[str], flag: str) -> None:
+    """:class:`InputError` ``<flag>: <path> cannot be listed (Permission denied)`` for a directory :func:`unlistable` refuses."""
+    why = unlistable(path)
+    if why:
+        raise InputError(f"{flag}: {path} {why}")
 
 
 def refuse_device(path: str | os.PathLike[str], flag: str | None = None) -> None:

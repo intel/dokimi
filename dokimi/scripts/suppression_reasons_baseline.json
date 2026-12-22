@@ -38,7 +38,6 @@
  "scripts/check_test_timing.py": 10,
  "scripts/ci_local.py": 2,
  "scripts/cli_spend_controls.py": 1,
- "scripts/docs/gen_reference.py": 1,
  "scripts/mutate_changed.py": 4,
  "scripts/refresh_docker_run_golden.py": 1,
  "scripts/refresh_fidelity_golden.py": 1,

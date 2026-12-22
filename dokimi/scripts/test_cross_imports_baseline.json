@@ -1,6 +1,5 @@
 {
  "tests/test_687_low.py": 1,
- "tests/test_agent_sandbox.py": 1,
  "tests/test_answering_stack_p_step2.py": 1,
  "tests/test_arms_checkpoint.py": 1,
  "tests/test_arms_output_errors.py": 1,
@@ -45,7 +44,6 @@
  "tests/test_eval_tasks_generate_graph.py": 1,
  "tests/test_eval_writers_save_artifact.py": 3,
  "tests/test_evidence_protocol.py": 8,
- "tests/test_example_runner_processes.py": 1,
  "tests/test_exit_sites.py": 2,
  "tests/test_harbor_results.py": 1,
  "tests/test_harness_wrapper_contract.py": 1,

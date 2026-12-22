@@ -16,9 +16,9 @@ import pytest
 
 from dokimi.artifacts import load_artifact
 from dokimi.cli import build_parser, main
-from dokimi.eval_coverage import coverage_report, load_graph, read_labels
-from dokimi.novelty.client import LLMClient
-from dokimi.novelty.needs import PROMPT_VERSION
+from dokimi.eval_coverage import Mapping, coverage_report, load_graph
+from dokimi.novelty.client import LLMClient, UnparseableReply
+from dokimi.novelty.needs import PROMPT_VERSION, build_need_graph
 from tests.cli_refusal import refusal
 
 BODY_MARKER = "BODY-ONLY-SECRET-STEP"
@@ -71,13 +71,15 @@ def test_graph_is_built_from_name_and_description_only_and_scores_with_coverage(
     assert len(prompts) == 1 and "Edit Excel workbooks safely" in prompts[0]
     assert BODY_MARKER not in prompts[0]
     data = load_artifact("need_graph", out)
-    assert data["provenance"] == {"model": "anthropic/m1", "prompt_version": PROMPT_VERSION, "draws": 1}
+    assert data["provenance"] == {"model": "anthropic/m1", "prompt_version": PROMPT_VERSION, "draws": 1,
+                                  "removed": {"goal_label": 0}}
     assert {n["confirmed_by"] for n in data["nodes"]} == {"hypothesis"}
-    (_skill_dir := tmp_path / "xlsx" / "evals").mkdir()
-    (_skill_dir / "evals.json").write_text(json.dumps({"evals": [
-        {"id": "save", "prompt": "save it", "needs": ["n1"]}]}), encoding="utf-8")
-    report = coverage_report(load_graph(out), read_labels(tmp_path / "xlsx"), "xlsx")
-    assert [g["id"] for g in report["gaps"]] == ["n2"] and not report["problems"]
+    report = coverage_report(load_graph(out), [Mapping("save", "evals.json", ("n1",))], "xlsx",
+                             map_info={"file": "coverage-map.json", "entries": 1, "graph_digest": "0" * 64},
+                             mapper={"model": "m", "prompt_version": "p", "draws": 1, "mapped": 1, "reused": 0,
+                                     "user_confirmed": 0, "stale_confirmations": 0, "removed_entries": 0,
+                                     "unknown_nodes": 0, "mean_agreement": None, "split_evals": [], "noise": None})
+    assert [g["id"] for g in report["gaps"]] == ["n2"]
     assert "3 nodes (core 1, rare_critical 1, out_of_scope 1)" in result.stdout
 
 
@@ -459,8 +461,8 @@ def test_a_blank_description_is_refused_before_the_call(tmp_path, monkeypatch, c
     assert prompts == [] and not out.exists()
 
 
-def test_the_default_graph_author_is_recorded_in_provenance(tmp_path, monkeypatch, capsys):
-    from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
+def test_the_default_graph_author_is_the_bedrock_extract_model_not_the_judge(tmp_path, monkeypatch, capsys):
+    from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF
 
     _stub(monkeypatch, REPLY)
     out = tmp_path / "g.json"
@@ -468,7 +470,8 @@ def test_the_default_graph_author_is_recorded_in_provenance(tmp_path, monkeypatc
     result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
 
     assert result.returncode == 0, result.stderr
-    assert load_artifact("need_graph", out)["provenance"]["model"] == f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
+    assert load_artifact("need_graph", out)["provenance"]["model"] == DEFAULT_EXTRACT_MODEL_REF
+    assert DEFAULT_EXTRACT_MODEL_REF == "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
 
 
 def test_a_reply_whose_nodes_or_edges_are_not_lists_is_refused_not_crashed(tmp_path, monkeypatch, capsys):
@@ -528,14 +531,19 @@ def test_a_cut_off_unmetered_reply_is_not_published_as_a_graph(tmp_path, monkeyp
         assert result.out == ""
 
 
-def test_an_unusable_unmetered_reply_writes_nothing_and_no_warning_for_a_graph(tmp_path, monkeypatch, capsys):
-    _stub(monkeypatch, {"nodes": []})
+@pytest.mark.parametrize("nodes", [[], [{"id": "goal", "text": "Goal: edit workbooks", "path_class": "core"}]])
+def test_an_unusable_unmetered_reply_fails_without_a_retry(tmp_path, capsys, nodes):
+    from dokimi.llm import FakeAdapter, use_adapter
+
     out = tmp_path / "g.json"
+    with use_adapter(FakeAdapter(json.dumps({"nodes": nodes}))) as model:
+        result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-usd", "5", "--json")
 
-    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-usd", "5")
-
-    assert result.returncode == 1 and "nothing was written" in result.stderr
-    assert "could not be metered" not in result.stderr and not out.exists()
+    doc = json.loads(result.stdout)
+    assert doc["status"] == "failed" and doc["cost"]["calls"] == 1
+    assert len(model.requests) == 1
+    assert result.returncode == 1 and "no usable need node" in result.stderr
+    assert "asking once more" not in result.stderr and not out.exists()
 
 
 def test_a_full_disk_while_probing_hard_links_is_refused_not_a_traceback(tmp_path, monkeypatch, capsys):
@@ -556,3 +564,124 @@ def test_a_full_disk_while_probing_hard_links_is_refused_not_a_traceback(tmp_pat
 
     assert result.returncode == 2 and "No space left" in result.stderr
     assert prompts == [] and not out.exists()
+
+
+def _replies(monkeypatch, *replies) -> list[str]:
+    """Each model call gets the next reply (the last one repeats); a string is sent as-is, anything else as JSON."""
+    sent: list[str] = []
+
+    def transport(self, prompt, system, *, accept=None, draw=0):
+        if self.cap is not None:  # the real transport reserves a slot per provider request, as its adapter does
+            self.cap.before_call(self.model)
+        reply = replies[min(len(sent), len(replies) - 1)]
+        sent.append(prompt)
+        return reply if isinstance(reply, str) else json.dumps(reply), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    return sent
+
+
+def test_a_goal_restatement_node_is_dropped_with_its_edges_and_counted(tmp_path, monkeypatch, capsys):
+    goal = {"id": "n0", "text": "Goal: edit Excel workbooks safely", "type": "intent", "path_class": "core"}
+    _stub(monkeypatch, {"nodes": [goal, *REPLY["nodes"]],
+                        "edges": [{"from": "n0", "to": "n1", "kind": "requires"},
+                                  {"from": "n1", "to": "n0", "kind": "requires"}, *REPLY["edges"]]})
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    data = load_artifact("need_graph", out)
+    assert [n["text"] for n in data["nodes"]] == [n["text"] for n in REPLY["nodes"]]
+    assert all("n0" not in (e["from"], e["to"]) for e in data["edges"])
+    assert data["provenance"]["removed"] == {"goal_label": 1}
+
+
+def test_a_caller_that_names_no_draw_asks_for_draw_0(monkeypatch):
+    # Draw 0 keeps the response cache entries of the novelty command, which passes no draw.
+    draws: list[int] = []
+
+    def transport(self, prompt, system, *, accept=None, draw=None):
+        draws.append(draw)
+        return json.dumps(REPLY), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    client = LLMClient(model="m")
+
+    build_need_graph("xlsx", "Edit Excel workbooks safely", client=client)
+    client.json_object("a prompt")
+
+    assert draws == [0, 0]
+
+
+def test_json_object_refuses_a_raw_control_character_unless_the_caller_allows_it():
+    reply = '{"a": "x\ty"}'  # a literal tab inside a JSON string
+    client = LLMClient(model="m", transport=lambda prompt, system: (reply, None))
+
+    with pytest.raises(UnparseableReply, match="control character"):
+        client.json_object("a prompt")
+    assert client.json_object("a prompt", strict=False) == {"a": "x\ty"}
+
+
+def test_a_malformed_reply_is_asked_once_more_and_the_second_reply_is_the_graph(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, "not json at all", REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    assert len(sent) == 2 and "asking once more" in result.stderr
+    assert load_artifact("need_graph", out)["nodes"]
+
+
+def test_a_second_malformed_reply_fails_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, "not json at all", "still not json")
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 1 and len(sent) == 2 and not out.exists()
+
+
+def test_an_empty_reply_is_asked_once_more_before_the_run_fails(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, {"nodes": []}, REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    assert len(sent) == 2 and "no usable need node" in result.stderr
+
+
+def test_the_retry_is_billed_to_the_run_cap(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, "not json at all", REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-calls", "1")
+
+    assert result.returncode == 1 and len(sent) == 1 and not out.exists()
+
+
+def test_a_goal_only_reply_is_asked_once_more_and_not_published(tmp_path, monkeypatch, capsys):
+    goal = {"nodes": [{"id": "n1", "text": "Goal: edit Excel workbooks safely", "type": "intent",
+                       "path_class": "core"}]}
+    sent = _replies(monkeypatch, goal, REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    assert len(sent) == 2 and "asking once more" in result.stderr
+    data = load_artifact("need_graph", out)
+    assert data["provenance"]["removed"] == {"goal_label": 0}
+
+
+def test_a_second_reply_with_no_node_says_the_model_returned_none(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, {"nodes": []}, {"nodes": []})
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 1 and len(sent) == 2 and not out.exists()
+    assert "the model returned no usable need node" in result.stderr
+    assert "call failed" not in result.stderr
