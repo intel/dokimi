@@ -82,7 +82,7 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self) -> None:  # noqa: N802 - http.server's name
-        length = int(self.headers.get("content-length", "0"))
+        length = int(self.headers.get("content-length", "0"))  # count-ok: the test double RecordingServer reads the header of a request its own test sends
         raw = self.rfile.read(length)
         server: "RecordingServer" = self.server  # type: ignore[assignment]
         record: dict[str, Any] = {"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}}
