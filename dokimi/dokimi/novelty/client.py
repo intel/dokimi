@@ -199,7 +199,7 @@ class LLMClient:
     def json_object(
         self, prompt: str, *, system: str | None = None,
         usable: Callable[[dict[str, Any]], bool] | None = None,
-        strict: bool = True,
+        strict: bool = True, draw: int = 0,
     ) -> dict[str, Any]:
         """Return the model's reply parsed as a JSON object; raise ``ValueError`` otherwise.
 
@@ -215,7 +215,7 @@ class LLMClient:
                 raise ValueError("unusable reply")
             return value
 
-        reply = self.text(prompt, system=system, accept=accepting(shaped))
+        reply = self.text(prompt, system=system, accept=accepting(shaped), draw=draw)
         try:
             return parse_json_object(reply, strict=strict)
         except ValueError as exc:

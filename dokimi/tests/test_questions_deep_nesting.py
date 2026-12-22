@@ -5,7 +5,7 @@
 
 `load_questions` read a file given without `flag` with a bare `json.loads`. docs/quickstart.md ("Exit codes"): a
 malformed input file exits 2. Each command that reads a questions file without a flag is run over a file whose
-`expected_topics` is 100,000 nested arrays, parsed on a 4 MiB stack: on Python 3.14 a larger stack parses it
+`expected_topics` is 100,000 nested arrays, parsed on a 256 KiB stack on Python 3.14+: there a larger stack parses it
 (tests/small_stack.py).
 """
 
