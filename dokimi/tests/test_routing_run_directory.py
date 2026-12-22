@@ -337,7 +337,7 @@ def test_a_max_usd_a_cli_login_cannot_enforce_is_refused_before_the_run_director
     assert not (work / "out").exists()
 
 
-@pytest.mark.parametrize("leaf", ["skill routing", "catalog routing"])
+@pytest.mark.parametrize("leaf", sorted(LEAVES))
 def test_failed_calls_and_a_cap_stop_are_an_infra_error_as_the_exit_1_says(work, monkeypatch, leaf):
     """docs/run-directories.md: failed calls make the cell infra_error and exit 1 even when the cap stopped the
     run too; run.json is incomplete by its cell, not a spend_cap stop."""
@@ -356,6 +356,25 @@ def test_failed_calls_and_a_cap_stop_are_an_infra_error_as_the_exit_1_says(work,
     (cell,) = result["cells"]
     assert cell["status"] == "infra_error" and "1 of 3 model call(s) failed" in cell["detail"]
     assert _saved(work, leaf)["partial"]["reason"] == "spend_cap"
+
+
+def test_one_lost_sensitivity_call_is_an_infra_error_as_the_exit_1_says(work, monkeypatch):
+    """Sensitivity saves a result with a failed call as partial and exits 1 (#2235): the cell is infra_error with
+    the lost calls, not a finished inconclusive measurement, and run.json is incomplete by its cell."""
+    replies = iter([RuntimeError("upstream said no")])
+
+    def reply(*_a, **_k):
+        if isinstance(error := next(replies, None), Exception):
+            raise error
+        return '{"pick": 1}', UsageRecord(cost_usd=0.001)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", reply)
+    assert _leaf(monkeypatch, "skill sensitivity", "--out-dir", "out") == 1
+    run, _, result = _ended(work / "out")
+    assert (run["status"], run["stop"]) == ("incomplete", None)
+    (cell,) = result["cells"]
+    assert cell["status"] == "infra_error" and cell["detail"] == "1 of 9 model call(s) failed"
+    assert _saved(work, "skill sensitivity")["status"] == "partial"
 
 
 @pytest.mark.parametrize("flag", [("--seed", "7"), ("--reps", "2"), ("--max-output-tokens", "64")])
