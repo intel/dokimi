@@ -16,6 +16,7 @@ import pytest
 from tests import deep_yaml
 
 DEEP = "[" * 200000 + "]" * 200000  # balanced: the parsers recurse on the nesting before they reach the end
+HUGE_INT = "9" * 5000  # past Python's 4300-digit limit: tomllib, json and yaml raise a plain ValueError for it
 
 
 def _deep(tmp_path: Path, name: str = "input.json", text: str = DEEP) -> Path:
@@ -331,6 +332,48 @@ def test_subject_toml_refuses_a_deeply_nested_descriptor_naming_it(tmp_path):
     with pytest.raises(InputError, match="is not valid TOML") as exc:
         load_subject(path)
     assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
+
+
+def test_subject_toml_refuses_an_integer_past_the_digit_limit_naming_it(tmp_path):
+    from dokimi.files import InputError
+    from dokimi.subjects.loader import load_subject
+
+    path = _deep(tmp_path, "subject.toml", text="a = " + HUGE_INT)
+    with pytest.raises(InputError, match="is not valid TOML") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
+
+
+@pytest.mark.parametrize("text", ["a = " + DEEP, "a = " + HUGE_INT], ids=["nested", "integer"])
+def test_catalog_show_of_a_subject_toml_the_parser_refuses_exits_through_the_input_error(tmp_path, text):
+    import argparse
+
+    from dokimi.commands.subjects import cmd_subjects_show
+    from dokimi.files import InputError
+
+    path = _deep(tmp_path, "subject.toml", text=text)
+    with pytest.raises(InputError) as exc:
+        cmd_subjects_show(argparse.Namespace(subject=str(path)))
+    assert str(exc.value).startswith(f"cannot load subject: {path} is not valid TOML")
+
+
+@pytest.mark.parametrize("text, message", [("x = " + DEEP, "nested too deeply"), ("n = " + HUGE_INT, "not valid TOML")],
+                         ids=["nested", "integer"])
+def test_task_toml_the_parser_refuses_is_a_value_error_naming_the_directory(tmp_path, text, message):
+    from dokimi.harnesses.tasks import read_task_config
+
+    (tmp_path / "task.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=message) as exc:
+        read_task_config(tmp_path)
+    assert str(tmp_path) in str(exc.value)
+
+
+@pytest.mark.parametrize("text", ["model = " + DEEP, "model = " + HUGE_INT], ids=["nested", "integer"])
+def test_a_codex_config_the_parser_refuses_is_read_as_one_with_no_model(tmp_path, text):
+    from dokimi.novelty import cli_preset
+
+    (tmp_path / "config.toml").write_text(text, encoding="utf-8")
+    assert cli_preset.codex_config({"CODEX_HOME": str(tmp_path)}) == (None, "its config.toml sets no `model`")
 
 
 def test_subject_toml_refuses_a_malformed_descriptor_naming_it(tmp_path):

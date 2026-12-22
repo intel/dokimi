@@ -86,7 +86,7 @@ class _UniqueKeys(yaml.SafeLoader):
 def load_candidate_file(path: str) -> dict[str, dict[str, tuple[str, ...]]]:
     """A run's ``--candidates`` file (YAML, or JSON, which is YAML) through :func:`validate_candidates`."""
     try:
-        raw = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_UniqueKeys)  # nosec B506 - a SafeLoader subclass
+        raw = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_UniqueKeys)  # nosec B506 - a SafeLoader subclass # digits-ok: the caller's run_errors() names ValueError
     except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as exc:
         raise ValueError(f"--candidates {path}: {exc}") from exc
     return validate_candidates(raw, f"--candidates {path}")

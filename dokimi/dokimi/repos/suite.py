@@ -129,7 +129,7 @@ def load_suite(tree: RepoTree, path: str, allow_floating: bool = False) -> Suite
     if not tree.is_file(path):
         raise SuiteError(path, [f"suite manifest not found in {tree.label}"])
     try:
-        raw = yaml.safe_load(tree.read_text(path))
+        raw = yaml.safe_load(tree.read_text(path))  # digits-ok: every caller's run_errors() names ValueError
     except (yaml.YAMLError, UnicodeDecodeError, RecursionError) as exc:  # RecursionError: deep nesting (#975)
         raise SuiteError(path, [f"not valid YAML: {exc}"]) from exc
     return parse_suite(raw, path, allow_floating)

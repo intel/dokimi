@@ -195,7 +195,7 @@ def _parse_lock(path: Path) -> tuple[dict[str, str], dict[str, str], Any]:
     """The assignment, the grading digests and the stored digest of a split lock. Raises ValueError when the file
     is not a split lock."""
     try:
-        lock = json.loads(path.read_text(encoding="utf-8"))
+        lock = json.loads(path.read_text(encoding="utf-8"))  # digits-ok: lock_split's contract is a ValueError, which its callers turn into an InputError
     except json.JSONDecodeError as e:
         raise ValueError(f"{path}: not a split lock ({e})") from e
     if (not isinstance(lock, dict) or lock.get("schema_version") != LOCK_VERSION

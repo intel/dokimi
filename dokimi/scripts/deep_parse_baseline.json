@@ -19,7 +19,6 @@
  "dokimi/harnesses/skill_treatment.py": 1,
  "dokimi/harnesses/trigger_probe.py": 1,
  "dokimi/llm_cli.py": 3,
- "dokimi/novelty/cli_preset.py": 1,
  "dokimi/novelty/retention.py": 1,
  "dokimi/questions/ragas_seed.py": 1,
  "dokimi/report/summary.py": 1,
