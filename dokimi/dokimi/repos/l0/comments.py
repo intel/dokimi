@@ -91,7 +91,7 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     pos = 0
     while (m := pattern.search(text, pos)) is not None:
         stop = m.end()
-        if m.lastgroup != "code" and nests and m.group().startswith("/*"):
+        if m.lastgroup != "code" and nests and m.group().startswith("/*"):  # mutation-ok[drop-clause]: no `code` literal of a .rs, .kt or .swift pattern starts with `/*`, so the clause never changes a match
             stop = _nested_block_end(text, m.start())
         pos = stop
         if m.lastgroup == "code":
