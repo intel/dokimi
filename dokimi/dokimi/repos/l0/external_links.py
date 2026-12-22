@@ -19,6 +19,7 @@ from typing import Any
 from .core import Scan
 from . import own_repo
 from .markdown import split
+from .references import links_outside_text, read_references
 
 # A backslash escape of ASCII punctuation or a character reference, as CommonMark reads a destination, in one pass.
 _DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
@@ -40,8 +41,13 @@ def external_links(scan: Scan, files: Iterable[str]) -> list[Link]:
     own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link" and scan.own_link(c.claim.strip("<>"))}
     slug = own_repo.patterns(scan.repo_url)[0] or _ssh_slug(scan.repo_url)
     page = re.compile(rf"<?https?://(?:www\.)?github\.com/{re.escape(slug)}(?:\.git)?(?:[/?#>]|$)", re.IGNORECASE) if slug else None
-    return [(f, n, target) for f in files for n, target, _ in split(scan.text(f)).links
+    return [(f, n, target) for f in files for n, target, _ in _links(scan.text(f))
             if (f, n, target) not in own and not (page and page.match(_DECODE_RE.sub(_decoded, target)))]
+
+
+def _links(text: str) -> list[tuple[int, str, str]]:
+    """The links of ``text`` as the scan reads them: the parentheses after a defined reference are text, not a link."""
+    return links_outside_text(split(text).links, read_references(text).literal)
 
 
 def _decoded(match: re.Match[str]) -> str:

@@ -209,6 +209,15 @@ def test_an_inline_link_and_a_reference_definition_are_both_probed(tmp_path, cap
     assert _dead(doc) == [("AGENTS.md", 1, f"link {inline} returned 404"), ("AGENTS.md", 3, f"link {ref} returned 404")]
 
 
+def test_the_parentheses_after_a_defined_reference_are_text_and_are_not_probed(tmp_path, capsys, monkeypatch):
+    text, nested = "https://docs.acme.dev/appendix", "https://docs.acme.dev/nested"
+    agents = f"- See [guide][ok]({text}) and [more][ok]([x]({nested})).\n\n[ok]: docs/queues.md\n"
+    web = Web(default=404)
+    _, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert [seen for _, seen in web.requests] == [nested, nested]  # HEAD, then GET: the link inside the text stays
+    assert _dead(doc) == [("AGENTS.md", 1, f"link {nested} returned 404")]
+
+
 def test_a_link_with_an_uppercase_scheme_to_another_site_is_probed(tmp_path, capsys, monkeypatch):
     web = Web({"https://docs.acme.dev/missing": 404})
     agents = "- See [guide](HTTPS://docs.acme.dev/missing).\n"
