@@ -247,9 +247,22 @@ def test_eval_install_keeps_a_network_error_of_the_golden_path_inconclusive_with
                    "log_tail": "fetching\nCould not resolve host: pypi.example.invalid"}
 
 
-def test_the_output_of_the_install_commands_keeps_a_line_boundary_between_them():
+def test_the_success_pattern_matches_the_streams_as_written_and_the_tail_keeps_them_apart(tmp_path):
+    """tests/test_eval_install_golden.py: ``success`` is a regular expression over stdout then stderr as written, so a
+    pattern that spans the end of stdout still matches; only the kept tail starts stderr on its own line."""
+    def run(argv, **kwargs):
+        return process.Completed(tuple(map(str, argv)), 0, b"sum 6", b" device cpu")
+
+    passing = golden_check(Path("python"), {"run": "import example", "success": "sum 6 device cpu"}, tmp_path, runner=run)
+    assert passing == {"status": "PASS"}
+    failing = golden_check(Path("python"), {"run": "import example", "success": "never"}, tmp_path, runner=run)
+    assert failing["log_tail"] == "sum 6\n device cpu"
+
+
+def test_the_output_of_the_install_commands_keeps_a_line_boundary_between_them(monkeypatch):
     """docs/start/automation.md, `quickstart`: the output of the install step is kept by line: a command that ends its
     output without a newline does not share a line with the next one's."""
+    monkeypatch.setattr("dokimi.scorecard.install.missing_tool", lambda spec: None)
     outputs = iter([(b"created", b""), (b"", b"ERROR: no matching distribution\n")])
 
     def run(argv, **kwargs):

@@ -687,10 +687,10 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
     """
     done = runner([str(python), "-c", str(golden["run"])], cwd=cwd, timeout=golden.get("timeout") or timeout,
                   env=tool_env(golden.get("env")))
-    output = joined(done.stdout, done.stderr)
-    found = matches(str(golden["success"]), output) if done.ok else False
+    found = matches(str(golden["success"]), done.stdout + done.stderr) if done.ok else False
     if found:
         return {"status": "PASS"}
+    output = joined(done.stdout, done.stderr)
     if found is None:
         return {"status": "INCONCLUSIVE", "reason": slow_reason(str(golden["success"])), "log_tail": log_tail(output)}
     if _ENV_ERROR.search(output):
