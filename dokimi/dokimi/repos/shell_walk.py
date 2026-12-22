@@ -18,7 +18,7 @@ import posixpath
 import re
 import shlex
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
@@ -34,6 +34,7 @@ from .shell_split import split_script
 from .shell_words import (ASSIGN, _DIRS, _KEYWORDS, _case_closes, _case_opens, _cd, _command_words, _loses, _past_time_options, _run_name,
                           _runs_dir, _time_keyword, _unquoted, _stdout_after_stderr)
 
+T = TypeVar("T")
 _BASH_WRAP = re.compile(r"^(?:/\S*/)?(?:ba|z)?sh -lc (.+)$", re.S)
 _PRINTERS = {"cat", "head", "tail", "nl", "sed"}
 _CONTINUATION = re.compile(r"\\\n")
@@ -128,6 +129,11 @@ class Walked(NamedTuple):
     unknown: int
     searched: list[str]
     globbed: list[str]
+    glob_at: int = 0  # how many of ``reads`` the script names before its first glob operand (all of them without one)
+
+    def split(self, items: list[T]) -> tuple[list[T], list[T]]:
+        """``items`` (one per read) split where the first glob operand stands among the reads: the command event goes between."""
+        return items[:self.glob_at], items[self.glob_at:]
 
 
 def shell_walked(script: str, cwd: str = "") -> Walked:
@@ -137,8 +143,11 @@ def shell_walked(script: str, cwd: str = "") -> Walked:
     glob operands of its printing commands (``cat .claude/skills/x/*``; ``cd sub && cat *`` gives ``sub/*``), resolved and
     dropped by the same rules as a read, unquoted (:func:`~dokimi.repos.shell_glob.pattern`), and in neither ``reads`` nor ``unknown``."""
     found, walk = _walk_script(script, cwd)
-    return Walked([p for p in found if not isinstance(p, (Searched, Globbed))], walk.shell_moved, walk.unknown,
-                  [str(p) for p in found if isinstance(p, Searched)], [str(p) for p in found if isinstance(p, Globbed)])
+    reads = [p for p in found if not isinstance(p, (Searched, Globbed))]
+    first_glob = next((n for n, p in enumerate(found) if isinstance(p, Globbed)), len(found))
+    return Walked(reads, walk.shell_moved, walk.unknown, [str(p) for p in found if isinstance(p, Searched)],
+                  [str(p) for p in found if isinstance(p, Globbed)],
+                  len([p for p in found[:first_glob] if not isinstance(p, Searched)]))
 
 
 def _walk_script(script: str, cwd: str) -> tuple[list[str], _Walk]:

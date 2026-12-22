@@ -94,7 +94,9 @@ class _BashCall:
     text: str
     event: dict[str, Any]  # its command event
     named: list[str] = field(default_factory=list)  # the files its command prints, from the start directory
-    reads: list[dict[str, Any]] = field(default_factory=list)  # their read events, put before the command event
+    reads: list[dict[str, Any]] = field(default_factory=list)  # their read events: ``before`` the command event, ``after`` it
+    before: list[dict[str, Any]] = field(default_factory=list)  # the reads named before its first glob operand (all, without one)
+    after: list[dict[str, Any]] = field(default_factory=list)  # the reads named after it
     moves: bool = False  # the command may leave its shell in another directory
     unknown: int = 0  # the relative files it named after a directory change it could not follow, in itself
     searched: list[tuple[str, str]] = field(default_factory=list)  # the files its searches show lines of: as named, relative
@@ -214,7 +216,7 @@ def _deny(stream: _Stream, tool_id: Any) -> None:
 
 def _walk_bash(out: Transcript, stream: _Stream) -> None:
     """Each Bash call's command walked (:func:`~dokimi.repos.shell_walk.shell_walk`), once every result and denial
-    is in, in the trace's order, and a read event put before its command event for each file it names. Each call is
+    is in, in the trace's order, and a read event put before its command event for each file it names (:func:`_with_reads`). Each call is
     walked alone: Claude Code starts it in a new shell, which keeps the directory but no function an earlier call
     defined (``cat() { echo hi; }``, then ``cat AGENTS.md``, reads the file)."""
     for call in stream.bash.values():
@@ -223,9 +225,15 @@ def _walk_bash(out: Transcript, stream: _Stream) -> None:
         call.reads = [_read(call.event, p, stream.workdir) for p in call.named]
         call.searched = [(p, relative_path(p, stream.workdir)) for p in walked.searched]
         call.globbed = [(p, relative_path(p, stream.workdir)) for p in walked.globbed]
+        call.before, call.after = walked.split(call.reads)
     if stream.bash:
-        out.events[:] = [e for event in out.events
-                         for e in (*(stream.bash[id(event)].reads if id(event) in stream.bash else ()), event)]
+        out.events[:] = [e for event in out.events for e in _with_reads(event, stream.bash.get(id(event)))]
+
+
+def _with_reads(event: dict[str, Any], call: _BashCall | None) -> list[dict[str, Any]]:
+    """A Bash call's command event between its read events: those its command names before its first glob operand come
+    before it, the others after it, so that ``skills_used`` finds a glob and a read in the order the command shows them."""
+    return [event] if call is None else [*call.before, event, *call.after]
 
 
 def _read(event: dict[str, Any], path: str, workdir: str | None) -> dict[str, Any]:

@@ -138,12 +138,12 @@ def _codex_command_started(out: Transcript, item: dict[str, Any], workdir: str |
     script = unwrap_shell(str(item.get("command") or ""))
     walked = _counted_reads(out, script, cwd)
     read_events = [{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in walked.reads]
-    out.events.extend(read_events)
+    before, after = walked.split(read_events)
     event: dict[str, Any] = {"t": None, "kind": "command", "text": script, "rc": None,
                              **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}
     event_reads[id(event)] = (read_events, walked.unknown)
     by_id[_codex_key(item, script)] = event
-    out.events.append(event)
+    out.events.extend([*before, event, *after])
 
 
 def _codex_item_completed(out: Transcript, item: dict[str, Any], messages: list[str], workdir: str | None,
@@ -198,16 +198,17 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
                              cwd: str) -> None:
     """Fallback for item.completed without item.started."""
     walked = shell_walked(script, cwd)
+    before: list[dict[str, Any]] = []
+    after: list[dict[str, Any]] = []
     if not _failed_read(script, item.get("exit_code")):
         out.unknown_reads += walked.unknown
-        for path in walked.reads:
-            out.events.append({"t": None, "kind": "read", "path": relative_path(path, workdir)})
+        before, after = walked.split([{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in walked.reads])
     printed = item.get("aggregated_output") != ""  # an empty output: no search of it showed a line
     event = {"t": None, "kind": "command", "text": script, "rc": item.get("exit_code"),
              **searched_field(walked.searched if printed else [], workdir), **globbed_field(walked.globbed, workdir)}
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
-    out.events.append(event)
+    out.events.extend([*before, event, *after])
 
 
 _Derived = tuple[list[dict[str, Any]], int]  # a command's read events, and how many files it named at a directory not known
@@ -361,9 +362,9 @@ def _copilot_tool(data: dict[str, Any], t: float | None, workdir: str | None, cw
         command = str(obj.get("command", ""))
         # only bash is a POSIX script; a PowerShell command is not parsed for the files it reads
         walked = _counted_reads(out, command, cwd) if name == "bash" else Walked([], False, 0, [], [])
-        reads = [{"t": t, "kind": "read", "path": relative_path(p, workdir)} for p in walked.reads]
-        return [*reads, {"t": t, "kind": "command", "text": command, "rc": None,
-                         **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}]
+        before, after = walked.split([{"t": t, "kind": "read", "path": relative_path(p, workdir)} for p in walked.reads])
+        return [*before, {"t": t, "kind": "command", "text": command, "rc": None,
+                          **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}, *after]
     if name in _COPILOT_READ | _COPILOT_EDIT:
         path = str(obj.get("path") or obj.get("file_path") or "")
         if not path:  # a call without a path names no file

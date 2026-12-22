@@ -87,6 +87,11 @@ SHAPES = [
     ("cat .claude/skills/*", [], [".claude/skills/*"], False),  # a * matches no /
     (f"cat '{G}'", [G], [], False),  # quoted: a file named *, read as it is today
     ("cat .claude/skills/x/*.{1..3}", [], [], False),  # a range brace: its words are not known
+    ("cat .claude/skills/{x,{y,z}}/SKILL.md", [], [".claude/skills/{x,{y,z}}/SKILL.md"], True),  # the outer brace has a comma of its own
+    ("cat .claude/skills/{y,{x,z}}/SKILL.md", [], [".claude/skills/{y,{x,z}}/SKILL.md"], True),
+    ("cat .claude/skills/{x,{1..3}}/SKILL.md", [], [], False),  # a range brace inside: its words are not known
+    ("cat .claude/skills/{{x,y}}/SKILL.md", [], [".claude/skills/[{]{x,y}[}]/SKILL.md"], False),  # no comma of its own: ``{x}``, ``{y}``
+    ("cat .claude/skills/{x,{y,z}/SKILL.md", [], [".claude/skills/[{]x,{y,z}/SKILL.md"], False),  # the outer brace is unclosed: literal
     (f"echo {G}", [], [], False),
     (f"grep -l x {G}", [], [], False),
 ]
@@ -205,10 +210,72 @@ def test_the_operands_of_one_command_give_their_skills_in_the_command_order():
     assert got["skill_selected_correct"] is True
 
 
+def test_the_alternatives_of_a_brace_give_their_skills_in_the_order_written():
+    got = _used(_claude(("cat .claude/skills/{y,x}/SKILL.md", "ok")), installed=("x", "y"), expected="y")
+    assert got["skills_used"] == ["y", "x"]
+    assert got["skill_selected_correct"] is True
+
+
+def test_the_matches_of_one_alternative_are_listed_by_name_and_the_alternatives_in_order():
+    got = _used(_claude(("cat .claude/skills/{z,[ab]}/SKILL.md", "ok")), installed=("b", "z", "a"))
+    assert got["skills_used"] == ["z", "a", "b"]
+
+
+def test_a_brace_inside_a_brace_names_its_skills_in_order_with_the_whole_path_to_attribution():
+    got = _used(_claude(("cat .claude/skills/{z,{y,x}}/SKILL.md", "ok")), installed=("x", "y", "z"), expected="z")
+    assert got["skills_used"] == ["z", "y", "x"]
+    assert got["skill_selected_correct"] is True
+
+
 def test_a_brace_of_more_alternatives_than_a_path_is_read_with_still_names_each_skill():
     names = [chr(ord("a") + n) for n in range(17)]
     got = _used(_claude((f"cat .claude/skills/{{{','.join(names)}}}/SKILL.md", "ok")), installed=tuple(reversed(names)))
     assert got["skills_used"] == names
+
+
+Y_GLOB, X_READ = ".claude/skills/y/*", ".claude/skills/x/SKILL.md"
+MIXED = [(f"cat {Y_GLOB}; cat {X_READ}", ["y", "x"]), (f"cat {X_READ}; cat {Y_GLOB}", ["x", "y"]),
+         (f"cat {X_READ} && cat {Y_GLOB}", ["x", "y"]), (f"cat {Y_GLOB} && cat {X_READ}", ["y", "x"])]
+
+
+def _kinds(events: list[dict]) -> list[str]:
+    return [e["kind"] if e["kind"] != "command" else "glob" if "globbed" in e else "command" for e in events]
+
+
+@pytest.mark.parametrize(("command", "order"), MIXED)
+def test_a_glob_and_a_read_of_one_command_are_used_in_the_order_the_command_names_them(command, order):
+    events = _claude((command, "ok"))
+    assert _used(events, installed=("x", "y"), expected=order[0])["skills_used"] == order
+    assert _used(events, installed=("x", "y"), expected=order[0])["skill_selected_correct"] is True
+
+
+@pytest.mark.parametrize(("command", "order"), MIXED)
+def test_a_glob_and_a_read_keep_their_order_in_a_codex_command_started_or_not(command, order):
+    started = _codex_trace(command, 0).events
+    unstarted = convert("codex-json", _line({"type": "item.completed", "item": {
+        "id": "1", "type": "command_execution", "command": command, "aggregated_output": "x", "exit_code": 0}}), WS).events
+    for events in (started, unstarted):
+        assert _used(events, installed=("x", "y"))["skills_used"] == order
+
+
+@pytest.mark.parametrize(("command", "order"), MIXED)
+def test_a_glob_and_a_read_keep_their_order_in_a_copilot_bash_call(command, order):
+    lines = [{"type": "tool.execution_start", "data": {"toolName": "bash", "toolCallId": "a", "arguments": {"command": command}}},
+             {"type": "tool.execution_complete", "data": {"toolCallId": "a", "success": True}}]
+    events = convert("copilot-json", "\n".join(map(_line, lines)), WS).events
+    assert _used(events, installed=("x", "y"))["skills_used"] == order
+
+
+def test_the_command_event_stands_between_the_reads_before_and_after_its_first_glob():
+    events = _claude((f"cat {X_READ}; cat {Y_GLOB}; cat .claude/skills/z/SKILL.md", "ok"))
+    assert _kinds(events) == ["read", "glob", "read"]
+    assert shell_walked(f"cat {X_READ}; cat {Y_GLOB}; cat a").glob_at == 1
+    assert shell_walked("cat a b").glob_at == 2
+    assert shell_walked(f"cat {Y_GLOB}").glob_at == 0
+
+
+def test_a_search_before_the_first_glob_is_not_counted_among_the_reads_before_it():
+    assert shell_walked(f"grep x AGENTS.md; cat {X_READ}; cat {Y_GLOB}").glob_at == 1
 
 
 def test_a_literal_brace_of_a_glob_word_is_no_brace_expansion():

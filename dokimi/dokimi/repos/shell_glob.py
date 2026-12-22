@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 
@@ -28,7 +28,6 @@ _WILD = re.compile(r"[*?\[{]")
 _OPEN, _CLOSE = "\ue006", "\ue007"  # a literal brace, out of the way of the brace expansion
 _MAGIC = {"*": "\ue000", "?": "\ue001", "[": "\ue002", "{": "\ue003", ",": "\ue004", "}": "\ue005"}
 _UNMARK = {v: k for k, v in _MAGIC.items()}
-_COMMA_BRACE = re.compile(r"\{[^\s{}'\"\\$`]*,[^\s{}'\"\\$`]*\}")
 _RANGE_BRACE = re.compile(r"\{[^\s{}]*\.\.[^\s{}]*\}")  # ``{1..3}``: its words are not known here
 
 
@@ -52,11 +51,11 @@ def glob_words(part: str) -> list[str] | None:
             return None
         elif ch in "'\"":
             quote = ch
-        elif _RANGE_BRACE.match(part, i):
+        elif _holds_range_brace(part, i):
             return None
-        elif (brace := _COMMA_BRACE.match(part, i)) is not None:
-            out.append("".join(_MAGIC.get(c, c) for c in brace.group()))
-            i = brace.end()
+        elif (end := _comma_brace_end(part, i)) is not None:
+            out.append("".join(_MAGIC.get(c, c) for c in part[i:end]))
+            i = end
             continue
         elif ch in "*?[":
             out.append(_MAGIC[ch])
@@ -69,6 +68,35 @@ def glob_words(part: str) -> list[str] | None:
         return shlex.split(marked) if any(c in _UNMARK for c in marked) else None
     except ValueError:
         return None
+
+
+def _holds_range_brace(part: str, start: int) -> bool:
+    """Whether a range brace (``{1..3}``) opens at ``part[start]``, or inside the comma brace that does (``{x,{1..3}}``)."""
+    if _RANGE_BRACE.match(part, start):
+        return True
+    end = _comma_brace_end(part, start)
+    return end is not None and _RANGE_BRACE.search(part, start + 1, end) is not None
+
+
+def _comma_brace_end(part: str, start: int) -> int | None:
+    """Where the comma brace that opens at ``part[start]`` ends, nested braces included (``{x,{y,z}}``); None when it
+    is no comma brace: no comma of its own at its top level, no closing brace, or a space, quote, ``\\``, ``$`` or backtick in it."""
+    if part[start] != "{":
+        return None
+    depth, comma = 0, False
+    for at in range(start, len(part)):
+        ch = part[at]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return at + 1 if comma else None
+        elif ch == "," and depth == 1:
+            comma = True
+        elif ch.isspace() or ch in "'\"\\$`":
+            return None
+    return None
 
 
 def is_glob(word: str) -> bool:
@@ -101,9 +129,22 @@ def shell_glob_matches(pattern: str, path: str, resolve: Callable[[str], str | N
     """:func:`glob_matches` after the comma braces of ``pattern`` are expanded, as the shell expands them first
     (``.claude/skills/x/{SKILL,README}.md``, up to :data:`MAX_BRACE_ALTERNATIVES` alternatives, a quoted brace staying literal),
     and the ``..`` of its literal directories followed (with the workspace's ``resolve`` for links)."""
+    return any(glob_matches(alt, path) for alt in _alternatives(pattern, resolve))
+
+
+def shell_glob_listed(pattern: str, paths: Iterable[str], resolve: Callable[[str], str | None] | None = None) -> list[str]:
+    """The ``paths`` that :func:`shell_glob_matches` accepts, in the order the shell lists them: the alternatives of a
+    comma brace in the order written (``{y,x}`` lists y's files first), each alternative's matches in the order of ``paths``."""
+    listed: list[str] = []
+    for alt in _alternatives(pattern, resolve):
+        listed += [p for p in paths if p not in listed and glob_matches(alt, p)]
+    return listed
+
+
+def _alternatives(pattern: str, resolve: Callable[[str], str | None] | None) -> list[str]:
+    """The patterns ``pattern`` spells once its comma braces are expanded, in order (a quoted brace stays literal)."""
     hidden = _followed(pattern, resolve).replace("[{]", _OPEN).replace("[}]", _CLOSE)
-    return any(glob_matches(alt.replace(_OPEN, "[{]").replace(_CLOSE, "[}]"), path)
-               for alt in expand_braces(hidden, MAX_BRACE_ALTERNATIVES) or [hidden])
+    return [alt.replace(_OPEN, "[{]").replace(_CLOSE, "[}]") for alt in expand_braces(hidden, MAX_BRACE_ALTERNATIVES) or [hidden]]
 
 
 def _followed(pattern: str, resolve: Callable[[str], str | None] | None) -> str:
