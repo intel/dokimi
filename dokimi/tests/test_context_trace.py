@@ -215,17 +215,11 @@ def test_trace_inspect_help_leads_with_mode_examples(monkeypatch, capsys):
     assert "peak_fill (a fraction)" in guide and "per_call and compaction_events" in guide
 
 
-def test_root_help_lists_the_three_local_trace_commands(monkeypatch, capsys):
+def test_root_help_lists_trace_route_with_short_help(monkeypatch, capsys):
     got = _main_cli(monkeypatch, capsys, "--help", exit_code=0)
-    guide = got.out.split("The loop:")[0]
-    examples = [
-        'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json',
-        'dokimi trace inspect "run.jsonl" --window 128000 --json',
-        'dokimi trace inspect "run.jsonl" --calls --json',
-        "dokimi trace inspect --help",
-    ]
-    positions = [guide.index(example) for example in examples]
-    assert positions == sorted(positions) and got.err == ""
+    assert "Common tasks" not in got.out and "--summary --json" not in got.out
+    assert "What an agent's context window held during a run" in got.out
+    assert got.err == ""
 
 
 def test_trace_inspect_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):

@@ -112,18 +112,6 @@ class _RoutedParser(argparse.ArgumentParser):
         listed = {action.dest: action for action in sub._choices_actions} if sub else {}
         fmt = self._get_formatter()
         fmt.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
-        fmt.start_section("Common tasks")
-        fmt.add_text(
-            "Analyze Claude Code traces locally (no model call):\n"
-            "  Compare peak and total prompt tokens, including cache:\n"
-            f"    {context.TRACE_COMPARE_EXAMPLE}\n"
-            "  Measure window fill (replace 128000 with the window size):\n"
-            '    dokimi trace inspect "run.jsonl" --window 128000 --json\n'
-            "  Inspect individual calls, cache and compaction:\n"
-            '    dokimi trace inspect "run.jsonl" --calls --json\n'
-            "  Details: dokimi trace inspect --help"
-        )
-        fmt.end_section()
         # A parser root missing from cli_routes.ROOTS is left out of this list;
         # test_route_table_matches_the_parser_leaves_and_roots fails on it.
         for section in cli_routes.SECTIONS:
@@ -308,7 +296,7 @@ class _LeafParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser."""
 
-    p = _RoutedParser(prog="dokimi", formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _RoutedParser(prog="dokimi")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=_LeafParser)
 

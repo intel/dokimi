@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from dokimi.context import ContextTrace
 
 
-TRACE_COMPARE_EXAMPLE = 'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json'
+_TRACE_COMPARE_EXAMPLE = 'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json'
 _TRACE_CALLS_EXAMPLE = "dokimi trace inspect A.jsonl --calls --json"
 _TRACE_WINDOW_EXAMPLE = "dokimi trace inspect A.jsonl --window 128000 --json"
 
@@ -52,7 +52,7 @@ def _print_trace_summary(args: argparse.Namespace) -> None:
     from dokimi.artifacts import stamp
 
     if not args.json:
-        raise InputError(f"--summary requires --json. Compare with: {TRACE_COMPARE_EXAMPLE}")
+        raise InputError(f"--summary requires --json. Compare with: {_TRACE_COMPARE_EXAMPLE}")
     if args.calls or args.window is not None:
         example = _TRACE_WINDOW_EXAMPLE if args.window is not None else _TRACE_CALLS_EXAMPLE
         raise InputError(f"--summary cannot be combined with --calls or --window. Use: {example}")
@@ -428,7 +428,7 @@ def _register_trace_inspect(sub, positive_int) -> None:
         "repeated tool calls. Several traces print as one comparison table.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            f"Compare peak and total: {TRACE_COMPARE_EXAMPLE}\n"
+            f"Compare peak and total: {_TRACE_COMPARE_EXAMPLE}\n"
             "  Read data.traces[].peak_prompt_tokens, total_prompt_tokens, main_calls and status.\n"
             f"Window fill:           {_TRACE_WINDOW_EXAMPLE}\n"
             "  Read peak_prompt_tokens and peak_fill (a fraction) in data[]; use your window size.\n"
