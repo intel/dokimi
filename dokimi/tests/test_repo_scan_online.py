@@ -89,7 +89,7 @@ def test_a_dead_link_changes_no_claim_no_count_and_no_exit_code_under_the_gate(t
     code, online = _scan(capsys, root, "--online", "--fail-on", "fail", web=Web({DOCS: 404}), monkeypatch=monkeypatch)
     assert offline_code == code == 0
     assert online["data"]["counts"] == offline["data"]["counts"]
-    assert offline["data"]["counts"]["total"] == 1
+    assert offline["data"]["counts"]["total"] == 2
     assert online["data"]["claims"] == offline["data"]["claims"]
     assert online["verdict"] == offline["verdict"] == "pass" and online["status"] == "complete"
     assert [f for s in online["subjects"] for f in s["findings"] if f["level"] == "error"] == []
@@ -125,7 +125,7 @@ def test_an_offline_scan_does_not_import_httpx_which_the_core_install_lacks(tmp_
     root = _repo(tmp_path)
     code, doc = _scan(capsys, root)
     code_text, text = _scan(capsys, root, as_json=False)
-    assert (code, code_text) == (0, 0) and doc["data"]["counts"]["total"] == 1 and "claims: 1 " in text
+    assert (code, code_text) == (0, 0) and doc["data"]["counts"]["total"] == 2 and "claims: 2 " in text
     assert attempted == []
 
 
