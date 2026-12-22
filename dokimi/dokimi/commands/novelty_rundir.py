@@ -83,14 +83,17 @@ def _digest(value: Any) -> str:
 
 
 def analyze_in_run(args: argparse.Namespace, plan: dict, run_analysis: Callable[[], Any],
-                   save: Callable[[Any, Path], dict[str, Path | None]]) -> tuple[Any, dict[str, Path | None]]:
+                   save: Callable[[Any, Path], dict[str, Path | None]],
+                   judge2_stop: Callable[[], Any] = lambda: None) -> tuple[Any, dict[str, Path | None]]:
     """Run the analysis in the run directory --out-dir: its plan before ``run_analysis`` makes the first call,
     ``save(result, path)`` writing ``novelty.v1.json`` and the files beside it (it returns them by name), each
     arm's status once they are written, and the --out copy after the run has ended.
 
     A stop the cap made (``save`` raises the PartialStop of the partial file it kept) ends the run ``incomplete``
     with the cap's reason and raises that PartialStop (exit 3; 1 when a call failed earlier); a stop for any other
-    reason ends the run by its cells, every arm ``not_run``. run.json does not list the partial file: it opens with
+    reason ends the run by its cells, every arm ``not_run``. A second judge the cap stopped (``judge2_stop()``,
+    the SpendCapReached ``save`` kept) ends it ``incomplete`` with that reason, its arms and analysis recorded;
+    the caller exits on it. run.json does not list the partial file: it opens with
     ``status``, not its schema_version, so ``runs`` never reads it as a finished analysis (artifacts.py), and a run
     that listed it could not be exported."""
     from dokimi.commands.novelty_routing_report import PartialStop
@@ -112,10 +115,14 @@ def analyze_in_run(args: argparse.Namespace, plan: dict, run_analysis: Callable[
                 raise SpendCapReached(result.partial["message"], reason=result.partial["reason"]) from stop
             run.add_artifact("novelty_atoms", cast(Path, saved["atom verdicts"]))  # always written
             _record_arms(run, plan, result)
-    except SpendCapReached:
-        if kept is None:
+            regrade_stop = judge2_stop()
+            if regrade_stop is not None and regrade_stop.reason in _BUDGET_REASONS:
+                raise regrade_stop  # the run's stop; the caller exits on it once the copy is written
+    except SpendCapReached as stop:
+        if kept is not None:
+            raise kept from None
+        if stop is not judge2_stop():
             raise
-        raise kept from None
     if args.out_json:
         saved["copy"] = _copy(result.artifact, Path(args.out_json))
     return result, saved

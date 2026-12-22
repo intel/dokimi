@@ -169,7 +169,8 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
         result = run_analysis()
         saved = save(result, out_json, view_dir=default_dir(args.artifact))
     else:
-        result, saved = analyze_in_run(args, analyze_plan(args, config, artifact_bundle, roles), run_analysis, save)
+        result, saved = analyze_in_run(args, analyze_plan(args, config, artifact_bundle, roles), run_analysis, save,
+                                       lambda: state.get("judge2_stop"))
         state["copy"] = saved.get("copy")
     for label, path in saved.items():
         if path is not None:

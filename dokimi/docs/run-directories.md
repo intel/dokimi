@@ -416,7 +416,9 @@ recorded once `novelty.v1.json` and the files beside it are written. When `--max
 (or `--max-calls`, or a call with no price) stops the analysis, `novelty.v1.partial.json`
 keeps what it paid for, `run.json` is `incomplete` with `stop.reason` `spend_cap`
 (`call_cap`, `no_price`), every arm is `not_run`, and the command exits 3 (1 when a
-call failed earlier in the run). A stop for a provider error that every call would meet
+call failed earlier in the run). When the cap stops only the second judge (`--judge2`),
+`novelty.v1.json` is written with its `judge2.stopped`, the arms keep their statuses, and
+`run.json` is `incomplete` with the cap's `stop.reason`; the command exits 3. A stop for a provider error that every call would meet
 (`permanent_error`) exits 1 with its partial file, and the run ends `incomplete` by its
 cells, with no `stop`. A model call that failed while the run went on exits 1 once the
 run has ended as its cells say; a model failure that ends the analysis (exit 1) ends
