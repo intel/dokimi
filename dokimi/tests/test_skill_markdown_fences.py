@@ -71,6 +71,26 @@ def test_a_blank_line_stands_after_a_closed_fence_only(text: str, view: list[tup
     assert fenced_view(text) == view
 
 
+def test_a_fence_opened_after_a_quote_marker_on_a_list_items_line_is_code() -> None:
+    """#2213: `` - > ``` `` opens a fence in the quote of the item, so its lines are dropped and the link inside it is not
+    read as a link."""
+    text = "- > ```\n  > [a](b.md)\n  > ```\n"
+    assert fenced_view(text) == [(-1, ""), (-1, "")]
+    assert link_pieces(outside_fences(text))[0] == []
+
+
+@pytest.mark.parametrize(("text", "fence_lines"), [
+    ("- > ```\n  > [a](b.md)\n  > ```\n", {0, 1, 2}),
+    ("1. > ~~~\n   > [a](b.md)\n   > ~~~\n", {0, 1, 2}),
+    ("* > ````md\n  > ```\n  > ````\n[a](b.md)\n", {0, 1, 2}),
+    ("- > ```\n  > x\n\n[a](b.md)\n", {0, 1}),
+], ids=["bullet-backticks", "ordered-tildes", "longer-run-holds-shorter", "unclosed-ends-with-its-quote"])
+def test_a_quoted_fence_on_a_list_items_line_is_the_fence_markdown_it_reads(text: str, fence_lines: set[int]) -> None:
+    """#2213: a bullet or an ordered marker, then a quote marker, then a fence run: the fence closes on a run as long in
+    the same quote, or ends with its quote."""
+    _agrees(text, fence_lines)
+
+
 @pytest.mark.parametrize("name", sorted(ref.LINE_BREAK_DOCUMENTS))
 def test_the_lines_fenced_view_drops_are_the_fence_lines_of_markdown_it_after_any_line_break(name: str) -> None:
     """#2211: `fenced_view` gives indices into `splitlines()` and the block reader counts CR LF, CR and LF only; a
