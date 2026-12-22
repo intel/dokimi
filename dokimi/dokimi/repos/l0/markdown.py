@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 
 from dokimi.quote_marks import code_indented, strip_quote_marks
 
+from .markdown_masks import masked
+
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
 # Starlark is a Python dialect, so a BUILD snippet is often fenced as Python; such a fence is checked when it reads
@@ -95,7 +97,7 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
 
 
 def split(text: str) -> Pieces:
-    """Links and spans outside fences, and every fenced block with its language.
+    """Links and spans outside fences and the code of :func:`~dokimi.repos.l0.markdown_masks.masked`, and every fenced block with its language.
 
     A fence in a block quote is read too: its lines lose the quote's markers (a deeper ``>`` is content) and it
     ends with its quote, at the first line with fewer markers, which is then read as any other line.
@@ -106,10 +108,12 @@ def split(text: str) -> Pieces:
     marker = ""
     items: list[tuple[int, int]] = []
     next_line = 1
-    for chunk in text.splitlines(keepends=True):
+    # mutation-ok[flip-bool]: masked keeps every line end in place, so the two splits have as many pieces
+    for chunk, shown in zip(text.splitlines(keepends=True), masked(text).splitlines(keepends=True), strict=True):
         n = next_line
         next_line += chunk.endswith(("\r", "\n"))
         line = chunk.splitlines()[0]
+        seen = shown.splitlines()[0]  # code that CommonMark reads and the span pattern does not is blanked
         body = line
         if fence is not None:
             body, got = strip_quote_marks(line, depth)
@@ -137,10 +141,10 @@ def split(text: str) -> Pieces:
                 fence.lines.append((n, body))
             continue
         _nest(items, line, n, out)
-        prose = _SPAN_RE.sub("", line)  # not in code
+        prose = _SPAN_RE.sub("", seen)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
+        spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", seen))
         out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
