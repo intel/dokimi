@@ -780,13 +780,15 @@ def run_command(scan: Scan, file: str, line: int, toks: list[str], text: str) ->
     entry = COMMANDS.get(toks[0])
     if entry is not None and entry[0] in scan.adapters:
         entry[1](scan, file, line, toks, text)
-    elif entry is not None and entry[0] != "pre-commit" and _names_something(toks):
+    elif entry is not None and _names_something(toks):
         note_off(scan, entry[0], file, line)
 
 
 def _names_something(toks: list[str]) -> bool:
     """Whether a command gives its adapter a word to check: a target, path or label, not only options (``make -j4``).
-    ``python`` counts only as ``python -m pytest``."""
+    ``python`` counts only as ``python -m pytest``; ``pre-commit`` only as ``pre-commit run <hook>``."""
+    if toks[0] == "pre-commit":
+        return len(toks) >= 3 and toks[1] == "run" and not toks[2].startswith("-")
     args = toks[1:]
     if toks[0] in ("python", "python3"):
         args = toks[3:] if toks[1:3] == ["-m", "pytest"] else []

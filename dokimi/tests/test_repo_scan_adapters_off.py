@@ -3,7 +3,7 @@
 
 """#1750: `repo scan` says once per adapter that is off when the guidance names its commands.
 
-With the `pytest`, `make`, `cmake` or `bazel` adapter off, such a command or a Bazel label gives no claim; the report's
+With the `pytest`, `make`, `cmake`, `bazel` or `pre-commit` adapter off, such a command or a Bazel label gives no claim; the report's
 `adapters_off`, a line after the header and an `info` finding `adapter-off` name the places and why the adapter is
 off, and no count, status or exit code changes (contract §8, the adapters table).
 """
@@ -142,12 +142,54 @@ def test_the_note_names_two_places_and_counts_the_rest(tmp_path, capsys):
     ("python -m pytest tests/test_a.py", "pytest"),
     ("python3 setup.py build", None),
     ("python tools/gen.py --out docs/api.md", None),  # a script's own arguments are not pytest's
-    ("pre-commit run ruff", None),  # not one of the four adapters #1750 names
+    ("pre-commit run ruff", "pre-commit"),  # a hook id is the word the adapter checks (#2227)
+    ("pre-commit run --all-files", None),  # options only: names no hook
+    ("pre-commit install", None),
     ("make -j4 && git diff src/x.py", None),  # a command no adapter reads
 ])
 def test_which_commands_count(tmp_path, capsys, command, adapter):
     off = _off(_repo(tmp_path, {"AGENTS.md": f"- `{command}`\n"}), capsys)
     assert list(off) == ([adapter] if adapter else [])
+
+
+PRECOMMIT_NOTE = ("pre-commit commands at AGENTS.md:3 are not checked: the pre-commit adapter is off (no "
+                  ".pre-commit-config.yaml at the root); list it in build_systems")
+HOOK_LINE = "# Toy\n\nRun `pre-commit run gone-hook --all-files` and `make lint`.\n"
+
+
+def test_a_pre_commit_hook_with_the_adapter_off_gets_one_note(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": HOOK_LINE})
+    doc = _doc(root, capsys)
+    assert doc["data"]["adapters_off"] == [
+        {"adapter": "make", "places": ["AGENTS.md:3"], "count": 1,
+         "reason": "no GNUmakefile, makefile or Makefile at the root"},
+        {"adapter": "pre-commit", "places": ["AGENTS.md:3"], "count": 1,
+         "reason": "no .pre-commit-config.yaml at the root"}]
+    assert schema_errors("repo_readiness.v1", doc["data"]) == []
+    assert f"  {PRECOMMIT_NOTE}" in _scan(root, capsys).splitlines()
+    findings = [f["message"] for s in doc["subjects"] for f in s["findings"] if f["code"] == "adapter-off"]
+    assert PRECOMMIT_NOTE in findings
+
+
+def test_the_same_hook_named_twice_is_one_note_with_two_places(tmp_path, capsys):
+    agents = "- `pre-commit run gone-hook`\n- `pre-commit run gone-hook`\n"
+    off = _off(_repo(tmp_path, {"AGENTS.md": agents}), capsys)
+    assert off["pre-commit"]["places"] == ["AGENTS.md:1", "AGENTS.md:2"] and len(off) == 1
+
+
+@pytest.mark.parametrize("files, manifest", [
+    ({".pre-commit-config.yaml": "repos: []\n"}, MANIFEST),  # detected
+    ({}, MANIFEST + "build_systems: [pre-commit]\n"),  # listed in the manifest
+])
+def test_a_pre_commit_adapter_that_is_on_gets_no_note(tmp_path, capsys, files, manifest):
+    off = _off(_repo(tmp_path, {"AGENTS.md": HOOK_LINE, **files}, manifest), capsys)
+    assert "pre-commit" not in off
+
+
+def test_with_build_systems_the_pre_commit_reason_is_the_manifest(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": HOOK_LINE, ".pre-commit-config.yaml": "repos: []\n"},
+                 MANIFEST + "build_systems: [make]\n")
+    assert _off(root, capsys)["pre-commit"]["reason"] == "the manifest's build_systems does not list it"
 
 
 def test_a_report_entry_of_another_shape_gives_no_note():

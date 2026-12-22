@@ -3,8 +3,8 @@
 
 """One note per build-system adapter that is off while the guidance names its commands (#1750).
 
-With the ``pytest``, ``make``, ``cmake`` or ``bazel`` adapter off, a command of it (``pytest tests/test_x.py``,
-``make lint``), a Bazel label or a fence of BUILD code gives no claim, so the path or target in it goes unchecked. The report's
+With the ``pytest``, ``make``, ``cmake``, ``bazel`` or ``pre-commit`` adapter off, a command of it (``pytest tests/test_x.py``,
+``make lint``, ``pre-commit run <hook>``), a Bazel label or a fence of BUILD code gives no claim, so the path or target in it goes unchecked. The report's
 ``adapters_off`` says so once per adapter, with the places and why the adapter is off; no count, status or exit code
 reads it.
 """
@@ -22,6 +22,7 @@ NOT_DETECTED = {
     "make": "no GNUmakefile, makefile or Makefile at the root",
     "cmake": "no CMakeLists.txt at the root",
     "pytest": "no pytest.ini, tox.ini, conftest.py, test file, [tool.pytest] or [tool:pytest]",
+    "pre-commit": "no .pre-commit-config.yaml at the root",
 }
 SHOWN_PLACES = 2  # the places a note names; the rest are counted
 
