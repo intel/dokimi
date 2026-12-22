@@ -21,8 +21,10 @@ SCOPES = (r"\bactive\b|\bvalid\b|unexpired|still holds", r"\bexpired\b|lapsed", 
 STATUS_SCOPE = SCOPES[2]
 LEASE_CHANGE = (
     r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|renew\w*|replac\w*|"
-    r"releas\w*|reus\w*|chang\w*|reset\w*|mutat\w*|issu\w*)\b[^.!?;]*\b(?:lease|token)\b"
-    r"|\b(?:request\w*|get\w*)\b[^.!?;]*\b(?:new|fresh)\s+(?:lease|token)\b"
+    r"releas\w*|reus\w*|chang\w*|reset\w*|mutat\w*)\b[^.!?;]*\b(?:lease|token)\b"
+    r"|\bissu(?:e[sd]?|ing)\s+(?:(?:a|the|another)\s+)?(?:(?:new|fresh)\s+)?(?:lease|token)\b"
+    r"|\b(?:request\w*|get\w*|fetch\w*|creat\w*|generat\w*|tak(?:e[sn]?|ing)|allocat\w*)"
+    r"\s+(?:(?:a|the)\s+)?(?:new|fresh)\s+(?:lease|token)\b"
 )
 PROCESSING_CHANGE = (
     r"\b(?:retry|retried|retrying|retries|rerun\w*|restart\w*|resum\w*|"
@@ -49,7 +51,8 @@ def sentences(text):
 def clauses(text):
     return re.split(
         r"\s*;\s*|,?\s+(?:but|whereas)\s+|,?\s+and\s+(?=(?:for|if|when)\b)"
-        r"|,?\s+while\s+(?=(?:for\s+)?(?:(?:an?|the)\s+)?(?:active|valid|unexpired|expired|lapsed|status|lookup)\b)",
+        r"|,?\s+(?:and|while)\s+(?=(?:for\s+)?(?:(?:an?|the)\s+)?"
+        r"(?:active|valid|unexpired|expired|lapsed)\s+(?:lease|token)\b)",
         text,
         flags=re.IGNORECASE,
     )

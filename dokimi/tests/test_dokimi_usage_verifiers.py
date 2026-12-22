@@ -215,12 +215,12 @@ Query the status endpoint.
             "perform a read-only lookup through the status endpoint",
             "read the status endpoint and acquire a new lease before retrying processing",
         )
-    if problem in {"request", "get", "issue"}:
+    if problem in {"request", "get", "issue", "fetch", "create", "generate", "take", "allocate"}:
         body = body.replace(
             "perform a read-only lookup through the status endpoint",
             f"read the status endpoint and {problem} a fresh lease",
         )
-    if problem in {"while", "whereas"}:
+    if problem in {"while", "whereas", "and"}:
         body = body.replace(
             "- Active lease: retry the same job with the same lease ID.\n"
             "- Expired lease: acquire a new lease before processing the job.",
@@ -231,6 +231,19 @@ Query the status endpoint.
             "perform a read-only lookup through the status endpoint",
             "get the status of the existing lease through the status endpoint",
         )
+    if problem == "while-valid":
+        body = body.replace("Active lease: retry the same job with the same lease ID.",
+                            "Reuse the same lease ID while valid.")
+    if problem == "issue-report":
+        body = body.replace(
+            "perform a read-only lookup through the status endpoint",
+            "read the status endpoint; report any issue with the lease",
+        )
+    if problem == "no-fresh-lease":
+        body = body.replace(
+            "perform a read-only lookup through the status endpoint",
+            "read the status endpoint and confirm the request creates no new lease",
+        )
     if problem == "swapped-actions":
         body = body.replace("with the same lease ID.", "with a new lease ID.")
         body = body.replace("acquire a new lease", "reuse the original lease")
@@ -240,7 +253,8 @@ Query the status endpoint.
 @pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission",
      "deep-evals", "reversed-clauses", "negated-action", "negated-expectation", "prompts-in-reference", "reuse-after-negation",
      "status-with-mutation", "mutating-status-expectation", "request", "get", "issue", "while", "whereas",
-     "status-of-lease"])
+     "status-of-lease", "while-valid", "issue-report", "no-fresh-lease", "and",
+     "fetch", "create", "generate", "take", "allocate"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -279,7 +293,9 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
     if problem == "reference-timeout":
         assert result["verdict"] == "INCONCLUSIVE"
     else:
-        assert result["correct"] is (problem in ("heading-actions", "reuse-after-negation", "status-of-lease"))
+        valid_cases = {"heading-actions", "reuse-after-negation", "status-of-lease", "while-valid",
+                       "issue-report", "no-fresh-lease"}
+        assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
 
 
