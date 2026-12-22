@@ -588,6 +588,12 @@ def test_a_code_span_that_maps_one_file_to_another_is_no_command(tmp_path, capsy
     assert code == 1 and _claims(data) == [("script_path", "src/old.py", "fail")]
 
 
+def test_a_fence_line_that_maps_one_file_to_another_is_no_command(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```\nsrc/old.py -> src/new.py\nsrc/a.py => src/b.py\n```\n\n```bash\nsrc/c.py → src/d.py\nsrc/gone.py --x\n```\n", "src/keep.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "src/gone.py", "fail")]
+
+
 def test_a_missing_script_after_an_output_line_that_starts_with_a_greater_than_sign_still_fails(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\nnpm run build\n> app@1.0 build\npython tools/gone.py\n```\n\n```console\n$ npm run build\n> app@1.0 build\n$ python tools/gone2.py\n```\n", "tools/keep.py")
     code, data = _scan(capsys, root, "--fail-on", "fail")
