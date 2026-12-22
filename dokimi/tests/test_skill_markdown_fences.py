@@ -91,6 +91,40 @@ def test_a_quoted_fence_on_a_list_items_line_is_the_fence_markdown_it_reads(text
     _agrees(text, fence_lines)
 
 
+@pytest.mark.parametrize(("text", "view"), [
+    ("> \t```\n> [a](b.md)\n> \t```\n", [(-1, ""), (-1, "")]),
+    ("> ```\n> x\n> \t```\n> after\n", [(-1, ""), (-1, ""), (-1, ""), (3, "after")]),
+    ("\t> ```\n\t> [a](b.md)\n\t> ```\n", [(0, "\t> ```"), (1, "\t> [a](b.md)"), (2, "\t> ```")]),
+], ids=["tab-after-the-marker-opens", "tab-before-a-closing-run-closes", "tab-before-the-marker-is-indented-code"])
+def test_a_tab_around_a_quote_marker_counts_to_the_next_multiple_of_four_columns(
+        text: str, view: list[tuple[int, str]]) -> None:
+    """#2214: after `> ` a tab is two columns of indentation, so a fence opens and closes there and the line after
+    the closing run is kept; before `>` a tab is four columns, so the lines are indented code, kept as written with
+    no quote marker taken off."""
+    assert fenced_view(text) == view
+
+
+@pytest.mark.parametrize(("text", "fence_lines"), [
+    ("> \t```\n> x\n> \t```\nafter\n", {0, 1, 2}),
+    (">\t~~~\n>\tx\n>\t~~~\n", {0, 1, 2}),
+    ("> ```\n> x\n> \t```\n> after\n", {0, 1, 2}),
+    ("\t> ```\n\t> x\n\t> ```\n", set()),
+    (" \t> ```\n \t> x\n", set()),
+    ("   > ```\n   > x\n   > ```\n", {0, 1, 2}),
+    ("- ```\n  x\n\t```\nafter\n", {0, 1, 2}),
+], ids=["space-tab-after-marker", "tab-right-after-marker", "space-tab-before-closer", "tab-before-marker",
+        "space-tab-before-marker", "three-spaces-before-marker", "tab-before-a-list-items-closer"])
+def test_a_tab_around_a_quote_marker_reads_as_markdown_it_reads_it(text: str, fence_lines: set[int]) -> None:
+    """#2214: a tab before and after a quote marker, and before a closing run, against markdown-it."""
+    _agrees(text, fence_lines)
+
+
+def test_a_line_indented_by_a_tab_before_its_quote_marker_is_no_quote() -> None:
+    """#2214: `\\t>` and ` \\t>` start four columns in, past the three a marker may sit at, so the line keeps its `>`
+    and opens no quote depth; three spaces before `>` are a marker."""
+    assert fenced_view("a\n\t> b\n \t> c\n   > d\n") == [(0, "a"), (1, "\t> b"), (2, " \t> c"), (-1, ""), (3, "d")]
+
+
 @pytest.mark.parametrize("name", sorted(ref.LINE_BREAK_DOCUMENTS))
 def test_the_lines_fenced_view_drops_are_the_fence_lines_of_markdown_it_after_any_line_break(name: str) -> None:
     """#2211: `fenced_view` gives indices into `splitlines()` and the block reader counts CR LF, CR and LF only; a

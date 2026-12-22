@@ -118,9 +118,11 @@ def _fence_of_pieces(body: str) -> list[markdown_blocks.Fence | None]:
 
 
 def _unquote(line: str) -> tuple[str, int]:
-    """``line`` without its blockquote markers, and how many it lost."""
+    """``line`` without its blockquote markers, and how many it lost. A marker sits at most three columns in, a tab
+    counting to the next multiple of four, so a tab before ``>`` makes no marker (CommonMark reads indented code)."""
     count = 0
-    while (mark := QUOTE_MARK_RE.match(line)) is not None:
+    # mutation-ok[bump-int]: a tab before the marker reaches column 4 or more at any tab width of 4 up, past the 3 allowed
+    while (mark := QUOTE_MARK_RE.match(line)) is not None and len(line[:mark.group().index(">")].expandtabs(4)) <= 3:
         line = line[mark.end():]
         count += 1
     return line, count
