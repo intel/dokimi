@@ -22,39 +22,90 @@ import argparse
 import re
 import sys
 import tomllib
+from bisect import bisect_right
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
     sys.path.insert(0, str(PROJECT))
 
+from markdown_it import MarkdownIt  # noqa: E402 - after the sys.path line, like the import below
+
 from dokimi.markdown_blocks import fenced_lines, read as read_blocks  # noqa: E402 - use the source checkout
+
+_PARAGRAPHS = MarkdownIt("commonmark").disable(["inline", "text_join"])   # the block rules give the paragraphs' lines
 
 # A release section has entries, not just a category heading.
 _ENTRY = re.compile(r"^\s*[-*] \S")
 
 
-def _visible(lines: list[str]) -> list[bool]:
-    """For each line, whether it is outside fenced code, indented code and HTML comment blocks, as CommonMark reads them.
+# What a closed HTML comment, an escape or a code span may cover; a code span does not cross a blank line.
+_INLINE = re.compile(
+    r"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|<!--(?:-?>|.*?-->)", re.DOTALL)
 
-    A fence or a comment inside a block quote or a list item is one too, and a comment block that is not closed
-    runs to the end of its container. ``markdown_blocks.read`` has the blocks; a line it does not list is visible.
+
+def _strip(rows: list[str]) -> tuple[list[str], set[int]]:
+    """``rows`` without their closed comments, and the rows that start inside one."""
+    text = "\n".join(rows)
+    starts = [0]
+    for row in rows[:-1]:
+        starts.append(starts[-1] + len(row) + 1)
+    inside: set[int] = set()
+
+    def remove(found: re.Match[str]) -> str:
+        if not found[0].startswith("<!--"):
+            return found[0]
+        inside.update(range(bisect_right(starts, found.start()), bisect_right(starts, found.end() - 1)))
+        return "\n" * found[0].count("\n")
+
+    return _INLINE.sub(remove, text).split("\n"), inside
+
+
+def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
+    """For each line, whether it starts outside fenced code, indented code and an HTML comment, and its text.
+
+    A fence or a comment inside a block quote or a list item is one too. ``markdown_blocks.read`` has the blocks.
+    The text of a line has each closed comment removed, also a multi-line one that is inline in a paragraph, and
+    the rest of a comment block that is not closed (it runs to the end of its container); a code span or an escape
+    hides a ``<!--`` from this. A line in code has no text.
     """
-    blocks = read_blocks("\n".join(line.replace("\r", "") for line in lines))
-    hidden = fenced_lines(blocks.fences).union(*blocks.indented, *blocks.comments)
-    return [row not in hidden for row in range(len(lines))]
+    source = "\n".join(line.replace("\r", "") for line in lines)
+    blocks = read_blocks(source)
+    code = fenced_lines(blocks.fences).union(*blocks.indented)
+    shown = ["" if row in code else line.replace("\r", "") for row, line in enumerate(lines)]
+    # A comment opened in a paragraph closes only inside it (a heading or a bullet ends the paragraph), and a comment
+    # block's line may hold text after its comment.
+    paragraphs = [range(*tok.map) for tok in _PARAGRAPHS.parse(source) if tok.type == "paragraph_open" and tok.map]
+    inside: set[int] = set()   # the rows that start inside a comment
+    for span in (*paragraphs, *blocks.comments):
+        stripped, rows = _strip(shown[span.start:span.stop])
+        shown[span.start:span.stop] = stripped
+        inside.update(span.start + row for row in rows)
+    for span in blocks.comments:
+        cut = next((row for row in span if "<!--" in shown[row]), None)
+        if cut is not None:
+            shown[cut] = shown[cut][:shown[cut].index("<!--")]
+            inside.update(span[span.index(cut) + 1:])
+            shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
+    visible = [row not in code and row not in inside for row in range(len(lines))]
+    return visible, [line if shown_ else "" for line, shown_ in zip(shown, visible, strict=True)]
 
 
-def _section(changelog: str, version: str) -> tuple[list[str], int, int, list[bool]] | None:
+def _visible(lines: list[str]) -> list[bool]:
+    """For each line, whether it starts outside fenced code, indented code and HTML comments, as CommonMark reads them."""
+    return _read(lines)[0]
+
+
+def _section(changelog: str, version: str) -> tuple[list[str], int, int, list[str]] | None:
     lines = changelog.split("\n")
-    visible = _visible(lines)
+    visible, texts = _read(lines)
     start = re.compile(rf"^## \[{re.escape(version)}\]")
     begin = next((i for i, line in enumerate(lines) if visible[i] and start.match(line)), None)
     if begin is None:
         return None
     end = next((i for i in range(begin + 1, len(lines))
                 if visible[i] and lines[i].startswith(("## ", "<a id="))), len(lines))
-    return lines, begin, end, visible
+    return lines, begin, end, texts
 
 
 def release_notes(changelog: str, version: str) -> str | None:
@@ -72,14 +123,13 @@ def release_notes(changelog: str, version: str) -> str | None:
     return re.sub(r"\A(?:[ \t]*\n)+", "", body).rstrip()   # keep the first line's indent
 
 
-def _entries(lines: list[str], visible: list[bool]) -> bool:
-    return any(_ENTRY.match(line) for line, shown in zip(lines, visible, strict=True) if shown)
+def _entries(texts: list[str]) -> bool:
+    return any(_ENTRY.match(text) for text in texts)
 
 
 def _has_entry(notes: str) -> bool:
     """Whether the notes hold a bullet outside HTML comments and fenced code blocks."""
-    lines = notes.split("\n")
-    return _entries(lines, _visible(lines))
+    return _entries(_read(notes.split("\n"))[1])
 
 
 def _section_has_entry(changelog: str, version: str) -> bool:
@@ -87,8 +137,8 @@ def _section_has_entry(changelog: str, version: str) -> bool:
     section = _section(changelog, version)
     if section is None:
         return False
-    lines, begin, end, visible = section
-    return _entries(lines[begin + 1:end], visible[begin + 1:end])
+    _, begin, end, texts = section
+    return _entries(texts[begin + 1:end])
 
 
 def problems(tag: str, project: Path = PROJECT) -> tuple[list[str], str | None]:

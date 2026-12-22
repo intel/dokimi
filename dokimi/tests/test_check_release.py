@@ -419,6 +419,22 @@ def test_a_quoted_fence_does_not_hide_a_comment_that_follows_the_entry():
     assert "Old entry" in cr.release_notes(text, "0.4.0")
 
 
+def test_text_after_a_comment_on_a_bullet_line_is_an_entry():
+    """The comment is removed from a comment block's line, not the whole line: ``- <!-- note -->Actual change.`` is an entry."""
+    assert cr._has_entry("- <!-- editorial note -->Actual change.")
+    assert not cr._has_entry("- <!-- editorial note -->")
+    text = "# Changelog\n\n## [0.2.0]\n\n- <!-- note -->Actual change.\n\n## [0.1.0]\n\n- Old entry.\n"
+    assert cr._section_has_entry(text, "0.2.0")
+
+
+def test_a_closed_comment_over_several_lines_in_a_paragraph_hides_its_bullet():
+    """``Draft <!--`` opens an inline comment, not a block: its indented bullet is still inside it."""
+    text = "# Changelog\n\n## [0.2.0]\n\nDraft <!--\n    - Hidden entry\n-->\n\n## [0.1.0]\n\n- Old entry.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+    assert cr._section_has_entry(text.replace("-->\n", "-->\n\n- Real entry.\n"), "0.2.0")
+    assert cr._has_entry("Draft <!--\n    - Hidden entry\n--> trailing\n- Real entry")
+
+
 def test_a_carriage_return_inside_a_line_does_not_shift_the_lines_read():
     """The text is split at ``\\n``: markdown-it would split a lone ``\\r`` too and number the lines after it one later."""
     assert cr._visible(["a\rb", "```", "x", "```", "y"]) == [True, False, False, False, True]
