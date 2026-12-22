@@ -59,8 +59,11 @@ def has_measure(measured: Mapping[str, Any]) -> bool:
 def make_row(*, key: str, name: str, path: str, skill_sha256: Optional[str], status: str,
              settings: dict, version: str, bundle_instance: int = 0, usd: float = 0.0, calls: int = 0,
              unpriced_calls: int = 0, reason: Optional[str] = None, message: Optional[str] = None,
-             measured: Optional[dict] = None, novelty_json: Optional[str] = None) -> dict:
-    """One skill's row: its identity and digest, what the run paid, and its measure when it has one."""
+             measured: Optional[dict] = None, novelty_json: Optional[str] = None, failed_calls: str = "") -> dict:
+    """One skill's row: its identity and digest, what the run paid, and its measure when it has one.
+
+    ``failed_calls`` says which model calls of the skill's analysis raised and the run went on: the row stays
+    ``ok`` with its numbers, and the field is only there when a call failed (an older row has none)."""
     if status not in STATUSES:
         raise ValueError(f"unknown sweep status {status!r}")
     row: dict[str, Any] = {
@@ -74,6 +77,8 @@ def make_row(*, key: str, name: str, path: str, skill_sha256: Optional[str], sta
         row["bundle_instance"] = bundle_instance
     if unpriced_calls:
         row["unpriced_calls"] = unpriced_calls  # paid calls that reported no price: `usd` is only the priced part
+    if failed_calls:
+        row["failed_calls"] = failed_calls
     if measured is not None:
         row.update(measured)
     return row
@@ -184,11 +189,12 @@ def read_rows(path: Path) -> list[dict]:
 
 def resumable(prior: Iterable[dict], selected: Mapping[str, Optional[str]], settings: dict,
               version: str) -> list[dict]:
-    """The prior rows a resumed run keeps: measured, for a skill still selected with the same
-    directory digest, under the same settings and dokimi version. Every other row is run again."""
+    """The prior rows a resumed run keeps: measured with no failed model call, for a skill still selected with
+    the same directory digest, under the same settings and dokimi version. Every other row is run again."""
     kept = []
     for row in prior:
-        if (row["status"] == "ok" and row["key"] in selected and selected[row["key"]] is not None
+        if (row["status"] == "ok" and not row.get("failed_calls")
+                and row["key"] in selected and selected[row["key"]] is not None
                 and row.get("skill_sha256") == selected[row["key"]]
                 and row.get("settings") == settings and row.get("dokimi_version") == version):
             kept.append(row)
@@ -315,6 +321,8 @@ def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
         "strata": None,
         "ranking": ranking(rows, kept=latest.values()),
     }
+    if failed := sum(bool(r.get("failed_calls")) for r in latest.values()):
+        summary["failed_calls"] = failed  # measured skills whose analysis had a model call fail: their `ok` row says which
     if unpriced := sum(r.get("unpriced_calls", 0) for r in rows):
         summary["unpriced_calls"] = unpriced  # `usd` then covers the priced calls only
     if strata is not None:
@@ -339,7 +347,9 @@ def summary_lines(summary: dict[str, Any]) -> list[str]:
     if summary.get("unpriced_calls"):
         spent = (f"${summary['usd']:.2f} on priced calls, and {summary['unpriced_calls']} call(s) with no known "
                  "price: the spend is not known")
-    head = f"# novelty sweep: {counts['ok']} measured, {counts['partial']} partial, {counts['error']} error; {spent}"
+    lost = f" ({summary['failed_calls']} with a failed model call)" if summary.get("failed_calls") else ""
+    head = (f"# novelty sweep: {counts['ok']} measured{lost}, {counts['partial']} partial, "
+            f"{counts['error']} error; {spent}")
     lines = [head]
     overall = summary["overall"]
     if overall is None:

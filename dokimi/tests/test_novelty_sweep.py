@@ -20,12 +20,12 @@ from dokimi.files import InputError
 SETTINGS = {"max_atoms": 120}
 
 
-def _ok(key, new, usd=0.1, tokens=800, name=None, digest="d1"):
+def _ok(key, new, usd=0.1, tokens=800, name=None, digest="d1", failed_calls=""):
     measured = {"tokens": tokens, "known_lenient": round(1 - new, 6), "new_lenient": new,
                 "new_strict": round(min(1.0, new + 0.1), 6), "n_paired": 4}
     return make_row(key=key, name=name or key, path=f"/c/{key}/SKILL.md", skill_sha256=digest,
                     status="ok", settings=SETTINGS, version="1.0", usd=usd, calls=3,
-                    measured=measured, novelty_json=f"/out/{key}/novelty.json")
+                    measured=measured, novelty_json=f"/out/{key}/novelty.json", failed_calls=failed_calls)
 
 
 def _row(key, status, **kw):
@@ -159,6 +159,23 @@ def test_resumable_keeps_only_measured_rows_for_the_same_skill_digest_settings_a
     kept = resumable(prior, selected, SETTINGS, "1.0")
     assert [r["key"] for r in kept] == ["keep"]
     assert resumable(prior, selected, {"max_atoms": 90}, "1.0") == []
+
+
+def test_a_row_with_a_failed_call_is_run_again_and_a_row_written_before_the_field_is_kept():
+    old = _ok("old", 0.3)  # a row of an earlier version has no `failed_calls`
+    failed = _ok("failed", 0.3, failed_calls="1 retention call(s) failed (last error: boom)")
+    assert "failed_calls" not in old and failed["failed_calls"].startswith("1 retention")
+    kept = resumable([old, failed], {"old": "d1", "failed": "d1"}, SETTINGS, "1.0")
+    assert [r["key"] for r in kept] == ["old"]
+
+
+def test_summarize_and_its_lines_count_the_measured_skills_with_a_failed_call():
+    rows = [_ok("a", 0.2), _ok("b", 0.4, failed_calls="1 retention call(s) failed (last error: boom)")]
+    rows[1]["skill_sha256"] = "d2"
+    summary = summarize(rows, resamples=200)
+    assert summary["failed_calls"] == 1 and summary["counts"] == {"ok": 2, "partial": 0, "error": 0}
+    assert summary_lines(summary)[0].startswith("# novelty sweep: 2 measured (1 with a failed model call), 0 partial")
+    assert "failed_calls" not in summarize([_ok("a", 0.2)], resamples=200)
 
 
 def test_group_stats_gives_the_new_share_a_t_interval_and_flips_it_for_the_known_share():
