@@ -136,9 +136,11 @@ def content_refs(harness: str, command_template: str | None = None) -> list[str]
             return [] if skill is None else [str(skill)]
     except ValueError:  # an id that does not parse, a skill file other than SKILL.md
         return []
-    refs = [getattr(adapter, name, None) for name in ("skills_dir", "skill_creator_dir")]
-    if refs[0] and Path(refs[0]).expanduser().is_file():  # BenchFlow deploys the directory holding a SKILL.md given
-        refs[0] = str(Path(refs[0]).expanduser().parent)
+    # BenchFlow expands ~ in both, as the harness does
+    refs = [str(Path(ref).expanduser()) if ref else None for ref in
+            (getattr(adapter, name, None) for name in ("skills_dir", "skill_creator_dir"))]
+    if refs[0] and Path(refs[0]).is_file():  # BenchFlow deploys the directory holding a SKILL.md given
+        refs[0] = str(Path(refs[0]).parent)
     return [ref for ref in refs if ref]
 
 

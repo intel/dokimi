@@ -290,6 +290,18 @@ def test_harness_content_refs_name_the_directories_a_harness_runs_with(cwd, harn
     assert [Path(ref).absolute().relative_to(cwd).as_posix() for ref in content_refs(harness)] == refs
 
 
+@pytest.mark.parametrize("harness", ["benchflow-skill:claude-agent-acp:~/skills",
+                                     "benchflow-skill:claude-agent-acp:~/skills/SKILL.md",
+                                     "benchflow-selfgen:claude-agent-acp:~/skills"])
+def test_harness_content_refs_expand_a_home_directory_as_benchflow_does(cwd, monkeypatch, harness):
+    from dokimi.harnesses.registry import content_refs
+
+    monkeypatch.setenv("HOME", str(cwd / "home"))
+    (cwd / "home" / "skills").mkdir(parents=True)
+    (cwd / "home" / "skills" / "SKILL.md").write_text("One way.", encoding="utf-8")
+    assert content_refs(harness) == [str(cwd / "home" / "skills")]
+
+
 def test_tasks_run_the_plan_pins_the_tasks_content(tasks_root, cwd, monkeypatch):
     from dokimi.runner.plan import plan_digest
 
