@@ -18,6 +18,9 @@ RAW = r'\b(?:u8|[uUL])?R"(?P<delim>[^()\\\s"]{0,16})\((?s:.*?)(?:\)(?P=delim)"|\
 # runs to the end); a `/*` in it opens no block comment.
 RUST_RAW = r'\b(?:b|c)?r(?P<hashes>#*)"(?s:.*?)(?:"(?P=hashes)|\Z)'
 CHAR = r"'(?:[^'\\\n]|\\.){1,8}'"
+# A Rust character literal holds one character or one escape (`'\n'`, `'\x41'`, `'\u{1F600}'`), so the `'a` of a lifetime
+# closes no literal: `<'a>('"')` has no character literal `'a>('`.
+RUST_CHAR = r"'(?:[^'\\\n]|\\(?:u\{[0-9A-Fa-f_]{1,6}\}|x[0-9A-Fa-f]{2}|[^\n]))'"
 NUMBER = r"\b[0-9](?:[\w.]|'\w)*"
 # In `.js` and `.ts` a `'...'` string has any length, and a template literal `...` runs over lines and holds `${`...`}`.
 _QUOTED = r"'(?:[^'\\\n]|\\(?:[\s\S]|\Z))*(?:'|(?=\n)|\Z)"
@@ -27,6 +30,13 @@ _TEMPLATE = _TEMPLATE_NESTED + r"|`(?:[^`\\]|\\(?:[\s\S]|\Z))*(?:`|\Z)"
 # A regex literal follows an operator, an opening bracket or `return`, or starts a line; a quote in it opens no string.
 _REGEX = r"(?:^|[=(,:\[!&|?{};]|\breturn\b)[ \t]*/(?![/*])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*"
 SCRIPT_SUFFIXES = (".js", ".ts")
+# A Go raw string `...` has no escape and runs over lines (an unclosed one runs to the end).
+_GO_RAW = r"`[^`]*(?:`|\Z)"
+# A Java text block or Swift multi-line string (triple quotes) runs over lines and has escapes, a Kotlin one has none.
+# A Swift string opened with `#"` ends at `"#` (as many `#` as it opened with), or at its line's end when single-line.
+_BLOCK_STRING = r'"""(?:[^"\\]|\\(?:[\s\S]|\Z)|"(?!""))*(?:"""|\Z)'
+_KOTLIN_BLOCK_STRING = r'"""(?s:.*?)(?:"""|\Z)'
+_SWIFT_HASHED = r'(?P<multi>#+)"""(?s:.*?)(?:"""(?P=multi)|\Z)|(?P<single>#+)"[^\n]*?(?:"(?P=single)|(?=\n)|\Z)'
 
 
 def _comments(*literals: str) -> re.Pattern[str]:
@@ -36,9 +46,15 @@ def _comments(*literals: str) -> re.Pattern[str]:
 
 
 _C_COMMENT = _comments(RAW, NUMBER, STRING, CHAR)
-_RUST_COMMENT = _comments(RUST_RAW, NUMBER, STRING, CHAR)
+_RUST_COMMENT = _comments(RUST_RAW, NUMBER, STRING, RUST_CHAR)
+_GO_COMMENT = _comments(_GO_RAW, NUMBER, STRING, CHAR)
+_JAVA_COMMENT = _comments(_BLOCK_STRING, RAW, NUMBER, STRING, CHAR)
+_KOTLIN_COMMENT = _comments(_KOTLIN_BLOCK_STRING, RAW, NUMBER, STRING, CHAR)
+_SWIFT_COMMENT = _comments(_SWIFT_HASHED, _BLOCK_STRING, RAW, NUMBER, STRING, CHAR)
 _SCRIPT_COMMENT = _comments(_REGEX, NUMBER, STRING, _QUOTED, _TEMPLATE)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
+_BY_SUFFIX = ((SCRIPT_SUFFIXES, _SCRIPT_COMMENT), ((".rs",), _RUST_COMMENT), ((".go",), _GO_COMMENT), ((".java",), _JAVA_COMMENT),
+              ((".kt",), _KOTLIN_COMMENT), ((".swift",), _SWIFT_COMMENT), (C_FAMILY, _C_COMMENT))
 
 
 _BLOCK_EDGE = re.compile(r"/\*|\*/")
@@ -61,7 +77,11 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     block; in any other file a line whose first non-blank character is ``#`` (YAML, TOML, Python, shell, CMake). A
     comment after code on its line (``x = 1  # name``) is code."""
     lower = path.lower()
-    pattern = _SCRIPT_COMMENT if lower.endswith(SCRIPT_SUFFIXES) else _RUST_COMMENT if lower.endswith(".rs") else _C_COMMENT if lower.endswith(C_FAMILY) else _HASH_COMMENT
+    pattern = _HASH_COMMENT
+    for suffixes, candidate in _BY_SUFFIX:
+        if lower.endswith(suffixes):
+            pattern = candidate
+            break
     found: list[tuple[int, str]] = []
     kept: list[str] = []
     line, at, end = 1, 0, 0

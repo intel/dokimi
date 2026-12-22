@@ -184,6 +184,77 @@ def test_a_missing_member_of_a_rust_module_after_a_raw_string_with_a_block_marke
     assert code == 1
 
 
+@pytest.mark.parametrize("text", ["let s = r##\"a\"#b/*\"##;\nlet x = 1; /* sibling_pkg */\n",
+                                  "let s = r#\"a\n/*\nb\"#;\nlet x = 1; /* sibling_pkg */\n"],
+                         ids=["raw-string-closed-by-its-own-hash-count", "raw-string-over-lines"])
+def test_a_rust_raw_string_ends_at_its_quote_and_as_many_hashes_as_it_opened_with(text):
+    assert split("lib.rs", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+def test_an_unclosed_rust_raw_string_runs_to_the_end_without_a_comment():
+    text = 'let s = r#"a /* b\nlet x = 1; /* sibling_pkg */\n'
+    assert split("lib.rs", text) == (text, [])
+
+
+@pytest.mark.parametrize(("text", "name"), [("fn f<'a>(x: &'a str) { }\nmod m_one { }\n", "m_one"),
+                                            ("impl<'a> S<'a> { }\nmod m_two { }\n", "m_two"),
+                                            ("struct S<'a>(&'a str); mod m_three { }\n", "m_three")],
+                         ids=["fn", "impl", "struct"])
+def test_a_rust_lifetime_hides_no_declaration(text, name):
+    assert name in corpus_words([("lib.rs", text)]).namespaces
+
+
+@pytest.mark.parametrize("text", ["fn f<'a>('\"') /* sibling_pkg */\n", "let c = '\\u{22}'; let d = '\"'; let l: &'a u8; /* sibling_pkg */\n"],
+                         ids=["quote-char-after-a-lifetime", "escaped-and-quote-chars"])
+def test_a_rust_lifetime_does_not_open_a_character_literal_that_swallows_a_quote(text):
+    assert split("lib.rs", text) == (text.replace("/* sibling_pkg */", " "), [(1, "/* sibling_pkg */")])
+
+
+@pytest.mark.parametrize("text", ["var g = `src/*.go`\nfunc f() {} /* sibling_pkg */\n",
+                                  "var g = `a // /*\nb`\nfunc f() {} /* sibling_pkg */\n",
+                                  "var g = `a\n// b\n/* c\n`\nfunc f() {} /* sibling_pkg */\n",
+                                  "var g = `a\\`\nfunc f() {} /* sibling_pkg */\n"],
+                         ids=["glob", "slashes-inside", "over-lines", "backslash-is-no-escape"])
+def test_a_block_marker_in_a_go_raw_string_opens_no_block(text):
+    assert split("a.go", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+def test_an_unclosed_go_raw_string_runs_to_the_end_without_a_comment():
+    text = "var g = `a /* b\nfunc f() {} /* sibling_pkg */\n"
+    assert split("a.go", text) == (text, [])
+
+
+def test_a_go_function_after_a_raw_string_with_a_block_marker_is_code():
+    words = corpus_words([("a.go", "var g = `src/*.go`\nfunc foo_word() {}\n")])
+    assert "foo_word" in words.every and "foo_word" not in words.in_comment
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("A.java", 's = """\n  a /* b\n  """;\nint x; /* sibling_pkg */\n'),
+    ("A.java", 's = """\n  a \\""" b \\"""\n  /* c\n  """;\nint x; /* sibling_pkg */\n'),
+    ("a.kt", 's = """\na "q" /* b\n"""\nval x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = """\na /* b\n"""\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = #"a /* b"#\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = ##"a "# /* b"##\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = #"""\na /* b\n"""#\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = ##"""\na """# /* b\n"""##\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = #"open /*\nlet x = 1 /* sibling_pkg */\n'),
+], ids=["java-text-block", "java-escaped-quotes", "kotlin-raw-string", "swift-multiline", "swift-hashed", "swift-two-hashes",
+        "swift-hashed-multiline", "swift-hashed-multiline-two-hashes", "swift-hashed-unclosed-ends-at-its-line"])
+def test_a_block_marker_in_a_multi_line_string_of_java_kotlin_or_swift_opens_no_block(path, text):
+    assert split(path, text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+@pytest.mark.parametrize(("suffix", "shape"), [(".go", lambda k: "`a" * k), (".rs", lambda k: ' r#"a' * k),
+                                               (".swift", lambda k: '#"a' * k), (".swift", lambda k: '#"""' * k),
+                                               (".java", lambda k: '"""\\' * k), (".kt", lambda k: '"""a' * k)],
+                         ids=["go-backticks", "rust-raw-openings", "swift-hashed-openings", "swift-hashed-multiline-openings",
+                              "java-blocks-with-backslashes", "kotlin-blocks"])
+def test_the_comment_split_is_linear_on_raw_and_multi_line_strings_never_closed(suffix, shape):
+    ratio, _ = growth(lambda k: partial(split, "a" + suffix, shape(k)), 375)
+    assert ratio < GROWTH_LIMIT
+
+
 @pytest.mark.parametrize("text", ["const g = './dist/*.js';\nlet x; /* sibling_pkg */\n",
                                   "const g = `src/**/*.ts ${a}`;\nlet x; /* sibling_pkg */\n",
                                   "const g = `a\n/*\nb`;\nlet x; /* sibling_pkg */\n",
