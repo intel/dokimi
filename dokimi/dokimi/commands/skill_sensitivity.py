@@ -106,9 +106,11 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
         row["n_queries"] == 0 and (baseline["n_failed"] or row["n_failed"])
         for row in result["sentences"]
     )
+    lost = _lost_calls_note(result)
     payload = {
         "artifact": args.artifact,
-        "status": "failed" if failed else "ok",
+        # the rates leave the failed calls out: not a finished measurement, as in skill routing
+        "status": "failed" if failed else "partial" if lost else "ok",
         "n_candidates": len(plan[0][1]),
         "queries_source": queries_source,
         "field": field_record(args, competitors, left_out, gold=gold),
@@ -117,7 +119,6 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
     }
     out = save_result(payload, out, result, kind="skill_sensitivity")
     state.update(payload=payload, out=out)
-    lost = _lost_calls_note(result)
     # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too, as in skill routing.
     stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]), lost)
     if failed:

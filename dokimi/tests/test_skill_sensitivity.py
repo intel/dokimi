@@ -600,7 +600,7 @@ def test_the_command_reports_ablation_transport_failures(tmp_path, monkeypatch, 
         assert "OK Saved" not in printed.out
         assert sentence["delta"] is None
     else:
-        assert saved["status"] == "ok"
+        assert saved["status"] == "partial"  # the delta leaves the failed repeat out
         assert sentence["delta"] == 0.0
 
 
@@ -626,6 +626,8 @@ def test_the_json_document_of_a_run_with_a_failed_call_is_partial_and_the_exit_i
     document = json.loads(capsys.readouterr().out)
     assert document["status"] == "partial"
     assert document["data"]["sensitivity"]["sentences"][0]["n_failed"] == 1
+    saved = json.loads((tmp_path / "sensitivity.json").read_text(encoding="utf-8"))
+    assert saved["status"] == "partial"  # the file says so too: the rates leave the failed call out
 
 
 def test_a_failed_call_before_a_budget_stop_exits_1_not_3(tmp_path, monkeypatch):
