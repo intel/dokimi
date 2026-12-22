@@ -53,9 +53,10 @@ def check_node(scan: Scan, file: str, line: int, path: str, node: str, verdict: 
 
     ``tests/{a,b}.py::test_x`` names the node in each file: every one that is found, by path, by bare name or below a directory the text does
     not name, must define it. With no brace, or past the cap (each brace read as ``*``), the one path is read: its wildcard or placeholder in
-    each file that matches.
+    each file that matches. A path with no brace stands for one of the files it matches (a bare name, a wildcard, a placeholder), so one that
+    defines the node is enough; each alternative of a brace must define it.
     """
     alts = braces.expand(path)
     vs = [verdict] if alts is None else [scan.resolve_path(file, a, alt=True) for a in alts]
     if hits := node_files(scan, file, [path] if alts is None else alts, vs, ancestors, glob_regex):
-        scan.add(file, line, "pytest_node", f"{path}::{node}", *braces.defined_in(hits, scan.text, node), text)
+        scan.add(file, line, "pytest_node", f"{path}::{node}", *braces.defined_in(hits, scan.text, node, any_file=alts is None and not braces.over_cap(path)), text)

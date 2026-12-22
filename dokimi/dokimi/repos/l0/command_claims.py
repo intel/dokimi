@@ -46,7 +46,7 @@ def pytest_word(word: str) -> tuple[str, str, bool]:
 
 
 def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False, runs: bool = False,
-          package: bool = False, must: str = "") -> None:
+          package: bool = False, must: str = "", listed: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
     command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
@@ -55,7 +55,8 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
     of that name is ``fail``, even where ``may_be_output`` makes a missing file ``unresolved``, unless ``package``: ``python DIR`` runs
     the ``__main__.py`` of a directory, which is then the match. ``must``: ``file`` or ``directory``, what the command needs the word to be,
-    else ``fail``; a wildcard is judged by its first match. A brace is judged for each alternative of a script a command runs and of a word with ``must``, as the combined verdict keeps only the last match."""
+    else ``fail``; a wildcard is judged by its first match. ``listed``: the word is the first of a line in a fence with no language, which may
+    list files and folders (``src/api   HTTP handlers``) as well as run one, so a miss or a directory is ``unresolved``. A brace is judged for each alternative of a script a command runs and of a word with ``must``, as the combined verdict keeps only the last match."""
     r = scan.resolve_path(file, word)
     if r:
         matched, directory = scan.matched, False
@@ -76,7 +77,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
                     break
         if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
             r = "fail", r[1]
-        status = "unresolved" if r[0] == "fail" and not directory and (may_be_output or r[1].endswith("outside the repository")) else r[0]
+        status = "unresolved" if r[0] == "fail" and (listed or not directory and (may_be_output or r[1].endswith("outside the repository"))) else r[0]
         scan.add(file, line, kind, word, status, r[1], text, match=matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
 
 
@@ -251,24 +252,26 @@ def _script_index(toks: list[str]) -> int:
     return 0  # mutation-ok[bump-int]: with only options left, `toks[1]` is an option or its value, which `resolve_path` reads as no claim, and no later word is an input
 
 
-def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
+def _run_module(scan: Scan, file: str, line: int, name: str, text: str, bases: list[str]) -> None:
     """``python -m a.b``: ``a/b.py``, or ``a/b/__main__.py`` of a package, at the import root that holds ``a``: the root or ``src/``
     of the directory of a ``cd``, else of the tree or of a directory from ``file`` up, nearest first (the root only for a file the harness
     reads from the root, as ``core.ancestors`` has it). As Python picks, a package
     (``__init__.py``) comes before a module of its name at each level, and only a package's ``__main__.py`` is run. A top-level
     directory with no ``__init__.py`` is a namespace package, read only when no root holds a regular package or module of its name.
-    Only a package or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``."""
-    bases = scan.bases(file)
+    Only a package or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``,
+    but ``unresolved`` in such a directory (``python -m alembic`` beside ``alembic/env.py``), since an installed package of the name is run before it."""
     if (cd := scan.cd_dirs) is not None:
         bases = cd  # `python -m` imports from the directory it runs in
     roots = [r for b in bases for r in (b, posixpath.join(b, "src"))]
     parts = name.split(".")
     top = parts[0]
     home = next((r for r in roots if scan.is_file(posixpath.join(r, top, "__init__.py")) or scan.is_file(posixpath.join(r, top + ".py"))), None)
-    if home is None:  # a namespace package (a directory with no `__init__.py`) comes after a regular package or module at any root
+    namespace = home is None
+    if namespace:  # a namespace package (a directory with no `__init__.py`) comes after a regular package or module at any root
         home = next((r for r in roots if scan.exists(posixpath.join(r, top)) and not scan.is_file(posixpath.join(r, top))), None)
     if home is None:
         return
+    miss = "unresolved" if namespace else "fail"  # an installed package of the name comes before that directory, so what it lacks may be there
     def package(pkg: str) -> bool:
         return scan.is_file(posixpath.join(pkg, "__init__.py")) or not scan.is_file(pkg + ".py") and scan.exists(pkg) and not scan.is_file(pkg)  # a regular package, or a namespace one
 
@@ -276,7 +279,7 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     for part in parts[:-1]:
         here = posixpath.join(here, part)
         if not package(here):
-            scan.add(file, line, "script_path", name, "fail", f"no module {name} in the package {top}", text)
+            scan.add(file, line, "script_path", name, miss, f"no module {name} in the package {top}", text)
             return
     pkg = posixpath.join(here, parts[-1])
     if package(pkg):
@@ -284,18 +287,19 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
         if scan.is_file(main):
             scan.add(file, line, "script_path", name, "ok", main, text, match=main)
         else:
-            scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py", text)
+            scan.add(file, line, "script_path", name, miss, f"package {name} has no __main__.py", text)
     elif scan.is_file(pkg + ".py"):
         found = posixpath.normpath(pkg + ".py")
         scan.add(file, line, "script_path", name, "ok", found, text, match=found)
     else:
-        scan.add(file, line, "script_path", name, "fail", f"no module {name} in the package {top}", text)
+        scan.add(file, line, "script_path", name, miss, f"no module {name} in the package {top}", text)
 
 
-def prompted(lines: list[tuple[int, str]], prompt: re.Pattern[str]) -> list[tuple[int, str]]:
-    """The lines of a shell fence that are commands: from the first line with a ``$ `` prompt on, only the prompted ones, the others
-    are pasted output (``tests/test_old.py .... [100%]``); the lines before it, and every line of a fence with no prompt, are commands."""
-    first = next((i for i, (_, raw) in enumerate(lines) if prompt.match(raw)), len(lines))
+def prompted(lines: list[tuple[int, str]], prompt: re.Pattern[str], start: re.Pattern[str]) -> list[tuple[int, str]]:
+    """The lines of a shell fence that are commands: from the first line with a ``$ `` prompt (``start``) on, only the ones with a
+    ``prompt``, the others are pasted output (``tests/test_old.py .... [100%]``); the lines before it, and every line of a fence
+    with no ``$`` prompt, are commands (a line that starts with ``> `` is output of ``npm run build`` there)."""
+    first = next((i for i, (_, raw) in enumerate(lines) if start.match(raw)), len(lines))
     return lines[:first] + [(n, raw) for n, raw in lines[first:] if prompt.match(raw)]
 
 
@@ -303,11 +307,27 @@ def reads(toks: list[str]) -> bool:
     """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``:
     ``sphinx-build``, an install command, a script ``bash`` or ``sh`` runs, and a script run by its path with arguments (a span of
     one word is a ``path`` claim)."""
-    return bool(toks) and (toks[0] == "sphinx-build" or _install(toks) is not None or len(toks) > 1 and _by_path(toks[0])
+    return bool(toks) and (toks[0] == "sphinx-build" or _install(toks) is not None or len(toks) > 1 and _by_path(toks[0]) and not _renames(toks)
                            or toks[0] in ("bash", "sh") and _is_input(_shell_script(toks)))
 
 
-def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
+_ARROW = re.compile(r"(?:^| )(?:-{1,2}|=) >(?: |$)|[→⇒]")  # `->`, `-->` and `=>` are three words after ``shell_items``, as `>` is an operator there
+
+
+def _renames(toks: list[str]) -> bool:
+    """Whether the words hold an arrow (``src/old.py -> src/new.py``): a rename or a mapping the guidance describes, no command."""
+    return bool(_ARROW.search(" ".join(toks)))
+
+
+def _run_by_path(scan: Scan, file: str, line: int, toks: list[str], text: str, listed: bool) -> None:
+    """A script run by its path: ``./build/app`` is built, ``ci/build.py`` is tracked. In a fence with no language, a first word with no ``./`` may be
+    a listed file or folder, and an arrow makes the words a rename, no command."""
+    if not _renames(toks):
+        claim(scan, file, line, "script_path", toks[0], text, may_be_output=not posixpath.splitext(toks[0])[1], runs=True,
+              listed=listed and not toks[0].startswith("./"))
+
+
+def check(scan: Scan, file: str, line: int, toks: list[str], text: str, bases: list[str], listed: bool = False) -> None:
     if (install := _install(toks)) is not None:
         _check_install(scan, file, line, install, text)
     elif toks[0] == "sphinx-build":
@@ -316,9 +336,9 @@ def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
         if _is_input(script := _shell_script(toks)):
             claim(scan, file, line, "script_path", script, text, runs=True)
     elif _by_path(toks[0]):
-        claim(scan, file, line, "script_path", toks[0], text, may_be_output=not posixpath.splitext(toks[0])[1], runs=True)  # `./build/app` is built, `ci/build.py` is tracked
+        _run_by_path(scan, file, line, toks, text, listed)
     elif toks[0] in ("python", "python3") and (name := _module_of(toks)):
-        _run_module(scan, file, line, name, text)
+        _run_module(scan, file, line, name, text, bases)
     elif toks[0] in ("python", "python3") and (at := _script_index(toks)):
         claim(scan, file, line, "script_path", toks[at], text, runs=True, package=True)
         for before, word in zip(toks[at:], toks[at + 1:], strict=False):  # a word right after an option is its value

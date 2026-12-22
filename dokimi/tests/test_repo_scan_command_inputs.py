@@ -366,7 +366,25 @@ def test_a_module_of_a_top_level_namespace_package_is_read_and_its_deletion_fail
     assert code == 0 and [(c["status"], c["match"]) for c in before["claims"] if c["kind"] == "script_path"] == [("ok", "tools/gen.py")]
     (root / "tools/gen.py").unlink()
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
-    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail"]
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail_regressed"]
+
+
+@pytest.mark.parametrize(("command", "files"), [
+    ("python -m alembic upgrade head", ["alembic/env.py"]),
+    ("python -m build", ["build/lib.txt"]),
+    ("python -m json.tool x.json", ["json/data.txt"]),
+    ("python -m gateway.launch", ["gateway/Cargo.toml"]),
+])
+def test_a_module_missing_from_a_folder_with_no_init_is_unresolved_since_an_installed_package_runs_first(tmp_path, capsys, command, files):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", *files)
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["unresolved"]
+
+
+def test_a_module_missing_from_a_regular_package_still_fails(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npython -m pkg.gone\npython -m pkg.sub\n```\n", "pkg/__init__.py", "pkg/sub/x.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail", "fail"]
 
 
 def test_a_regular_module_of_the_name_comes_before_a_namespace_directory_of_it(tmp_path, capsys):
@@ -432,6 +450,19 @@ def test_a_module_that_resolves_to_another_module_file_is_still_a_new_failure_of
     code, _ = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
     assert code == 0
     (root / "tool.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail_regressed"]
+
+
+def test_a_module_moved_below_src_is_a_new_failure_of_the_baseline_gate_since_python_m_no_longer_finds_it_at_the_root(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m pkg.tool`.\n", "pkg/__init__.py", "pkg/tool.py")
+    code, _ = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0
+    for gone in ("pkg/__init__.py", "pkg/tool.py"):
+        (root / gone).unlink()
+    for new in ("src/pkg/__init__.py", "src/pkg/tool.py"):
+        (root / new).parent.mkdir(parents=True, exist_ok=True)
+        (root / new).write_text("", encoding="utf-8")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
     assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail_regressed"]
 
@@ -515,6 +546,52 @@ def test_a_literal_node_after_a_brace_of_bare_names_is_read_in_the_file_each_alt
     (root / "tests/test_a.py").write_text("def test_removed(): pass\n", encoding="utf-8")
     code, data = _scan(capsys, root, "--fail-on", "fail")
     assert code == 1 and _pytest_claims(data)[-1] == ("pytest_node", "{test_gone,test_a,test_b}.py::test_removed", "fail")
+
+
+def _node_tree(tmp_path: Path, command: str) -> Path:
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tests/unit/test_a.py", "tests/integ/test_a.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    (root / "tests/unit/test_a.py").write_text("def test_x(): pass\n", encoding="utf-8")
+    return root
+
+
+def test_a_node_of_a_name_two_files_share_is_defined_when_one_of_them_defines_it(tmp_path, capsys):
+    root = _node_tree(tmp_path, "pytest test_a.py::test_x\npytest test_a.py::test_gone")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and [c for c in _pytest_claims(data) if c[0] == "pytest_node"] == [
+        ("pytest_node", "test_a.py::test_x", "ok"), ("pytest_node", "test_a.py::test_gone", "fail")]
+
+
+def test_every_alternative_of_a_brace_must_define_the_node_of_a_path(tmp_path, capsys):
+    root = _node_tree(tmp_path, "pytest tests/{unit,integ}/test_a.py::test_x")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and [c for c in _pytest_claims(data) if c[0] == "pytest_node"] == [("pytest_node", "tests/{unit,integ}/test_a.py::test_x", "fail")]
+
+
+def test_a_node_one_of_the_files_may_inherit_is_unresolved_beside_a_file_that_lacks_it(tmp_path, capsys):
+    root = _node_tree(tmp_path, "pytest test_a.py::TestApi::test_y")
+    (root / "tests/unit/test_a.py").write_text("class TestApi(Base):\n    pass\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c for c in _pytest_claims(data) if c[0] == "pytest_node"] == [("pytest_node", "test_a.py::TestApi::test_y", "unresolved")]
+
+
+def test_a_list_of_files_in_a_fence_with_no_language_is_unresolved_where_a_command_would_fail(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```\nsrc/api      HTTP handlers\nsrc/new.py   the new module\n./src/run.sh\n```\n\n```bash\nsrc/api.py --x\n```\n", "src/api/a.py", "src/keep.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "src/api", "unresolved"), ("script_path", "src/new.py", "unresolved"),
+                                           ("script_path", "./src/run.sh", "fail"), ("script_path", "src/api.py", "fail")]
+
+
+def test_a_code_span_that_maps_one_file_to_another_is_no_command(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Moved `src/old.py -> src/new.py`, `src/a.py → src/b.py` and `src/c.py => src/d.py`; run `src/old.py --x`.\n", "src/keep.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "src/old.py", "fail")]
+
+
+def test_a_missing_script_after_an_output_line_that_starts_with_a_greater_than_sign_still_fails(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\nnpm run build\n> app@1.0 build\npython tools/gone.py\n```\n\n```console\n$ npm run build\n> app@1.0 build\n$ python tools/gone2.py\n```\n", "tools/keep.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "tools/gone.py", "fail"), ("script_path", "tools/gone2.py", "fail")]
 
 
 def test_a_bare_sphinx_source_after_a_cd_the_scan_cannot_follow_stays_unresolved(tmp_path, capsys):
