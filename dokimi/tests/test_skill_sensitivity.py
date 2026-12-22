@@ -142,6 +142,7 @@ def test_every_arm_uses_the_same_whitespace_for_remaining_text():
 
 
 # --- the paired interval -----------------------------------------------------------------------
+# The zero-width tests of an all-equal sample are the open-end tests below since #2114: same delta and significant.
 
 def test_identical_arms_have_no_delta_and_open_ends():
     # docs/skill-sensitivity.md: every query moving by the same amount (here 0) leaves both ends null (#2114)
