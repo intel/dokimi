@@ -481,6 +481,20 @@ def test_a_cmake_executable_is_not_declared_when_the_tree_sets_the_runtime_outpu
     assert _status(tmp_path / "own", capsys, own, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
 
 
+@pytest.mark.parametrize("own", [
+    'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\nadd_executable(toy_tests main.c)\n',
+    'add_executable(toy_tests main.c)\nset(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n',
+])
+def test_a_cmake_executable_is_not_declared_whatever_the_order_or_directory_of_the_runtime_directory_set(tmp_path, capsys, own):
+    # contract: ".gitignore paragraph": any `set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ...)` of the tree, before or after the target, above, below or beside it, leaves the executables out
+    sub = {"sub/CMakeLists.txt": own, "sub/main.c": ""}
+    assert _status(tmp_path, capsys, sub, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+    sibling = {"a/CMakeLists.txt": own, "a/main.c": "", "b/CMakeLists.txt": "add_executable(toy_tests main.c)\n", "b/main.c": ""}
+    assert _status(tmp_path / "s", capsys, sibling, "b/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+    deeper = {"sub/CMakeLists.txt": own, "sub/main.c": "", "sub/inner/CMakeLists.txt": "add_executable(toy_tests main.c)\n", "sub/inner/main.c": ""}
+    assert _status(tmp_path / "d", capsys, deeper, "sub/inner/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
 def test_a_cmake_executable_is_declared_when_only_a_comment_or_another_variable_names_the_runtime_directory(tmp_path, capsys):
     cmake = "# set(CMAKE_RUNTIME_OUTPUT_DIRECTORY bin)\nset(CMAKE_LIBRARY_OUTPUT_DIRECTORY lib)\nmessage(CMAKE_RUNTIME_OUTPUT_DIRECTORY)\n" \
         "unset(CMAKE_RUNTIME_OUTPUT_DIRECTORY bin)\n" + CMAKE_EXE
