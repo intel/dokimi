@@ -36,16 +36,28 @@ def split_script(script: str) -> list[Part]:
     return splitter.parts
 
 
-def substitution_end(text: str, at: int) -> int:
+def substitution_end(text: str, at: int, found: dict[int, int] | None = None) -> int:
     """The index past the ``)`` that closes a ``$(`` just before ``at``, as :func:`split_script` reads it (the ``$(`` is
     taken as open, at ``at - 2``, and ``text[at - 2:at]`` is not checked, so ``at`` may be 0): nested
     parentheses counted, a ``case`` pattern's ``)`` not (``$(case $x in a) echo;; esac)``), a ``$(`` in double quotes
-    read as a substitution of its own (``$(echo "$(echo ")")")``); the end if none does."""
+    read as a substitution of its own (``$(echo "$(echo ")")")``); the end if none does. ``found`` gets what this
+    function returns for each ``$(`` read on the way, by where its code starts, and answers a later call at one of
+    them: a caller that keeps it for one ``text`` reads each nested ``$(`` once, not again from each opener."""
+    found = {} if found is None else found
+    if at in found:
+        return found[at]
     splitter = _Splitter(text)
     splitter.nested = True
     splitter.opened.append("$(")
+    starts = [at]  # per open frame, innermost last: where its code starts if it is a ``$(``, -1 for a ``(`` or a ``case``
     while at < len(text) and splitter.opened:
+        depth = len(splitter.opened)
         at = splitter.step(at)
+        if len(splitter.opened) > depth:
+            starts.append(at if splitter.opened[-1] == "$(" else -1)  # mutation-ok[bump-int]: any negative value marks a frame that is no ``$(``
+        elif len(splitter.opened) < depth and (start := starts.pop()) >= 0:
+            found[start] = at
+    found.update((start, at) for start in starts if start >= 0)  # a ``$(`` still open runs to where the scan ends
     return at
 
 
