@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from dokimi import process
 from dokimi.metrics.example_runner import ExecutionPolicy, run_example
-from tests.test_process import _fire_timeout_once_written
-from tests.waiting import poll_until
+from tests.waiting import fire_timeout_once_written, poll_until
 
 
 # Trusted snippets opt out only on macOS; default-cap refusal has dedicated tests.
@@ -65,22 +65,23 @@ def _gone_soon(pid: int) -> bool:
 
 
 @_POSIX_ONLY
-def test_subprocess_background_job_is_killed_on_exit(tmp_path):
+def test_subprocess_background_job_is_killed_on_exit(tmp_path, monkeypatch):
     pidfile = tmp_path / "pid"
+    monkeypatch.setattr(process, "DRAIN_GRACE_SEC", 30.0)  # a grace no start-up of bash comes near
     start = time.monotonic()
     res = run_example(
         "bash", f"sleep 60 & echo $! > '{pidfile}'",
         ExecutionPolicy(backend="subprocess", allow_host=True, mem_mb=HOST_MEMORY_MB, timeout=10),
     )
     assert res.status == "passed", res.error
-    assert time.monotonic() - start < 5  # the run does not wait for the background job
+    assert time.monotonic() - start < 15  # timing-ok: the run does not wait for the job, nor the 30 s grace
     assert _gone_soon(int(pidfile.read_text()))
 
 
 @_POSIX_ONLY
 def test_subprocess_timeout_kills_the_process_group(tmp_path, monkeypatch):
     pidfile = tmp_path / "pid"
-    _fire_timeout_once_written(monkeypatch, pidfile)  # the timeout fires once the background job exists
+    fire_timeout_once_written(monkeypatch, pidfile)  # the timeout fires once the background job exists
     res = run_example(
         "bash", f"sleep 60 & echo $! > '{pidfile}'; sleep 60",
         ExecutionPolicy(backend="subprocess", allow_host=True, mem_mb=HOST_MEMORY_MB, timeout=1),

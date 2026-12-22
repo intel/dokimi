@@ -388,7 +388,7 @@ def test_a_pattern_that_backtracks_for_ever_is_inconclusive_within_the_bound(
     runner = golden_runner(BACKTRACKING_OUTPUT)
     started = time.perf_counter()
     row = install.golden_check(Path("python"), golden, tmp_path, runner=runner)
-    assert time.perf_counter() - started < 20 * short_match_bound
+    assert time.perf_counter() - started < 20 * short_match_bound  # timing-ok: 20x the 0.25 s bound: a stalled match takes minutes
     assert row == {"status": "INCONCLUSIVE", "reason": f"success pattern {NESTED!r} did not finish matching in 0.25 s",
                    "log_tail": BACKTRACKING_OUTPUT}
 
