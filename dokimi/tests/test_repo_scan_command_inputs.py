@@ -418,6 +418,15 @@ def test_a_module_that_changes_form_and_still_runs_is_no_new_failure_of_the_base
     assert code == 0 and [c[2] for c in _claims(data) if c[0] == kind] == ["ok"]
 
 
+def test_a_script_path_that_resolves_to_another_file_is_a_new_failure_of_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npython tools/build.py\n```\n", "tools/build.py", "src/tools/build.py")
+    code, _ = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0
+    (root / "tools/build.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail_regressed"]
+
+
 def test_a_module_that_resolves_to_another_module_file_is_still_a_new_failure_of_the_baseline_gate(tmp_path, capsys):
     root = _tree(tmp_path / "r", "Run `python -m tool`.\n", "tool.py", "src/tool.py")
     code, _ = _scan(capsys, root, "--out", str(tmp_path / "before.json"))

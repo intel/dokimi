@@ -518,15 +518,14 @@ def _same_module(claim: dict[str, Any], old: str, now: str) -> bool:
     if claim.get("kind") not in ("script_path", "pytest_module"):
         return False
     name = str(claim.get("claim"))
-    if re.fullmatch(r"\w+(?:\.\w+)*", name):
-        base = name.replace(".", "/")  # a module named `__main__` loses its `.py` only, not its name
+    if not re.fullmatch(r"\w+(?:\.\w+)*", name):
+        return False  # a path claim names a file, which is no module in two forms
+    base = name.replace(".", "/")  # a module named `__main__` loses its `.py` only, not its name
 
-        def stem(path: str) -> str:
-            return next((path[: -len(end)] for end in (".py", "/__main__.py", "/__init__.py") if path.endswith(base + end)), path)
+    def stem(path: str) -> str:
+        return next((path[: -len(end)] for end in (".py", "/__main__.py", "/__init__.py") if path.endswith(base + end)), path)
 
-        return stem(old) == stem(now)
-    pattern = re.compile(r"(?:\.py|/__main__\.py|/__init__\.py)$")
-    return pattern.sub("", old) == pattern.sub("", now)
+    return stem(old) == stem(now)
 
 
 def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,
