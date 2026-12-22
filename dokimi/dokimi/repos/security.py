@@ -737,8 +737,9 @@ def _add_skills_loaded(report: dict[str, Any], batch: Path, scans: Sequence[dict
     """Add ``skills_loaded`` to each arm entry whose arm installs a skill (#2263): per skill, the measured cells with a usable
     ``skills`` record, those whose agent loaded it, and ``none_loaded`` (measured, none loaded: the arm says nothing of the skill)."""
     records = {s["cell"]: _read_record(batch / s["cell"] / "result.json")[0] for s in scans}
+    installed = {arm: sorted(set(skills)) for arm, skills in arm_skills.items()}  # once: an iterator serves every model of the arm
     for entry in report["arms"]:
-        names = sorted(set(arm_skills.get(entry["arm"], ())))
+        names = installed.get(entry["arm"], [])
         if not names:
             continue
         mine = [records[s["cell"]] for s in scans if s["started"] and s["arm"] == entry["arm"] and s["model"] == entry["model"]]

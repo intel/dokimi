@@ -127,6 +127,18 @@ def test_the_count_is_per_arm_and_model(tmp_path):
     assert got == {"m": 1, "n": 0}
 
 
+def test_an_iterator_of_skills_counts_for_every_model_of_the_arm(tmp_path):
+    _with_record(tmp_path, 0, _used(SKILL))
+    other = _cell(tmp_path, "t", ARM, 1, events=QUIET, model="n")
+    result = json.loads((other / "result.json").read_text(encoding="utf-8"))
+    (other / "result.json").write_text(json.dumps({**result, "skills": _used(SKILL)}), encoding="utf-8")
+    _cell(tmp_path, "t", BASE, 0, events=QUIET)
+    _cell(tmp_path, "t", BASE, 0, events=QUIET, model="n")
+    report = sec.scan_batch(tmp_path, BASE, arm_skills={ARM: iter([SKILL])})
+    got = {a["model"]: a["skills_loaded"][SKILL]["loaded"] for a in report["arms"] if a["arm"] == ARM}
+    assert got == {"m": 1, "n": 1}
+
+
 def test_each_arm_is_counted_from_its_own_cells(tmp_path):
     for rep in range(2):
         _with_record(tmp_path, rep, _used(SKILL), arm=BASE)
