@@ -55,7 +55,7 @@ def _link_at(state: StateInline, at: int) -> bool:
     """Whether markdown-it's link rule reads a link that starts at ``at``; the position of the state stays."""
     kept = state.pos
     state.pos = at
-    found = _link(state, True)
+    found = _link(state, True)  # mutation-ok[flip-bool]: a non-silent probe only pushes tokens that `read_references` discards, and a nested reference it records is skipped when the real parse meets its label span, so uses are the same
     state.pos = kept
     return found
 
