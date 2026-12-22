@@ -293,6 +293,20 @@ def test_a_link_into_the_repository_itself_keeps_its_claim_and_is_not_probed(tmp
     assert web.requests == [] and _dead(doc) == []
 
 
+def test_the_other_pages_of_the_repository_are_not_probed_but_another_repository_is(tmp_path, capsys, monkeypatch):
+    mine = ["https://github.com/acme/toy/issues/12", "https://github.com/Acme/Toy/pull/3#issuecomment-1",
+            "https://github.com/acme/toy/wiki", "https://github.com/acme/toy", "<https://github.com/acme/toy?tab=readme>"]
+    other = ["https://github.com/acme/toy-extra/issues/1", "https://github.com/acme/other/issues/2"]
+    manifest = ("schema: repo_manifest.v1\nid: toy\nsource: {url: https://github.com/acme/toy}\n"
+                "guidance:\n  instructions: all\n")
+    text = "".join(f"- [l]({url})\n" for url in mine + other)
+    root = _repo(tmp_path, text, **{".github/dokimi/repo.yaml": manifest})
+    web = Web(default=404)
+    _, doc = _scan(capsys, root, "--online", "--manifest", ".github/dokimi/repo.yaml", web=web, monkeypatch=monkeypatch)
+    assert {url for _, url in web.requests} == set(other)
+    assert sorted(why for _, _, why in _dead(doc)) == sorted(f"link {url} returned 404" for url in other)
+
+
 def test_the_online_record_counts_the_urls_checked_and_not_checked(tmp_path, capsys, monkeypatch):
     ok, dead, slow = "https://docs.acme.dev/ok", "https://docs.acme.dev/dead", "https://docs.acme.dev/slow"
     agents = f"- [a]({ok}) [b]({dead}) [c]({slow})\n"

@@ -66,7 +66,8 @@ on:
           Empty keeps `repo scan` offline. `true` passes `--online` to the `repo scan` of the head, so an
           `http(s)` link of a scanned file that answers 404 or 410 (or whose host does not resolve while
           another link answered) is a `link-dead` warning in the job summary and the annotations, at its
-          file and line. It is a warning only, whatever `scan-fail-on` says, and the scan of the base
+          file and line. Requests carry no credentials: pages of the repository `source.url` names are skipped,
+          a link to another private repository is reported. It is a warning only, whatever `scan-fail-on` says, and the scan of the base
           commit for `scan-baseline` stays offline. Any other value is refused.
         required: false
         type: string
