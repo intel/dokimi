@@ -25,7 +25,8 @@ from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import check_optional_output, save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
-from dokimi.commands.lost_calls import checklist_calls, exit_if_all_lost, scored_nothing_exit, wording_calls
+from dokimi.commands.lost_calls import (checklist_calls, exit_if_lost, judge_unscored_exit, pairwise_calls,
+                                        wording_calls)
 from dokimi.commands.score_rundir import CallRejected, PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
 
 if TYPE_CHECKING:
@@ -216,6 +217,7 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
         print()
         print(md)
         print(f"✅ Pairwise report saved to {out} (+ .md)")
+        exit_if_lost(*pairwise_calls(report), "comparison(s) failed", out)
 
     score_into(args, compare, leaf="pairwise", judge=f"{args.judge_provider}/{args.judge_model}",
                task=task_of(data, args.product, args.answers), inputs=[("--answers", args.answers)], check_report=True,
@@ -278,7 +280,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         print()
         print(md)
         print(f"✅ Coverage report saved to {out} (+ .md)")
-        exit_if_all_lost(*checklist_calls(report), "point(s) got no usable reply", out)
+        exit_if_lost(*checklist_calls(report), "point(s) got no usable reply", out)
 
     score_into(args, check, leaf="checklist", judge=label, task=task_of(data, None, args.answers),
                inputs=[("--answers", args.answers), ("--questions", args.questions)],
@@ -371,7 +373,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         sys.exit(EXIT_FAILURE)
     if args.strict and summary["fragile_variants"]:
         sys.exit(EXIT_FAILURE)
-    exit_if_all_lost(*wording_calls(report), "pair(s) failed", Path(args.output) if args.output else None)
+    exit_if_lost(*wording_calls(report), "pair(s) failed", Path(args.output) if args.output else None)
 
 
 def _grounded_truth(args: argparse.Namespace) -> dict[str, str] | None:
@@ -625,7 +627,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         raise InputError(NOTHING_TO_COMPARE)
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
     _print_agreement(report, out, args.judge_temperature)
-    scored_nothing_exit(report.unscored())
+    judge_unscored_exit(report.unscored(), out)
     if args.strict:
         _strict_cross_judge_exit(report.summary()["arms"], report.baseline_arm)
 
@@ -745,7 +747,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                     help="Judge calls in flight at once")
     cj.add_argument("--strict", action="store_true",
-                    help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
+                    help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was "
+                         "compared; a judge that lost a call exits 1 first")
     cli_flags.add(cj, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_crossjudge.json); Markdown written next to it")
     from dokimi.eval.judge_plan import add_plan_flags

@@ -23,7 +23,7 @@ from dokimi.commands.datagen_rundir import (add_out_dir, copy_out, invalid_if_re
                                             refuse_run_files)
 from dokimi.commands.datagen_rundir import output_path as out_path
 from dokimi.commands import questions_rundir
-from dokimi.commands.lost_calls import exit_if_all_lost
+from dokimi.commands.lost_calls import exit_if_lost
 from dokimi.commands.questions_rundir import print_validation_stats as print_validation_stats  # its old home
 from dokimi.commands.questions_rundir import record_question_call_results
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -385,7 +385,7 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
         out, report = questions_rundir.refine_into(args, refiner, raw, _validate_before_fill if gap_filler else None, run)
     print(f"\n✅ Refined questions saved to {out}")
     copy_out(args, "questions", out)
-    exit_if_all_lost(report.fill_failed, report.fill_calls - report.fill_failed, "gap-fill call(s) failed", out)
+    exit_if_lost(report.fill_failed, report.fill_calls - report.fill_failed, "gap-fill call(s) failed", out)
 
 
 def _price_refine(args: argparse.Namespace, refiner, raw: list, gap_filler, validate_before_fill) -> bool:

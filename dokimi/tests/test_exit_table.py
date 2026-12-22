@@ -35,7 +35,7 @@ BY_NAME = {c.name: c for c in COMMANDS}
 
 BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
 #: The rows of the baseline file: cells the doc does not decide and cells that fail a decided one. It only shrinks.
-BASELINE_ROWS = 12
+BASELINE_ROWS = 0
 UNDECIDED_REASON = "the doc does not decide"
 DEFECT_REASONS = ("#", "defect: ")
 

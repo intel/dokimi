@@ -32,7 +32,7 @@ from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
 from dokimi.records import retrieval_of
 from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
-from dokimi.commands.lost_calls import exit_if_all_lost
+from dokimi.commands.lost_calls import exit_if_lost
 from dokimi.commands.score_rundir import PathOf, ScoreRun, add_run_flags, refuse_run_flags, score_into, task_of
 
 
@@ -221,7 +221,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
                     if any(r.score(condition) is not None for condition in r.scores))
         if scoring is not None:
             scoring.scored(count, f"{count} of {len(evaluations)} answers judged")
-        exit_if_all_lost(sum(1 for e in evaluations if e.get("error")), count, "answer(s) failed", path_of("eval"))
+        exit_if_lost(sum(1 for e in evaluations if e.get("error")), count, "answer(s) failed", path_of("eval"))
 
     score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}",
                task=task_of(run.meta, args.product, args.answers), inputs=[("--answers", args.answers)],

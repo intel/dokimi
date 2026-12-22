@@ -17,8 +17,7 @@ from typing import Any, Callable
 
 from dokimi import llm
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-from tests.exit_table_rows import (KIND_SCENARIOS, Q0, Q_ROW1, Q_ROW1_CRASH, UNDECIDED, Argv, Codes, Command, Quote,
-                                   _cap)
+from tests.exit_table_rows import KIND_SCENARIOS, Q0, Q_ROW1, Q_ROW1_CRASH, Argv, Codes, Command, Quote, _cap
 
 LIBRARY = "oneTBB"
 JUDGE = f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
@@ -150,11 +149,18 @@ Q_EVERY_CALL = Quote("`eval judge agreement` with a repeated `--judge` and `eval
                      "every judge call fails")
 
 
-def _cells(*, s3: tuple[Codes, Quote] = UNDECIDED, s4: tuple[Codes, Quote] = (1, Q_ROW1),
-           s7: tuple[Codes, Quote] = UNDECIDED) -> dict[str, tuple[Codes, Quote]]:
-    """S0 and S5 are rows 0 of the table. A failed call that the run went on past (S3) or an error of a type nobody
-    expects that the command absorbs (S7) is the command's own design: the doc names these leaves for neither, so
-    they are cells the doc does not decide unless given. Every call failing (S4) is a failed model call: exit 1."""
+Q_LOST = Quote("`eval score pointwise`, ... and `eval questions refine` exit 1 once they have saved their report and "
+               "printed its \"saved\" line when a model call was lost and the run went on",
+               "`eval score pointwise`, `eval score pairwise`, `eval score checklist`, `eval judge wording`, "
+               "`eval judge agreement` and `eval questions refine` exit 1 once they have saved their report and printed "
+               "its \"saved\" line when a model call was lost and the run went on")
+
+
+def _cells(*, s3: tuple[Codes, Quote] = (1, Q_LOST), s4: tuple[Codes, Quote] = (1, Q_ROW1),
+           s7: tuple[Codes, Quote] = (1, Q_LOST)) -> dict[str, tuple[Codes, Quote]]:
+    """S0 and S5 are rows 0 of the table. A call lost while the run went on (S3: a permanent provider error, S7: an
+    error of a type nobody expects that the command absorbs) is exit 1 once the report is saved: the sentence of the
+    doc that names the leaves. Every call failing (S4) is a failed model call: exit 1."""
     return {"S0": (0, Q0), "S3": s3, "S4": s4, "S5": (0, Q0), "S7": s7}
 
 
