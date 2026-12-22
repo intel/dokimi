@@ -469,6 +469,22 @@ applies to the contrast with the largest of the question's four scores as its
 value (AB = 1e-300 with A, B and baseline all zero is a change), and to each arm
 delta with the larger score of its pair.
 
+On pass/fail scores the contrast's interval, the inversion of its sign-flip
+test, is not a 95% interval near a pass rate of 0 or 1 at few questions,
+where the contrasts are mostly ties and one-sided. In 2,000 simulated runs a
+cell (seeds 1000..2999; a question's pass logit the base's plus N(0, 1.5), one
+run a question and arm, A and B each +1 on the logit and A+B +2), it covered
+the true contrast in 82.0% at 8 questions near a pass rate of 0.9, 85.7% at 12,
+92.0% at 20 and 94.0% at 30, 89.0% at 8 near 0.1 and 91.3% at 8 near 0.5; in
+94.5% to 96.3% of the other cells with that effect, and in 97.4% to 100% of
+every cell without one. None of the intervals tried holds every cell either (a
+Student-t over the contrasts covers 85.7% and 91.6% at 8 and 12 questions near
+0.9; score and empirical-likelihood intervals 51.6% to 62.7% at 8), so the
+inversion stays ([#2119](https://github.com/intel/dokimi/issues/2119)). Read
+`significant` there, which the sign-flip p decides (true in at most 2.6% of
+those runs without an effect), and not whether the interval excludes 0; the
+report's interaction table says so above it.
+
 Scores whose paired difference or interaction contrast leaves the float range are
 refused by the statistics. The run is still saved: `summary.significance_error` or
 `summary.interactions_error` holds the refusal, the section it names is absent, and

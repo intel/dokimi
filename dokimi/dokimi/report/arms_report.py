@@ -125,6 +125,10 @@ def _interaction_lines(summary: Dict[str, Any]) -> List[str]:
         f"p-values are adjusted across the {len(interactions)} interaction "
         "contrast(s) — a family of their own, separate from the arm table above._",
         "",
+        "_On pass/fail scores near a pass rate of 0 or 1 the 95% CI is not a 95% interval at few questions: it "
+        "covered the true contrast in 82.0% of simulated runs at 8 questions and 85.7% at 12 near a pass rate of "
+        "0.9 (#2119). Sig., from the sign-flip p, decides the contrast, not the CI._",
+        "",
         "| A | B | Δ A | Δ B | Additive expectation | Δ combined | Interaction | "
         "95% CI | p | p (adj) | Sig. | n |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | "

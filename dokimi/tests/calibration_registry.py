@@ -234,7 +234,9 @@ _BOX_2118 = ("#2046 box \"Calibrate pass/fail rows with multiple runs per task a
              "when few pairs change\" (docs/benchmarking-and-comparison.md); \"An arm does not record how many runs a "
              "value pools\" (docs/benchmarking-and-comparison.md), so it cannot take compare.gate_runs_interval's")
 _BOX_2119 = ("#2046 box \"Test the 2-by-2 interaction contrast under tied or near-ceiling pass/fail outcomes\" (#2119): "
-             "near a pass rate of 0 or 1 the contrasts are mostly ties and one-sided")
+             "near a pass rate of 0 or 1 the contrasts are mostly ties and one-sided; no interval tried holds every cell, "
+             "so \"the inversion stays\" (docs/benchmarking-and-comparison.md) and the reader is told to "
+             "\"Read `significant` there\" (docs/benchmarking-and-comparison.md)")
 _POOLED = ("documented: a pass rate pooled over repeats of a task; \"with repeats of one task it is too narrow\" "
            "(dokimi/eval/binary_stats.py)")
 _REPEATS = ("documented: McNemar over (task, repeat) cells when the effect differs by task; \"``True`` means "
@@ -246,9 +248,9 @@ _REPEATS = ("documented: McNemar over (task, repeat) cells when the effect diffe
 BASELINE: dict[str, str] = {
     "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5": _BOX_2118 + " (93.1% at 2,000 datasets, seeds 1000..2999)",
     "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9": _BOX_2118 + " (90.1% at 2,000 datasets, seeds 1000..2999)",
-    "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets in #2119)",
-    "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% in #2119)",
-    "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% in #2119)",
+    "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets, seeds 1000..2999)",
+    "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% at 2,000 datasets, seeds 1000..2999)",
+    "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% at 2,000 datasets, seeds 1000..2999)",
     "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5": _POOLED,
     "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9": _POOLED,
     "mcnemar.level | 8 tasks x 5 runs, tau 3": _REPEATS,
