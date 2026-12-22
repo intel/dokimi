@@ -478,10 +478,6 @@ repos.guidance_format.to_format | quote_in_bullet:atx3 | 1 | heading-spelling-no
 repos.guidance_format.to_format | quote_in_bullet:atx6 | 1 | heading-spelling-not-sectioned
 repos.guidance_format.to_format | quote_in_bullet:atx_closed | 1 | heading-spelling-not-sectioned
 
-# repos.guidance_format.to_format | section-not-a-heading | pair: 1 rows
-# open: #1672 `guidance_format` does not model an HTML block other than a comment: a heading line right after an HTML tag line, with no blank line, becomes a section, and a fence there opens one (to be filed).
-repos.guidance_format.to_format | pair:html_div+atx2:adjacent | 4 | section-not-a-heading
-
 # repos.l0.markdown.split | fence-line-missed | bullet: 16 rows
 # kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
 repos.l0.markdown.split | bullet:fence3 | 2 | fence-line-missed

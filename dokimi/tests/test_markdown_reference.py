@@ -339,15 +339,22 @@ def test_fenced_view_indexes_are_compared_by_document_line_not_by_splitlines_ind
     assert ref.discrepancies(FENCED_VIEW, text) == []
 
 
-def test_the_check_reports_a_canonical_heading_that_guidance_format_leaves_in_a_fence_inside_an_html_block() -> None:
-    """#1672, the input of #2053: the fence in the HTML block hides `# Real`, which gets no `<section>`."""
-    found = ref.discrepancies(GUIDANCE, "<div>\n```\n</div>\n\n# Real\n")
-    assert found == [("heading-not-sectioned", 5)]
+def test_guidance_format_sections_the_heading_after_an_html_block_that_holds_a_fence_line() -> None:
+    """#2212, the input of #2053: the fence line is a line of the HTML block, which ends at the blank line, so it
+    hides nothing and `# Real` gets its `<section>`."""
+    from dokimi.repos import guidance_format
+
+    text = "<div>\n```\n</div>\n\n# Real\n"
+    assert ref.discrepancies(GUIDANCE, text) == []
+    assert '<section level="1" title="Real">' in guidance_format.to_format(text, "xml")
 
 
-def test_the_check_reports_a_section_that_guidance_format_opens_inside_an_html_block() -> None:
-    """#1672: a heading line right after an HTML tag line is a line of the HTML block, and gets a section."""
-    assert ref.discrepancies(GUIDANCE, "<div>\n## Alpha beta\n") == [("section-not-a-heading", 2)]
+def test_guidance_format_opens_no_section_for_a_heading_line_inside_an_html_block() -> None:
+    """#2212: a heading line right after an HTML tag line is a line of the HTML block, so it is body text."""
+    from dokimi.repos import guidance_format
+
+    assert ref.discrepancies(GUIDANCE, "<div>\n## Alpha beta\n") == []
+    assert "<section" not in guidance_format.to_format("<div>\n## Alpha beta\n", "xml")
 
 
 @pytest.mark.parametrize(("text", "want"), [

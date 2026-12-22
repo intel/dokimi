@@ -24,8 +24,8 @@ from markdown_it import MarkdownIt
 DATA = Path(__file__).resolve().parent / "data" / "markdown_reference_baseline.txt"
 
 # The baseline only shrinks: a row added, deleted or swapped changes this count or digest, so review sees it.
-BASELINE_ROWS = 441
-BASELINE_DIGEST = "21e8fac5106a"
+BASELINE_ROWS = 440
+BASELINE_DIGEST = "851a94313405"
 
 Place = int | str
 Discrepancy = tuple[str, Place]
