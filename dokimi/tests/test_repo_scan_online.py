@@ -120,7 +120,7 @@ def test_an_offline_scan_does_not_import_httpx_which_the_core_install_lacks(tmp_
 
     monkeypatch.delitem(sys.modules, "httpx", raising=False)
     monkeypatch.delitem(sys.modules, "dokimi.external.online_checks", raising=False)
-    monkeypatch.setattr(external, "online_checks", online_checks)  # undone with the rest: a late import must not stay
+    monkeypatch.delattr(external, "online_checks", raising=False)  # restored with the rest: a late import must not stay
     monkeypatch.setattr(sys, "meta_path", [Recorder, *sys.meta_path])
     root = _repo(tmp_path)
     code, doc = _scan(capsys, root)
@@ -207,6 +207,13 @@ def test_an_inline_link_and_a_reference_definition_are_both_probed(tmp_path, cap
     web = Web({inline: 404, ref: 404})
     _, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
     assert _dead(doc) == [("AGENTS.md", 1, f"link {inline} returned 404"), ("AGENTS.md", 3, f"link {ref} returned 404")]
+
+
+def test_a_link_with_an_uppercase_scheme_to_another_site_is_probed(tmp_path, capsys, monkeypatch):
+    web = Web({"https://docs.acme.dev/missing": 404})
+    agents = "- See [guide](HTTPS://docs.acme.dev/missing).\n"
+    _, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert _dead(doc) == [("AGENTS.md", 1, "link HTTPS://docs.acme.dev/missing returned 404")]
 
 
 def test_a_link_in_a_code_fence_or_a_code_span_is_not_probed(tmp_path, capsys, monkeypatch):

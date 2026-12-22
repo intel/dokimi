@@ -20,7 +20,6 @@ from .core import Scan
 from . import own_repo
 from .markdown import split
 
-_HTTP_RE = re.compile(r"<?https?://", re.IGNORECASE)
 # A backslash escape of ASCII punctuation or a character reference, as CommonMark reads a destination, in one pass.
 _DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 _SSH_SLUG = re.compile(r"(?:ssh://)?git@github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?", re.IGNORECASE)
@@ -38,7 +37,7 @@ def external_links(scan: Scan, files: Iterable[str]) -> list[Link]:
     or ``ssh://``, and whatever escapes or character references the link has (``my\\_repo``, ``my&#95;repo``).
     A target whose scheme is escaped (``https\\://x``) is no such link: the scan reads it as a path."""
     # mutation-ok[drop-clause]: a code span that holds a URL gives no claim, so no other kind has a target as its text
-    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link" and _HTTP_RE.match(c.claim)}
+    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link" and scan.own_link(c.claim.strip("<>"))}
     slug = own_repo.patterns(scan.repo_url)[0] or _ssh_slug(scan.repo_url)
     page = re.compile(rf"<?https?://(?:www\.)?github\.com/{re.escape(slug)}(?:\.git)?(?:[/?#>]|$)", re.IGNORECASE) if slug else None
     return [(f, n, target) for f in files for n, target, _ in split(scan.text(f)).links
