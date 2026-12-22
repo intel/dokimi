@@ -34,6 +34,9 @@ DEFAULT_JUDGE_PROVIDER = "openai"
 DEFAULT_JUDGE_MODEL = "gpt-6.2-sol"
 DEFAULT_GENERATOR_PROVIDER = "openai"
 DEFAULT_GENERATOR_MODEL = "gpt-6.1-sol"
+#: The model that writes need graphs and maps evals onto them (``eval graph``, ``eval coverage``, #331):
+#: the one the experiments measured. Not the judge default, which is another model.
+DEFAULT_EXTRACT_MODEL_REF = "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
 
 #: Bare model names -> the Bedrock inference-profile ids they run under (Bedrock rejects a bare name).
 #: A name that already is a Bedrock id (it has a dot) or an ARN is never looked up.

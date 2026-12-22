@@ -23,6 +23,7 @@ from dokimi import process
 from dokimi.metrics import example_runner
 from dokimi.process import FakeRunner, Limits, reply
 from tests.loader_path import add_to_the_loader_path, needs_the_loader_path, posix_stand_in
+from tests.waiting import hold_the_clock_until
 
 
 # Trusted snippets opt out only on macOS; default-cap refusal has dedicated tests.
@@ -184,7 +185,7 @@ def test_subprocess_timeout_enforced():
 
 
 @_NOT_WINDOWS
-def test_subprocess_stderr_flood_is_bounded_in_the_parent():
+def test_subprocess_stderr_flood_is_bounded_in_the_parent(tmp_path, monkeypatch):
     """A snippet that floods stderr until its timeout: the parent keeps a bounded head and
     tail, not everything it wrote (it used to grow to gigabytes in a few seconds)."""
     seen: list[process.Completed] = []
@@ -193,7 +194,10 @@ def test_subprocess_stderr_flood_is_bounded_in_the_parent():
         seen.append(process.run(*args, **kwargs))
         return seen[-1]
 
-    code = "import sys\nwhile True:\n    sys.stderr.write('x' * 65536)\n"
+    flooded = tmp_path / "flooded"
+    hold_the_clock_until(monkeypatch, flooded.exists, what="2 MiB of stderr")  # the timeout counts from then
+    code = ("import sys\nfor _ in range(32):\n    sys.stderr.write('x' * 65536)\n"
+            f"open({str(flooded)!r}, 'w').close()\nwhile True:\n    sys.stderr.write('x' * 65536)\n")
     res = run_example("python", code, ExecutionPolicy(backend="subprocess", allow_host=True, mem_mb=HOST_MEMORY_MB, timeout=2),
                       recording)
     assert res.status == "failed" and res.error == "Timeout after 2s"
