@@ -99,6 +99,17 @@ def test_every_reply_that_does_not_parse_after_the_retries_is_a_lost_call_and_ex
     assert (tmp_path / SAVES[name][0]).exists()
 
 
+def test_a_judge_call_that_raises_with_an_empty_message_is_a_lost_call_and_exits_1(tmp_path, monkeypatch, capsys):
+    def raises_without_a_message(_request: llm.Request) -> object:
+        raise RuntimeError()
+
+    code, out, err = run_leaf("eval score pointwise", "S0", tmp_path, monkeypatch, capsys, base=raises_without_a_message)
+
+    assert code == 1
+    assert "Saved evaluations to" in out
+    assert "answer(s) failed" in err.strip().splitlines()[-1]
+
+
 def test_a_pointwise_run_with_no_answer_to_judge_made_no_call_and_exits_0(tmp_path, monkeypatch, capsys):
     row = ROWS["eval score pointwise"]
     argv = row.argv(tmp_path, 1000.0)

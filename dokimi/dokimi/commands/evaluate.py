@@ -221,7 +221,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
                     if any(r.score(condition) is not None for condition in r.scores))
         if scoring is not None:
             scoring.scored(count, f"{count} of {len(evaluations)} answers judged")
-        exit_if_lost(sum(1 for e in evaluations if e.get("error")), count, "answer(s) failed", path_of("eval"))
+        exit_if_lost(sum(1 for e in evaluations if "error" in e), count, "answer(s) failed", path_of("eval"))
 
     score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}",
                task=task_of(run.meta, args.product, args.answers), inputs=[("--answers", args.answers)],
