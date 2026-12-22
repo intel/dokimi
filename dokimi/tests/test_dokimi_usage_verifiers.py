@@ -110,7 +110,7 @@ def test_repository_audit_reports_modified_example(tmp_path, monkeypatch, capsys
     assert "supplied example" in result["reason"]
 
 
-@pytest.mark.parametrize("problem", ["net-gain", "rekeyed-net-gain", "original-invocation", "extra-key", "reference-timeout", "deep-report"])
+@pytest.mark.parametrize("problem", ["net-gain", "rekeyed-net-gain", "requires-two", "original-invocation", "extra-key", "reference-timeout", "deep-report"])
 def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatch, capsys):
     name = "compare-skill-results"
     spec = checker(name)
@@ -136,13 +136,16 @@ def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatc
             baseline_by_id = {row["question_id"]: row["arms"]["baseline"] for row in arms}
             skill_by_id = {row["question_id"]: row["arms"]["skill"] for row in arms}
             with_regression = baseline_by_id[prefix + "status"] != skill_by_id[prefix + "status"]
-            tied = baseline_by_id == skill_by_id
+            improved = [prefix + key for key in ("expired", "retry")
+                        if baseline_by_id[prefix + key] != skill_by_id[prefix + key]]
             net_gain = problem == "net-gain" or (problem == "rekeyed-net-gain" and prefix)
+            minimum = 2 if problem == "requires-two" else 1
+            ships = len(improved) >= minimum and (not with_regression or net_gain)
             fresh = {
-                **decision, "skill_passed": 3 if with_regression else (2 if tied else 4),
-                "improved": [] if tied else [prefix + "expired", prefix + "retry"],
+                **decision, "skill_passed": 2 + len(improved) - int(with_regression),
+                "improved": improved,
                 "regressed": [prefix + "status"] if with_regression else [],
-                "decision": "hold" if tied or (with_regression and not net_gain) else "ship",
+                "decision": "ship" if ships else "hold",
             }
             (cwd / "scored.json").write_text(json.dumps(report), encoding="utf-8")
             (cwd / "decision.json").write_text(json.dumps(fresh), encoding="utf-8")

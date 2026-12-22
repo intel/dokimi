@@ -91,10 +91,16 @@ def verify(dokimi, workspace, expected_inputs):
             "baseline_passed": 2, "skill_passed": 4,
             "improved": ["followup-expired", "followup-retry"], "regressed": [], "decision": "ship",
         }
+        expected_single = {**expected_ship, "skill_passed": 3, "improved": ["followup-expired"]}
         expected_tie = {**expected_ship, "skill_passed": 2, "improved": [], "decision": "hold"}
-        for scenario, expected in (("regression", expected_regression), ("ship", expected_ship), ("tie", expected_tie)):
+        # Each replay removes another difference from the previous input.
+        replays = (
+            (None, expected_regression), ("followup-status", expected_ship),
+            ("followup-retry", expected_single), ("followup-expired", expected_tie),
+        )
+        for restore, expected in replays:
             for row in arms["answers"]:
-                if scenario == "tie" or (scenario == "ship" and row["question_id"] == "followup-status"):
+                if row["question_id"] == restore:
                     row["arms"]["skill"] = row["arms"]["baseline"].copy()
             (directory / answers).write_text(json.dumps(arms), encoding="utf-8")
             reason = replay(dokimi, script, directory, expected, answers, questions)
