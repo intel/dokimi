@@ -73,7 +73,7 @@ def _note_literal(state: StateInline, label_end: int) -> None:
 def _reference(state: StateInline) -> tuple[int, str, str] | None:
     """The full or collapsed reference that starts at the position, as (line, label, reference as written), else None.
 
-    A shortcut ``[label]``, an image, a footnote, a link ``[text][a](b)`` whose ``a`` is not defined and ``[a](b)`` parses as an inline link, and a label with a bracket in it are no use.
+    A shortcut ``[label]``, an image, a footnote (also as the label), a link ``[text][a](b)`` whose ``a`` is not defined and ``[a](b)`` parses as an inline link, and a label with a bracket in it are no use.
     """
     src, start = state.src, state.pos
     if src[start] != "[" or src[start + 1:start + 2] == "^" or _image_opener(src, start):
@@ -154,12 +154,15 @@ def links_outside_text(links: list[tuple[int, str, str]], literal: list[tuple[in
 
 
 def check_references(scan: Scan, file: str, found: References) -> None:
-    """One ``link`` claim per full or collapsed reference: ``ok`` when the file defines its label, else ``fail``."""
+    """One ``link`` claim per full or collapsed reference: ``ok`` when the file defines its label, else ``unresolved``.
+
+    One file does not show whether the author meant a reference (``[UI][console]``, ``weights[i][j]``), so a missing definition is never ``fail`` (contract §8: only ``fail`` counts against the guidance, ``unresolved`` needs a human look).
+    """
     for n, label, written, ctx in found.uses:
         if normalizeReference(label) in found.labels:
             scan.add(file, n, "link", written, "ok", f"[{label}] is defined in {file}", ctx)
         else:
-            scan.add(file, n, "link", written, "fail", f"no reference definition [{label}] in {file}", ctx)
+            scan.add(file, n, "link", written, "unresolved", f"no reference definition [{label}] in {file}", ctx)
 
 
 def reference_hint(labels: dict[str, str], target: str) -> str:
