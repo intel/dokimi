@@ -274,7 +274,7 @@ The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT
 
 `repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir`, and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
 
-`context trace --summary --json` writes the full comparison to stdout and
+`trace inspect --summary --json` writes the full comparison under `data` and
 exits 1 when any trace is `invalid`, `partial` or `no_usage`. Conflicting flags
 exit 2. See [Context trace comparisons](context-window.md#compare-prompt-tokens-across-traces).
 
@@ -320,7 +320,7 @@ After saving a report with failed model calls, either command exits 1. With `--j
 `eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
 every judge call fails, a missing provider credential included.
 
-`trace inspect`, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
+`trace inspect` in detailed mode, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
 
 ## Troubleshooting
 

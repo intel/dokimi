@@ -5,7 +5,7 @@
 
 The envelope and its schema, the error path of a leaf that opted in (exit 2 for input, exit 5 for
 a crash), the ``data schema show cli_output.v1`` kind, and the inventory: every leaf with ``--json``
-either sets ``emits_cli_output`` or has a standalone JSON contract, and a leaf that opts in gets an envelope.
+sets ``emits_cli_output``, and a --json leaf that exits without its document gets one.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ import pytest
 from dokimi import cli, cli_output
 from dokimi.artifacts import schema_errors
 from dokimi.files import InputError
-from tests.cli_paths import STANDALONE_JSON_LEAVES
 
 def _leaves(parser: argparse.ArgumentParser, prefix: tuple[str, ...] = ()):
     """Every leaf parser under ``parser`` as (path, parser); an alias is the same parser twice."""
@@ -191,9 +190,7 @@ def test_a_malformed_run_id_still_gets_the_input_document_with_a_null_run_id(mon
 def test_every_json_leaf_emits_cli_output():
     leaves = _json_leaves()
     enveloped = {path for path, p in leaves.items() if p.get_default("emits_cli_output")}
-    # Test-narrowed: context trace has its own JSON contracts in docs/context-window.md.
-    assert set(leaves) == enveloped | STANDALONE_JSON_LEAVES
-    assert not enveloped & STANDALONE_JSON_LEAVES
+    assert set(leaves) == enveloped
     assert all(leaves[path].get_default("cli_kind") for path in enveloped - {("backends",)})
 
 
@@ -231,9 +228,8 @@ def test_a_json_leaf_usage_error_prints_its_failed_document_with_exit_2(monkeypa
     assert doc["reason"] == message and schema_errors("cli_output.v1", doc) == []
 
 
-@pytest.mark.parametrize("path", sorted(set(_json_leaves()) - STANDALONE_JSON_LEAVES), ids=" ".join)
+@pytest.mark.parametrize("path", sorted(_json_leaves()), ids=" ".join)
 def test_a_usage_error_document_names_a_help_command_that_works(monkeypatch, capsys, path):
-    # Test-narrowed: standalone JSON commands document their own usage errors.
     # #941: the failed document's `next` is the leaf's own --help, free, and running it shows that leaf's usage
     with pytest.raises(SystemExit) as exc:
         _run_main(monkeypatch, [*path, "--json", "--no-such-flag"])
@@ -674,7 +670,6 @@ LEAVES_WITH_NEXT = {("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
-    ("context", "trace"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
     ("eval", "check"), ("eval", "coverage"), ("eval", "draft-evals"), ("eval", "graph"), ("eval", "install"),
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),

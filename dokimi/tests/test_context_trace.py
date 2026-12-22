@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from dokimi.artifacts import ArtifactValidationError, validate_artifact
+from dokimi.artifacts import ArtifactValidationError, schema_errors, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.context import TraceError, read_trace
 from dokimi.files import InputError
@@ -81,13 +81,16 @@ def _main_cli(monkeypatch, capsys, *argv, exit_code=None):
 
 
 def _summary_cli(monkeypatch, capsys, *paths, exit_code=None):
-    got = _main_cli(monkeypatch, capsys, "context", "trace", *paths, "--summary", "--json", exit_code=exit_code)
-    assert len(got.out.splitlines()) == 1 and got.out.endswith("\n")
-    doc = json.loads(got.out)
-    assert doc["schema_version"] == "context_trace_summary.v1"
-    validate_artifact("context_trace_summary", doc)
-    assert [row["path"] for row in doc["traces"]] == list(paths)
-    return doc["traces"], got.err
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", *paths, "--summary", "--json", exit_code=exit_code)
+    envelope = json.loads(got.out)
+    assert schema_errors("cli_output.v1", envelope) == []
+    assert envelope["kind"] == "trace inspect"
+    assert envelope["status"] == ("partial" if exit_code == 1 else "complete")
+    assert (envelope["reason"] is not None) == (exit_code == 1)
+    summary = envelope["data"]
+    validate_artifact("context_trace_summary", summary)
+    assert [row["path"] for row in summary["traces"]] == list(paths)
+    return summary["traces"], got.err
 
 
 def test_compact_comparison_through_cli(monkeypatch, capsys, tmp_path):
@@ -175,25 +178,33 @@ def test_compact_unknown_prompt_keeps_counts_without_reporting_a_complete_total(
 
 
 @pytest.mark.parametrize(("flags", "message", "repair"), [
-    ([], "--summary requires --json", 'dokimi context trace "before.jsonl" "after.jsonl" --summary --json'),
-    (["--json", "--calls"], "--summary cannot be combined with --calls", "dokimi context trace A.jsonl --calls --json"),
+    ([], "--summary requires --json", 'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json'),
+    (["--json", "--calls"], "--summary cannot be combined with --calls", "dokimi trace inspect A.jsonl --calls --json"),
     (["--json", "--window", "100"], "--summary cannot be combined with --calls or --window",
-     "dokimi context trace A.jsonl --window 128000 --json"),
+     "dokimi trace inspect A.jsonl --window 128000 --json"),
 ])
 def test_compact_rejects_incompatible_flags(monkeypatch, capsys, flags, message, repair):
-    got = _main_cli(monkeypatch, capsys, "context", "trace", "absent.jsonl", "--summary", *flags, exit_code=2)
-    assert got.out == "" and message in got.err
-    assert repair in got.err and "absent.jsonl" not in got.err
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", "absent.jsonl", "--summary", *flags, exit_code=2)
+    if "--json" in flags:
+        doc = json.loads(got.out)
+        assert schema_errors("cli_output.v1", doc) == []
+        assert doc["kind"] == "trace inspect" and doc["data"] is None and doc["error"]["code"] == "input"
+        diagnostic = doc["error"]["message"]
+    else:
+        assert got.out == ""
+        diagnostic = got.err
+    assert message in diagnostic and repair in diagnostic
+    assert "absent.jsonl" not in diagnostic and "absent.jsonl" not in got.err
 
 
-def test_context_trace_help_leads_with_mode_examples(monkeypatch, capsys):
-    got = _main_cli(monkeypatch, capsys, "context", "trace", "--help", exit_code=0)
+def test_trace_inspect_help_leads_with_mode_examples(monkeypatch, capsys):
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", "--help", exit_code=0)
     assert got.err == ""
     guide = got.out.split("positional arguments:")[0]
     examples = [
-        'Compare peak and total: dokimi context trace "before.jsonl" "after.jsonl" --summary --json',
-        "Window fill:           dokimi context trace A.jsonl --window 128000 --json",
-        "Calls and compaction:  dokimi context trace A.jsonl --calls --json",
+        'Compare peak and total: dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json',
+        "Window fill:           dokimi trace inspect A.jsonl --window 128000 --json",
+        "Calls and compaction:  dokimi trace inspect A.jsonl --calls --json",
     ]
     assert all(example in guide for example in examples)
     assert [guide.index(example) for example in examples] == sorted(guide.index(example) for example in examples)
@@ -202,56 +213,53 @@ def test_context_trace_help_leads_with_mode_examples(monkeypatch, capsys):
     assert "Exit 1: full JSON on stdout" in guide
     assert "null" in guide and "0" in guide
     assert "peak_fill (a fraction)" in guide and "per_call and compaction_events" in guide
-    compare = 'dokimi context trace "before.jsonl" "after.jsonl" --summary --json'
-    for parent, catalog in (((), "The loop:"), (("context",), "positional arguments:")):
-        got = _main_cli(monkeypatch, capsys, *parent, "--help", exit_code=0)
-        assert compare in got.out.split(catalog)[0]
-        assert "no model call" in got.out and got.err == ""
 
 
 def test_root_help_lists_the_three_local_trace_commands(monkeypatch, capsys):
     got = _main_cli(monkeypatch, capsys, "--help", exit_code=0)
     guide = got.out.split("The loop:")[0]
     examples = [
-        'dokimi context trace "before.jsonl" "after.jsonl" --summary --json',
-        'dokimi context trace "run.jsonl" --window 128000 --json',
-        'dokimi context trace "run.jsonl" --calls --json',
-        "dokimi context trace --help",
+        'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json',
+        'dokimi trace inspect "run.jsonl" --window 128000 --json',
+        'dokimi trace inspect "run.jsonl" --calls --json',
+        "dokimi trace inspect --help",
     ]
     positions = [guide.index(example) for example in examples]
     assert positions == sorted(positions) and got.err == ""
 
 
-def test_context_trace_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):
+def test_trace_inspect_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):
     path = tmp_path / "trace cache.jsonl"
     path.write_text(RUN, encoding="utf-8")
-    args = ("context", "trace", str(path))
+    args = ("trace", "inspect", str(path))
     got = _main_cli(monkeypatch, capsys, *args)
     assert "| trace | calls | first | peak |" in got.out and "20,815" in got.out and got.err == ""
     got = _main_cli(monkeypatch, capsys, *args, "--json")
-    (row,) = json.loads(got.out)
+    (row,) = json.loads(got.out)["data"]
     assert row["trace"] == str(path) and row["peak_prompt_tokens"] == 20815 and got.err == ""
     assert "per_call" not in row and "compaction_events" not in row and row["peak_fill"] is None
     got = _main_cli(monkeypatch, capsys, *args, "--calls", "--json", "--window", "40000")
-    (row,) = json.loads(got.out)
+    (row,) = json.loads(got.out)["data"]
     assert [c["prompt_tokens"] for c in row["per_call"] if c["agent"] is None] == [20010, 20415, 20815, 12005, 12105]
     assert row["compaction_events"][0]["after_call"] == 2 and row["peak_fill"] == 0.5204 and got.err == ""
     missing = str(tmp_path / "missing.jsonl")
     got = _main_cli(monkeypatch, capsys, *args, missing, "--json", exit_code=1)
-    assert [row["trace"] for row in json.loads(got.out)] == [str(path)]
+    assert [row["trace"] for row in json.loads(got.out)["data"]] == [str(path)]
     assert "cannot read" in got.err and "missing.jsonl" in got.err
-    got = _main_cli(monkeypatch, capsys, "context", "trace", missing, exit_code=1)
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", missing, exit_code=2)
     assert got.out == "" and "missing.jsonl" in got.err
 
 
 @pytest.mark.parametrize("flags", [(), ("--json",), ("--calls", "--json")])
-def test_context_trace_details_exit_one_after_skipping_lines(monkeypatch, capsys, tmp_path, flags):
+def test_trace_inspect_details_report_skipped_lines(monkeypatch, capsys, tmp_path, flags):
     path = tmp_path / "trace.jsonl"
     path.write_text("{broken\n" + RUN, encoding="utf-8")
-    got = _main_cli(monkeypatch, capsys, "context", "trace", str(path), *flags, exit_code=1)
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", str(path), *flags)
     assert "line 1: not JSON" in got.err
     if "--json" in flags:
-        assert json.loads(got.out)[0]["trace"] == str(path)
+        doc = json.loads(got.out)
+        assert doc["status"] == "partial"
+        assert doc["data"][0]["trace"] == str(path)
     else:
         assert str(path) in got.out
 

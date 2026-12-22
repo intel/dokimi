@@ -118,10 +118,10 @@ class _RoutedParser(argparse.ArgumentParser):
             "  Compare peak and total prompt tokens, including cache:\n"
             f"    {context.TRACE_COMPARE_EXAMPLE}\n"
             "  Measure window fill (replace 128000 with the window size):\n"
-            '    dokimi context trace "run.jsonl" --window 128000 --json\n'
+            '    dokimi trace inspect "run.jsonl" --window 128000 --json\n'
             "  Inspect individual calls, cache and compaction:\n"
-            '    dokimi context trace "run.jsonl" --calls --json\n'
-            "  Details: dokimi context trace --help"
+            '    dokimi trace inspect "run.jsonl" --calls --json\n'
+            "  Details: dokimi trace inspect --help"
         )
         fmt.end_section()
         # A parser root missing from cli_routes.ROOTS is left out of this list;
@@ -337,7 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint, brief, diff (#728)
-    context.register(sub, positive_int)         # context trace; trace inspect, consistency, prefilter
+    context.register(sub, positive_int)         # trace: inspect, consistency, prefilter (#94 M2)
     runs.register(sub, positive_int)            # runs (the artifacts under the runs root)
     delivery.register(sub)
     backends.register(sub, positive_int)        # backends (CLI providers)

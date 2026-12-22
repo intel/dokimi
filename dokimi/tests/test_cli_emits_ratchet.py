@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ratchet the use of the --json envelope across CLI leaves (issue #94 F2).
+"""Every CLI leaf is wrapped by the --json envelope, or listed as not yet (issue #94 F2).
 
 A leaf is wrapped when its parser sets ``emits_cli_output`` (``set_defaults``); the envelope of a
 --json run of it is then cli_output.v1 on every exit. ``tests/data/cli_emits_unwrapped.txt`` lists
-the leaves awaiting conversion to the envelope. The list only shrinks. Leaves with documented
-standalone JSON formats belong to ``STANDALONE_JSON_LEAVES``.
+the leaves that are not wrapped today. The list only shrinks: a new unlisted unwrapped leaf fails,
+and a listed leaf that is now wrapped (or gone) fails until its row is deleted.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import argparse
 from pathlib import Path
 
 from dokimi import cli
-from tests.cli_paths import STANDALONE_JSON_LEAVES
 
 ALLOWLIST = Path(__file__).parent / "data" / "cli_emits_unwrapped.txt"
 
@@ -46,14 +45,9 @@ def _listed() -> list[str]:
     return [row for row in rows if row]
 
 
-def test_every_leaf_has_an_envelope_has_standalone_json_or_is_listed_as_pending():
+def test_every_leaf_is_wrapped_or_listed_as_not_yet():
     _, unwrapped = _wrapped_and_not()
-    standalone = {" ".join(path) for path in STANDALONE_JSON_LEAVES}
-    listed = set(_listed())
-    assert standalone <= unwrapped
-    assert not standalone & listed
-    # Test-narrowed: context trace has a dedicated versioned summary and a stable detail array.
-    new = sorted(unwrapped - standalone - listed)
+    new = sorted(unwrapped - set(_listed()))
     assert not new, (
         "these leaves have no emits_cli_output default and are not in tests/data/cli_emits_unwrapped.txt:\n  "
         + "\n  ".join(new)

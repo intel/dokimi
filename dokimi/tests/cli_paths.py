@@ -1,11 +1,9 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Command paths shared by CLI tests."""
+"""Command paths for content novelty and skill or catalog routing."""
 
 from __future__ import annotations
-
-STANDALONE_JSON_LEAVES = {("context", "trace")}  # Both output formats are defined in docs/context-window.md.
 
 def novelty_argv(sub: str) -> list[str]:
     """`content novelty <sub>`, `content shorten` or `skill routing` for the commands that moved."""

@@ -33,6 +33,7 @@ MOVES = [
       for leaf in ("analyze", "atoms", "probe", "ground", "items", "view", "retest")],
     (("catalog", "scan"), ("catalog", "check")),
     (("library", "intents"), ("catalog", "intents")),
+    (("context", "trace"), ("trace", "inspect")),
     (("context", "consistency"), ("trace", "consistency")),
     (("context", "prefilter"), ("trace", "prefilter")),
     (("dataset", "export"), ("data", "export")),
@@ -42,6 +43,7 @@ MOVES = [
 # A retired group name points at the new group.
 GROUP_MOVES = [
     (("skill", "novelty"), ("content", "novelty")),
+    (("context",), ("trace",)),
     (("dataset",), ("data", "export")),
     (("ingest",), ("data", "import")),
 ]
@@ -131,16 +133,15 @@ def test_groups_that_stay_keep_their_live_leaves(path, capsys):
 
 
 def test_the_retired_roots_are_gone_from_the_parser():
-    # Test-narrowed: context trace is a live route again.
     top = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
-    for root in ("dataset", "ingest"):
+    for root in ("context", "dataset", "ingest"):
         assert root not in top.choices
         assert root not in {r.name for r in cli_routes.ROOTS}
 
 
 @pytest.mark.parametrize(
     "argv",
-    [["skill"], ["content"], ["content", "novelty"], ["context"], ["trace"], ["data"], ["data", "import"]],
+    [["skill"], ["content"], ["content", "novelty"], ["trace"], ["data"], ["data", "import"]],
     ids=lambda argv: " ".join(argv),
 )
 def test_the_new_groups_require_a_subcommand(argv):
@@ -169,11 +170,10 @@ RUNNABLE_DOCS = [
     "docs/repo-evaluation-contract.md",
     "tests/data/cli_flags_allowlist.txt",
 ]
-RETIRED_NAMES = re.compile(r"\bcontext (prefilter|consistency)\b|\bdataset export\b")
+RETIRED_NAMES = re.compile(r"\bcontext (trace|prefilter|consistency)\b|\bdataset export\b")
 
 
 def test_docs_name_the_new_commands_not_the_retired_ones():
-    # Test-narrowed: context trace is documented as a live route.
     project = pathlib.Path(__file__).resolve().parents[1]
     hits = [
         f"{rel}:{number}: {line.strip()}"

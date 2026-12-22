@@ -93,7 +93,6 @@ ROOTS: tuple[Root, ...] = (
     Root("eval", "Evals"),
     Root("content", "Analysis and data"),
     Root("tools", "Analysis and data"),
-    Root("context", "Analysis and data"),
     Root("trace", "Analysis and data"),
     Root("runs", "Analysis and data"),
     Root("backends", "Analysis and data"),
@@ -218,7 +217,6 @@ LEAVES: tuple[Leaf, ...] = (
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
         "event", "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
     )),
-    Leaf(("context", "trace"), FREE),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
@@ -509,6 +507,7 @@ TOMBSTONES: tuple[Tombstone, ...] = (
     Tombstone(("subjects", "show"), ("catalog", "show"), ("--kind", "subject")),
     Tombstone(("repo", "tasks", "replay"), ("eval", "tasks", "generate"), ("--from", "replay")),
     Tombstone(("repo", "tasks", "authoring"), ("eval", "tasks", "generate"), ("--from", "prs")),
+    Tombstone(("context", "trace"), ("trace", "inspect")),
     Tombstone(("context", "consistency"), ("trace", "consistency")),
     Tombstone(("context", "prefilter"), ("trace", "prefilter")),
     Tombstone(("dataset", "export"), ("data", "export")),
@@ -518,6 +517,7 @@ TOMBSTONES: tuple[Tombstone, ...] = (
     # The retired roots: a bare `personas` or `questions` (or its help) points at `eval`.
     Tombstone(("personas",), ("eval", "personas")),
     Tombstone(("questions",), ("eval", "questions")),
+    Tombstone(("context",), ("trace",)),
     Tombstone(("library",), ("catalog",)),
     Tombstone(("product",), ("catalog",)),
     Tombstone(("dataset",), ("data", "export")),
