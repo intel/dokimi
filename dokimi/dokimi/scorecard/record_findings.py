@@ -327,6 +327,10 @@ def _recorded_release_verdict(finding: dict, items: list[dict]) -> str:
     if warning and any(row.get("source_verdict") == "WARN" for row in matches):
         return "FAIL"
     statuses = {row["status"] for row in matches if row.get("source_verdict") != "WARN"}
+    if warning and "FAIL" in statuses:
+        statuses.remove("FAIL")
+        if not statuses:
+            return "PASS"  # The same check can still have a separate blocker.
     if selector["inconclusive"] and statuses == {"FAIL"}:
         return "PASS"  # The harness can now report a separate, scored product failure.
     if "FAIL" in statuses:

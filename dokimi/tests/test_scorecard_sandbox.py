@@ -114,18 +114,19 @@ def test_warning_and_failure_can_share_the_same_check_name(tmp_path, sandbox):
     assert recorded_verdict(rows["listing · WARN"], report, fixed_blocker) == "FAIL"
 
 
-@pytest.mark.parametrize(("source_verdict", "expected"), [
-    ("WARN", "FAIL"), ("PASS", "PASS"), ("NOT RUN", "INCONCLUSIVE"),
+@pytest.mark.parametrize(("source_verdict", "status", "expected"), [
+    ("WARN", "INCONCLUSIVE", "FAIL"), ("PASS", "PASS", "PASS"),
+    ("FAIL", "FAIL", "PASS"), ("NOT RUN", "INCONCLUSIVE", "INCONCLUSIVE"),
 ])
 @pytest.mark.parametrize("legacy", [False, True])
-def test_recheck_sandbox_warning(source_verdict, expected, legacy):
+def test_recheck_sandbox_warning(source_verdict, status, expected, legacy):
     context = {"product": PRODUCT, "profile": "ubuntu-pypi"}
     selector = {"kind": "release_check", "action": 3, "item": "listing", "inconclusive": False}
     if not legacy:
         selector["warning"] = True
     finding = {"selector": selector, "severity": "minor", "symptom": "listing · WARN"}
     release = {**context, "items": [{
-        "action": 3, "item": "listing", "status": "PASS" if source_verdict == "PASS" else "INCONCLUSIVE",
+        "action": 3, "item": "listing", "status": status,
         "source_verdict": source_verdict,
     }]}
     assert recorded_verdict(finding, context, release) == expected
