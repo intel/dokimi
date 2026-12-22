@@ -18,6 +18,7 @@ from typing import Optional
 from urllib.parse import unquote
 
 from dokimi.code_spans import CodeSpan, iter_code_spans, replace_code_spans
+from dokimi.markdown_escapes import decoded
 
 
 def code_spans(text: str) -> Iterator[CodeSpan]:
@@ -316,11 +317,11 @@ def is_uri(text: str) -> bool:
 
 
 def _decoded_destination(raw: str) -> str:
-    """The destination as a path or URI, decoded as the bundled link check decodes it."""
+    """The destination as a path or URI: its escapes and character references decoded as CommonMark decodes them, then its ``#``, ``?`` and ``%`` read."""
     text = raw.strip()
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
-    text = ESCAPE_RE.sub(r"\1", text)
+    text = decoded(text)  # as `repo scan` decodes a destination (#2278)
     # mutation-ok[bump-int]: only the piece before the first ``#`` or ``?`` is read
     return unquote(text.split("#", 1)[0].split("?", 1)[0].strip())
 

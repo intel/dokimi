@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.external.skill_markdown import link_pieces
+from dokimi.markdown_escapes import decoded
 from dokimi.repos.l0.markdown import split
 from dokimi.repos.l0.markdown_masks import masked
 
@@ -146,3 +148,47 @@ def test_a_span_on_an_indented_line_of_a_paragraph_is_blanked_in_its_own_place(c
     claims, code = _scan(capsys, tmp_path, "Text\nmore\n   ``[x](docs/gone.md)`` `docs/missing.md`\n")
     assert claims == [(3, "path", "docs/missing.md", "fail")]
     assert code == 1
+
+
+_DESTINATIONS = {"https": "https{colon}//docs.acme.dev/a", "http": "http{colon}//docs.acme.dev/a", "mailto": "mailto{colon}dev@acme.dev"}
+_COLONS = {"backslash": "\\:", "decimal": "&#58;", "hex": "&#x3A;", "named": "&colon;"}
+
+
+@pytest.mark.parametrize("form", ["{}", "<{}>"], ids=["plain", "angle-brackets"])
+@pytest.mark.parametrize("colon", list(_COLONS), ids=list(_COLONS))
+@pytest.mark.parametrize("scheme", list(_DESTINATIONS), ids=list(_DESTINATIONS))
+def test_an_escaped_or_entity_encoded_scheme_is_another_site_and_gets_no_claim(capsys, tmp_path, scheme, colon, form):
+    """#2278: CommonMark decodes the escape or the character reference of a destination, so `https\\://x` is `https://x`."""
+    target = form.format(_DESTINATIONS[scheme].format(colon=_COLONS[colon]))
+    claims, code = _scan(capsys, tmp_path, f"- [a]({target})" + KEPT)
+    assert claims == _kept(3)
+    assert code == 0
+
+
+def test_a_percent_encoded_scheme_stays_a_path_and_an_escaped_path_resolves(capsys, tmp_path):
+    """#2278: `%3A` is no Markdown escape, so `https%3A//x` is a relative path; an escape in a relative path is decoded too."""
+    agents = "- [a](https%3A//docs.acme.dev/pct)\n- [b](docs/guide\\.md) and [c](docs&#47;guide.md)\n- [d](https://docs.acme.dev/plain)\n"
+    claims, code = _scan(capsys, tmp_path, agents)
+    assert claims == [(1, "link", "https%3A//docs.acme.dev/pct", "fail"),
+                      (2, "link", "docs/guide\\.md", "ok"), (2, "link", "docs&#47;guide.md", "ok")]
+    assert code == 1
+
+
+@pytest.mark.parametrize("colon", list(_COLONS), ids=list(_COLONS))
+def test_the_skill_checks_decode_a_destination_with_the_same_decoder(colon):
+    """#2278: a code span that is the label of an inline link to a URL is not checked (docs/external-content.md), also
+    when the scheme of that URL is escaped: the skill checks read the destination with the decoder of `repo scan`."""
+    line = f"[`examples/a.py`](https{_COLONS[colon]}//docs.acme.dev/a.py) and `scripts/b.py`"
+    assert link_pieces([line])[1] == ["scripts/b.py"]
+
+
+@pytest.mark.parametrize("written, read", [
+    ("a\\&amp;b", "a&amp;b"),  # one pass: an escaped `&` starts no reference
+    ("a&amp;b&#x41;&#66;", "a&bAB"),
+    ("a&nosuch;b&notit;c&notit", "a&nosuch;b&notit;c&notit"),  # an unknown name, also one a legacy name starts, stays
+    ("a\\b\\_c", "a\\b_c"),  # only ASCII punctuation is escaped
+], ids=["escaped-reference", "references", "unknown-names", "letter-after-backslash"])
+def test_the_decoder_reads_escapes_and_references_as_commonmark_does(written, read):
+    """#2278: the one decoder of `repo scan`, `--online` and the skill checks (CommonMark: backslash escapes, entity and
+    numeric character references)."""
+    assert decoded(written) == read
