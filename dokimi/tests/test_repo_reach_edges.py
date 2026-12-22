@@ -10,6 +10,7 @@ import sys
 
 import pytest
 from tests.test_repo_reach import _profile, _reach, _repo, _write
+from tests.waiting import fire_timeout_once_written
 
 from dokimi import process
 from dokimi.repos import SourceError, WorkTree, load_manifest
@@ -131,6 +132,7 @@ def test_a_link_into_git_or_to_nothing_is_not_probed(tmp_path, monkeypatch):
 
 
 def test_a_timed_out_scenario_keeps_its_trace_up_to_the_kill(tmp_path, monkeypatch):
+    fire_timeout_once_written(monkeypatch, tmp_path / "printed", argv_has="-p")  # once the harness printed its line
     payload = _reach(tmp_path, monkeypatch, mode="line_then_hang", kinds=("root",), timeout_s=1)
     assert payload["scenarios"][0]["error"].startswith("TimeoutExpired")
     assert '"claude_code_version": "9.8.7"' in (tmp_path / "out/traces/00-cwd_..stdout").read_text(encoding="utf-8")
