@@ -874,6 +874,9 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "visibility run": "[]",
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
+        "eval score checklist": "YES",
+        "eval judge wording": '{"correctness":70,"completeness":70,"specificity":70,"code_quality":70,'
+                              '"actionability":70,"aggregate":0}',
     }.get(command, "{}")
     adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:

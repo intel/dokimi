@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional
 
 from dokimi import artifacts, cli_flags
 from dokimi.cli_model_ref import add_model_flag
@@ -25,6 +25,7 @@ from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import check_optional_output, save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
+from dokimi.commands.lost_calls import checklist_calls, exit_if_all_lost, scored_nothing_exit, wording_calls
 from dokimi.commands.score_rundir import CallRejected, PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
 
 if TYPE_CHECKING:
@@ -277,6 +278,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         print()
         print(md)
         print(f"✅ Coverage report saved to {out} (+ .md)")
+        exit_if_all_lost(*checklist_calls(report), "point(s) got no usable reply", out)
 
     score_into(args, check, leaf="checklist", judge=label, task=task_of(data, None, args.answers),
                inputs=[("--answers", args.answers), ("--questions", args.questions)],
@@ -369,6 +371,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         sys.exit(EXIT_FAILURE)
     if args.strict and summary["fragile_variants"]:
         sys.exit(EXIT_FAILURE)
+    exit_if_all_lost(*wording_calls(report), "pair(s) failed", Path(args.output) if args.output else None)
 
 
 def _grounded_truth(args: argparse.Namespace) -> dict[str, str] | None:
@@ -622,24 +625,9 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         raise InputError(NOTHING_TO_COMPARE)
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
     _print_agreement(report, out, args.judge_temperature)
-    _scored_nothing_exit(report.unscored())
+    scored_nothing_exit(report.unscored())
     if args.strict:
         _strict_cross_judge_exit(report.summary()["arms"], report.baseline_arm)
-
-
-def _scored_nothing_exit(unscored: Sequence[Measure]) -> None:
-    """Exit 1 (a run failure) when a ``--judge`` judge scored none of its answers.
-
-    That is a judge that could not run (no key, an unknown model, a dead endpoint),
-    not a measurement, so it fails the run even without ``--strict`` and even when
-    other measures still label every arm. A judge that scored some answers only warns.
-    """
-    dead = [m for m in unscored if m.unscored == m.asked]
-    for m in dead:
-        print(f"Error: {m.name} ({m.kind}) scored none of its {m.asked} answers, first error: {m.first_error}",
-              file=sys.stderr)
-    if dead:
-        sys.exit(EXIT_FAILURE)
 
 
 def _strict_cross_judge_exit(arms: dict[str, dict[str, Any]], baseline_arm: str) -> None:
