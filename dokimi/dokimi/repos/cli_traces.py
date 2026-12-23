@@ -242,7 +242,7 @@ def drop_failed_globs(events: list[dict[str, Any]]) -> None:
             del event["globbed"]
 
 
-def failed_glob(script: str, rc: Any, exit_known: bool = True) -> bool:
+def failed_glob(script: str, rc: Any, exit_known: bool) -> bool:
     """Whether a command that printed its glob operands failed. Any non-zero exit says so, but one of a last part that pipes
     the printer on (``cat .claude/skills/*/SKILL.md | head``): under ``pipefail`` its 141 is ``cat`` stopped by the closed
     pipe after it showed its files, so it failed only on ``rc`` 1 with the exit known (``exit_known`` false: Claude Code says

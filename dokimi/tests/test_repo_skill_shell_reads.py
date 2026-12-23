@@ -381,6 +381,16 @@ def test_a_bracket_class_matches_the_names_bash_lists(word, matches, misses):
     assert [n for n in (*matches, *misses) if glob_matches(got, n)] == matches
 
 
+@pytest.mark.parametrize(("command", "unknown"), [
+    ("cd $D && cat a.md *", 1),  # a literal operand beside a glob, at a directory not known, is an unknown read
+    ("cd $D && cat a.md b.md *", 2),
+    ("cd $D && cat *", 0),  # the glob alone is dropped and not counted: unknown counts reads
+    ("cat a.md *", 0),
+])
+def test_a_literal_operand_beside_a_glob_at_an_unknown_directory_counts_as_an_unknown_read(command, unknown):
+    assert shell_walked(command).unknown == unknown
+
+
 def test_a_dotdot_of_the_literal_directories_follows_the_workspace_links():
     links = {".claude/skills/link/../x": "elsewhere/x"}  # ``link`` is a link to a directory elsewhere
     assert shell_glob_matches(".claude/skills/x/../x/*", F)
