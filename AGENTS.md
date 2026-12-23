@@ -63,7 +63,11 @@ CI also holds a PR to:
   `def _raise(e): raise e` (`scripts/check_tree_walks.py`, `# walk-ok: <reason>`).
 - Catch `RecursionError` next to a `json`, `yaml` or `tomllib` parse inside a
   `try`, or read a JSON file with `dokimi.files.read_json_input`
-  (`scripts/check_deep_parse.py`, `# deep-ok: <reason>`).
+  (`scripts/check_deep_parse.py`, `# deep-ok: <reason>`). Catch `ValueError` there too when
+  the `try` names only the decode error (`JSONDecodeError`, `TOMLDecodeError`, `YAMLError`): an
+  integer of over 4300 digits raises a plain `ValueError`, which they do not catch (the same
+  script's second rule, `# digits-ok: <reason>`; its baseline `scripts/digit_limit_baseline.json`
+  only shrinks).
 - Read a count from a parsed harness or CLI result as a finite number of 0 or more
   (`harnesses/claude_json._count`), not `int(x)` (`scripts/check_count_reads.py`,
   `# count-ok: <reason>`, a baseline that only shrinks).
@@ -96,6 +100,7 @@ CI also holds a PR to:
 `dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
 Use `dokimi scan choice --help` for training-only and web-search visibility scans.
 Use `dokimi scorecard build --help` to combine saved AI-Ready evidence into the release and component cards.
+Use `dokimi scorecard import-sandbox --help` to import a saved Sandbox v0.4 scan one delivery profile at a time.
 Use `dokimi scorecard findings --help` to combine release, Choice and agent evidence into grouped findings. Use `--findings` to link the report to a card and `dokimi recheck --help` to verify a selected check.
 For a live agent retest, pass `--tasks` and `--out-dir` to `dokimi recheck` with the original mode and model route. The independent checker and its controls decide the outcome.
 

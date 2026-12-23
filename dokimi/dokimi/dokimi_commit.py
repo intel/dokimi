@@ -35,7 +35,7 @@ def source_root(module_file: str, depth: int) -> Path | None:
     site-packages, with no project file)."""
     root = Path(module_file).resolve().parents[depth]
     try:
-        name = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+        name = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]  # digits-ok: dokimi's own pyproject.toml, not an input
     except (OSError, KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
     return root if name == "dokimi" else None
