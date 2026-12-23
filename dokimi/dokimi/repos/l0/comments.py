@@ -37,8 +37,11 @@ _GO_RAW = r"`[^`]*(?:`|\Z)"
 # A Java text block or Swift multi-line string (triple quotes) runs over lines and has escapes, a Kotlin one has none.
 # A Swift string opened with `#"` ends at `"#` (as many `#` as it opened with), or at its line's end when single-line.
 _BLOCK_STRING = r'"""(?:[^"\\]|\\(?:[\s\S]|\Z)|"(?!""))*(?:"""|\Z)'
-_KOTLIN_BLOCK_STRING = r'"""(?s:.*?)(?:"""|\Z)'
-_SWIFT_HASHED = r'(?P<multi>#+)"""(?s:.*?)(?:"""(?P=multi)|\Z)|(?P<single>#+)"[^\n]*?(?:"(?P=single)|(?=\n)|\Z)'
+# A Kotlin one ends at the last three quotes of a run of three or more.
+_KOTLIN_BLOCK_STRING = r'"""(?s:.*?)(?:"{3,}|\Z)'
+# In a hashed Swift string a backslash and as many `#` as it opened with start an escape, so `\#"` is no closing quote.
+_SWIFT_HASHED = (r'(?P<multi>#+)"""(?:\\(?P=multi)[\s\S]|(?!"""(?P=multi))[\s\S])*(?:"""(?P=multi)|\Z)'
+                 r'|(?P<single>#+)"(?:\\(?P=single)[^\n]|[^\n"]|"(?!(?P=single)))*(?:"(?P=single)|(?=\n)|\Z)')
 
 
 def _comments(*literals: str) -> re.Pattern[str]:

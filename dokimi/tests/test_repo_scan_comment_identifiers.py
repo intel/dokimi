@@ -261,8 +261,14 @@ def test_a_go_function_after_a_raw_string_with_a_block_marker_is_code():
     ("a.swift", 's = #"""\na /* b\n"""#\nlet x = 1 /* sibling_pkg */\n'),
     ("a.swift", 's = ##"""\na """# /* b\n"""##\nlet x = 1 /* sibling_pkg */\n'),
     ("a.swift", 's = #"open /*\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.kt", 's = """a""""""\nval x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = #"a \\#"# /* b */ c"#\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = ##"a \\##"## /* b */ c"##\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 's = #"""\na \\#"""# /* b */ c\n"""#\nlet x = 1 /* sibling_pkg */\n'),
 ], ids=["java-text-block", "java-escaped-quotes", "kotlin-raw-string", "swift-multiline", "swift-hashed", "swift-two-hashes",
-        "swift-hashed-multiline", "swift-hashed-multiline-two-hashes", "swift-hashed-unclosed-ends-at-its-line"])
+        "swift-hashed-multiline", "swift-hashed-multiline-two-hashes", "swift-hashed-unclosed-ends-at-its-line",
+        "kotlin-six-quotes-close-at-the-last-three", "swift-hashed-escaped-quote",
+        "swift-two-hashes-escaped-quote", "swift-hashed-multiline-escaped-quotes"])
 def test_a_block_marker_in_a_multi_line_string_of_java_kotlin_or_swift_opens_no_block(path, text):
     assert split(path, text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
 
