@@ -154,6 +154,18 @@ def test_a_failed_start_removes_the_network_it_made():
     assert docker.calls[-1][:2] == ["network", "rm"]
 
 
+def test_sidecar_container_and_network_use_the_runner_prefix(monkeypatch):
+    runner = DockerRunner(name_prefix="acme")
+    docker = RecordingDocker()
+    monkeypatch.setattr(runner, "docker_call", docker)
+
+    sidecar = repo_egress.EgressSidecar.open(runner, "cell", ["api.example.com"])
+
+    assert sidecar.name.startswith("acme-")
+    assert sidecar.network.startswith("acme-")
+    assert any(call[:3] == ["create", "--name", sidecar.name] for call in docker.calls)
+
+
 def test_a_wildcard_host_is_refused_before_any_docker_call():
     docker = RecordingDocker()
     with pytest.raises(ContainerError, match="wildcard|no wildcards"):

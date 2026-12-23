@@ -41,7 +41,7 @@ from dokimi.harnesses.egress_sidecar import (
     start_sidecar,
 )
 
-from .container import RUN_DIR, ContainerError, ContainerRunner, ContainerSpec, DockerError, docker_network
+from .container import DEFAULT_NAME_PREFIX, RUN_DIR, ContainerError, ContainerRunner, ContainerSpec, DockerError, docker_network
 from .harness_profile import PROFILE_DIR
 
 if TYPE_CHECKING:
@@ -157,7 +157,8 @@ class EgressSidecar:
              max_seconds: float | None = None) -> "EgressSidecar":
         """Create the internal network and start the sidecar on it. A failure removes what was made, then raises."""
         entries = allowed_hosts(allow)
-        stem = f"dokimi-{_slug(cell)}-{uuid.uuid4().hex[:8]}"
+        prefix = getattr(runner, "name_prefix", DEFAULT_NAME_PREFIX)
+        stem = f"{prefix}-{_slug(cell)}-{uuid.uuid4().hex[:8]}"
         sidecar = cls(
             runner=runner,
             name=f"{stem}-egress",
