@@ -317,7 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
     tasks.register(sub, positive_int, eval_sub)  # tasks; eval tasks list, eval inspect
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
-    skill.register(sub, positive_int)           # skill: check, routing, sensitivity
+    skill.register(sub, positive_int, parse_args)
     content.register(sub, positive_int)         # content: novelty, shorten
     release_check.register(sub)
     scan_choice.register(sub, positive_int)

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/context_trace_summary.v1.json",
+  "title": "Context trace summary v1",
+  "description": "Prompt token totals and peaks from local Claude Code stream-json traces, in argument order.",
+  "type": "object",
+  "required": ["schema_version", "traces"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "context_trace_summary.v1"},
+    "traces": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["path", "status", "main_calls", "peak_prompt_tokens", "total_prompt_tokens", "subagent_calls", "compactions"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string"},
+          "status": {"enum": ["ok", "no_usage", "partial", "invalid"]},
+          "main_calls": {"type": ["integer", "null"], "minimum": 0},
+          "peak_prompt_tokens": {"type": ["integer", "null"], "minimum": 0},
+          "total_prompt_tokens": {"type": ["integer", "null"], "minimum": 0},
+          "subagent_calls": {"type": ["integer", "null"], "minimum": 0},
+          "compactions": {"type": ["integer", "null"], "minimum": 0}
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"status": {"const": "invalid"}}},
+            "then": {
+              "properties": {
+                "main_calls": {"type": "null"},
+                "peak_prompt_tokens": {"type": "null"},
+                "total_prompt_tokens": {"type": "null"},
+                "subagent_calls": {"type": "null"},
+                "compactions": {"type": "null"}
+              }
+            },
+            "else": {
+              "properties": {
+                "main_calls": {"type": "integer"},
+                "subagent_calls": {"type": "integer"},
+                "compactions": {"type": "integer"}
+              }
+            }
+          },
+          {
+            "if": {"properties": {"status": {"const": "ok"}}},
+            "then": {
+              "properties": {
+                "main_calls": {"minimum": 1},
+                "peak_prompt_tokens": {"type": "integer"},
+                "total_prompt_tokens": {"type": "integer"}
+              }
+            }
+          },
+          {
+            "if": {"properties": {"status": {"const": "no_usage"}}},
+            "then": {"properties": {"main_calls": {"const": 0}}}
+          },
+          {
+            "if": {"properties": {"main_calls": {"const": 0}}},
+            "then": {"properties": {"peak_prompt_tokens": {"type": "null"}, "total_prompt_tokens": {"type": "null"}}}
+          },
+          {
+            "if": {"properties": {"peak_prompt_tokens": {"type": "null"}}},
+            "then": {"properties": {"total_prompt_tokens": {"type": "null"}}},
+            "else": {"properties": {"total_prompt_tokens": {"type": "integer"}}}
+          }
+        ]
+      }
+    }
+  }
+}

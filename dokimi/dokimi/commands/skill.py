@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 
 
-def register(sub, positive_int) -> None:
+def register(sub, positive_int, parse_command) -> None:
     """Add the `skill` subcommand group."""
     skill_p = sub.add_parser(
         "skill",
@@ -18,13 +18,19 @@ def register(sub, positive_int) -> None:
     register_check(skill_sub)
     from dokimi.commands.routing_parser import add_skill_routing, add_skill_sensitivity
     from dokimi.commands.skill_capture_help import register_capture_help
+    from dokimi.commands.skill_create import register_create
     from dokimi.commands.skill_drift import register_drift
     from dokimi.commands.skill_init import register_init
+    from dokimi.commands.skill_pilot import register_pilot
     from dokimi.commands.skill_propose import register_propose
+    from dokimi.commands.skill_status import register_status
 
     register_capture_help(skill_sub)
     register_drift(skill_sub)
     register_init(skill_sub)
+    register_create(skill_sub)
+    register_status(skill_sub)
+    register_pilot(skill_sub, parse_command)
     add_skill_routing(skill_sub, positive_int)
     add_skill_sensitivity(skill_sub, positive_int)
     register_propose(skill_sub, positive_int)

@@ -446,8 +446,8 @@ into a `tool_preference.v1` artifact. Entry point:
 prompt size of every model call (`input + cache_creation + cache_read`
 tokens, one call per message id), the compaction events, tool-result sizes and
 failures per tool, and repeated tool calls. `python cli.py trace inspect`
-prints one or more traces as a comparison table; it calls no model. Guide:
-[context-window.md](context-window.md).
+prints a comparison table. `dokimi trace inspect FILE [FILE ...] --summary --json`
+returns peak and total main-thread prompt tokens per file. It runs locally. See [context-window.md](context-window.md).
 `dokimi/context/consistency.py` reads repeated runs of one task into three
 separate profiles: result (`pass@k`, `pass^k`), path (tool-mix JSD, edit
 distance of tool and action sequences, resource spread, strategy groups) and
