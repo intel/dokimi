@@ -247,7 +247,7 @@ class EgressProxy:
                 self._forward_http(client, head, target, state)
                 return
             host, _, port_s = target.rpartition(":")
-            port = int(port_s) if port_s.isdigit() else 443
+            port = int(port_s) if port_s.isdigit() else 443  # count-ok: a CONNECT port of the request line, not a result; a failing int() is recorded by the handler's except
             host = _norm_host(host.strip("[]"))
             state.update(host=host, port=port)
             if not self.allowed(host, port):

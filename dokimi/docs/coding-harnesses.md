@@ -221,7 +221,7 @@ Memory: terminal-bench sets no limit, so a v1 task gets
 sets `deploy.resources.limits.memory`, which `docker compose` honours and
 dokimi reads as the task's own value. `DOKIMI_TBENCH_V1_MEMORY_MB` changes the
 8192 default. The Harbor export writes the same value to `task.toml`.
-`load_task` refuses a task whose `memory_mb`, `agent.timeout_sec`, `verifier.timeout_sec` or `environment.build_timeout_sec` is not a finite number of 0 or more (`tasks run`, `agent run` and `eval check --controls` exit 2).
+`load_task` refuses a task whose `memory_mb`, `agent.timeout_sec`, `verifier.timeout_sec` or `environment.build_timeout_sec` is not a finite number of 0 or more (`tasks run`, `agent run` and `eval check --controls` exit 2). A v1 compose memory limit that is not a finite size (a number of 400 digits, `.inf`) is refused the same way, with `docker-compose.yaml` and the task named.
 
 `eval tasks list` and `tasks run` still read only the first three; `tasks run --swe-bench`
 also takes a SWE-bench file.
