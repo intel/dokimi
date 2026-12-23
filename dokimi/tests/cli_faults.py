@@ -876,6 +876,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "visibility run": "[]",
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
+        "eval score checklist": "YES",
+        "eval judge wording": _SCORES_REPLY,
         "eval score panel": _SCORES_REPLY,
         "eval score pointwise": _SCORES_REPLY,
     }.get(command, "{}")

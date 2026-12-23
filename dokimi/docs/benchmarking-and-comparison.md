@@ -658,11 +658,11 @@ under several judges (absolute, and with `--grounded` against each question's
 measures, and labels each arm `CONSISTENT ±`, `LEANING ±`, `JUDGE-DEPENDENT` or
 `NO DETECTABLE EFFECT`, on Holm-adjusted p over the measures that vote, or
 `NOT MEASURED` when no voting measure compared a single question (every call
-errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm. A
+errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm.
 A `--judge` that leaves answers unscored prints how many and its first
-error, which the report keeps under `unscored`; one that scored none of its
-answers exits 1 once the report is written, with or without `--strict`, as
-`eval score pairwise` does when every comparison fails (a run failure, not bad input). With
+error, which the report keeps under `unscored`, and exits 1 once the report is
+written, with or without `--strict` (so `--strict`'s 3 and 4 are not reached): a lost call is a run failure, not bad input,
+as it is for `eval score pairwise` and the other judge leaves (see "Exit codes" in the quickstart). With
 `--validity` reports, a judge that failed its gate is shown but does not vote
 (its grounded and checklist measures included, in any context);
 `--require-validated` leaves only judges that passed. The stored measure is
@@ -701,7 +701,8 @@ rewrite moves it on the same pairs: a paired sign test against the original
 prompt, Holm-adjusted over every rewrite and variant. Re-draws of the original
 are shown as a noise floor but do not decide the flag. A condition with no
 scored pair (every call errored) is reported NOT MEASURED, not as "no rewrite
-moves anything", and `--strict` exits 1 on it. Use at least 30 bases; at
+moves anything", and `--strict` exits 1 on it. A run that lost a pair exits 1
+once its report is saved, with or without `--strict`. Use at least 30 bases; at
 20 bases only a large wording effect is detectable.
 
 `eval score checklist` asks, per expected topic and in both polarities, whether the
