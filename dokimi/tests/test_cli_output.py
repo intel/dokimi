@@ -701,6 +701,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("content", "novelty", "atoms"), ("content", "novelty", "probe"), ("content", "shorten"),
     # Z2 (#94 F2): the paid reach probe; a success prints no `next`, an input error prints the help step
     ("repo", "reach"),
+    ("repo", "security"),  # what follows a report depends on its findings: `report summary` or a fix of the skill
 }
 
 

@@ -135,6 +135,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("benchmark run", "--name"),
     ("benchmark batch", "--name"),
     ("repo security", "--baseline"),
+    ("repo security", "--skills-root"),  # a prefix of the paths it prints: nothing is read from it
 }
 
 # A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
