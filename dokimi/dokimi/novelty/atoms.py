@@ -28,7 +28,6 @@ import json
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from dokimi.atomic_write import write_text_atomic
 from dokimi.files import InputError, read_json_input
@@ -666,6 +665,7 @@ _INT = (_is_int, "an integer")
 _STR_LIST = (_is_str_list, "a list of strings")
 _OBJ = (lambda v: isinstance(v, dict), "an object")
 _STR_OR_NULL = (lambda v: v is None or isinstance(v, str), "a string or null")
+_UNREAD = object()  # load_atoms_record's `data` when the caller has not parsed the file: a JSON null is a record too
 
 # Every field a reader takes from a row: (type check, what it should be), and the fields
 # a row must have.
@@ -780,10 +780,7 @@ def _check_bundle_shape(bundle) -> None:
         _check_rows("bundle.excluded", bundle["excluded"], _EXCLUDED_FIELDS)
 
 
-_UNREAD = object()  # load_atoms_record's `data` when the caller has not parsed the file: a JSON null is a record too
-
-
-def load_atoms_record(path, *, data: Any = _UNREAD) -> tuple[list[Atom], list[Span], dict]:
+def load_atoms_record(path, *, data=_UNREAD) -> tuple[list[Atom], list[Span], dict]:
     """The atoms, the spans and the parsed record of an atoms file: the one entry point to read it.
 
     Raises :class:`~dokimi.files.InputError` naming the file when it cannot be read, is not JSON,
