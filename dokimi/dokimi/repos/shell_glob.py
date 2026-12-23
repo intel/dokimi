@@ -23,12 +23,20 @@ from .event_format import followed_path
 from .transcript import relative_path
 
 MAX_BRACE_ALTERNATIVES = 256  # a comma brace spells more than the 16 of dokimi.brace_alternatives: ``{a,b,...}`` of 17 skills
-_CLASS = re.compile(r"\[[!^]?\]?[^\]]*\]")  # a bracket class, whole: a ``[^`` inside one is no negation
-_MARKED_CLASS = re.compile(r"[!^]?\]?[^\]]*\]")  # the rest of a class that an unquoted ``[`` of :func:`glob_words` opens
+_POSIX = {  # the POSIX classes of a bracket in the C locale, as the ranges of a class (no ``/``: a name has none)
+    "alpha": "a-zA-Z", "upper": "A-Z", "lower": "a-z", "digit": "0-9", "alnum": "a-zA-Z0-9", "xdigit": "0-9A-Fa-f",
+    "blank": " \t", "space": " \t\n\r\f\v", "cntrl": "\x00-\x1f\x7f", "punct": "\"-.:-@[-`{-~!", "print": " -~", "graph": "\"-~!"}
+_POSIX_NAME = "(?:" + "|".join(_POSIX) + ")"
+_POSIX_RAW = re.compile(rf"\[:({_POSIX_NAME}):\]")  # ``[:upper:]`` inside a class
+_CLASS = re.compile(rf"\[[!^]?\]?(?:\[:{_POSIX_NAME}:\]|[^\]])*\]")  # a bracket class, whole: a ``[^`` inside one is no negation
+_MARKED_CLASS = re.compile(rf"[!^]?\]?(?:\ue002:{_POSIX_NAME}:\]|[^\]])*\]")  # the rest of a class that an unquoted ``[`` of :func:`glob_words` opens
 _WILD = re.compile(r"[*?\[{]")
 _OPEN, _CLOSE = "\ue006", "\ue007"  # a literal brace, out of the way of the brace expansion
 _MAGIC = {"*": "\ue000", "?": "\ue001", "[": "\ue002", "{": "\ue003", ",": "\ue004", "}": "\ue005"}
 _UNMARK = {v: k for k, v in _MAGIC.items()}
+_QUOTED = {"-": "\ue008", "!": "\ue009", "^": "\ue00a", "]": "\ue00b"}  # a quoted or escaped character that a class reads as syntax
+_LITERAL = {v: k for k, v in _QUOTED.items()}
+_UNQUOTE = str.maketrans(_LITERAL)
 _RANGE_BRACE = re.compile(r"\{[^\s{}]*\.\.[^\s{}]*\}")  # ``{1..3}``: its words are not known here
 
 
@@ -62,13 +70,22 @@ def glob_words(part: str) -> list[str] | None:
             out.append(_MAGIC[ch])
             i += 1
             continue
-        out.append(part[i:i + step])
+        out.append(_literal(part, i, step, quote))
         i += step
     marked = "".join(out)
     try:
-        return shlex.split(marked) if any(c in _UNMARK for c in marked) else None
+        words = shlex.split(marked) if any(c in _UNMARK for c in marked) else None
     except ValueError:
         return None
+    return None if words is None else [w if is_glob(w) else w.translate(_UNQUOTE) for w in words]
+
+
+def _literal(part: str, i: int, step: int, quote: str) -> str:
+    """What the literal ``part[i:i + step]`` adds to the marked command: a quoted or escaped ``-``, ``]``, ``!`` or ``^``
+    as its mark (a class must not read it as syntax), anything else as written."""
+    if step == 2:
+        return _QUOTED[part[i + 1]] if not quote and part[i + 1:i + 2] in _QUOTED else part[i:i + 2]
+    return _QUOTED.get(part[i], part[i]) if quote else part[i]
 
 
 def _holds_range_brace(part: str, start: int) -> bool:
@@ -113,17 +130,37 @@ def pattern(word: str) -> str:
     while at < len(word):
         c = word[at]
         if c == "\ue002" and (closed := _MARKED_CLASS.match(word, at + 1)):
-            out.append("[" + "".join(_UNMARK.get(m, m) for m in closed.group()))
+            out.append(_class(closed.group()))
             at = closed.end()
             continue
-        out.append(_UNMARK[c] if c in _UNMARK else f"[{c}]" if c in "*?[{}" else c)
+        out.append(_UNMARK[c] if c in _UNMARK else f"[{c}]" if c in "*?[{}" else _LITERAL.get(c, c))
         at += 1
     return "".join(out)
 
 
+def _class(marked: str) -> str:
+    """The class a marked ``[`` opens, from the text after it through its ``]``, as one :func:`~fnmatch.fnmatchcase` reads
+    it: a quoted or escaped ``]``, ``^``, ``!`` and ``-`` are members, moved where they are no syntax (``]`` first, ``-`` last,
+    the others after a member); a POSIX class (``[:upper:]``) stays as written, for :func:`glob_matches`."""
+    inner = marked[:-1]
+    neg = inner[:1] if inner[:1] in ("!", "^") else ""
+    quoted, rest = "", []
+    for c in inner[len(neg):]:
+        if c in _LITERAL:
+            quoted += _LITERAL[c]
+        else:
+            rest.append(_UNMARK.get(c, c))
+    lead, tail = "]" * ("]" in quoted), "".join(c for c in "^!" if c in quoted) + "-" * ("-" in quoted)
+    if not (neg or lead or rest):
+        tail = tail[::-1] if tail.endswith("-") else tail  # a hyphen first is no range, and hides a ``!`` from the negation
+        return tail if len(tail) == 1 and tail != "-" else f"[{tail}]"
+    return f"[{neg}{lead}{''.join(rest)}{tail}]"
+
+
 def glob_matches(pattern: str, path: str) -> bool:
     """``pattern`` as a shell reads an unquoted glob: ``*``, ``?`` and ``[...]`` match inside one path part and never
-    a ``/`` or a leading ``.``; ``[^...]`` negates a class as ``[!...]`` does."""
+    a ``/`` or a leading ``.``; ``[^...]`` negates a class as ``[!...]`` does, and a POSIX class (``[[:upper:]]``) is its
+    ranges in the C locale."""
     parts, names = pattern.split("/"), path.split("/")
     return len(parts) == len(names) and all(
         fnmatchcase(name, _CLASS.sub(_negated, part)) and not (name.startswith(".") and not part.startswith("."))
@@ -131,8 +168,8 @@ def glob_matches(pattern: str, path: str) -> bool:
 
 
 def _negated(match: re.Match[str]) -> str:
-    """A bracket class with Bash's ``^`` negation as the ``!`` of :func:`~fnmatch.fnmatchcase`."""
-    text = match.group()
+    """A bracket class with Bash's ``^`` negation as the ``!`` of :func:`~fnmatch.fnmatchcase`, and its POSIX classes as ranges."""
+    text = _POSIX_RAW.sub(lambda m: _POSIX[m.group(1)], match.group())
     return "[!" + text[2:] if text.startswith("[^") else text
 
 

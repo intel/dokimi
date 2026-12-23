@@ -15,7 +15,7 @@ from dokimi.artifacts import schema_errors
 from dokimi.repos.arms import skill_usage
 from dokimi.repos.events import convert
 from dokimi.repos.process_metrics import process_metrics
-from dokimi.repos.shell_glob import glob_words, shell_glob_matches
+from dokimi.repos.shell_glob import glob_matches, glob_words, pattern, shell_glob_matches
 from dokimi.repos.shell_walk import shell_walked
 from dokimi.repos.transcript import Transcript
 
@@ -96,6 +96,16 @@ SHAPES = [
     (f"grep -l x {G}", [], [], False),
     ('cat .claude/skills/x/[S"?"]KILL.md', [], [".claude/skills/x/[S?]KILL.md"], True),  # a quoted ? is a member of the class
     ('cat .claude/skills/x/[R"?"]KILL.md', [], [".claude/skills/x/[R?]KILL.md"], False),
+    ('cat .claude/skills/x/[A"-"Z]KILL.md', [], [".claude/skills/x/[AZ-]KILL.md"], False),  # a quoted - is a member, no range A-Z
+    ("cat .claude/skills/x/[A\\-Z]KILL.md", [], [".claude/skills/x/[AZ-]KILL.md"], False),  # an escaped one too
+    ("cat .claude/skills/x/[A-Z]KILL.md", [], [".claude/skills/x/[A-Z]KILL.md"], True),
+    ('cat .claude/skills/x/[S"]"]KILL.md', [], [".claude/skills/x/[]S]KILL.md"], True),  # a quoted ] does not close the class
+    ('cat .claude/skills/x/["!"S]KILL.md', [], [".claude/skills/x/[S!]KILL.md"], True),  # a quoted ! negates nothing
+    ('cat .claude/skills/x/["^"]KILL.md', [], [".claude/skills/x/^KILL.md"], False),
+    ("cat .claude/skills/x/[[:upper:]]KILL.md", [], [".claude/skills/x/[[:upper:]]KILL.md"], True),  # a POSIX class
+    ("cat .claude/skills/x/[[:lower:]]KILL.md", [], [".claude/skills/x/[[:lower:]]KILL.md"], False),
+    ("cat .claude/skills/x/[![:lower:]]KILL.md", [], [".claude/skills/x/[![:lower:]]KILL.md"], True),
+    ("cat .claude/skills/x/[[:digit:]x]KILL.md", [], [".claude/skills/x/[[:digit:]x]KILL.md"], False),
     (f"cat {F} .claude/skills/y/* | cat", [F], [".claude/skills/y/*"], True),  # a literal operand beside a glob is a read
     (f"cat .claude/skills/y/* {F} | cat", [F], [".claude/skills/y/*"], True),
     (f"cat {F} .claude/skills/y/*", [F], [".claude/skills/y/*"], True),
@@ -342,6 +352,33 @@ def test_a_literal_brace_of_a_glob_word_is_no_brace_expansion():
     assert not shell_glob_matches(glob, F)
     assert shell_glob_matches(glob, ".claude/skills/x/{SKILL,README}.md")
     assert shell_glob_matches(".claude/skills/x/{SKILL,README}*", F)
+
+
+@pytest.mark.parametrize(("word", "matches", "misses"), [
+    ('[A"-"Z]KILL.md', ["AKILL.md", "-KILL.md"], ["SKILL.md"]),  # Bash prints only AKILL.md and -KILL.md of the three
+    ('["a-z"]KILL.md', ["aKILL.md", "-KILL.md"], ["SKILL.md", "bKILL.md"]),
+    ('[!"-"]KILL.md', ["SKILL.md"], ["-KILL.md"]),
+    ('["-"]KILL.md', ["-KILL.md"], ["SKILL.md"]),
+    ('[A"-^"]KILL.md', ["AKILL.md", "-KILL.md", "^KILL.md"], ["SKILL.md"]),  # the quoted - is no range up to ^
+    ('["^-"]KILL.md', ["^KILL.md", "-KILL.md"], ["SKILL.md"]),
+    ('["!-"]KILL.md', ["!KILL.md", "-KILL.md"], ["SKILL.md"]),  # a ! first would negate the class
+    ('[S"]"]KILL.md', ["SKILL.md", "]KILL.md"], ["AKILL.md"]),
+    ('["!"S]KILL.md', ["SKILL.md", "!KILL.md"], ["AKILL.md"]),
+    ("[[:upper:]]KILL.md", ["SKILL.md", "AKILL.md"], ["sKILL.md", "1KILL.md"]),
+    ("[[:lower:][:digit:]]KILL.md", ["sKILL.md", "1KILL.md"], ["SKILL.md"]),
+    ("[[:punct:]]KILL.md", ["-KILL.md", "!KILL.md", "]KILL.md", "[KILL.md", "~KILL.md"], ["SKILL.md", "1KILL.md", " KILL.md"]),
+    ("[[:alnum:]]KILL.md", ["SKILL.md", "1KILL.md"], ["-KILL.md"]),
+    ("[[:space:]]KILL.md", [" KILL.md"], ["SKILL.md"]),
+    ("[[:print:]]KILL.md", ["SKILL.md", " KILL.md"], ["\tKILL.md"]),
+    ("[[:graph:]]KILL.md", ["SKILL.md", "!KILL.md"], [" KILL.md"]),
+    ("[[:xdigit:]]KILL.md", ["AKILL.md", "fKILL.md", "1KILL.md"], ["SKILL.md"]),
+    ("[[:blank:]]KILL.md", ["\tKILL.md"], ["SKILL.md"]),
+    ("[[:cntrl:]]KILL.md", ["\tKILL.md"], ["SKILL.md"]),
+    ("[[:alpha:]]KILL.md", ["SKILL.md", "sKILL.md"], ["1KILL.md"]),
+])
+def test_a_bracket_class_matches_the_names_bash_lists(word, matches, misses):
+    got = pattern(glob_words(f"cat {word}")[1])
+    assert [n for n in (*matches, *misses) if glob_matches(got, n)] == matches
 
 
 def test_a_dotdot_of_the_literal_directories_follows_the_workspace_links():
