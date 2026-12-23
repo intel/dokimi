@@ -387,6 +387,15 @@ def test_a_link_into_a_repository_that_is_not_on_github_keeps_its_claim_and_is_n
     assert requested == {other}
 
 
+def test_a_link_into_a_repository_not_on_github_with_an_escaped_scheme_is_not_probed_either(tmp_path, capsys, monkeypatch):
+    """#2278: the link claim is made on the decoded target, so the target is decoded before it is matched as the repository's own."""
+    own = ["https\\://gitlab.com/acme/toy/blob/main/docs/queues.md", "https&#58;//gitlab.com/acme/toy/blob/main/docs/queues.md"]
+    other = "https://gitlab.com/acme/other/issues/1"
+    requested, doc = _scan_of_repository(tmp_path, capsys, monkeypatch, "https://gitlab.com/acme/toy", [*own, other])
+    assert [c["status"] for c in doc["data"]["claims"] if c["kind"] == "link"] == ["ok", "ok"]
+    assert requested == {other}
+
+
 def test_an_empty_destination_is_no_link_to_probe(tmp_path, capsys, monkeypatch):
     web = Web(default=404)
     code, doc = _scan(capsys, _repo(tmp_path, "- [guide](<>) and [b](< >)\n"), "--online", web=web, monkeypatch=monkeypatch)

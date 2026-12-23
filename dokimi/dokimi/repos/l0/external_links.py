@@ -36,7 +36,7 @@ def external_links(scan: Scan, files: Iterable[str]) -> list[Link]:
     A target whose scheme is escaped (``https\\://x``, ``https&#58;//x``) is decoded first, as ``Scan.check_link``
     decodes it (:func:`~dokimi.markdown_escapes.decoded`), so it is such a link; ``https%3A//x`` is a path."""
     # mutation-ok[drop-clause]: a code span that holds a URL gives no claim, so no other kind has a target as its text
-    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link" and scan.own_link(c.claim.strip("<>"))}
+    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link" and scan.own_link(decoded(c.claim.strip("<>")))}
     slug = own_repo.patterns(scan.repo_url)[0] or _ssh_slug(scan.repo_url)
     page = re.compile(rf"<?https?://(?:www\.)?github\.com/{re.escape(slug)}(?:\.git)?(?:[/?#>]|$)", re.IGNORECASE) if slug else None
     return [(f, n, target) for f in files for n, target, _ in _links(scan.text(f))
