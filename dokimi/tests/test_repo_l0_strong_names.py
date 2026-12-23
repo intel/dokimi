@@ -601,6 +601,9 @@ OPENS = [
     "- ```\n  x\n- **recipe/missing.sh**\n",  # a sibling item ends the unclosed fence with its item
     "- ```\n3) **recipe/missing.sh**\n",  # so does an ordered line at the margin: a fence is no paragraph for it to interrupt
     "- ```x``` y\n  - **recipe/missing.sh**\n",  # a backtick in the info string: inline code, no fence
+    "- Files\n  =\n  2. **recipe/missing.sh**\n",  # an underline at the item's content column ends the paragraph
+    "- ```text\n     ```\n  - **recipe/missing.sh**\n",  # a closing run three columns past the item's content still closes
+    "- ```text\n  \t ```\n  - **recipe/missing.sh**\n",  # a tab counts to the next stop of four: the same three columns
 ]
 NO_ITEM = [
     "===\n2. **recipe/missing.sh**\n",  # no paragraph for the underline: it is text, and 2. cannot interrupt it
@@ -622,6 +625,9 @@ NO_ITEM = [
     "- - ```\n    - **recipe/missing.sh**\n    ```\n",
     "- ````\n  ```\n  - **recipe/missing.sh**\n  ````\n",  # a shorter run does not close it
     "- ```\n  3) **recipe/missing.sh**\n",
+    "- Files\n =\n  2. **recipe/missing.sh**\n",  # an underline short of the item's content column is a lazy line, and 2. cannot interrupt it
+    "- a\n  - b\n   =\n    2. **recipe/missing.sh**\n",  # short of the innermost item's column, though past the outer one's
+    "- ```text\n      ```\n  - **recipe/missing.sh**\n  ```\n",  # a closing run four columns past the item's content is fence content
 ]
 
 

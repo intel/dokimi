@@ -107,8 +107,8 @@ class _Paragraph:
         self._scope(item, depth)
         indent = len(text) - len(text.lstrip())
         block = text[max((col for _, col, _ in self.kinds.values() if col <= indent), default=0):]
-        # a setext underline needs a paragraph above it; at the margin of a list it is text
-        underline = _UNDERLINE_RE.fullmatch(block) and self.open and (not self.kinds or line[:1].isspace())
+        # a setext underline needs a paragraph above it; short of the content column of the innermost open item it is a lazy line
+        underline = _UNDERLINE_RE.fullmatch(block) and self.open and indent >= max((col for _, col, _ in self.kinds.values()), default=0)
         was_open, self.open, self.opens = self.open, False, False
         if not line.strip() or _HEADING_RE.match(block) or _BREAK_RE.fullmatch(block) or underline:
             if line.strip():  # the items whose content the line does not reach end with the paragraph
@@ -247,6 +247,15 @@ def _leaves(body: str, quote_ended: bool, hold: int | None) -> bool:
     return quote_ended or (hold is not None and bool(text.strip()) and len(text) - len(text.lstrip()) < hold)
 
 
+def _closes(body: str, marker: str, hold: int | None) -> bool:
+    """Whether the line ``body`` is the closing run of the fence opened with ``marker``; one an item opened has it at most three columns past ``hold``."""
+    text = body.expandtabs(4)
+    run = text.strip()
+    # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
+    is_run = run.startswith(marker[0] * len(marker)) and not run.strip(marker[0])
+    return is_run and (hold is None or len(text) - len(text.lstrip()) - hold < 4)
+
+
 def _drop(pieces: Pieces, repeats: set[int]) -> None:
     """Remove the spans at the indexes ``repeats``, code spans that repeat a bold name, renumber ``strong`` and note them in ``dropped``."""
     if not repeats:
@@ -299,8 +308,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             para.end_at_fence(line)
             continue
         if fence is not None:
-            # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
-            if not quoted_code and body.strip().startswith(marker[0] * len(marker)) and not body.strip().strip(marker[0]):
+            if not quoted_code and _closes(body, marker, hold):
                 out.fences.append(fence)
                 fence = None
             else:
