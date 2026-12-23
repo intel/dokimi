@@ -552,7 +552,7 @@ def _below_build_dir(scan: Any, base: str, path: str) -> str:
     found, first = scan.gitignore().ignored_at(path, False), under.split("/")[0]
     head = found[1] if found and found[1] != path and found[1].startswith(f"{base}/" if base else "") else ""
     parts = head[len(base) + 1:].split("/") if head and base else head.split("/")
-    if head and any(scan._is_dir(posixpath.join(base, *parts[:i])) for i in range(1, len(parts))):
+    if head and any(scan._is_dir(posixpath.join(base, *parts[:i])) for i in range(1, len(parts) + 1)):
         head = ""
     head = head or (posixpath.join(base, first) if first in BUILD_DIRS and not scan._is_dir(posixpath.join(base, first)) else "")
     rest = path[len(head) + 1:] if head and path.startswith(head + "/") else ""

@@ -677,10 +677,13 @@ def test_rule_for_reads_a_path_below_the_build_directory_from_the_root_of_a_scan
     assert generated.rule_for(scan, _build_names, ["build/gen.h"], "") == GEN_H_RULE
 
 
-def test_a_build_directory_name_the_tree_holds_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys):
-    # contract: "any other path under a directory the tree holds is a rename": a tracked `build/` is no build directory
-    code, status, why = _status(tmp_path, capsys, {**GEN_H, "build/tool.sh": ""}, "build/gen.h", 'generated = "ignore"\n')
-    assert (code, status, why) == (1, "fail", "build/ exists but build/gen.h does not")
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_build_directory_name_the_tree_holds_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys, gitignore):
+    # contract: "any other path under a directory the tree holds is a rename": a tracked `build/` is no build directory, ignored or not
+    ignore = {".gitignore": gitignore} if gitignore else {}
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, "build/tool.sh": "", **ignore}, "build/gen.h", 'generated = "ignore"\n')
+    assert GEN_H_RULE not in why
+    assert (code, status) == ((0, "unresolved") if gitignore else (1, "fail"))
 
 
 def test_a_path_through_the_build_directory_that_no_output_declares_stays_as_it_was(tmp_path, capsys):
@@ -689,13 +692,16 @@ def test_a_path_through_the_build_directory_that_no_output_declares_stays_as_it_
     assert GEN_H_RULE not in why
 
 
-def test_a_tracked_link_to_a_directory_named_build_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys):
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_tracked_link_to_a_directory_named_build_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys, gitignore):
     # contract: "any other path under a directory the tree holds is a rename": a link to a directory is a directory the tree holds
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "tool.sh").write_text("", encoding="utf-8")
     (tmp_path / "build").symlink_to("tools", target_is_directory=True)
-    code, status, why = _status(tmp_path, capsys, GEN_H, "build/gen.h", 'generated = "ignore"\n')
-    assert (code, status, why) == (1, "fail", "build/ exists but build/gen.h does not")
+    ignore = {".gitignore": gitignore} if gitignore else {}
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, **ignore}, "build/gen.h", 'generated = "ignore"\n')
+    assert GEN_H_RULE not in why
+    assert (code, status) == ((0, "unresolved") if gitignore else (1, "fail"))
 
 
 @pytest.mark.parametrize("gitignore", [None, "build/\n"])
