@@ -290,6 +290,11 @@ def test_the_comment_split_is_linear_on_templates_never_closed(suffix, shape):
     assert ratio < GROWTH_LIMIT
 
 
+def test_the_comment_split_is_linear_on_swift_interpolations_in_a_string_never_closed():
+    ratio, _ = growth(lambda k: partial(split, "a.swift", 'let s = "' + "\\(a)" * k + "\n"), 1)
+    assert ratio < GROWTH_LIMIT
+
+
 @pytest.mark.parametrize(("suffix", "shape"), [(".go", lambda k: "`a" * k), (".rs", lambda k: ' r#"a' * k),
                                                (".swift", lambda k: '#"a' * k), (".swift", lambda k: '#"""' * k),
                                                (".java", lambda k: '"""\\' * k), (".kt", lambda k: '"""a' * k)],

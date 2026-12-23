@@ -43,11 +43,11 @@ _KOTLIN_BLOCK_STRING = r'"""(?s:.*?)(?:"{3,}|\Z)'
 _SWIFT_HASHED = (r'(?P<multi>#+)"""(?:\\(?P=multi)[\s\S]|(?!"""(?P=multi))[\s\S])*(?:"""(?P=multi)|\Z)'
                  r'|(?P<single>#+)"(?:\\(?P=single)[^\n]|[^\n"]|"(?!(?P=single)))*(?:"(?P=single)|(?=\n)|\Z)')
 # A Kotlin `${...}` template or a Swift `\(...)` interpolation holds code, so a string in it does not end the outer one.
-# Each holds brackets two deep.
+# Each holds brackets two deep; a Swift `\(` is no plain escape, or an unclosed string backtracks exponentially.
 _BRACES = r'\{(?:[^"{}\n]|\{(?:[^"{}\n]|' + STRING + r')*\}|' + STRING + r')*\}'
 _PARENS = r'\((?:[^"()\n]|\((?:[^"()\n]|' + STRING + r')*\)|' + STRING + r')*\)'
 _KOTLIN_TEMPLATE = r'"(?:[^"\\\n$]|\\[\s\S]|\$(?!\{)|\$\{(?:[^"{}\n]|' + _BRACES + '|' + STRING + r')*\})*"'
-_SWIFT_INTERPOLATION = r'"(?:[^"\\\n]|\\\((?:[^"()\n]|' + _PARENS + '|' + STRING + r')*\)|\\[\s\S])*"'
+_SWIFT_INTERPOLATION = r'"(?:[^"\\\n]|\\\((?:[^"()\n]|' + _PARENS + '|' + STRING + r')*\)|\\[^(])*"'
 
 
 def _comments(*literals: str) -> re.Pattern[str]:
