@@ -71,6 +71,7 @@ CONTENTS = {
     "eval_drafts.v1": {"evals": 1, "targets": 2},
     "coverage_map.v1": {"entries": 2},
     "catalog_eval.v1": {"skills": 1, "problems": 0},
+    "catalog_similar.v1": {"duplicate_groups": 1, "clusters": 1, "edges": 1},
     "need_graph.v1": {"nodes": 3, "edges": 1},
     "task_inspect.v1": {"items": 4},
     "delivery.v1": {"required": 2, "observations": 2},
