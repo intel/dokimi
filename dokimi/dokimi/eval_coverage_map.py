@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.artifacts import load_artifact, save_artifact
-from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, MapKey, Mapping, graph_digest
+from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, MapKey, Mapping, graph_digest, relative_map_path
 from dokimi.files import InputError
 from dokimi.harnesses.solver_stream import redact
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
@@ -114,14 +114,14 @@ def _records(path: Path, name: str) -> dict[MapKey, dict]:
     return {_entry_key(record): record for record in data.get(name, [])}
 
 
-def _former_graph_path(records: tuple[dict[MapKey, dict], ...], row: EvalRow, digest: str) -> str | None:
+def _former_graph_path(records: tuple[dict[MapKey, dict], ...], row: EvalRow, digest: str, root: Path) -> str | None:
     locations = {(key[3], entry["graph_digest"], entry.get("graph_file_id"))
                  for group in records for key, entry in group.items() if len(key) == 4}
     if row.graph_file_id is None or any(path == row.graph_path for path, _, _ in locations):
         return None
     candidates = {path for path, saved_digest, identity in locations
                   if saved_digest == digest and identity == row.graph_file_id}
-    missing = {old for old in candidates if not Path(old).exists()}
+    missing = {old for old in candidates if not (root / old).exists()}
     return missing.pop() if len(missing) == 1 else None
 
 
@@ -130,12 +130,17 @@ def read_for_graph(path: Path, row: EvalRow | None, digest: str) -> tuple[dict[M
     entries, pending = read_map(path), read_pending(path)
     if row is None or row.graph_path is None:
         return entries, pending
-    old_path = _former_graph_path((entries, pending), row, digest)
+    map_root = path.resolve().parent
+    old_path = _former_graph_path((entries, pending), row, digest, map_root)
     if old_path is None:
         return entries, pending
+    old_root, new_root = (map_root / old_path).parent, (map_root / row.graph_path).parent
     for group in (entries, pending):
         for key in [key for key in group if len(key) == 4 and key[3] == old_path]:
             entry = {**group.pop(key), "graph_path": row.graph_path}
+            source = old_root / entry["source_path"]
+            if source.exists():
+                entry["source_path"] = relative_map_path(source, new_root)
             group[_entry_key(entry)] = entry
     return entries, pending
 
@@ -341,6 +346,20 @@ def read_pending(path: Path) -> dict[MapKey, dict]:
 
 def write_map(path: Path, entries: list[dict], pending: list[dict]) -> None:
     save_artifact(KIND, {"artifact_name": KIND, "entries": entries, "pending": pending}, path)
+
+
+def write_recovery_map(path: Path, intended_path: Path, built: Built) -> None:
+    """Reanchor graph paths before publishing the same maps and paid draws under a recovery directory."""
+    origin, destination = intended_path.resolve().parent, path.resolve().parent
+
+    def rebase(entries: list[dict]) -> list[dict]:
+        return [
+            {**entry, "graph_path": relative_map_path(origin / entry["graph_path"], destination)}
+            if "graph_path" in entry else entry
+            for entry in entries
+        ]
+
+    write_map(path, rebase(built.entries + built.kept), rebase(built.pending))
 
 
 def mappings(entries: list[dict]) -> list[Mapping]:

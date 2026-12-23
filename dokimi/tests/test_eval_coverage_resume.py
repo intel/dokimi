@@ -5,6 +5,7 @@
 
 import json
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 
@@ -53,7 +54,7 @@ def test_mapping_another_suite_keeps_prior_corrections_and_paid_draws(tmp_path, 
     assert len(mapper.requests) == before + 1 and "large file" in mapper.prompts[-1]
     assert "| css |" not in capsys.readouterr().out
     entries = read_map(default_map_path(graph))
-    assert len(entries) == 4 and entries[("evals.json", "save", "first/evals.json", graph.as_posix())]["confirmed_by"] == "user"
+    assert len(entries) == 4 and entries[("evals.json", "save", "first/evals.json", graph.name)]["confirmed_by"] == "user"
 
 
 @pytest.mark.parametrize("linked", [False, True], ids=["separate-manifests", "linked-manifest"])
@@ -108,7 +109,7 @@ def test_pathless_map_reuses_model_work_and_keeps_old_corrections_unassigned(tmp
     assert "1 legacy correction(s) lack a source path" in capsys.readouterr().err
     entries = read_map(map_path)
     assert entries[("evals.json", "correction")]["confirmed_by"] == "user"
-    assert entries[("evals.json", "correction", "evals.json", graph.as_posix())]["confirmed_by"] == "model"
+    assert entries[("evals.json", "correction", "evals.json", graph.name)]["confirmed_by"] == "model"
 
 
 def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(tmp_path, graph, monkeypatch):
@@ -142,6 +143,42 @@ def test_a_copied_graph_cannot_claim_a_correction_from_a_deleted_graph(tmp_path,
         assert _run(monkeypatch, second_graph, second, "--map", str(shared)) == 0
     assert len(mapper.requests) == 1
     assert {e["confirmed_by"] for e in read_map(shared).values()} == {"user", "model"}
+
+
+def test_copied_suite_reuses_its_own_map(tmp_path, graph, monkeypatch):
+    project = tmp_path / "project"
+    suite = _suite(project / "evals.json", "corrected", "paid")
+    old_graph = graph.rename(project / graph.name)
+    with use_adapter(FakeAdapter(_REPLY)):
+        assert _run(monkeypatch, old_graph, suite, "--set", "corrected=") == 0
+
+    copy = copytree(project, tmp_path / "copy")
+    graph_copy = copy / graph.name
+    map_copy = default_map_path(graph_copy)
+    before = map_copy.read_bytes()
+    with use_adapter(FakeAdapter()) as mapper:
+        assert _run(monkeypatch, graph_copy, copy / suite.name) == 0
+    assert mapper.requests == []
+    assert map_copy.read_bytes() == before
+
+
+def test_moving_only_the_graph_does_not_transfer_a_suite_correction(tmp_path, graph, monkeypatch):
+    first = _suite(tmp_path / "first" / "evals.json", "same")
+    second = _suite(tmp_path / "second" / "evals.json", "same")
+    old_graph = graph.rename(first.parent / graph.name)
+    options = ("--map", str(tmp_path / "shared.json"))
+    with use_adapter(FakeAdapter()):
+        assert _run(monkeypatch, old_graph, first, *options, "--set", "same=") == 0
+    moved_graph = old_graph.rename(second.parent / old_graph.name)
+
+    with use_adapter(FakeAdapter(_REPLY)) as mapper:
+        assert _run(monkeypatch, moved_graph, second, *options) == 0
+        assert _run(monkeypatch, moved_graph, first, *options) == 0
+    assert len(mapper.requests) == 1
+    entries = read_map(tmp_path / "shared.json").values()
+    assert {(e["source_path"], e["confirmed_by"]) for e in entries} == {
+        ("../first/evals.json", "user"), ("evals.json", "model"),
+    }
 
 
 def test_shared_map_prunes_deleted_rows_and_draws_only_from_the_suite_read(tmp_path, graph, monkeypatch, capsys):
@@ -194,8 +231,8 @@ def test_ctrl_c_preserves_complete_mappings_and_completed_draws(tmp_path, graph,
         except KeyboardInterrupt:
             status = None
 
-    assert list(read_map(default_map_path(graph))) == [("evals.json", "first", "evals.json", graph.as_posix())]
-    assert read_pending(default_map_path(graph))[("evals.json", "second", "evals.json", graph.as_posix())]["sets"] == [["n1"]]
+    assert list(read_map(default_map_path(graph))) == [("evals.json", "first", "evals.json", graph.name)]
+    assert read_pending(default_map_path(graph))[("evals.json", "second", "evals.json", graph.name)]["sets"] == [["n1"]]
     assert status == 3
     assert "interrupted" in capsys.readouterr().out
 

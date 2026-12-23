@@ -108,7 +108,7 @@ def _propose(args: Namespace) -> None:
             if not args.evals.exists():
                 raise FileNotFoundError(args.evals)
             map_path = args.map or default_map_path(args.graph)
-            eval_rows = read_eval_rows(args.evals, graph_path=args.graph)
+            eval_rows = read_eval_rows(args.evals, graph_path=args.graph, map_path=map_path)
             covered = covered_nodes(graph, eval_rows, map_path)
         rows = propose(graph, covered, args.out_dir, args.group)
     except (OSError, ValueError) as exc:

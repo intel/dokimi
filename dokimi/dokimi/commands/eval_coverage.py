@@ -160,8 +160,8 @@ def _inputs(args: argparse.Namespace):
     graph_path = Path(args.graph)
     try:
         graph = load_graph(graph_path)
-        rows = read_eval_rows(root, graph_path=graph_path)
         map_path = Path(args.map) if args.map else default_map_path(graph_path)
+        rows = read_eval_rows(root, graph_path=graph_path, map_path=map_path)
     except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if not rows:
@@ -213,7 +213,7 @@ def _emit_write_error(args: argparse.Namespace, client: LLMClient, exc: Exceptio
 
 def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLMClient) -> None:
     from dokimi.artifacts import ArtifactValidationError
-    from dokimi.eval_coverage_map import write_map
+    from dokimi.eval_coverage_map import write_map, write_recovery_map
 
     entries = built.entries + built.kept
     try:
@@ -221,7 +221,7 @@ def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLM
     except OSError as exc:
         try:
             recovery = Path(tempfile.mkdtemp(prefix="dokimi-coverage-")) / path.name
-            write_map(recovery, entries, built.pending)
+            write_recovery_map(recovery, path, built)
         except (OSError, ArtifactValidationError) as fallback:
             diagnostic = f"could not save a recovery map: {fallback}"
         else:

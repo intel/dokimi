@@ -252,7 +252,8 @@ def _verifier_text(files: list[tuple[str, Path | None]]) -> str:
     return "\n".join(excerpts)
 
 
-def _source_path(path: Path, source_root: Path | None) -> str | None:
+def relative_map_path(path: Path, source_root: Path | None) -> str | None:
+    """Use a portable path inside a map when the paths share a drive."""
     if source_root is None:
         return None
     try:
@@ -266,14 +267,18 @@ class _GraphLocation(TypedDict):
     graph_file_id: str | None
 
 
-def _graph_location(graph_path: Path | None) -> tuple[Path | None, _GraphLocation]:
-    """A file identity lets a same-filesystem move keep mappings without confusing it with a copy."""
+def _graph_location(graph_path: Path | None, map_path: Path | None) -> tuple[Path | None, _GraphLocation]:
+    """The graph is relative to the map. A file identity can follow it when the map stays behind."""
     if graph_path is None:
         return None, {"graph_path": None, "graph_file_id": None}
     path = graph_path.resolve()
-    stat = path.stat()
-    identity = f"{stat.st_dev}:{stat.st_ino}:{stat.st_mtime_ns}" if stat.st_ino else None
-    return path.parent, {"graph_path": path.as_posix(), "graph_file_id": identity}
+    map_root = map_path.resolve().parent if map_path is not None else path.parent
+    identity = None
+    if path.parent != map_root:
+        stat = path.stat()
+        if stat.st_ino:
+            identity = f"{stat.st_dev}:{stat.st_ino}:{stat.st_mtime_ns}"
+    return path.parent, {"graph_path": relative_map_path(path, map_root), "graph_file_id": identity}
 
 
 def _task_row(task_dir: Path, source_root: Path | None, graph_location: _GraphLocation) -> EvalRow:
@@ -286,7 +291,7 @@ def _task_row(task_dir: Path, source_root: Path | None, graph_location: _GraphLo
     digest = _digest(text, [(name, _file_digest(path)) for name, path in files])
     grader = _verifier_text(files[len(configs):])
     verifier_dirs = tuple(directory.resolve() for directory in task_verifier_dirs(task_dir, fmt)) if fmt else ()
-    source_path = _source_path(task_dir.parent.resolve() / task_dir.name, source_root)
+    source_path = relative_map_path(task_dir.parent.resolve() / task_dir.name, source_root)
     return EvalRow(task_dir.name, "task", text, digest, tuple(p.resolve() for p in [*configs, *checks]),
                    grader, verifier_dirs, source_path=source_path, **graph_location)
 
@@ -300,11 +305,11 @@ def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: s
     """Rows deleted from this input and graph. Other inputs and unassigned legacy records stay in the map."""
     graph_path = graph_path.resolve()
     source_root = graph_path.parent
-    graph_key = graph_path.as_posix()
+    graph_key = rows[0].graph_path
     is_directory = root.is_dir()
-    task_root = _source_path(root.resolve(), source_root) if is_directory else None
+    task_root = relative_map_path(root.resolve(), source_root) if is_directory else None
     manifests = [root / "evals.json", root / "evals" / "evals.json"] if is_directory else [root]
-    manifest_paths = {_source_path(_manifest_path(path), source_root) for path in manifests}
+    manifest_paths = {relative_map_path(_manifest_path(path), source_root) for path in manifests}
     observed = {row.map_key for row in rows}
     return frozenset(
         key for key in saved - observed if len(key) == 4 and key[3] == graph_key and (
@@ -313,18 +318,18 @@ def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: s
     )
 
 
-def read_eval_rows(root: Path, *, graph_path: Path | None = None) -> list[EvalRow]:
+def read_eval_rows(root: Path, *, graph_path: Path | None = None, map_path: Path | None = None) -> list[EvalRow]:
     """Every eval under ``root``: skill-creator ``evals.json`` rows, then tasks.
 
     ``root`` is an ``evals.json`` file, a skill directory (its ``evals/evals.json``) or a tasks
     root whose child directories are tasks. Raises ``ValueError`` on an unreadable ``evals.json``
-    or task. For maps, ``graph_path`` identifies the graph, and its directory anchors each row's source path.
+    or task. The graph's directory anchors each row's source path. The map file anchors the graph path.
     """
     out: list[EvalRow] = []
-    source_root, graph_location = _graph_location(graph_path)
+    source_root, graph_location = _graph_location(graph_path, map_path)
     for path in _evals_files(root):
         base = path.parent.parent if path.parent.name == "evals" else path.parent
-        source_path = _source_path(_manifest_path(path), source_root)
+        source_path = relative_map_path(_manifest_path(path), source_root)
         for index, row in enumerate(read_evals_rows(path)):
             if not isinstance(row, dict):
                 continue
