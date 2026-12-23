@@ -173,6 +173,8 @@ def test_saved_pilot_prompts_review_without_assuming_an_outcome(workspace, relat
     ("results/pilot/arms/arms.v1.json", "pilot", "{}"),
     ("results/pilot/arms.v1.json", "pilot", _PRIVATE),
     ("results/pilot/reference-scored.arms.v1.json", "pilot_reference", "{}"),
+    ("results/pilot/reference-scored.arms.v1.json", "pilot_reference",
+     json.dumps({"evaluations": [{"id": "1", "scores": {"baseline": {"error": "judge failed"}}}]})),
     ("results/pilot-reference.json", "pilot_reference",
      json.dumps({"answers": [{"id": "1", "answers": {"baseline": _PRIVATE}}]})),
 ])

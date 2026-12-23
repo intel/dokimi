@@ -18,6 +18,7 @@ from dokimi import cli_output, records
 from dokimi.artifacts import stamp, validate_artifact
 from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines, render_command
 from dokimi.commands.skill_init import validate_name
+from dokimi.commands.skill_pilot_run import _has_successful_grade
 from dokimi.files import InputError
 from dokimi.frontmatter import parse_frontmatter_strict
 from dokimi.questions.artifact import load_questions
@@ -141,7 +142,7 @@ def _questions(path: Path, root: Path, expected: list[dict]) -> str | None:
 
 def _scored(path: Path | None) -> bool:
     try:
-        return path is not None and records.load(path).judged
+        return path is not None and _has_successful_grade(records.load(path))
     except (OSError, ValueError, RecursionError):
         return False
 
