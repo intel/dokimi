@@ -800,9 +800,12 @@ def test_the_digit_limit_advice_keeps_a_yaml_handler_for_the_yaml_errors():
     assert "the parser's own errors are subclasses" not in fix
 
 
-def test_a_baseline_flag_needs_the_rule_it_belongs_to(tmp_path):
+@pytest.mark.parametrize("flag", ["--baseline", "--base", "--b"])
+def test_a_baseline_flag_needs_the_rule_it_belongs_to(tmp_path, flag):
     with pytest.raises(SystemExit):
-        deep.main(["--root", str(tmp_path), "--baseline", str(tmp_path / "b.json")])
+        deep.main(["--root", str(tmp_path), flag, str(tmp_path / "b.json")])
+    with pytest.raises(SystemExit):
+        deep.main(["--root", str(tmp_path), f"{flag}={tmp_path / 'b.json'}"])
 
 
 def test_without_a_rule_both_rules_run_against_their_own_baselines(tmp_path, capsys):

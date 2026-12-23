@@ -196,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--rule", choices=("recursion", "digits", "all"), default="all")
     own, rest = ap.parse_known_args(argv)
-    if own.rule == "all" and any(a == "--baseline" or a.startswith("--baseline=") for a in rest):
+    # ratchet_main's argparse takes any prefix of --baseline down to --b, with or without "=value"
+    if own.rule == "all" and any(len(n) > 2 and "--baseline".startswith(n) for n in (a.split("=")[0] for a in rest)):
         ap.error("--baseline names one rule's baseline: pass --rule recursion or --rule digits")
     codes = []
     if own.rule in ("recursion", "all"):
