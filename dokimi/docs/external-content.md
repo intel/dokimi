@@ -451,6 +451,12 @@ names a planned, paid follow-up command (a model run over the candidates), which
 yet available; its flags may change before it lands. The thresholds are conservative and
 the section is a shortlist, not a judgement.
 
+### Similar skills at scale (`catalog similar`)
+
+`catalog check` compares every pair of skills, which does not scale to a catalog of thousands. `catalog similar ROOT` is the candidate pass for those: free, no model and no embedding. Exact copies (SHA-256 of the description and body, whitespace normalised) and near copies (MinHash over 8-word body shingles, confirmed at body Jaccard 0.8 and description word Jaccard 0.5, ignoring stop words) collapse first, so a fork is not counted as a neighbour. Bodies shorter than eight words participate only in exact copy detection. Each remaining skill keeps its `--top-k` nearest descriptions (default 10, TF-IDF cosine at least 0.25). A pair survives when the two skills share a trigger word with a Jaccard of at least 0.10, or their description cosine is at least 0.50. With `--same-domain`, the pair must also share the first path segment under ROOT. Only mutual neighbours count. The search keeps at most `--top-k` neighbours per skill, so ties at the cutoff can leave some skills outside the cluster. Increase `--top-k` to include a larger tied group. The connected components of the surviving pairs are the clusters.
+
+`--out DIR` writes `similar.json` (a `catalog_similar.v1` artifact with every cluster, edge, copy and stage timing) and `similar.md` (the largest clusters). Clusters are candidates for a reader or a routing run, never a verdict: description similarity did not predict routing confusion in the #424 measurements. A large cluster usually means chaining through shared terms; read its edges in the JSON or rerun with `--same-domain`.
+
 ### Repair receipt (`catalog repair-receipt`)
 
 `catalog repair-receipt BEFORE AFTER EDITED [--out FILE]` compares two saved

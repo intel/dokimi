@@ -38,6 +38,7 @@ OOM-kills tasks such as predicate-pushdown-bench), or
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shlex
@@ -100,14 +101,14 @@ def read(path: Path, load_yaml: Callable[[str], Any]) -> tuple[dict[str, Any], s
 
     ``load_yaml`` parses YAML text (``dokimi.yaml_safe.load_no_alias_yaml`` from the callers).
     Raises ``ValueError`` for a ``task.yaml`` or compose file that does not parse
-    or has no instruction.
+    or has no instruction, and for a compose memory limit that is not a finite size.
     """
     config = _mapping(_load(path / CONFIG, load_yaml), CONFIG, path)
     instruction = config.get("instruction")
     if not isinstance(instruction, str) or not instruction.strip():
         raise ValueError(f"task.yaml has no instruction: {path}")
     compose = _mapping(_load(path / COMPOSE, load_yaml), COMPOSE, path) if (path / COMPOSE).is_file() else {}
-    tb = _compose_layout(compose)
+    tb = _compose_layout(compose, path)
     tb["run_tests_in_same_shell"] = bool(config.get("run_tests_in_same_shell"))
     tb["parser"] = str(config.get("parser_name") or PARSER_PYTEST)
     tb["solution"] = next((n for n in ("solution.sh", "solution.yaml") if (path / n).is_file()), None)
@@ -141,7 +142,7 @@ def _mapping(data: Any, name: str, path: Path) -> dict[str, Any]:
     return data
 
 
-def _compose_layout(compose: dict[str, Any]) -> dict[str, Any]:
+def _compose_layout(compose: dict[str, Any], path: Path) -> dict[str, Any]:
     """The client service of a terminal-bench compose file, as one ``docker run`` sees it.
 
     ``unsupported`` lists what the docker-* harnesses' single ``docker run`` does
@@ -171,7 +172,7 @@ def _compose_layout(compose: dict[str, Any]) -> dict[str, Any]:
         "env": _env(service.get("environment")),
         "workdir": workdir if isinstance(workdir, str) and "${" not in workdir else None,
         "unsupported": unsupported,
-        "memory_mb": _size_mb(_dig(service, "deploy", "resources", "limits", "memory")),
+        "memory_mb": _size_mb(_dig(service, "deploy", "resources", "limits", "memory"), path),
     }
 
 
@@ -209,9 +210,9 @@ def default_memory_mb() -> int:
     raw = os.environ.get(MEMORY_ENV, "").strip()
     if not raw:
         return DEFAULT_MEMORY_MB
-    if not raw.isdigit() or int(raw) <= 0:
+    if not raw.isdigit() or int(raw) <= 0:  # count-ok: an operator's environment variable behind isdigit(), not a parsed document
         raise ValueError(f"{MEMORY_ENV} must be a positive number of MB, not {raw!r}")
-    return int(raw)
+    return int(raw)  # count-ok: an operator's environment variable, checked above
 
 
 def _dig(data: Any, *keys: str) -> Any:
@@ -220,15 +221,32 @@ def _dig(data: Any, *keys: str) -> Any:
     return data
 
 
-def _size_mb(value: Any) -> int | None:
-    """A compose size (``4.0G``, ``512m``, bytes as a number) in MB, or ``None``."""
+def _size_mb(value: Any, path: Path) -> int | None:
+    """A compose size (``4.0G``, ``512m``, bytes as a number) in MB, or ``None``.
+
+    Raises ``ValueError`` naming the compose file at *path* for a size that is not finite: a number
+    of 400 digits, or ``.inf`` and ``.nan`` as a YAML number (the limit would be no number of MB).
+    """
     if isinstance(value, bool) or value is None:
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(_not_finite(value, path))
     match = _SIZE_RE.match(str(value))
     if not match:
         return None
-    mb = int(float(match.group(1)) * _SIZE_MB[match.group(2).lower()])
+    size = float(match.group(1)) * _SIZE_MB[match.group(2).lower()]
+    if not math.isfinite(size):
+        raise ValueError(_not_finite(value, path))
+    mb = int(size)  # count-ok: size is finite (checked above), so int() cannot raise
     return mb if mb > 0 else None
+
+
+def _not_finite(value: Any, path: Path) -> str:
+    text = str(value)
+    shown = text if len(text) <= 40 else f"{text[:37]}..."
+    if isinstance(value, str):
+        shown = repr(shown)
+    return f"{COMPOSE} deploy.resources.limits.memory must be a finite size, not {shown}: {path}"
 
 
 def _env(value: Any) -> dict[str, str]:
