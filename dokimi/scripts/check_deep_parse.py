@@ -16,8 +16,8 @@ when no enclosing ``try`` (up to its function) has a handler naming ``RecursionE
 (known limit). Ratchet: a file's count may only shrink. An in-memory or trusted document
 (a cache, a model's reply) says so with ``# deep-ok: <reason>`` on the call's line.
 
-**A number past the digit limit** (``digit_limit_baseline.json``, #2173). ``json.loads``, ``tomllib.loads`` and ``yaml.safe_load``
-also raise a plain ``ValueError`` (not their decode error) for an integer of more than 4300 digits, so a ``try`` that names only
+**A number past the digit limit** (``digit_limit_baseline.json``, #2173). ``json.loads``, ``tomllib.loads``, ``yaml.safe_load``
+and ``dokimi.yaml_safe.load_no_alias_yaml`` also raise a plain ``ValueError`` (not their decode error) for an integer of more than 4300 digits, so a ``try`` that names only
 ``JSONDecodeError``, ``TOMLDecodeError``, ``YAMLError`` or ``YamlRefused`` lets it out as a traceback (#2122, #2173).
 Flags a parse call inside a ``try`` with a handler naming one of those, when no enclosing ``try`` (up to its function) has a
 handler naming ``ValueError`` or a class above it (``Exception``, ``BaseException``, a bare ``except``). Ratchet: a file's
@@ -41,6 +41,8 @@ from ratchet_common import py_files, ratchet_main, waived_lines  # noqa: E402 - 
 
 PARSERS = {("json", "loads"), ("json", "load"), ("yaml", "safe_load"), ("yaml", "load"), ("yaml", "full_load"),
            ("tomllib", "loads"), ("tomllib", "load")}
+# dokimi.yaml_safe's loader turns deep nesting into YamlRefused, so only the digit rule reads it; it is called by its bare name
+DIGIT_PARSERS = PARSERS | {("", "load_no_alias_yaml"), ("yaml_safe", "load_no_alias_yaml")}
 WAIVER = re.compile(r"#\s*deep-ok:\s*\S")
 DIGITS_WAIVER = re.compile(r"#\s*digits-ok:\s*\S")
 # the decode errors of the three parsers: none of them is what a number past the digit limit raises
@@ -51,6 +53,8 @@ def _call_name(c: ast.Call) -> tuple[str, str] | None:
     f = c.func
     if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
         return (f.value.id, f.attr)
+    if isinstance(f, ast.Name):
+        return ("", f.id)
     return None
 
 
@@ -122,17 +126,18 @@ def sites(path: Path) -> list[int]:
     Only the ``try`` bodies between the call and its function count: an inner handler protects the call
     even when an outer one does not, and a ``try`` around a ``def`` does not protect its body at run time
     (it does protect the def's decorators and defaults, and a class body)."""
-    return _sites(path, WAIVER, _any_try, _catches_recursion)
+    return _sites(path, PARSERS, WAIVER, _any_try, _catches_recursion)
 
 
 def digit_sites(path: Path) -> list[int]:
     """Parse calls inside a ``try`` that names a decode error where no enclosing ``try`` catches ValueError or a class above it.
 
     The nesting rules are those of :func:`sites`."""
-    return _sites(path, DIGITS_WAIVER, _names_decode_error, _catches_value_error)
+    return _sites(path, DIGIT_PARSERS, DIGITS_WAIVER, _names_decode_error, _catches_value_error)
 
 
-def _sites(path: Path, waiver: re.Pattern[str], relevant: Handlers, protects: Handlers) -> list[int]:
+def _sites(path: Path, parsers: set[tuple[str, str]], waiver: re.Pattern[str], relevant: Handlers,
+           protects: Handlers) -> list[int]:
     """The parse calls inside a ``try`` that ``relevant`` picks and that no enclosing ``try`` ``protects`` (a waived line is none)."""
     text = path.read_text(encoding="utf-8")
     waived = waived_lines(text, waiver)
@@ -146,7 +151,7 @@ def _sites(path: Path, waiver: re.Pattern[str], relevant: Handlers, protects: Ha
               for t in stmt.targets if isinstance(t, ast.Name) and bound.count(t.id) == 1}
 
     def visit(node: ast.AST, in_try: bool, protected: bool) -> None:
-        if isinstance(node, ast.Call) and _call_name(node) in PARSERS and in_try and not protected \
+        if isinstance(node, ast.Call) and _call_name(node) in parsers and in_try and not protected \
                 and node.lineno not in waived:
             found.add(node.lineno)
         now = _runs_now(node)

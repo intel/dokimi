@@ -731,6 +731,12 @@ def test_deep_parse_flags_a_toml_parse(tmp_path, call):
     assert deep.sites(_write(tmp_path / "m.py", src)) == [3]
 
 
+def test_the_recursion_rule_leaves_the_no_alias_loader_alone(tmp_path):
+    # it refuses deep nesting as YamlRefused itself, so a handler for that is enough
+    src = "try:\n    load_no_alias_yaml(s)\nexcept YamlRefused:\n    pass\n"
+    assert deep.sites(_write(tmp_path / "m.py", src)) == []
+
+
 # --- digit limit (#2173) ------------------------------------------------------------------
 
 
@@ -740,6 +746,10 @@ def test_deep_parse_flags_a_toml_parse(tmp_path, call):
     ("try:\n    tomllib.loads(s)\nexcept (OSError, tomllib.TOMLDecodeError):\n    pass\n", [2]),
     ("try:\n    yaml.safe_load(s)\nexcept yaml.YAMLError:\n    pass\n", [2]),
     ("try:\n    yaml.safe_load(s)\nexcept YamlRefused:\n    pass\n", [2]),
+    # dokimi.yaml_safe's loader, called by its bare name or through the module
+    ("try:\n    load_no_alias_yaml(s)\nexcept YamlRefused:\n    pass\nexcept yaml.YAMLError:\n    pass\n", [2]),
+    ("try:\n    yaml_safe.load_no_alias_yaml(s)\nexcept YamlRefused:\n    pass\n", [2]),
+    ("try:\n    load_no_alias_yaml(s)\nexcept (yaml.YAMLError, ValueError):\n    pass\n", []),
     # ValueError, or a class above it, stops it: in the same handler, a later one, or an enclosing try
     ("try:\n    json.loads(s)\nexcept (json.JSONDecodeError, ValueError):\n    pass\n", []),
     ("try:\n    json.loads(s)\nexcept json.JSONDecodeError:\n    pass\nexcept ValueError:\n    pass\n", []),

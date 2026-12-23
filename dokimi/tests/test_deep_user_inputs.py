@@ -379,6 +379,15 @@ def test_task_toml_the_parser_refuses_is_a_value_error_naming_the_directory(tmp_
     assert str(tmp_path) in str(exc.value)
 
 
+def test_task_md_frontmatter_holding_a_5000_digit_number_is_a_value_error_naming_the_file(tmp_path):
+    from dokimi.harnesses.tasks import read_task_config
+
+    (tmp_path / "task.md").write_text("---\nn: " + HUGE_INT + "\n---\nDo it.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="task.md frontmatter is not valid YAML") as exc:
+        read_task_config(tmp_path)
+    assert str(tmp_path) in str(exc.value)
+
+
 @pytest.mark.parametrize("text", ["model = " + DEEP, "model = " + HUGE_INT], ids=["nested", "integer"])
 def test_a_codex_config_the_parser_refuses_is_read_as_one_with_no_model(tmp_path, text):
     from dokimi.novelty import cli_preset
