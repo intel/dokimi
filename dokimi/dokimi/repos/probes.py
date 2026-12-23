@@ -159,8 +159,8 @@ def parse_probes(raw: Any, errors: list[str]) -> dict[str, tuple[str, ...]]:
 def load_probe_file(path: str) -> dict[str, tuple[str, ...]]:
     """A run's ``--probes`` file (YAML, or JSON, which is YAML) through :func:`validate_config`."""
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))  # digits-ok: the caller's run_errors() names ValueError
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as exc:  # deep nesting too
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:  # deep nesting too
         raise ValueError(f"--probes {path}: {exc}") from exc
     return validate_config(raw, f"--probes {path}")
 

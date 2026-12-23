@@ -155,6 +155,32 @@ def test_upstream_manifest_refuses_a_5000_digit_number_naming_the_file(tmp_path)
     assert str(path) in str(exc.value)
 
 
+def _candidates(path):
+    from dokimi.repos.choices import load_candidate_file
+    return load_candidate_file(str(path))
+
+
+def _probes(path):
+    from dokimi.repos.probes import load_probe_file
+    return load_probe_file(str(path))
+
+
+def _split_lock(path):
+    from dokimi.eval.leakgate import lock_split
+    return lock_split({"t1": "train"}, {"t1": "body"}, path, "2026-12-22T00:00:00Z")
+
+
+@pytest.mark.parametrize("load, name, message", [(_candidates, "c.yaml", "--candidates "), (_probes, "p.yaml", "--probes "),
+                                                 (_split_lock, "split.lock.json", "")],
+                         ids=["candidates", "probes", "split-lock"])
+def test_a_user_file_holding_a_5000_digit_number_is_refused_naming_it(tmp_path, load, name, message):
+    path = tmp_path / name
+    path.write_text('{"x": ' + HUGE_INT + "}", encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        load(path)
+    assert str(exc.value).startswith(f"{message}{path}")
+
+
 def test_skill_manifest_reports_a_deeply_nested_manifest_as_unreadable(tmp_path):
     from dokimi.skills.formats import _manifest
 
