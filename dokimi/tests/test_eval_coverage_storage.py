@@ -131,7 +131,7 @@ def test_task_verifier_changes_invalidate_mapping_and_are_described(tmp_path, ca
         assert _run(capsys, str(tasks), "--graph", str(graph)).returncode == 0
     assert len(mapper.requests) == 2
     assert grader in mapper.prompts[1] and "# needs changed" in mapper.prompts[1]
-    assert read_map(default_map_path(graph))[("task", "example", "tasks/example")]["nodes"] == ["n2"]
+    assert read_map(default_map_path(graph))[("task", "example", "tasks/example", graph.as_posix())]["nodes"] == ["n2"]
 
 
 def test_coverage_map_publish_failure_preserves_paid_work_and_spend(tmp_path, monkeypatch, capsys):
@@ -159,7 +159,7 @@ def test_coverage_map_publish_failure_preserves_paid_work_and_spend(tmp_path, mo
     assert result["cost"]["calls"] == len(mapper.requests) == 1
     assert result["cost"]["spent_usd"] == 0.012
     assert str(recovery) in result["error"]["message"]
-    assert read_map(recovery / output.name)[("evals.json", "save", "skill/evals/evals.json")]["nodes"] == ["n1"]
+    assert read_map(recovery / output.name)[("evals.json", "save", "skill/evals/evals.json", graph.as_posix())]["nodes"] == ["n1"]
 
 
 def test_coverage_report_publish_failure_keeps_call_accounting(tmp_path, monkeypatch, capsys):
@@ -198,7 +198,7 @@ def test_capped_multidraw_resumes_its_unpriced_reply(tmp_path, capsys):
     with llm.use_adapter(remaining):
         assert _run(capsys, *argv).returncode == 0
     assert len(first.requests) == 1 and len(remaining.requests) == 2
-    assert read_map(default_map_path(graph))[("evals.json", "save", "skill/evals/evals.json")]["nodes"] == ["n1"]
+    assert read_map(default_map_path(graph))[("evals.json", "save", "skill/evals/evals.json", graph.as_posix())]["nodes"] == ["n1"]
 
 
 @pytest.mark.parametrize("reply", [

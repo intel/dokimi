@@ -160,7 +160,7 @@ def _inputs(args: argparse.Namespace):
     graph_path = Path(args.graph)
     try:
         graph = load_graph(graph_path)
-        rows = read_eval_rows(root, source_root=graph_path.resolve().parent)
+        rows = read_eval_rows(root, graph_path=graph_path)
         map_path = Path(args.map) if args.map else default_map_path(graph_path)
     except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
@@ -236,13 +236,15 @@ def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLM
 
 def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     """Map the rows that need it (one model call each) and write the map; returns the built run and the client."""
-    from dokimi.eval_coverage_map import build, read_map, read_pending
+    from dokimi.eval_coverage import graph_digest
+    from dokimi.eval_coverage_map import build, read_for_graph
     from dokimi.llm import PROVIDER_ALIASES
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.cost import spend_cap
 
     try:
-        previous, pending = read_map(map_path), read_pending(map_path)
+        graph_path = Path(args.graph).resolve()
+        previous, pending = read_for_graph(map_path, graph_path.as_posix(), graph_digest(graph))
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     corrections = _resolve_corrections(args.set or [], rows, graph)
@@ -253,7 +255,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
                   corrections=corrections, pending=pending)
     if built.unassigned_corrections:
-        print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path. "
+        print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path or graph identity. "
               "Reapply them to their intended suite with --set.", file=sys.stderr)
     _publish_map(map_path, built, args, client)
     spend = client.spend()

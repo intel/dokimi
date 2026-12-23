@@ -4,7 +4,7 @@
 """The eval-to-need map behind ``eval coverage`` (#331): which graph nodes each eval grades.
 
 The map is a ``coverage_map.v1`` sidecar that dokimi owns. Nothing is written into the user's files, and nothing
-in their files is read as a label. An entry is keyed by (source path, id) and binds to the digest of the eval's text
+in their files is read as a label. An entry is keyed by (graph path, source path, id) and binds to the digest of the eval's text
 and files, the graph's digest, the mapper model and the prompt version. A rerun with unchanged inputs reuses
 every entry and makes no model call, so it gives the same report.
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -103,15 +103,43 @@ def _fresh(entry: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
 
 
 def read_map(path: Path) -> dict[MapKey, dict]:
-    """The entries of an existing map, keyed by source, id and source path when present."""
+    """The entries of an existing map, keyed by source, id and the source and graph paths when present."""
+    return _records(path, "entries")
+
+
+def _records(path: Path, name: str) -> dict[MapKey, dict]:
     if not path.exists():
         return {}
     data = load_artifact(KIND, path)
-    return {_entry_key(e): e for e in data["entries"]}
+    return {_entry_key(record): record for record in data.get(name, [])}
+
+
+def _former_graph_path(records: tuple[dict[MapKey, dict], ...], graph_path: str, digest: str) -> str | None:
+    graph_digests = {(key[3], entry["graph_digest"]) for group in records for key, entry in group.items() if len(key) == 4}
+    if any(old == graph_path for old, _ in graph_digests):
+        return None
+    candidates = {old for old, saved_digest in graph_digests if saved_digest == digest}
+    missing = {old for old in candidates if Path(old).name == Path(graph_path).name and not Path(old).exists()}
+    return missing.pop() if len(missing) == 1 else None
+
+
+def read_for_graph(path: Path, graph_path: str | None, digest: str) -> tuple[dict[MapKey, dict], dict[MapKey, dict]]:
+    """Reuse a relocated graph's namespace when its old location is gone and the move is unambiguous."""
+    entries, pending = read_map(path), read_pending(path)
+    old_path = _former_graph_path((entries, pending), graph_path, digest) if graph_path is not None else None
+    if old_path is None:
+        return entries, pending
+    for group in (entries, pending):
+        for key in [key for key in group if len(key) == 4 and key[3] == old_path]:
+            entry = {**group.pop(key), "graph_path": graph_path}
+            group[_entry_key(entry)] = entry
+    return entries, pending
 
 
 def _entry_key(entry: dict) -> MapKey:
     if "source_path" in entry:
+        if "graph_path" in entry:
+            return entry["source"], entry["id"], entry["source_path"], entry["graph_path"]
         return entry["source"], entry["id"], entry["source_path"]
     return entry["source"], entry["id"]
 
@@ -120,24 +148,33 @@ def _identity(row: EvalRow) -> dict[str, str]:
     identity = {"source": row.source, "id": row.id}
     if row.source_path is not None:
         identity["source_path"] = row.source_path
+    if row.graph_path is not None:
+        identity["graph_path"] = row.graph_path
     return identity
+
+
+def _legacy_records(records: dict[MapKey, dict], row: EvalRow) -> Iterator[dict | None]:
+    if row.source_path is not None:
+        if row.graph_path is not None:
+            yield records.get((row.source, row.id, row.source_path))
+        yield records.get((row.source, row.id))
 
 
 def _lookup(records: dict[MapKey, dict], row: EvalRow) -> dict | None:
     entry = records.get(row.map_key)
     if entry is not None or row.source_path is None:
         return entry
-    legacy = records.get((row.source, row.id))
-    # Exact digest matches can reuse model work. A legacy correction has no proof of which suite it belongs to.
-    return legacy if legacy is not None and legacy.get("confirmed_by") != "user" else None
+    # Exact digest matches can reuse model work. A legacy correction has no proof of which suite and graph it belongs to.
+    return next((legacy for legacy in _legacy_records(records, row)
+                 if legacy is not None and legacy.get("confirmed_by") != "user"), None)
 
 
 def _unassigned_correction(previous: dict[MapKey, dict], row: EvalRow, gd: str) -> bool:
     if row.source_path is None or row.map_key in previous:
         return False
-    legacy = previous.get((row.source, row.id))
-    return (legacy is not None and legacy["confirmed_by"] == "user"
-            and legacy["row_digest"] == row.digest and legacy["graph_digest"] == gd)
+    return any(legacy is not None and legacy["confirmed_by"] == "user"
+               and legacy["row_digest"] == row.digest and legacy["graph_digest"] == gd
+               for legacy in _legacy_records(previous, row))
 
 
 @dataclass
@@ -290,11 +327,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
 
 
 def read_pending(path: Path) -> dict[MapKey, dict]:
-    """The paid draws of rows an earlier run did not finish, keyed by source, id and source path when present."""
-    if not path.exists():
-        return {}
-    data = load_artifact(KIND, path)
-    return {_entry_key(p): p for p in data.get("pending", [])}
+    """The paid draws of rows an earlier run did not finish, keyed like completed map entries."""
+    return _records(path, "pending")
 
 
 def write_map(path: Path, entries: list[dict], pending: list[dict]) -> None:
@@ -326,8 +360,8 @@ def fresh_entries(graph: dict, rows: list[EvalRow], path: Path, *, model: str | 
     Raises ``InputError`` naming the evals with no usable entry: the map has to be built first with
     ``dokimi eval coverage``.
     """
-    entries = read_map(path)
     gd = graph_digest(graph)
+    entries, _ = read_for_graph(path, rows[0].graph_path if rows else None, gd)
     found: list[dict] = []
     missing = []
     for row in rows:

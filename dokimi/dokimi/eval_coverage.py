@@ -46,7 +46,7 @@ _VERIFIER_TEXT_LIMIT = MAPPER_TEXT_LIMIT // 2
 _VERIFIER_TEXT_EXTENSIONS = {".sh", ".bat", ".ps1", ".py", ".js", ".ts", ".rb", ".json", ".yaml", ".yml", ".toml"}
 _EXPECTATION_KEYS = ("expectations", "assertions", "checks")
 
-MapKey = tuple[str, str] | tuple[str, str, str]
+MapKey = tuple[str, str] | tuple[str, str, str] | tuple[str, str, str, str]
 
 
 @dataclass(frozen=True)
@@ -61,11 +61,14 @@ class EvalRow:
     grader: str = ""
     verifier_dirs: tuple[Path, ...] = ()
     source_path: str | None = None
+    graph_path: str | None = None
 
     @property
     def map_key(self) -> MapKey:
         if self.source_path is None:
             return self.source, self.id
+        if self.graph_path is not None:
+            return self.source, self.id, self.source_path, self.graph_path
         return self.source, self.id, self.source_path
 
 
@@ -257,7 +260,7 @@ def _source_path(path: Path, source_root: Path | None) -> str | None:
         return path.as_posix()
 
 
-def _task_row(task_dir: Path, source_root: Path | None) -> EvalRow:
+def _task_row(task_dir: Path, graph_path: Path | None) -> EvalRow:
     text = _task_text(task_dir)
     configs = _task_config_files(task_dir)
     fmt = task_format(task_dir)
@@ -268,20 +271,32 @@ def _task_row(task_dir: Path, source_root: Path | None) -> EvalRow:
     grader = _verifier_text(files[len(configs):])
     verifier_dirs = tuple(directory.resolve() for directory in task_verifier_dirs(task_dir, fmt)) if fmt else ()
     return EvalRow(task_dir.name, "task", text, digest, tuple(p.resolve() for p in [*configs, *checks]),
-                   grader, verifier_dirs, source_path=_source_path(task_dir.parent.resolve() / task_dir.name, source_root))
+                   grader, verifier_dirs, **_source_identity(task_dir.parent.resolve() / task_dir.name, graph_path))
 
 
-def read_eval_rows(root: Path, *, source_root: Path | None = None) -> list[EvalRow]:
+def _source_identity(path: Path, graph_path: Path | None) -> dict[str, Any]:
+    if graph_path is None:
+        return {}
+    return {"source_path": _source_path(path, graph_path.parent), "graph_path": graph_path.as_posix()}
+
+
+def _manifest_path(path: Path) -> Path:
+    base = path.parent.parent if path.parent.name == "evals" else path.parent
+    return base.resolve() / path.relative_to(base)
+
+
+def read_eval_rows(root: Path, *, graph_path: Path | None = None) -> list[EvalRow]:
     """Every eval under ``root``: skill-creator ``evals.json`` rows, then tasks.
 
     ``root`` is an ``evals.json`` file, a skill directory (its ``evals/evals.json``) or a tasks
     root whose child directories are tasks. Raises ``ValueError`` on an unreadable ``evals.json``
-    or task. For maps, ``source_root`` is the graph's directory and anchors each row's source path.
+    or task. For maps, ``graph_path`` identifies the graph, and its directory anchors each row's source path.
     """
     out: list[EvalRow] = []
+    graph_path = graph_path.resolve() if graph_path is not None else None
     for path in _evals_files(root):
         base = path.parent.parent if path.parent.name == "evals" else path.parent
-        source_path = _source_path(base.resolve() / path.relative_to(base), source_root)
+        source_identity = _source_identity(_manifest_path(path), graph_path)
         for index, row in enumerate(read_evals_rows(path)):
             if not isinstance(row, dict):
                 continue
@@ -290,10 +305,10 @@ def read_eval_rows(root: Path, *, source_root: Path | None = None) -> list[EvalR
             files = [(name, _local_file(base, name)) for name in names]
             out.append(EvalRow(str(row.get("id", index)), path.name, text,
                                _digest(text, [(name, _file_digest(file)) for name, file in files]),
-                               tuple(file for _, file in files if file is not None), source_path=source_path))
+                               tuple(file for _, file in files if file is not None), **source_identity))
     if root.is_dir():
         for task_dir in sorted(p for p in root.iterdir() if _is_task(p)):
-            out.append(_task_row(task_dir, source_root))
+            out.append(_task_row(task_dir, graph_path))
     return out
 
 

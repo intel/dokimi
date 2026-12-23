@@ -53,7 +53,7 @@ def test_mapping_another_suite_keeps_prior_corrections_and_paid_draws(tmp_path, 
     assert len(mapper.requests) == before + 1 and "large file" in mapper.prompts[-1]
     assert "| css |" not in capsys.readouterr().out
     entries = read_map(default_map_path(graph))
-    assert len(entries) == 4 and entries[("evals.json", "save", "first/evals.json")]["confirmed_by"] == "user"
+    assert len(entries) == 4 and entries[("evals.json", "save", "first/evals.json", graph.as_posix())]["confirmed_by"] == "user"
 
 
 @pytest.mark.parametrize("linked", [False, True], ids=["separate-manifests", "linked-manifest"])
@@ -79,8 +79,8 @@ def test_matching_suite_ids_keep_distinct_corrections_and_draws(tmp_path, graph,
 
     graph_doc = load_graph(graph)
     map_path = default_map_path(graph)
-    first_entries = fresh_entries(graph_doc, read_eval_rows(first.parent, source_root=graph.parent), map_path)
-    second_entries = fresh_entries(graph_doc, read_eval_rows(second, source_root=graph.parent), map_path)
+    first_entries = fresh_entries(graph_doc, read_eval_rows(first.parent, graph_path=graph), map_path)
+    second_entries = fresh_entries(graph_doc, read_eval_rows(second, graph_path=graph), map_path)
     assert [(e["id"], e["nodes"], e["confirmed_by"]) for e in first_entries] == [
         ("1", [], "user"), ("2", ["n1"], "model"),
     ]
@@ -97,9 +97,10 @@ def test_pathless_map_reuses_model_work_and_keeps_old_corrections_unassigned(tmp
     old_map = json.loads(map_path.read_text())
     for entry in old_map["entries"] + old_map["pending"]:
         del entry["source_path"]
+        entry.pop("graph_path", None)
     map_path.write_text(json.dumps(old_map))
 
-    complete = read_eval_rows(suite, source_root=graph.parent)[1:2]
+    complete = read_eval_rows(suite, graph_path=graph)[1:2]
     assert fresh_entries(load_graph(graph), complete, map_path)[0]["nodes"] == ["n1"]
     with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
         assert _run(monkeypatch, graph, suite, "--draws", "3") == 0
@@ -107,7 +108,23 @@ def test_pathless_map_reuses_model_work_and_keeps_old_corrections_unassigned(tmp
     assert "1 legacy correction(s) lack a source path" in capsys.readouterr().err
     entries = read_map(map_path)
     assert entries[("evals.json", "correction")]["confirmed_by"] == "user"
-    assert entries[("evals.json", "correction", "evals.json")]["confirmed_by"] == "model"
+    assert entries[("evals.json", "correction", "evals.json", graph.as_posix())]["confirmed_by"] == "model"
+
+
+def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(tmp_path, graph, monkeypatch):
+    first = _suite(tmp_path / "first" / "evals" / "evals.json", "1", "2")
+    second = _suite(tmp_path / "second" / "evals" / "evals.json", "1", "2")
+    first_graph = first.parents[1] / graph.name
+    second_graph = second.parents[1] / graph.name
+    first_graph.write_bytes(graph.read_bytes())
+    second_graph.write_bytes(graph.read_bytes())
+    options = ("--map", str(tmp_path / "shared.json"), "--draws", "3")
+
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
+        assert _run(monkeypatch, first_graph, first, *options, "--set", "1=", "--max-calls", "2") == 3
+        assert _run(monkeypatch, second_graph, second, *options) == 0
+        assert _run(monkeypatch, first_graph, first, *options) == 0
+        assert len(mapper.requests) == 9
 
 
 @pytest.mark.parametrize("external_map", [False, True], ids=["default-map", "external-map"])
@@ -139,8 +156,8 @@ def test_ctrl_c_preserves_complete_mappings_and_completed_draws(tmp_path, graph,
         except KeyboardInterrupt:
             status = None
 
-    assert list(read_map(default_map_path(graph))) == [("evals.json", "first", "evals.json")]
-    assert read_pending(default_map_path(graph))[("evals.json", "second", "evals.json")]["sets"] == [["n1"]]
+    assert list(read_map(default_map_path(graph))) == [("evals.json", "first", "evals.json", graph.as_posix())]
+    assert read_pending(default_map_path(graph))[("evals.json", "second", "evals.json", graph.as_posix())]["sets"] == [["n1"]]
     assert status == 3
     assert "interrupted" in capsys.readouterr().out
 

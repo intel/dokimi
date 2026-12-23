@@ -117,7 +117,7 @@ scorecard keeps Action 5 open while mapping is incomplete or stopped.
 
 **Next step:** Run `eval coverage` with your frozen graph; the mapping goes to `coverage-map.json`, not your eval files. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
 
-The map keeps entries by source path and row ID. It records the evals file or task directory relative to the graph directory when possible, so moving a suite and graph together preserves the mapping. Suites can share one map even when their IDs match or their manifests link to the same file. Older maps without source paths can reuse model results and paid draws when the saved inputs and settings match. Reapply older corrections with `eval coverage --set` to attach them to the intended suite.
+The map keeps entries by graph path, source path and row ID. It records the evals file or task directory relative to the graph directory when possible. Suites can share one map even when they use separate copies of the same graph or their manifests link to the same file. If the graph's former path is gone and the map contains a single former location with the same graph name and digest, moving the graph and suite together preserves their mappings. Older maps without source or graph paths can reuse model results and paid draws when the saved inputs and settings match. Reapply older corrections with `eval coverage --set` to attach them to the intended suite.
 
 [Coverage command reference](https://intel.github.io/dokimi/reference/cli/eval/) · [Implementation](../../dokimi/commands/eval_coverage.py) · [Back to feature tree](README.md)
 
