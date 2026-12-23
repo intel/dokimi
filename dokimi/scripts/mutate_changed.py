@@ -78,6 +78,7 @@ from dokimi import process  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # loaded by path or with PYTHONSAFEPATH, scripts/ is not on sys.path
 from mutate_gate import GateError, is_gated, make_gate  # noqa: E402 - scripts/ goes on sys.path first
+from mutate_cli_helpers import cli_helpers, imports_helper  # noqa: E402 - the same
 from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402 - the same
 
 PKG = "dokimi/dokimi/"
@@ -392,7 +393,9 @@ def candidate_tests(paths: list[str], tests_dir: Path) -> list[str]:
 
     When a changed module is under ``dokimi/dokimi/commands/``, a file that imports ``dokimi.cli``
     (``import dokimi.cli`` or ``from dokimi import cli``) also counts: it reaches the command through
-    the parser without naming the module.
+    the parser without naming the module. So does a file that imports a module of ``tests/`` (a helper
+    or another ``test_`` file) that itself imports ``dokimi.cli``, at the top or in a function: one level,
+    read with ``ast`` (``mutate_cli_helpers.py``).
 
     Files named after a changed module (``test_b*.py``) come first, then the other importers of
     the module, then the files that reach it only through the CLI: the coverage pass
@@ -405,6 +408,7 @@ def candidate_tests(paths: list[str], tests_dir: Path) -> list[str]:
         leaves.append(f"test_{leaf}")
         specs.append((re.compile(rf"\b{re.escape(dotted)}\b"), parent, leaf))
     via_cli = any(p.startswith("dokimi/dokimi/commands/") for p in paths)
+    helpers = cli_helpers(tests_dir) if via_cli else set()
     cli_only = set()
     found = []
     for f in sorted(tests_dir.glob("test_*.py")):
@@ -412,7 +416,7 @@ def candidate_tests(paths: list[str], tests_dir: Path) -> list[str]:
         froms = _from_imports(text)
         if any(p.search(text) or (parent, leaf) in froms for p, parent, leaf in specs):
             found.append(f"tests/{f.name}")
-        elif via_cli and (_CLI.search(text) or ("dokimi", "cli") in froms):
+        elif via_cli and (_CLI.search(text) or ("dokimi", "cli") in froms or imports_helper(text, helpers)):
             found.append(f"tests/{f.name}")
             cli_only.add(f"tests/{f.name}")
     def rank(t: str) -> int:

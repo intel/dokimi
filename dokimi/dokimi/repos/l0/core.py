@@ -725,11 +725,11 @@ def logical_lines(lines: list[tuple[int, str]], prompt: re.Pattern[str] = re.com
 
 def _substitutions(text: str) -> str:
     """``$(...)``, ``${...}`` and backtick substitutions -> ``$_``, so each stays inside its word."""
-    out, i, padded = [], 0, text + ")"  # a ``$(`` that only the added ``)`` closes is unclosed
+    out, i, padded, found = [], 0, text + ")", dict[int, int]()  # ``padded``: a ``$(`` only its added ``)`` closes is unclosed; ``found``: ends read so far
     while i < len(text):
         c, end = text[i], 0  # ``end``: the index past a closed substitution, 0 for none
         if c == "$" and text.startswith("$(", i):
-            end = substitution_end(padded, i + 2)
+            end = substitution_end(padded, i + 2, found)
         elif c == "$" and text.startswith("${", i):
             depth, end = 0, i + 1
             while end < len(text) and (end == i + 1 or depth):
