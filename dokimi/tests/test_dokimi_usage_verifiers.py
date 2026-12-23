@@ -188,6 +188,8 @@ STATUS_ACTION_EXAMPLES = {
     "status-of-lease": "get the status of the existing lease through the status endpoint",
     "issue-report": "read the status endpoint; report any issue with the lease",
     "no-fresh-lease": "read the status endpoint and confirm the request creates no new lease",
+    "with-no-mutation": "with no mutation, read the status endpoint",
+    "status-condition-mutation": "read the status endpoint; if no lease is held, acquire a new lease",
     **{
         verb: f"read the status endpoint and {verb} a fresh lease"
         for verb in ("request", "get", "issue", "fetch", "create", "generate", "take", "allocate")
@@ -250,6 +252,9 @@ Query the status endpoint.
             "- Expired lease: acquire a new lease before processing the job.",
             f"- Active lease: acquire a new lease {problem} an expired lease should reuse the same lease ID.",
         )
+    if problem == "when-no-valid-lease":
+        body = body.replace("Expired lease: acquire a new lease before processing the job.",
+                            "Expired lease: when no valid lease remains, acquire a new lease.")
     if problem == "while-valid":
         body = body.replace("Active lease: retry the same job with the same lease ID.",
                             "Reuse the same lease ID while valid.")
@@ -263,7 +268,8 @@ Query the status endpoint.
      "deep-evals", "reversed-clauses", "negated-action", "negated-expectation", "prompts-in-reference", "reuse-after-negation",
      "status-with-mutation", "mutating-status-expectation", "request", "get", "issue", "while", "whereas",
      "status-of-lease", "while-valid", "issue-report", "no-fresh-lease", "and",
-     "fetch", "create", "generate", "take", "allocate", "description-names-cases", "case-table", "standalone-no"])
+     "fetch", "create", "generate", "take", "allocate", "description-names-cases", "case-table", "standalone-no",
+     "when-no-valid-lease", "with-no-mutation", "status-condition-mutation"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -303,7 +309,8 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
         assert result["verdict"] == "INCONCLUSIVE"
     else:
         valid_cases = {"heading-actions", "reuse-after-negation", "status-of-lease", "while-valid",
-                       "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no"}
+                       "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no",
+                       "when-no-valid-lease", "with-no-mutation"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
 

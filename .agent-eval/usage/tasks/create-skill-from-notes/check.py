@@ -60,6 +60,8 @@ def clauses(text):
 
 def affirmative_part(clause):
     # An affirmative action can carry a later restriction, for example reading status without mutating a lease.
+    # A leading condition such as "when no valid lease remains," states the case, not a restriction.
+    clause = re.sub(r"\b(?:when|if|with|once|while|where|until|unless)\s+no\b[^,]*,", "", clause, flags=re.IGNORECASE)
     return re.split(
         r"\b(?:not(?! only\b)|no(?! (?:more|less) than\b)|never|without|avoid\w*|rather than|instead of)\b|n['’]t\b",
         clause,
