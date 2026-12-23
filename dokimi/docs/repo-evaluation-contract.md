@@ -3247,10 +3247,22 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   delta in 88.5% of such rows at 8 tasks near a pass rate of 0.9, Tango's in at least 97% from 2 to 30 tasks
   ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p, so it can exclude 0 where p is
   0.05 or more (five tasks up and none down: p 0.0625, the interval [+0.018, +0.898] at 8 tasks); p and Holm still
-  decide the row. A gate row of several cells per task (shares such as 1/3 and 2/3) keeps the inversion, and its
-  interval is not a 95% interval when few tasks change: it covers the true delta in 90% to 97% of simulated
-  rows of 3 runs a task with an effect at 8 to 30 tasks, and none of the others tried (a Student-t over the
-  per-task deltas, Tango's over the pooled runs) reaches 95% throughout either.
+  decide the row. A gate row of several cells per task (shares such as 1/3 and 2/3) with a changed task takes
+  Tango's interval on the run pairs its shares imply instead (`delta.method` `tango_score_clustered`,
+  [#2118](https://github.com/intel/dokimi/issues/2118)): with `r` the fewest cells behind a share of the row,
+  `gained = r * sum(t * (1 - b))` and `lost = r * sum(b * (1 - t))` over the tasks' treatment and baseline shares,
+  of `n * r` run pairs, each divided by the design effect (the sample variance of the mean task delta over the
+  variance of the run pairs' mean delta, at least 1). The inversion was not a 95% interval there when few tasks
+  change: in simulated rows (2,000 a cell; 8, 12, 20 and 30 tasks, a pass rate of 0.1, 0.5 and 0.9, 2, 3 and 5
+  runs a task and arm) it covered the true delta in 90.1% at 12 tasks near 0.9 over 3 runs and 92.0% over 5, short
+  of 94.03% in 10 of the 36 cells with an effect; this interval covers it in at least 96.0% of every cell, with an
+  effect and without, at a mean width from 2% narrower to 36% wider (0.481 against 0.354 at 12 tasks near 0.9
+  over 2 runs). It does
+  not invert p either: it can exclude 0 where p is 0.05 or more and, unlike Tango's on 0/1 values, include 0
+  where p is below 0.05 (ten tasks each one run in five up: p 0.002, the interval [-0.010, +0.393]); p and Holm
+  decide the row either way. One task of fewer cells sets `r` for the whole row: twelve tasks at 0.4 to 0.8 over 5
+  cells an arm, the last at 0.5 to 1.0, give [0.229, 0.562], and with 2 cells on that last task the row is read
+  at 2 and gives [0.100, 0.645]. A row of any other measure keeps the inversion, shares or not.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
   inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and
@@ -3291,9 +3303,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   excludes 0 while its `p_holm` is 0.05 or more (Holm's correction lifted its p
   across 0.05; the interval agrees with the raw p, and Holm's step-down has no
   interval to match) has `interval_p_disagree` `true` and a note: the interval
-  is uncorrected; `p_holm` decides this row. So does a `tango_score` row whose
-  interval excludes 0 while its `p_holm`, or its raw p outside Holm's family, is
-  0.05 or more: the note then says the interval is Tango's score interval, not
+  is uncorrected; `p_holm` decides this row. So does a `tango_score` or
+  `tango_score_clustered` row whose interval excludes 0 while its `p_holm`, or its
+  raw p outside Holm's family, is 0.05 or more, or includes 0 while that p is below
+  0.05: the note then says the interval is Tango's score interval, not
   the sign-flip test's, and names the p that decides the row. The inconclusive note gives way to
   it. Descriptive rows with p below 0.05 are named on one line: their p is
   uncorrected and outside Holm's family. `--task ID` (repeatable) compares only
