@@ -549,10 +549,10 @@ def _below_build_dir(scan: Any, base: str, path: str) -> str:
     if base and not path.startswith(base + "/"):
         return ""
     under = path[len(base) + 1:] if base else path
-    found, first = scan.gitignore().ignored_at(path, False), under.split("/")[0]
+    found, first = scan.gitignore().ignored_at(path, False), under.split("/")[0]  # mutation-ok[flip-bool]: the flag reads only the last segment, and a match there is dropped by `found[1] != path`
     head = found[1] if found and found[1] != path and found[1].startswith(f"{base}/" if base else "") else ""
     parts = head[len(base) + 1:].split("/") if head and base else head.split("/")
-    if head and any(scan._is_dir(posixpath.join(base, *parts[:i])) for i in range(1, len(parts) + 1)):
+    if head and any(scan._is_dir(posixpath.join(base, *parts[:i])) for i in range(1, len(parts) + 1)):  # mutation-ok[drop-clause]: an empty head is "" again after the reset, so `head and` only skips the lookups
         head = ""
     head = head or (posixpath.join(base, first) if first in BUILD_DIRS and not scan._is_dir(posixpath.join(base, first)) else "")
     rest = path[len(head) + 1:] if head and path.startswith(head + "/") else ""

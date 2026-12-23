@@ -351,6 +351,7 @@ def test_a_meson_extension_module_with_cython_language_cpp_declares_the_cpp_file
     "py.extension_module('m', 'm.pyx', override_options: [opt])\n",
     "py.extension_module('m', 'm.pyx', override_options: 'cython_language=cpp' + x)\n",
     "py.extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n",
+    "py.extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n",
 ])
 def test_a_meson_extension_module_without_the_literal_cpp_option_declares_the_c_file(meson):
     assert [o.name for o in generated._meson("meson.build", meson)] == ["m.c"]
@@ -382,6 +383,10 @@ def test_only_the_meson_functions_are_read_after_no_dot():
              "x.generator(p, output: 'c.h')\nconfigure_file(output: 'd.h')\n")
     assert [o.name for o in generated._meson("meson.build", meson)] == ["d.h"]
 
+
+def test_a_meson_function_name_not_followed_by_a_parenthesis_declares_nothing():
+    # contract: only a call is read; a function name inside a list is not one, whatever string follows it
+    assert generated._meson("meson.build", "names = [executable]\n'z', 'main.c'\n") == []
 
 
 @pytest.mark.parametrize("meson", [
@@ -675,6 +680,30 @@ def test_rule_for_reads_a_path_below_the_build_directory_from_the_root_of_a_scan
     scan = Scan(WorkTree(tmp_path), frozenset())
     assert not hasattr(scan, "bases")
     assert generated.rule_for(scan, _build_names, ["build/gen.h"], "") == GEN_H_RULE
+
+
+def _below(tmp_path, files: dict[str, str], base: str, path: str) -> str:
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return generated._below_build_dir(Scan(WorkTree(tmp_path), frozenset()), base, path)
+
+
+def test_a_path_outside_the_base_or_with_no_build_directory_has_nothing_left(tmp_path):
+    # contract: the result is the path below the build directory, or "" (never None) when it has none
+    assert _below(tmp_path, GEN_H, "sub", "other/build/gen.h") == ""
+    assert _below(tmp_path / "b", GEN_H, "", "xgen.h") == ""
+    assert _below(tmp_path / "c", GEN_H, "", "build/gen.h") == "gen.h"
+
+
+def test_a_directory_below_the_base_that_the_tree_holds_is_no_build_directory(tmp_path):
+    # contract: a leading directory the tree holds is a source directory, also when a nested base is in front of it
+    files = {"sub/meson.build": "", "sub/dist/tool.sh": "", ".gitignore": "dist/\n"}
+    assert _below(tmp_path, files, "sub", "sub/dist/gen.h") == ""
+    assert _below(tmp_path / "b", {**files, ".gitignore": "gone/\n"}, "sub", "sub/gone/gen.h") == "sub/gen.h"
 
 
 @pytest.mark.parametrize("gitignore", [None, "build/\n"])
