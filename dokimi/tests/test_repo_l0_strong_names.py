@@ -519,7 +519,8 @@ def test_a_bold_name_in_indented_code_after_a_marker_gives_no_claim_on_the_scan(
 
 NAME = "**recipe/missing.sh**"
 NO_PARAGRAPH = ["{m}", "{m} ***", "{m} - - -", "{m}     example", "{m} # H", "{m} >", "{m} >***", "{m} > # H", "{m} >     code", "{m} - ", "{m} - ***", "{m} > > "]
-PARAGRAPH = ["{m} x", "{m} > x", "{m} - x", "{m} - > x", "{m} ```"]
+PARAGRAPH = ["{m} x", "{m} - x", "{m} ```"]
+QUOTED = ["{m} > x", "{m} - > x"]  # the quote on the opening line ends at the item, as markdown-it reads it, and no paragraph is open outside it
 
 
 def _after(head: str, first: str, nxt: str, nested: bool) -> str:
@@ -529,7 +530,7 @@ def _after(head: str, first: str, nxt: str, nested: bool) -> str:
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("nxt", ["2.", "3)"])
 @pytest.mark.parametrize("first", ["-", "2.", "2)"])
-@pytest.mark.parametrize("head", NO_PARAGRAPH)
+@pytest.mark.parametrize("head", NO_PARAGRAPH + QUOTED)
 def test_an_item_line_with_no_paragraph_leaves_an_ordered_name_after_it_a_name(head, first, nxt, nested):
     assert _strong(_after(head, first, nxt, nested)) == ["recipe/missing.sh"]
 
@@ -575,3 +576,55 @@ def test_an_item_with_an_empty_opening_line_holds_the_items_at_its_content_colum
 def test_a_missing_bold_name_after_an_item_line_with_no_paragraph_fails_the_scan(tmp_path, capsys, agents, line):
     code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
     assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", line))
+
+
+# Each agrees with markdown-it-py: a name is read where the item is a list item there, none where the line is text or indented code.
+OPENS = [
+    "-\n    - **recipe/missing.sh**\n",  # an empty item holds a nested item at its content column
+    "===\n- **recipe/missing.sh**\n",
+    "- 1. Files\n  2. **recipe/missing.sh**\n",  # the ordered item opened on the line of its bullet has a sibling
+    "- 2) Files\n  3) **recipe/missing.sh**\n",
+    "- - 1. Files\n    2. **recipe/missing.sh**\n",
+    "> 1. quoted\n2. **recipe/missing.sh**\n",  # an item ends the quote, as markdown-it reads it, and 2. starts a list outside it
+    "> a\n2. **recipe/missing.sh**\n",
+    "> 1. quoted\ncontinued\n3. **recipe/missing.sh**\n",  # the lazy line stays in the quote, and the item ends it
+    "> - quoted\n- **recipe/missing.sh**\n",
+    "> -\n    foo\n2. **recipe/missing.sh**\n",  # an empty item holds no paragraph for the next line to continue: the quote ends, and foo is indented code
+    "para\n> quote\n2. **recipe/missing.sh**\n",  # a quote after text: the next line leaves it, with no paragraph of the text open
+    "- a\n  > b\n\n    - **recipe/missing.sh**\n",  # a quote inside an item leaves the item open
+    "- > 1. a\n  2. **recipe/missing.sh**\n",  # the quote on the item's opening line ends at the next line, which is no paragraph text
+    "- > - a\n  > b\n\n    - **recipe/missing.sh**\n",
+]
+NO_ITEM = [
+    "===\n2. **recipe/missing.sh**\n",  # no paragraph for the underline: it is text, and 2. cannot interrupt it
+    "-\n===\n2. **recipe/missing.sh**\n",
+    "text\n-\n    - **recipe/missing.sh**\n",  # an underline: the heading ends the paragraph, and the line is indented code
+    "> - quoted item\n\n    - **recipe/missing.sh**\n",  # the quote ended at the blank line, and its item with it
+    "> - a\n> - b\n\n    - **recipe/missing.sh**\n",
+    "> - a\ncontinued\n\n    - **recipe/missing.sh**\n",
+    "> - a\n  ```\n  x\n  ```\n    - **recipe/missing.sh**\n",  # a fence outside the quote ends it
+    "> - a\n  # H\n    - **recipe/missing.sh**\n",  # a heading is no lazy line: it ends the quote
+    "> - a\n  ***\n    - **recipe/missing.sh**\n",
+    "> -\nfoo\n2. **recipe/missing.sh**\n",  # no paragraph of the quote is open, so foo is no lazy line: it opens a paragraph outside it
+    "- > - a\n\n      - **recipe/missing.sh**\n",  # an item opened in a quote on the opening line ends with the quote
+]
+
+
+@pytest.mark.parametrize("text", OPENS)
+def test_a_name_is_read_where_an_item_opens_after_an_empty_item_a_nested_marker_a_quote_or_a_text_line(text):
+    assert _strong(text) == ["recipe/missing.sh"]
+
+
+@pytest.mark.parametrize("text", NO_ITEM)
+def test_a_name_is_no_claim_where_a_line_is_text_or_indented_code_after_an_underline_or_a_quote(text):
+    assert _strong(text) == []
+
+
+@pytest.mark.parametrize("agents, code", [(text, 1) for text in OPENS] + [(text, 0) for text in NO_ITEM])
+def test_a_missing_bold_name_fails_the_scan_only_where_markdown_it_reads_an_item(tmp_path, capsys, agents, code):
+    got, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (got, "recipe/missing.sh" in _rows(data)) == (code, bool(code))
+
+
+def test_a_tab_after_a_marker_that_is_indented_stops_at_the_next_tab_stop_of_four():
+    assert _strong("- x\n    -\t**recipe/missing.sh**\n") == ["recipe/missing.sh"]

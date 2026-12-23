@@ -71,51 +71,69 @@ class _Paragraph:
     ordered item that starts at a number but 1 and is no sibling of an open item (``kinds``) does not: it continues the paragraph,
     and neither does a marker indented four columns or more past every open item's content. A line indented so far, with no
     paragraph open, is indented code: it opens no paragraph and no item. An empty item cannot interrupt a paragraph either, but
-    its sibling can; what opens an item's own line decides if a paragraph stays open (``_holds_paragraph``).
+    its sibling can; what opens an item's own line decides if a paragraph stays open and which items it opens (``_opening``).
     """
 
     opens: bool  # whether the last line read opens a list item, set by ``feed``
 
     def __init__(self) -> None:
-        self.kinds: dict[int, tuple[str, int]] = {}  # indent -> the marker kind and the content column of the item last read there
+        self.kinds: dict[int, tuple[str, int, int]] = {}  # indent -> the marker kind, the content column and the quote depth of the item last read there
         self.blank = True  # mutation-ok[flip-bool]: the first line finds no item in ``kinds``, so after_blank has nothing to clear there
         self.open = False  # whether a paragraph is open: the last line was text, not a blank line, a heading, a break or an underline
+        self.depth = 0  # the block-quote depth of the last line read
 
-    def feed(self, line: str) -> None:
-        """Read a line outside a fence: set ``opens``, and track the list items in ``kinds``.
+    def _scope(self, item: re.Match[str] | None, depth: int) -> None:
+        """Leave the block quotes a line at quote ``depth`` is outside of: the items read inside them end. ``item`` is what ``_ITEM_RE`` matched on it.
+
+        A line that is no item, with a paragraph open, stays in the quote (a blank line, a heading or a break only leaves no paragraph open
+        for the next line); markdown-it ends the quote at any item.
+        """
+        if depth < self.depth and self.open and item is None:
+            return
+        if depth < self.depth:
+            self.kinds = {i: kind for i, kind in self.kinds.items() if kind[2] <= depth}
+            self.open = False
+        self.depth = depth
+
+    def feed(self, line: str, depth: int) -> None:
+        """Read a line outside a fence, at block-quote ``depth`` with its markers already removed: set ``opens``, and track the list items in ``kinds``.
 
         A heading, a thematic break and a setext underline are read relative to the content column of the open item the line reaches.
         """
         after_blank, self.blank = self.blank, not line.strip()
         text = line.expandtabs(4)
         item = _ITEM_RE.match(text)
+        self._scope(item, depth)
         indent = len(text) - len(text.lstrip())
-        block = text[max((col for _, col in self.kinds.values() if col <= indent), default=0):]
-        underline = _UNDERLINE_RE.fullmatch(block) and (not self.kinds or line[:1].isspace())  # at the margin of a list it is text
+        block = text[max((col for _, col, _ in self.kinds.values() if col <= indent), default=0):]
+        # a setext underline needs a paragraph above it; at the margin of a list it is text
+        underline = _UNDERLINE_RE.fullmatch(block) and self.open and (not self.kinds or line[:1].isspace())
         was_open, self.open, self.opens = self.open, False, False
         if not line.strip() or _HEADING_RE.match(block) or _BREAK_RE.fullmatch(block) or underline:
             if line.strip():  # the items whose content the line does not reach end with the paragraph
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return
-        base = max((col for _, col in self.kinds.values() if col <= indent), default=0)
+        base = max((col for _, col, _ in self.kinds.values() if col <= indent), default=0)
         if not was_open and indent - base >= 4:
             return  # indented code: no paragraph, no item
         self.open = True
-        if item is not None and len(item[1]) > 3 and not any(col <= len(item[1]) < col + 4 for _, col in self.kinds.values()):
+        if item is not None and len(item[1]) > 3 and not any(col <= len(item[1]) < col + 4 for _, col, _ in self.kinds.values()):
             item = None  # indented text: it opens no item
         if item is None:
             if after_blank:  # a paragraph after a blank line ends the items whose content it does not reach
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return
         indent, marker = len(item[1]), item[2]
-        sibling = min(((i, kind) for i, kind in self.kinds.items() if kind[1] > indent), default=(0, ("", 0)))[1]  # the open item whose content the marker precedes
+        sibling = min(((i, kind) for i, kind in self.kinds.items() if kind[1] > indent), default=(0, ("", 0, 0)))[1]  # the open item whose content the marker precedes
         first = was_open and sibling[0] != marker[-1]  # it would interrupt the paragraph as the first item of a list
         carries = first and (item[3] is None or (marker[0].isdigit() and int(marker[:-1]) != 1))  # an empty item or a number but 1 cannot
         self.opens = not carries  # a carried line is text of the paragraph, no item
         if not carries:
             self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}  # the sibling it replaces, at whatever indent
-            self.kinds[indent] = (marker[-1], _content_col(item))
-            self.open = _holds_paragraph(text[_content_col(item):])
+            self.kinds[indent] = (marker[-1], _content_col(item), depth)
+            self.open, nested, quotes = _opening(text[_content_col(item):], _content_col(item))
+            self.kinds.update({i: (kind, col, depth + inside) for i, kind, col, inside in nested})  # the items opened on the same line
+            self.depth = depth + quotes
 
     def end_at_fence(self, line: str) -> None:
         """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""
@@ -130,22 +148,29 @@ def _content_col(item: re.Match[str]) -> int:
     return len(item[1]) + len(item[2]) + (gap if 1 <= gap <= 4 else 1)
 
 
-def _holds_paragraph(content: str) -> bool:
-    """Whether the content of a list item's opening line, from its content column, starts a paragraph.
+def _opening(content: str, col: int) -> tuple[bool, list[tuple[int, str, int, int]], int]:
+    """Whether the content of a list item's opening line, which starts at column ``col``, starts a paragraph, the items it opens and its quotes.
 
     An empty item, a heading, a thematic break and indented code do not. A block quote or a nested item holds what its own content does.
+    An item opened on the line is ``(indent, marker kind, content column, block quotes it is in)``; the last is the depth the line ends at.
     """
+    nested: list[tuple[int, str, int, int]] = []
+    quotes = 0
     while True:
         if not content.strip() or _HEADING_RE.match(content) or _BREAK_RE.fullmatch(content) or content.startswith("    "):
-            return False
-        nested = _ITEM_RE.match(content)
-        if nested is not None:
-            content = content[_content_col(nested):]
+            return False, nested, quotes
+        item = _ITEM_RE.match(content)
+        if item is not None:
+            nested.append((col + len(item[1]), item[2][-1], col + _content_col(item), quotes))
+            col += _content_col(item)
+            content = content[_content_col(item):]
         elif content.lstrip().startswith(">"):
-            content = content.lstrip()[1:]
-            content = content[content.startswith(" "):]
+            rest = content.lstrip()[1:]
+            col += len(content) - len(rest) + (rest[:1] == " ")
+            content = rest[rest.startswith(" "):]
+            quotes += 1
         else:
-            return True
+            return True, nested, quotes
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -186,14 +211,14 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, body: str, root_files: Container[str]) -> str | None:
+def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, body: str, depth: int, root_files: Container[str]) -> str | None:
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
     A line that opens no item (indented code, a paragraph's continuation) has no name.
     A code span of the line that repeats the name is left out of ``spans``, so the line gives one claim, the
     name, which keeps the directory its parent item names; it goes to ``notation``, since it still anchors a workflow.
     """
-    para.feed(body)
+    para.feed(body, depth)
     name = strong_names.head(line, root_files) if para.opens else None
     if name is not None:
         pieces.strong.add(len(pieces.spans))
@@ -263,7 +288,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        name = _add_strong(out, para, n, line, body, root_files)
+        name = _add_strong(out, para, n, line, body, depth, root_files)
         _add_spans(out, repeats, n, line, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
