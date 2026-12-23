@@ -19,6 +19,7 @@ reached, never passed (#1961): a command that refuses the good value by its name
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -237,8 +238,6 @@ def test_a_without_row_is_off_once_its_module_imports(tmp_path):
 
 def test_the_ragas_row_follows_whether_the_extra_is_installed():
     """The ragas row is on exactly when its extra is missing (the locked PR run), off when installed."""
-    import importlib.util
-
     gates = {c: gate for c, name, _f, _r, gate in ROWS if name == "*"}
     assert gates["eval score ragas"] == ("off" if importlib.util.find_spec("ragas") else "on")
 

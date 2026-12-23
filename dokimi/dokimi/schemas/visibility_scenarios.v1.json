@@ -225,6 +225,10 @@
               "invalid_solution"
             ],
             "additionalProperties": false
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "additionalProperties": false
@@ -279,6 +283,115 @@
     "query_families_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "request_review": {
+      "type": "object",
+      "required": [
+        "input_sha256",
+        "results"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "input_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "not_drafted_due_to_count": {"type": "integer", "minimum": 1},
+        "results": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "request_id",
+              "applicability",
+              "reason",
+              "evidence_refs"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "request_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "applicability": {
+                "enum": [
+                  "supported",
+                  "unsupported",
+                  "unknown"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/properties/scenarios/items/properties/evidence_refs/items"
+                }
+              }
+            },
+            "if": {
+              "properties": {
+                "applicability": {
+                  "const": "unknown"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "evidence_refs": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "evidence_refs": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "control_repair": {
+      "type": "object",
+      "required": [
+        "scenario_ids",
+        "model",
+        "provider",
+        "review_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scenario_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "discovery_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "review_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   },
   "additionalProperties": false,

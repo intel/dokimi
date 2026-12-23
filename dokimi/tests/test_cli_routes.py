@@ -132,7 +132,7 @@ PAID_PATHS = {
     ("repo", "run"),
     ("repo", "hits", "judge"),
     ("scan", "choice"),
-    ("visibility", "generate"), ("visibility", "review"), ("visibility", "run"), ("visibility", "usage"),
+    ("visibility", "generate"), ("visibility", "repair-controls"), ("visibility", "review"), ("visibility", "run"), ("visibility", "usage"),
     ("eval", "personas", "discover"),
     ("eval", "questions", "generate"),
     ("eval", "questions", "analyze"),

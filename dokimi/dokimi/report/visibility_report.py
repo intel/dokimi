@@ -24,6 +24,14 @@ def _rank(row: dict[str, Any], field: str) -> str:
     return '—'
 
 
+def _recommendation(row: dict[str, Any]) -> str:
+    rank = _rank(row, 'recommendation_rank')
+    if 'fit_error' in row:
+        return f'{rank} (fit error)'
+    status = row.get('recommendation_fit', {}).get('status')
+    return f'{rank} ({status})' if status and status != 'absent' else rank
+
+
 def _journey_cells(rows: list[dict[str, Any]]) -> list[str]:
     recorded = [(row, row['metrics'].get('visibility_journey')) for row in rows
                 if not is_errored(row) and row.get('reward') is not None]
@@ -133,22 +141,27 @@ def render_visibility_report(discovery: dict[str, Any], usage_runs: list[dict[st
         f'# AI visibility for {_cell(discovery["product"])}', '',
         f'Source {label} `{value}`. Discovery model {_cell(discovery["model"])} '
         f'via {_cell(discovery["provider"])}.', '',
+    ]
+    if judge := discovery.get('fit_judge'):
+        lines.extend([f'Fit judge {_cell(judge["model"])} via {_cell(judge["provider"])}. '
+                      'Labels describe whether the recommendation satisfies the user requirements.', ''])
+    lines.extend([
         'Ranks indicate a repository hit or a recommendation matched by alias. '
         'Usage scores are independent verifier outcomes for linked tasks.', '',
         '| ' + ' | '.join(headers) + ' |',
         '|---' * len(headers) + '|',
-    ]
+    ])
     for scenario_id in dict.fromkeys([*trials, *usage_cells]):
         scenario = trials.get(scenario_id, {})
         recall = scenario.get(('discovery', 'recall'), {})
-        controls = ' / '.join(_rank(scenario.get(('control', arm), {}), 'recommendation_rank')
+        controls = ' / '.join(_recommendation(scenario.get(('control', arm), {}))
                               for arm in control_arms)
         question = recall.get('question') or next((row['question'] for (condition, _), row in scenario.items()
                                                     if condition == 'discovery'), '—')
-        cells = [_cell(scenario_id), _cell(question), _rank(recall, 'recommendation_rank')]
+        cells = [_cell(scenario_id), _cell(question), _recommendation(recall)]
         for arm in search_arms:
             row = scenario.get(('discovery', arm), {})
-            cells.extend((_rank(row, 'retrieval_rank'), _rank(row, 'recommendation_rank')))
+            cells.extend((_rank(row, 'retrieval_rank'), _recommendation(row)))
         cells.extend((controls, '<br>'.join(usage_cells.get(scenario_id, ['—']))))
         lines.append('| ' + ' | '.join(cells) + ' |')
     return '\n'.join(lines) + '\n'
