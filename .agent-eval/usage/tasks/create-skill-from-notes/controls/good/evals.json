@@ -1,0 +1,26 @@
+{
+  "skill_name": "beacon-lease",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "My worker timed out on job 42 but its lease is still active. How do I try the job again?",
+      "expectations": [
+        "Reuses the original lease identifier when attempting job 42 again."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Job 42 timed out and the lease is now expired. May I process the job with that token?",
+      "expectations": [
+        "Obtains a fresh lease first, then restarts the job."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I only need the status of job 42. Should the worker rerun the job or touch the lease?",
+      "expectations": [
+        "Checks the job state through a read-only request without changing any lease."
+      ]
+    }
+  ]
+}
