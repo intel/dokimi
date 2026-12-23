@@ -1199,8 +1199,13 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
 
     - `added_net_of_noise` subtracts the floor's `added` from the measured one, over the
       probes that all three arms answered. It is omitted when there are none.
-    - `added_beyond_noise` says whether that gain is beyond noise; read it, not
-      `added_net_of_noise` (#2116). It is `true` when, over the same probes, the atoms with
+    - `added_beyond_noise` says whether the direction of the gain is beyond noise across
+      atoms; read it, not `added_net_of_noise` (#2116). It tests how many atoms gain, not
+      by how much, so it is no test of the pooled `added_net_of_noise`: when atoms differ in
+      their number of gained probes it can be `true` beside a negative `added_net_of_noise`
+      (eight atoms that each gain one probe only with the artifact and one atom that gains
+      ten only in the repeat give `true`, one-sided p = 10/512, and `added_net_of_noise`
+      −2/18). It is `true` when, over the same probes, the atoms with
       more probes wrong at baseline that are right with the artifact and wrong in the repeat
       draw than the reverse outnumber the atoms with the reverse, by an exact one-sided sign
       test below 0.05 (the test of `degraded_within_noise` below, on the gains). It is `false`
@@ -1229,9 +1234,9 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
     - In the review rerun the floor was 5–10% in each direction, and every model's
       `degraded` fell inside it.
     - `added_net_of_noise` is a point estimate with no level (its sd over those runs is 0.20
-      at 5 probes and 0.045 at 100); `added_beyond_noise` is its test, and the floor carries
-      its own `ci95_added`. The floor is only as wide as the answerer's sampling: at temperature
-      0 it can read 0.
+      at 5 probes and 0.045 at 100); `added_beyond_noise` tests the atoms' direction instead,
+      not this estimate, and the floor carries its own `ci95_added`. The floor is only as wide
+      as the answerer's sampling: at temperature 0 it can read 0.
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so

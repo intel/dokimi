@@ -276,6 +276,18 @@ def test_an_atoms_gains_add_up_to_its_sign_whatever_their_order():
     assert paired_outcomes(runs)["added_beyond_noise"] is True
 
 
+def test_added_beyond_noise_counts_atoms_not_gain_sizes_so_it_can_be_true_beside_a_negative_net():
+    # eight atoms gain one probe only with the artifact, one atom gains ten only in the repeat:
+    # 8 signs against 1 (one-sided p = 10/512) while the pooled gain is (8 - 10) / 18 (#2116)
+    rows = [(f"a{i}", "q0", (WRONG, RIGHT, WRONG)) for i in range(8)]
+    rows += [("big", f"q{j}", (WRONG, WRONG, RIGHT)) for j in range(10)]
+    runs = [_run(atom, arm, verdict, question=q) for atom, q, row in rows
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+    paired = paired_outcomes(runs)
+    assert paired["added_net_of_noise"] == round(-2 / 18, 4)
+    assert paired["added_beyond_noise"] is True
+
+
 def test_the_gain_test_and_the_degradation_test_read_their_own_probes():
     # five atoms gain only with the artifact and five degrade only in the repeat: each test sees its own five
     paired = paired_outcomes(_degrading(0, 5, wrong_first=5))
