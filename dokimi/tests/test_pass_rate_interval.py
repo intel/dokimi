@@ -79,6 +79,19 @@ def test_the_fewest_runs_behind_a_value_read_the_row():
     assert paired_delta_ends(*score_counts(t, b, 4)[:3])[0] > lo  # read at 4 runs it would be narrower
 
 
+def test_one_task_of_fewer_runs_sets_the_runs_of_every_task():
+    # the documented reading: 12 tasks at 0.4 to 0.8 over 5 runs, the last at 0.5 to 1.0 over 5 or over 2 (#2118)
+    def interval(last_runs: int) -> tuple[float, float]:
+        pairs = [{"task": f"t{i}", "baseline": b, "treatment": t, "delta": t - b,
+                  "n_baseline": r, "n_treatment": r}
+                 for i, (t, b, r) in enumerate([(0.8, 0.4, 5)] * 11 + [(1.0, 0.5, last_runs)])]
+        d = sign_flip_summary(pairs, "gate")["delta"]
+        return d["lo"], d["hi"]
+
+    assert interval(5) == (0.2286, 0.5623)
+    assert interval(2) == (0.0999, 0.6452)
+
+
 def test_a_row_whose_pairs_do_not_all_count_both_sides_runs_is_read_at_no_runs():
     # a pair that counts its baseline cells and not its treatment's gives the row no runs to read it at (#2118)
     assert fewest_runs([{"n_baseline": 3, "n_treatment": 3}, {"n_baseline": 3}]) is None

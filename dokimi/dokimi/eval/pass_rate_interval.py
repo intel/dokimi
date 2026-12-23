@@ -14,7 +14,8 @@ variance of the run pairs' mean delta, floored at 1. The variance the interval u
 two: the tasks' own spread, or the run pairs' where the tasks agree more than independent runs would.
 
 ``r`` is the caller's: the fewest runs behind any value of the row (:func:`fewest_runs`). A task of more runs is read at ``r``, which
-only widens the interval where the design effect is 1 and changes nothing above it. On 2,000 datasets a cell
+only widens the interval where the design effect is 1 and changes nothing above it; so one task of fewer runs sets ``r`` for every task (twelve tasks at 0.4 to 0.8 over 5 runs
+and one at 0.5 to 1.0: [0.229, 0.562], and [0.100, 0.645] when that last task has 2 runs). On 2,000 datasets a cell
 (seeds 1000..2999; 8, 12, 20 and 30 tasks, a pass rate of 0.1, 0.5 and 0.9, 2, 3 and 5 runs a task and arm, the
 treatment +1 on the logit and no effect) it covers the true delta in at least 96.0% of every cell, where the
 inversion covers 90.1% at its worst and falls short of 94.03% in 10 of the 36 cells with an effect; its mean width

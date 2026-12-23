@@ -3249,7 +3249,9 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   over 2 runs). It does
   not invert p either: it can exclude 0 where p is 0.05 or more and, unlike Tango's on 0/1 values, include 0
   where p is below 0.05 (ten tasks each one run in five up: p 0.002, the interval [-0.010, +0.393]); p and Holm
-  decide the row either way. A row of any other measure keeps the inversion, shares or not.
+  decide the row either way. One task of fewer cells sets `r` for the whole row: twelve tasks at 0.4 to 0.8 over 5
+  cells an arm, the last at 0.5 to 1.0, give [0.229, 0.562], and with 2 cells on that last task the row is read
+  at 2 and gives [0.100, 0.645]. A row of any other measure keeps the inversion, shares or not.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
   inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and

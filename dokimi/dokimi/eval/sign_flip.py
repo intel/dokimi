@@ -50,7 +50,6 @@ from collections.abc import Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD  # noqa: F401  # subjects/evidence.py reads it here
 from dokimi.eval.paired_proportion import paired_delta_ends
 
 if TYPE_CHECKING:
