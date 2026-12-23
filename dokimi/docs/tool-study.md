@@ -55,8 +55,8 @@ It recognizes `--help` before the end-of-options marker. It counts `-h` as help
 immediately after the executable or as the final argument before the marker.
 Wrappers, aliases, and commands with shell control operators or redirections need external annotation.
 For CLI studies, collection and diagnosis report the recorded `skipped_shell_commands`
-count across the input commands with these operators or redirections. The count
-includes any such command in the trace. Use repeated
+count for commands with these operators or redirections. Collection counts all
+CLI traces. Diagnosis counts graded rows. Use repeated
 `--success-code` options to replace the default of zero for native numeric
 exits from the target operation. Help and other subcommands still use zero. Claude Code and Copilot
 success flags retain their reported outcome without an invented exit code.
