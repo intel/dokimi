@@ -36,6 +36,8 @@
     "",
     "_Per-question contrast `combined - A - B + baseline`, i.e. how far the combined arm lands from the sum of the two individual gains. Negative means the treatments interfere; positive means they reinforce. All four cells come from the same question, so this is a paired contrast. p-values are adjusted across the 1 interaction contrast(s) — a family of their own, separate from the arm table above._",
     "",
+    "_On pass/fail scores near a pass rate of 0 or 1 the 95% CI is not a 95% interval at few questions: it covered the true contrast in 82.0% of simulated runs at 8 questions and 85.7% at 12 near a pass rate of 0.9 (#2119). Sig., from the sign-flip p, decides the contrast, not the CI._",
+    "",
     "| A | B | Δ A | Δ B | Additive expectation | Δ combined | Interaction | 95% CI | p | p (adj) | Sig. | n |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | :---: | ---: |",
     "| `docs` | `skill` | +1.2 | -0.0 | — | +0.04 | **-2.4** | [-inf, +inf] | 0.1235 | — | 1 run | 2 |",

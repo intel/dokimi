@@ -50,12 +50,12 @@
     "adapters_detected": {"type": "boolean", "description": "True when the manifest declared no build_systems and the adapters were chosen from the files at the root."},
     "adapters_off": {
       "type": "array",
-      "description": "One entry per adapter (bazel, make, cmake, pytest) that is off while a scanned file names a command of it with a word to check, a Bazel label or a fence of BUILD code (#1750): those give no claim. Changes no count, status or exit code. Absent when there is none, and from reports written before it was added.",
+      "description": "One entry per adapter (bazel, make, cmake, pytest, pre-commit) that is off while a scanned file names a command of it with a word to check (a hook id for pre-commit), a Bazel label or a fence of BUILD code (#1750): those give no claim. Changes no count, status or exit code. Absent when there is none, and from reports written before it was added.",
       "items": {
         "type": "object",
         "required": ["adapter", "places", "count", "reason"],
         "properties": {
-          "adapter": {"enum": ["bazel", "make", "cmake", "pytest"]},
+          "adapter": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]},
           "places": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each such command or label, sorted by file then line."},
           "count": {"type": "integer", "minimum": 1},
           "reason": {"type": "string", "description": "Why the adapter is off: the marker files detection found none of, or that the manifest's build_systems does not list it."}
@@ -91,6 +91,29 @@
     },
     "typecheck": {"oneOf": [{"type": "null"}, {"type": "object", "description": "The Python-fence check (§8.2): tool and its version, the interpreter (null: unknown), fence counts."}], "description": "null when the check was not requested."},
     "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, an alternative of a brace in `guidance.globs` (`guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)`) that matches no file while the glob matches one, a missing also_scan file, no guidance at all. Also `instruction file not scanned: <path> (<harnesses>)` for a tracked instruction file (one `repo inspect` lists, local-private ones excepted) that no guidance glob or also_scan entry matches; that warning changes no count and is no reason for `incomplete`, and a scan.toml [[unscanned]] entry that matches the file drops it (the file is then in `scan_config.unscanned`)."},
+    "online": {
+      "type": "object",
+      "description": "Only a `repo scan --online` report has it (#2109). The `http(s)` links of the scanned files that the run requested, one request per distinct URL: `checked` URLs and `unchecked` ones (`not_checked` counts them by reason: `network` error, `dns` failure with no answer in the run, `internal` redirect into a non-public host, `over_cap` URLs past the 100 of the run); `dead_links`, each link that answered 404 or 410, or whose host does not resolve while another probe got an answer, at its file and line. A dead link is a `warn` finding `link-dead`, never a claim: no count, status, baseline comparison, verdict or exit code depends on it.",
+      "required": ["checked", "unchecked", "not_checked", "dead_links"],
+      "properties": {
+        "checked": {"type": "integer", "minimum": 0},
+        "unchecked": {"type": "integer", "minimum": 0},
+        "not_checked": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "dead_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "line", "url", "why"],
+            "properties": {
+              "file": {"type": "string"},
+              "line": {"type": "integer", "minimum": 1},
+              "url": {"type": "string"},
+              "why": {"type": "string", "description": "`link <url> returned <404|410>`, or that the link does not resolve (DNS failure)."}
+            }
+          }
+        }
+      }
+    },
     "incomplete": {"type": "boolean", "description": "True when an also_scan file is missing, a guidance file or Bazel build input cannot be read, or no guidance file was scanned; `repo scan --fail-on fail` then exits 1."},
     "incomplete_reasons": {"type": "array", "items": {"type": "string"}, "description": "The warnings that make the scan incomplete, as they appear in `warnings` and in its order; empty when the scan is complete. Absent from reports written before it was added."},
     "referenced_unscanned": {

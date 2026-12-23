@@ -129,9 +129,12 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
     batch = Path(args.batch)
     if not batch.is_dir():
         _usage_error(f"not a directory: {batch}")
+    from dokimi.repos.static_findings import skills_of_arms
+
     static = _static_reports(args)  # read first: a bad report path should not cost a scan of the batch
     try:
-        report = scan_batch(batch, args.baseline, _canaries(args), args.alpha)
+        # a misshapen pin file is exit 2 with its name (InputError), as under --json and --static-findings
+        report = scan_batch(batch, args.baseline, _canaries(args), args.alpha, skills_of_arms(batch))
     except (SecurityError, OSError) as exc:  # an unreadable cell file is the input's fault, not a crash
         _usage_error(str(exc))
     if not report["coverage"]["cells"] and not report["coverage"]["unfinished"]:

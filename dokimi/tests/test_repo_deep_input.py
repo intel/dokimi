@@ -129,6 +129,18 @@ def test_a_deeply_nested_suite_file_is_refused_like_a_bad_one(tmp_path):
         load_suite(tree, "suite.json")
 
 
+def test_a_suite_file_holding_a_5000_digit_number_is_refused_like_a_bad_one(tmp_path):
+    from dokimi.repos.suite import SuiteError, load_suite
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "suite.yaml").write_text("x: " + "9" * 5000 + "\n", encoding="utf-8")
+    tree = open_source(RepoSource.parse(str(root)), tmp_path / "cache")
+    with pytest.raises(SuiteError, match="not valid YAML") as exc:
+        load_suite(tree, "suite.yaml")
+    assert exc.value.path == "suite.yaml"
+
+
 def test_a_manifest_file_that_is_not_a_regular_file_exits_2_naming_it(repo, tmp_path, capsys):
     """#975: a directory or a FIFO as --manifest-file is refused, not read (a FIFO without a writer blocks)."""
     import os

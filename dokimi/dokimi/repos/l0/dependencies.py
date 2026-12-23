@@ -76,12 +76,12 @@ def declared(text: str) -> dict[str, dict[str, str]]:
     """Each declared project, by its PEP 503 name, to its ``name`` as written and the first ``table`` that lists it.
 
     Read from ``[project].dependencies``, then each list of ``[project.optional-dependencies]``, then
-    ``[build-system].requires``. A file that is not TOML, nested too deep to parse, or a table of the wrong shape, declares nothing.
+    ``[build-system].requires``. A file that is not TOML, nested too deep, holding a number past the parser's limit, or a table of the wrong shape, declares nothing.
     The project's own ``[project].name`` is never one of them.
     """
     try:
         data = tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, RecursionError):  # the scanned tree is untrusted: a deep nesting must not stop the scan
+    except (ValueError, RecursionError):  # the scanned tree is untrusted: neither a deep nesting nor a 5000-digit integer (a plain ValueError; TOMLDecodeError is one too) may stop the scan
         return {}
     project, build = data.get("project"), data.get("build-system")
     project = project if isinstance(project, dict) else {}

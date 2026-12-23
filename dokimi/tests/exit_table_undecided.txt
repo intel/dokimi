@@ -5,21 +5,4 @@
 # Each row: command | scenario | the exit code the run gives today | why the cell is here.
 # A change of the code fails the test, so it is a decision. A row leaves when the doc decides the cell or the defect is fixed.
 # A cell the doc does not decide: "the doc does not decide". A cell the doc decides and the command gets wrong, named by its issue or described: "defect: ...".
-# One call fails for good (S3), or raises an error nobody expects (S7), and the command records the item and exits 0: the doc names neither.
-eval score pointwise | S3 | 0 | the doc does not decide
-eval score pointwise | S7 | 0 | the doc does not decide
-eval score pairwise | S3 | 0 | the doc does not decide
-eval score pairwise | S7 | 0 | the doc does not decide
-eval score checklist | S3 | 0 | the doc does not decide
-eval score checklist | S7 | 0 | the doc does not decide
-eval judge wording | S3 | 0 | the doc does not decide
-eval judge wording | S7 | 0 | the doc does not decide
-eval judge agreement | S3 | 0 | the doc does not decide
-eval judge agreement | S7 | 0 | the doc does not decide
-eval questions refine | S3 | 0 | the doc does not decide
-eval questions refine | S7 | 0 | the doc does not decide
-# Every call fails with a permanent provider error: row 1 of the table gives exit 1 for a failed model call, as for `eval judge validate`, `eval score pairwise` and `eval judge agreement`.
-eval score pointwise | S4 | 0 | defect: every judge call failed and the run exits 0 after "Saved evaluations"
-eval score checklist | S4 | 0 | defect: every judge call failed and the run exits 0 after "Coverage report saved"
-eval judge wording | S4 | 0 | defect: every judge call failed (NOT MEASURED) and the run exits 0 after "Wording report saved"
-eval questions refine | S4 | 0 | defect: every gap-fill call failed and the run exits 0 after "Refined questions saved"
+# No row is left: every cell of the table is decided by the doc and met by its command.

@@ -63,8 +63,8 @@ def test_cross_judge_strict_is_inconclusive_when_no_arm_was_measured(tmp_path, m
         assert {a: r["label"] for a, r in summary["arms"].items()} == arms
 
 
-def test_cross_judge_strict_exits_3_when_only_one_of_several_arms_was_measured(tmp_path, monkeypatch, capsys):
-    # Test-narrowed: renamed from ..._exits_1_...; NOT MEASURED exits 3 under --strict (A2b)
+def test_cross_judge_strict_exits_1_not_3_when_an_arm_was_not_measured_for_a_lost_call(tmp_path, monkeypatch, capsys):
+    # Test-narrowed: renamed from ..._exits_3_when_only_one_of_several_arms_was_measured; the lost calls exit 1 (#2233)
     import json
 
     from dokimi.eval import judge as judge_mod
@@ -90,8 +90,10 @@ def test_cross_judge_strict_exits_3_when_only_one_of_several_arms_was_measured(t
     summary = json.loads((tmp_path / "cj.json").read_text())["summary"]
     assert summary["arms"]["skill"]["label"] != "NOT MEASURED"
     assert summary["arms"]["skill2"]["label"] == "NOT MEASURED"
-    assert code == 3
-    assert "1 of 2 arm(s) NOT MEASURED: skill2" in capsys.readouterr().err
+    assert code == 1  # the lost calls fail the run before the strict verdict (3) is reached
+    err = capsys.readouterr().err
+    assert "answers unscored, first error: RuntimeError: ThrottlingException" in err
+    assert "NOT MEASURED" not in err
 
 
 def test_judge_wording_strict_exits_1_when_one_condition_scored_and_another_did_not(tmp_path, monkeypatch, capsys):
@@ -122,10 +124,10 @@ def test_judge_wording_strict_exits_1_when_one_condition_scored_and_another_did_
     assert "NOT MEASURED" in out.out and "FRAGILE" not in out.out
     assert report.summary()["fragile_variants"] == []
     assert all(not r["fragile"] for r in report.summary()["per_variant"].values())
-    # Report-only without --strict: the same run prints NOT MEASURED and exits 0.
+    # Without --strict: the same run prints NOT MEASURED, and the errored pairs are lost calls, so it exits 1 too.
     code = _strict_exit(["eval", "judge", "wording", "--answers", str(answers), "--bases", "2",
                          "--judge", "amazon-bedrock/m"])
-    assert code == 0
+    assert code == 1
     assert "NOT MEASURED" in capsys.readouterr().out
 
 
@@ -278,6 +280,14 @@ def test_judge_wording_fragile_variant_exits_1_only_with_strict(tmp_path, monkey
     assert _strict_exit(argv) == 0
     assert "FRAGILE" in capsys.readouterr().out
     assert _strict_exit([*argv, "--strict"]) == 1
+    # A fragile run that also lost pairs still names the lost count on stderr under --strict.
+    report.reports["persona"].rows.extend(
+        ValidityRow(base_id=f"Q{i}", arm="baseline", variant="wrong_numbers", error="ThrottlingException")
+        for i in range(8, 10))
+    assert report.summary()["fragile_variants"] == ["wrong_numbers"]
+    capsys.readouterr()
+    assert _strict_exit([*argv, "--strict"]) == 1
+    assert "2 of 18 pair(s) failed" in capsys.readouterr().err
 
 
 def test_agreement_without_any_scores_names_the_live_judge_flag(tmp_path):
