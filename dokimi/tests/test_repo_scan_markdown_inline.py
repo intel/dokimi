@@ -165,6 +165,25 @@ def test_an_autolink_and_raw_html_hold_no_link_and_no_path(capsys, tmp_path, tex
     assert code == 0
 
 
+@pytest.mark.parametrize("text", [
+    "<div>\n- **docs/missing.md**\n</div>",
+    "<!--\n- **docs/missing.md**\n-->",
+    "- **docs/<name>/missing.md**: one per task.",
+], ids=["html-block", "comment-block", "tag-in-the-name"])
+def test_a_bold_name_in_raw_html_is_no_path_claim(capsys, tmp_path, text):
+    """#2246: the bold name at the head of a list item is read where a code span is, so not in an HTML block or a tag."""
+    claims, code = _scan(capsys, tmp_path, text + KEPT)
+    assert claims == _kept(text.count("\n") + 3)
+    assert code == 0
+
+
+def test_a_list_item_line_of_an_html_block_opens_no_fence(capsys, tmp_path):
+    """#2246: the block ends at the blank line, and the indented line after it is prose, so its link is read."""
+    claims, code = _scan(capsys, tmp_path, "<div>\n- ```\n\n  See [x](docs/missing.md).\n")
+    assert claims == [(4, "link", "docs/missing.md", "fail")]
+    assert code == 1
+
+
 def test_a_link_next_to_an_autolink_is_still_read(capsys, tmp_path):
     """#2246: blanking an autolink and a tag leaves the link and the span after them on the same line claims."""
     claims, code = _scan(capsys, tmp_path, "See <https://example.invalid/a> and [x](docs/missing.md) and <b>`docs/guide.md`</b>.\n")
