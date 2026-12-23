@@ -83,9 +83,10 @@ A graded attempt at the turn limit keeps its grade. A grader failure scores
 zero under the [repository contract](repo-evaluation-contract.md). A missing
 grade, agent outage or damaged trace makes the comparison inconclusive.
 An unavailable session with an empty event file is kept as an ungraded row.
-Agent outages do not contribute model observations to the protocol. A model
-whose sessions all failed to start in either arm has no execution comparison.
-The operation, exit codes, converter and remaining observed executions must match.
+Agent outages with no resolved model do not add execution identities to the
+protocol. Older records may list these unresolved executions. A model whose
+sessions all failed to start in either arm has no execution comparison. The
+operation, exit codes, converter and remaining observed executions must match.
 Empty command or tool identifiers from existing trace converters count as trace
 errors. Missing or non-string identifiers raise an input error with the trace line.
 A completed Copilot turn with no recorded tool events keeps an empty call

@@ -211,7 +211,8 @@ def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_forma
     if not rows:
         raise InputError(f"{batch}: no cells for {arm}")
     executions = sorted({json.dumps([c.get(k) for k in ("model", "model_resolved", "harness", "harness_version")])
-                         for c, row in zip(selected, rows, strict=True) if row.get("invalid_reason") != "agent outage"})
+                         for c, row in zip(selected, rows, strict=True)
+                         if row.get("invalid_reason") != "agent outage" or c.get("model_resolved") is not None})
     return checked({"schema_version": "tool_study.v1", "variant": arm,
                     "protocol": json.dumps([operation, sorted(codes), executions, trace_format]),
                     "interface": "mcp" if operation.startswith("mcp__") else "cli", "rows": rows})

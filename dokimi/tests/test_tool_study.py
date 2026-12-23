@@ -581,6 +581,19 @@ def test_collect_leaves_an_agent_outage_in_an_otherwise_comparable_arm(tmp_path,
     assert data["pairs"] == 1 and data["ungraded"] == [["first", "test", 1]]
 
 
+def test_compare_accepts_a_legacy_protocol_with_an_unresolved_outage(tmp_path):
+    _native(tmp_path, "claude-code", [dict(kind="turn")], cell_name="completed", model_resolved=["observed-model"])
+    _native(tmp_path, "claude-code", [dict(kind="result")], task="outage", is_error=True, num_turns=0)
+    candidate = collect(tmp_path, "raw", "lookup", [0])
+    operation, codes, executions, converter = json.loads(candidate["protocol"])
+    # The previous v1 collector included an execution tuple even when that cell never started.
+    previous = sorted([*executions, json.dumps(["test", None, "claude-code", None])])
+    legacy = {**candidate, "variant": "base", "protocol": json.dumps([operation, codes, previous, converter])}
+    data = compare(checked(legacy), candidate)
+    assert data["status"] == "inconclusive" and data["pairs"] == 1
+    assert data["ungraded"] == [("outage", "test", 1)]
+
+
 @pytest.mark.parametrize("candidate_resolution", [None, ["observed-model"]])
 def test_total_agent_outage_keeps_an_otherwise_matching_comparison_inconclusive(tmp_path, capsys, candidate_resolution):
     batch = tmp_path / "batch"

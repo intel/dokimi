@@ -116,10 +116,11 @@ def _outage_only_models(rows: list[dict]) -> set[str]:
     return {row["model"] for row in rows} - observed
 
 
-def _protocol_for_observed_models(protocol: str, unavailable: set[str]) -> tuple | None:
+def _protocol_for_observed_models(study: dict, unavailable: set[str]) -> tuple | None:
     """Limit a collector protocol to models with execution evidence in both arms."""
+    outages = {row["model"] for row in study["rows"] if row.get("invalid_reason") == "agent outage"}
     try:
-        data = json.loads(protocol)
+        data = json.loads(study["protocol"])
         if not isinstance(data, list):
             return None
         operation, codes, executions, converter = data
@@ -130,8 +131,10 @@ def _protocol_for_observed_models(protocol: str, unavailable: set[str]) -> tuple
             fields = json.loads(execution)
             if not isinstance(fields, list) or len(fields) != 4 or not isinstance(fields[0], str):
                 return None
-            if fields[0] not in unavailable:
-                observed.append(execution)
+            model, resolved, _, _ = fields
+            if model in unavailable or (model in outages and resolved is None):
+                continue
+            observed.append(execution)
     except (ValueError, TypeError, RecursionError):
         return None
     return operation, codes, observed, converter
@@ -140,11 +143,11 @@ def _protocol_for_observed_models(protocol: str, unavailable: set[str]) -> tuple
 def _same_protocol(base: dict, candidate: dict) -> bool:
     if base["protocol"] == candidate["protocol"]:
         return True
-    unavailable = _outage_only_models(base["rows"]) | _outage_only_models(candidate["rows"])
-    if not unavailable:
+    if not any(row.get("invalid_reason") == "agent outage" for study in (base, candidate) for row in study["rows"]):
         return False
-    left = _protocol_for_observed_models(base["protocol"], unavailable)
-    return left is not None and left == _protocol_for_observed_models(candidate["protocol"], unavailable)
+    unavailable = _outage_only_models(base["rows"]) | _outage_only_models(candidate["rows"])
+    left = _protocol_for_observed_models(base, unavailable)
+    return left is not None and left == _protocol_for_observed_models(candidate, unavailable)
 
 
 def compare(base: dict, candidate: dict) -> dict:
