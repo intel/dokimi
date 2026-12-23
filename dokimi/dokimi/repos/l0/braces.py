@@ -149,15 +149,20 @@ def _module_defines(source: str, chain: list[str]) -> str:
         return "unresolved"
 
 
-def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple[str, str]:
+def defined_in(files: list[str], read: Callable[[str], str], node: str, any_file: bool) -> tuple[str, str]:
     """``(status, why)`` for a pytest ``node`` that every one of ``files`` must define (``tests/{a,b}.py::test_x``).
 
     ``TestApi::test_x`` is the ``test_x`` in the body of ``TestApi``, not one of another class or of a function.
+    ``any_file``: the files are the matches of one name (``test_a.py`` in two directories), which stands for one of them, so one that defines it is enough.
     """
     chain = node.split("[")[0].split("::")  # a parameter id may hold `::`
     got = {f: _module_defines(read(f), chain) for f in files}
+    if any_file and (found := [f for f, s in got.items() if s == "ok"]):
+        return "ok", f"defined in {', '.join(found)}"
     missing = [f for f, s in got.items() if s == "fail"]
     open_ = [f for f, s in got.items() if s == "unresolved"]
+    if any_file and open_:
+        missing = []  # one of the files may define it
     if missing:
         return "fail", f"not defined in {', '.join(missing)}"
     if open_:

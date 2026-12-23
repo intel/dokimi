@@ -283,7 +283,7 @@ def _walk_but_templates(root: Path) -> List[Path]:
     return walked
 
 
-def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
+def discover_skills(root, *, notes: Optional[List[str]] = None, include_mirrors: bool = False) -> List[Skill]:
     """Load every skill under *root* (each subdirectory with a ``SKILL.md``).
 
     Three kinds of ``SKILL.md`` are not skills of *root* and are left out:
@@ -305,6 +305,7 @@ def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
         root: Directory to scan.
         notes: When given, one line per skipped template or mirror is appended to it.
             Vendored directories are skipped without a note.
+        include_mirrors: Keep byte-identical mirrors so the caller can classify the copies.
 
     Returns:
         The skills, in path order.
@@ -313,10 +314,10 @@ def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
         OSError: a directory under *root* cannot be listed; a skill under it would be missing. One under a
             ``template`` directory is not an error: no skill of the result could be in it.
     """
-    return [load_skill(f) for f in skill_files(root, notes=notes)]
+    return [load_skill(f) for f in skill_files(root, notes=notes, include_mirrors=include_mirrors)]
 
 
-def skill_files(root, *, notes: Optional[List[str]] = None) -> List[Path]:
+def skill_files(root, *, notes: Optional[List[str]] = None, include_mirrors: bool = False) -> List[Path]:
     """The ``SKILL.md`` files :func:`discover_skills` loads, in path order, unloaded."""
     root = Path(root)
     found: List[Path] = []
@@ -328,6 +329,8 @@ def skill_files(root, *, notes: Optional[List[str]] = None) -> List[Path]:
                 notes.append(f"left out {skill_file}: a template, not a skill")
             continue
         found.append(skill_file)
+    if include_mirrors:
+        return found
 
     key_of: Dict[Path, Tuple[str, str]] = {}
     copies_of: Dict[Tuple[str, str], List[Path]] = {}
