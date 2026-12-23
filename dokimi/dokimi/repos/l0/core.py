@@ -3,8 +3,7 @@
 
 """The generic L0 claim checks: links, paths, identifiers and pasted shell (contract §8).
 
-A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`.
-"""
+A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`."""
 
 from __future__ import annotations
 
