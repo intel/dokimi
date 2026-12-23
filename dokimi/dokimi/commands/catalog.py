@@ -630,6 +630,10 @@ def register(sub, positive_int, eval_sub) -> None:
 
     catalog_novelty.register(catalog_sub, positive_int)  # catalog novelty: the corpus sweep
 
+    from dokimi.commands import catalog_similar
+
+    catalog_similar.register(catalog_sub, positive_int)  # catalog similar: candidate clusters (#424)
+
     kinds = ["product", "subject"]
     list_p = catalog_sub.add_parser(
         "list", help="List products (--kind product) or subject descriptors (--kind subject)"

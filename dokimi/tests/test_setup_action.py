@@ -244,7 +244,8 @@ def test_repo_eval_installs_the_core_lock_in_validate_and_scan_and_the_full_one_
         name: [s.get("with", {}).get("deps") for s in job["steps"] if str(s.get("uses", "")).endswith("/actions/setup")]
         for name, job in jobs.items()
     }
-    assert deps["validate"] == ["core"] and deps["scan"] == ["core"]
+    # scan installs the full lock when `scan-online: true` (--online imports httpx, which the core lock lacks)
+    assert deps["validate"] == ["core"] and deps["scan"] == ["${{ inputs.scan-online == 'true' && 'full' || 'core' }}"]
     assert deps["tasks-check"] == [None]
 
 

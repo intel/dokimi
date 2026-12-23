@@ -137,6 +137,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     """L0: check every mechanically checkable claim in the guidance against the same tree."""
     from dokimi.commands.repo_scan import (grading_inputs, read_baseline, refuse_run_files, scan_artifacts,
                                            scan_failed, scan_into, scan_subjects, scan_written, tree_dirs, tree_link)
+    from dokimi.commands.repo_online import probe_links
     from dokimi.repos.l0.config import apply_baseline
     from dokimi.repos.l0.fragments import fragment_dirs, fragment_note
     from dokimi.artifacts import save_artifact, stamp
@@ -156,7 +157,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
 
     def scan() -> dict:
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
-                            manifest_files=manifest_files)
+                            manifest_files=manifest_files, probe=probe_links if args.online else None)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
             apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree), held_dirs=tree_dirs(tree),
                            fragment=fragment_note(fragment_dirs(tree)))
@@ -530,6 +531,12 @@ def register(sub, positive_int, eval_sub) -> None:
     cli_flags.add(scan_p, "fail_on", "--fail-on", choices=("fail",), default=None,
                   help="fail: exit 1 when any claim fails, an also_scan file is missing, a guidance file "
                   "or Bazel build input cannot be read, or no guidance file matched (for a CI gate)")
+    cli_flags.add(scan_p, "online", "--online", action="store_true",
+                  help="Opt in to a network check of the http(s) links of the scanned files: a link that answers "
+                  "404 or 410, or does not resolve while another probe got an answer, is a warn finding link-dead "
+                  "at its file and line, not a claim, so no count, verdict or exit code changes; any other answer or "
+                  "error is not reported. One request per distinct URL, the first 100 of them; the report's online "
+                  "block counts the URLs checked and not checked (off by default: no request is made without it)")
     scan_p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
     scan_p.set_defaults(func=cmd_repo_scan, emits_cli_output=True, cli_kind="repo scan")
 
