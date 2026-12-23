@@ -110,6 +110,20 @@ def _build(args: Namespace) -> None:
         print(f"Evidence and Markdown written to {args.out_dir}")
 
 
+def _import_sandbox(args: Namespace) -> None:
+    from dokimi.scorecard.sandbox import import_release
+
+    data = import_release(args.scan, args.manifest, args.profile)
+    try:
+        artifact = save_artifact("release_check", data, args.out)
+    except OSError:
+        raise InputError("cannot write the imported release artifact") from None
+    if args.json:
+        cli_output.emit_leaf("scorecard import-sandbox", artifact)
+    else:
+        print(f"Release evidence written to {args.out}")
+
+
 def register(sub) -> None:
     from dokimi.commands.scorecard_findings import register_findings, register_recheck
 
@@ -130,5 +144,15 @@ def register(sub) -> None:
     cli_flags.add(p, "output", "--out-dir", type=Path, required=True, help="Write JSON and Markdown to this new directory")
     cli_flags.add(p, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     p.set_defaults(func=_build, emits_cli_output=True, cli_kind="scorecard build")
+    p = leaves.add_parser(
+        "import-sandbox", help="Import one delivery profile from a Sandbox v0.4 scan",
+        description="[free] Exit 0 when release evidence is written, or 2 on input or output errors.",
+    )
+    p.add_argument("scan", type=Path, help="Saved Sandbox scorecard.json")
+    p.add_argument("manifest", type=Path, help="Product manifest used for the scan")
+    cli_flags.add(p, "coding_agent", "--profile", required=True, help="Delivery profile from the manifest")
+    cli_flags.add(p, "output", "--out", type=Path, required=True, help="Write release_check.v1 to this file")
+    cli_flags.add(p, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
+    p.set_defaults(func=_import_sandbox, emits_cli_output=True, cli_kind="scorecard import-sandbox")
     register_findings(leaves)
     register_recheck(sub)

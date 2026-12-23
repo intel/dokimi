@@ -1,12 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""CLI help sections, spending labels, and tombstones for retired command paths.
+"""CLI help placement, spending labels, and tombstones for command routes.
 
-``dokimi.cli`` uses the table for sectioned help, and ``dokimi data schema show cli_routes``
-prints it. Each parser owns its help text, with a one-line fallback from the table.
-A route is paid if it can call a model or agent harness. A root is paid if any leaf is paid.
-The sections follow issue #94 §2.1.
+``dokimi.cli`` reads the table to build the sectioned help and the ``[free]``/``[paid]``
+labels, and ``dokimi data schema show cli_routes`` prints it. Help text stays with each
+command's parser; the table gives a one-line help only for a route whose parser has none.
+
+A ``paid`` route can call a model or agent harness with some flags. A ``free`` route never does.
+A root is ``paid`` if any of its leaves is paid. The sections follow issue #94 §2.1.
 """
 
 from __future__ import annotations
@@ -167,6 +169,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
     Leaf(("scorecard", "findings"), FREE),
+    Leaf(("scorecard", "import-sandbox"), FREE),
     Leaf(("recheck",), PAID),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),

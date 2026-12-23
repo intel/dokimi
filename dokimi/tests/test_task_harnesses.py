@@ -746,6 +746,17 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, monkeypat
         assert (result.returncode, result.reward, result.passed) == (0, 1.0, True)
 
 
+# A `harbor` that on SIGTERM takes a moment to remove its trial container (a marker file); `up` fires the
+# timeout. The trap kills the trial: dash loses a SIGTERM sent to it before its exec (#2329).
+_HARBOR_THAT_CLEANS_UP = """for a; do last=$a; done
+trap 'kill -KILL $! 2>/dev/null; sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
+echo "trial running"
+sleep 60 &
+echo u > "$last/up"
+wait $!
+"""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows terminates the job at once")
 def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, monkeypatch):
     """`harbor` killed at once left its trial container and image behind (they belong to
@@ -753,9 +764,7 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     harbor = bin_dir / "harbor"
-    cleanup = Path(__file__).resolve().parent / "fixtures" / "harbor" / "cleans_up.py"
-    command = shlex.join(("exec", sys.executable, str(cleanup)))
-    harbor.write_text(f'#!/bin/sh\n{command} "$@"\n', encoding="utf-8")
+    harbor.write_text(f"#!/bin/sh\n{_HARBOR_THAT_CLEANS_UP}", encoding="utf-8")
     harbor.chmod(harbor.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     task = load_task(_fixture_task(tmp_path / "tasks"))

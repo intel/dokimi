@@ -50,6 +50,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    ("scorecard import-sandbox", "--profile"): ["wheel"],
     ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     **{("skill pilot", flag): ["openai/gpt-4.1-mini"] for flag in ("--model", "--judge")},
     ("skill status", "name"): ["s"],
@@ -194,6 +195,10 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
+    ("scorecard import-sandbox", "scan"):
+        '{"scanner_version":"0.4.1","product":"Fixture","date":"2026-12-14",'
+        '"profiles":["wheel"],"profile_meta":{},"checks":[]}',
+    ("scorecard import-sandbox", "manifest"): '{"product":"Fixture","profiles":[{"id":"wheel"}]}',
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
@@ -243,6 +248,8 @@ def _plugin_run(plugin_set: str) -> str:
         "evaluations": [{"question_id": "q1", "scores": scores["q1"]}], "cost_summary": {}})
 
 
+_SCORES_REPLY = json.dumps({"reasoning": "r", **dict.fromkeys(
+    ("correctness", "completeness", "specificity", "code_quality", "actionability", "aggregate"), 80)})
 _QUESTIONS = _artifact("questions.v1.json")
 _ANSWERS = _artifact("answers.v1.json")
 _GUIDANCE_MANIFEST = '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}'
@@ -888,6 +895,10 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "visibility run": "[]",
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
+        "eval score checklist": "YES",
+        "eval judge wording": _SCORES_REPLY,
+        "eval score panel": _SCORES_REPLY,
+        "eval score pointwise": _SCORES_REPLY,
     }.get(command, "{}")
     adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:
