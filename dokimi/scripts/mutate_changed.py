@@ -393,8 +393,8 @@ def candidate_tests(paths: list[str], tests_dir: Path) -> list[str]:
 
     When a changed module is under ``dokimi/dokimi/commands/``, a file that imports ``dokimi.cli``
     (``import dokimi.cli`` or ``from dokimi import cli``) also counts: it reaches the command through
-    the parser without naming the module. So does a file that imports a helper module of ``tests/``
-    (a non-``test_`` file) that itself imports ``dokimi.cli``, at the top or in a function: one level,
+    the parser without naming the module. So does a file that imports a module of ``tests/`` (a helper
+    or another ``test_`` file) that itself imports ``dokimi.cli``, at the top or in a function: one level,
     read with ``ast`` (``mutate_cli_helpers.py``).
 
     Files named after a changed module (``test_b*.py``) come first, then the other importers of

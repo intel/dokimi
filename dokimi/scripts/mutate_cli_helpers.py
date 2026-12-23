@@ -32,15 +32,13 @@ def _parse(path: Path) -> ast.AST | None:
 
 
 def cli_helpers(tests_dir: Path) -> set[str]:
-    """Module names of the non-``test_`` files of ``tests_dir`` that import ``dokimi.cli``.
+    """Module names of the files of ``tests_dir`` that import ``dokimi.cli``.
 
-    A helper that cannot be read or parsed is counted: a test file importing it fails to collect,
+    A ``test_`` file counts too: another test file can call its helpers (``_sweep``, ``_run``). A helper that cannot be read or parsed is counted: a test file importing it fails to collect,
     and the coverage pass lists that file as not run.
     """
     out = set()
     for f in sorted(tests_dir.glob("*.py")):
-        if f.name.startswith("test_"):
-            continue
         tree = _parse(f)
         if tree is None or _names_cli(tree):
             out.add(f.stem)

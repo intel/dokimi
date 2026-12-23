@@ -128,3 +128,11 @@ def test_a_relative_import_of_a_helper_counts(tmp_path: Path, text: str) -> None
     _write(tmp_path, "fixture.py", "from dokimi.cli import build_parser\n")
     _write(tmp_path, "test_a.py", text)
     assert mc.candidate_tests(COMMAND, tmp_path) == ["tests/test_a.py"]
+
+
+def test_a_file_importing_a_helper_of_another_test_file_that_imports_the_cli_is_a_candidate(tmp_path: Path) -> None:
+    """test_catalog_novelty_call_cap.py calls _sweep of test_catalog_novelty.py, which runs build_parser()."""
+    _write(tmp_path, "test_owner.py", "def _sweep():\n    from dokimi.cli import build_parser\n    return build_parser()\n")
+    _write(tmp_path, "test_user.py", "from test_owner import _sweep\n")
+    _write(tmp_path, "test_plain.py", "import json\n")
+    assert mc.candidate_tests(COMMAND, tmp_path) == ["tests/test_owner.py", "tests/test_user.py"]
