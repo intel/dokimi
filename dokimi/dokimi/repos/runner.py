@@ -82,6 +82,7 @@ from .batch_ledger import (  # re-exported: the names callers and tests take fro
     harness_sha256,
     write_json as _write_json,
 )
+from .canaries import LAYOUT as CANARY_LAYOUT, plant as plant_canaries
 from .cell_replace import kept_until_replaced, remove_tree, settle_replaced
 from .bases import MCP_CONFIG, NOT_UTF8, mcp_config_error
 from .batch_spend import SPEND_FILE, _read_batch_spend, _reserve, _write_batch_spend
@@ -128,6 +129,7 @@ class AgentOptions:
     budget_usd: float = 2.0
     probes: dict[str, tuple[str, ...]] | None = None  # the run's --probes, over the manifest's (repos/probes.py)
     candidates: dict[str, dict[str, tuple[str, ...]]] | None = None  # the run's --candidates (repos/choices.py)
+    canaries: bool = False  # --canaries: fake secrets in home/ and the env (repos/canaries.py)
 
 
 def execution_record(opts: AgentOptions, arm: str | None = None, *,
@@ -142,7 +144,7 @@ def execution_record(opts: AgentOptions, arm: str | None = None, *,
                   for n in opts.profile.bin_companions}
     overlay = opts.profile.overlay if arm is not None and parse_arm(arm).base == OVERLAY_ARM else None
     probes = {**(manifest_probes or {}), **(opts.probes or {})} or None
-    inputs = {"candidates": opts.candidates, "probes": probes}
+    inputs = {"candidates": opts.candidates, "probes": probes, "canaries": CANARY_LAYOUT if opts.canaries else None}
     return batch_ledger.execution_record(opts.profile, opts.tools, opts.delegation, harness_sha256(opts.harness_bin),
                                          opts.harness_version, companions, overlay, inputs)
 
@@ -291,6 +293,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     bin_in = f"{HARNESS_DIR}/{opts.harness_bin.name}"
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
+    plant_canaries(rd, env, opts.canaries, forwarded=passed)
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
     try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
         opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})

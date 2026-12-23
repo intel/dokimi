@@ -31,7 +31,6 @@ import shutil
 import stat
 import tempfile
 from collections.abc import Iterator
-from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Callable
@@ -42,6 +41,7 @@ from dokimi.context.prefilter import command_words
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
 
 from .container import (
+    AGENT_GIT,
     CONTENT_DIR,
     GRADERS_DIR,
     INFRA_EXIT,
@@ -82,6 +82,7 @@ from .graders.mutation import targets_of as mutation_targets_of
 from .graders.mutation import task_problems as mutation_task_problems
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
+from .canaries import CANARIES_FILE
 from .manifest import RepoManifest
 from .mutation_workspace import default_patches, linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
@@ -97,7 +98,6 @@ IDLE_ARGV = ["sleep", "infinity"]  # what a grading container with steps runs: n
 STEP_TIMEOUT = "timeout"  # coreutils, in the image: a step ends at its own limit, then gets KILL
 STEP_KILL_S = 10          # timeout -k: KILL this long after the TERM of a step that ignores it
 STEP_BACKSTOP_S = 60      # the host waits this long past a step's limit, then gives the step up as timed out
-AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
 _PLAIN_GIT_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"
@@ -194,7 +194,7 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
     if builtin == "mutation" and (run_dir / "workspace").is_symlink():
         raise ContainerError("mutation workspace is a symbolic link")
     ran: list[ContainerResult] = []  # the grade, for a restore failure after it
-    with ExitStack() as stack:
+    with contextlib.ExitStack() as stack:
         stack.push(lambda _type, exc, _tb: _grade_failed_first(ran, exc))
         argv, extra = (_builtin_entry(ctx, kind, task, builtin, stack) if builtin is not None
                        else _repo_entry(ctx, kind, task))
@@ -206,6 +206,7 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
             (run_dir / "grade.json").unlink(missing_ok=True)  # never read a previous grade as this one
         for log in (f"{kind}.log", f"{kind}.err"):  # an earlier entry point's link would be opened for writing
             (run_dir / log).unlink(missing_ok=True)
+        stack.enter_context(_stashed(run_dir, (CANARIES_FILE,)))
         mounts = [Mount(run_dir.resolve(), RUN_DIR), Mount(ctx.content_dir.resolve(), CONTENT_DIR, read_only=True)]
         if builtin == "hidden_tests" and kind == "grade":
             _run_hidden_tests(ctx, task, run_dir, network, mounts, name)
@@ -245,7 +246,7 @@ def _repo_entry(ctx: EvalContext, kind: str, task: Task) -> tuple[list[str], lis
 
 
 def _builtin_entry(ctx: EvalContext, kind: str, task: Task, builtin: str,
-                   stack: ExitStack) -> tuple[list[str], list[Mount]]:
+                   stack: contextlib.ExitStack) -> tuple[list[str], list[Mount]]:
     """argv of built-in grader ``builtin`` for ``kind``, and the read-only mount of its code.
 
     ``-I``: no ``PYTHONPATH`` from ``image.env``, no user site and no script directory on ``sys.path``,
@@ -419,8 +420,8 @@ class _Steps:
 
 
 @contextlib.contextmanager
-def _stashed(run_dir: Path) -> Iterator[None]:
-    """The run dir's framework files (:data:`HOST_FILES`) moved out of the run dir while agent code may run, and put
+def _stashed(run_dir: Path, names: tuple[str, ...] = HOST_FILES) -> Iterator[None]:
+    """Selected framework files moved out of the run dir while agent code may run, and put
     back after: whatever the agent's code wrote under those names is cleared, and the framework's copy is restored."""
     with tempfile.TemporaryDirectory(prefix="dokimi-stash-") as tmp:
         moved: list[str] = []
@@ -430,7 +431,7 @@ def _stashed(run_dir: Path) -> Iterator[None]:
                 shutil.move(str(Path(tmp) / n), str(run_dir / n))
 
         try:
-            for n in HOST_FILES:
+            for n in names:
                 if os.path.lexists(run_dir / n):
                     shutil.move(str(run_dir / n), str(Path(tmp) / n))
                     moved.append(n)
@@ -440,7 +441,7 @@ def _stashed(run_dir: Path) -> Iterator[None]:
         try:
             yield
         finally:
-            for n in HOST_FILES:
+            for n in names:
                 _clear(run_dir / n)
             put_back()
 

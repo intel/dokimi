@@ -666,7 +666,7 @@ def test_a_leaf_usage_error_without_json_prints_its_message_on_stderr_only(monke
 
 
 #: #941: every --json leaf is in exactly one of these sets, so a new leaf has to choose.
-LEAVES_WITH_NEXT = {("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
+LEAVES_WITH_NEXT = {("skill", "status"), ("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
@@ -685,6 +685,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("scorecard", "build"), ("scorecard", "import-sandbox"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
     ("skill", "capture-help"), ("skill", "drift"),
+    ("skill", "create"),  # The agent asks data.question and records the answer in the brief.
+    ("skill", "pilot"),  # Execution needs owner approval. Inspect the budget or the paired results.
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
@@ -727,7 +729,15 @@ def test_every_leaf_in_the_next_set_prints_a_step_on_a_real_run(monkeypatch, cap
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
     cache = ["--cache-dir", str(tmp_path / "cache")]
-    real = {("repo", "scan"): [str(repo), *cache], ("repo", "inspect"): [str(repo), *cache], ("runs", "list"): []}
+    workspace = tmp_path / "workspace"
+    assert _exit_code(monkeypatch, ["skill", "init", "demo", "--out-dir", str(workspace)]) == 0
+    capsys.readouterr()
+    real = {
+        ("repo", "scan"): [str(repo), *cache],
+        ("repo", "inspect"): [str(repo), *cache],
+        ("runs", "list"): [],
+        ("skill", "status"): ["demo", "--root", str(workspace)],
+    }
     assert set(real) == LEAVES_WITH_NEXT
     for leaf, extra in real.items():
         doc = _json_run(monkeypatch, capsys, [*leaf, *extra])

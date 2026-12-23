@@ -12,9 +12,11 @@ SPDX-License-Identifier: Apache-2.0
 - Observable success and current failure:
 - Release blockers, target improvement, and acceptable cost:
 - Supported versions, environments, and prerequisites:
+- Boundary or failure:
 - Out-of-scope work and stop conditions:
 - Tool, workspace, publishing, and model-provider permissions:
 - Sensitive inputs and approved substitutes:
+- Evidence to verify:
 - Owner-confirmed scope and date:
 - Current state and next question:
 

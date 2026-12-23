@@ -26,6 +26,7 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
+from importlib.resources import files as package_files
 from pathlib import Path
 from typing import Literal
 
@@ -51,8 +52,9 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
-    ("scorecard import-sandbox", "--profile"): ["wheel"],
     ("skill capture-help", "command"): ["--", sys.executable, "--help"],
+    **{("skill pilot", flag): ["openai/gpt-4.1-mini"] for flag in ("--model", "--judge")},
+    ("skill status", "name"): ["s"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
@@ -99,6 +101,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("memory usage", "--memory-root"),
     ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
+    ("skill create", "--answer-for"),  # A field label. Its help mentions the required --json flag.
     ("report eval", "--name"),
     ("runs export", "run"),
     ("content novelty analyze", "--model"),
@@ -193,10 +196,6 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
-    ("scorecard import-sandbox", "scan"):
-        '{"scanner_version":"0.4.1","product":"Fixture","date":"2026-12-14",'
-        '"profiles":["wheel"],"profile_meta":{},"checks":[]}',
-    ("scorecard import-sandbox", "manifest"): '{"product":"Fixture","profiles":[{"id":"wheel"}]}',
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
@@ -332,6 +331,10 @@ GOOD_CONTENT.update({
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
     ("skill propose", "--training"): _plugin_run("none"),
+    ("skill pilot", "--questions"): '{"schema_version":"questions.v2","questions":[{"id":"q","question":"Task?",'
+                                    '"grading":{"checks":[{"type":"judge","criterion":"Names the behavior."}]}}]}',
+    ("skill create", "--resume-from"): package_files("dokimi.skills").joinpath("templates", "brief.md")
+    .read_text(encoding="utf-8").replace("{{skill_name}}", "x"),
     ("repo reach", "--from"): _artifact("guidance_reach.v1.json"),
     ("eval native-import", "log"):
         '{"eval":{"model":"m"},"samples":[{"id":1,"input":"q","output":{"completion":"a"},"scores":{"match":{"value":"C"}}}]}',
@@ -390,6 +393,7 @@ GOOD_TREE.update({
     ("eval leak", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
+    ("skill pilot", "--skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill drift", "--skill"): {
         "SKILL.md": "Use the example/server image.\n",
@@ -441,6 +445,8 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None | Literal[False]]
     ("catalog provenance", "--root"): {"--upstream-manifest": None},
     ("eval leak", "--lock"): {"--split": None},
     ("arms run", "--resume-from"): {"--matrix-cells": None},
+    ("skill create", "--resume-from"): {"--json": []},
+    ("skill pilot", "--out-dir"): {"--execute": [], "--max-usd": ["1"]},
     ("eval leak", "--proposer"): {"--split": None},
     ("eval judge agreement", "--questions"): {"--grounded": []},
     ("eval tasks list", "--repo-root"): {"--format": ["localization"]},
@@ -468,7 +474,7 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("visibility generate", "repo"),
 }
 
-# The entries added for #2021 live in tests/cli_fault_fixtures.py, so that this file stays under its length cap.
+# Additional entries live in tests/cli_fault_fixtures.py to keep this file within its length cap.
 cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
@@ -729,7 +735,10 @@ def _file_name(param: Param) -> str:
     A command that writes a report beside its input names it after the input (`answers_crossjudge.json`), so a bad file
     that had another name would answer differently without the command having read it.
     """
-    return re.sub(r"\W+", "_", param.name).strip("_") + SUFFIXES.get((param.command, param.name), "")
+    key = param.command, param.name
+    if key == ("skill create", "--resume-from"):
+        return "brief.md"
+    return re.sub(r"\W+", "_", param.name).strip("_") + SUFFIXES.get(key, "")
 
 
 def _bad_path(param: Param, root: Path) -> Path:
@@ -794,7 +803,7 @@ def _typed(param: Param, value: str, root: Path) -> str:
 def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     """A path that leads out of ``root`` to a valid target: a link, a `..` path or an absolute one."""
     kind = param.role.split("-")[0]
-    target = outside / ("t" if kind == "dir" else "t" + SUFFIXES.get((param.command, param.name), ".json"))
+    target = outside / ("t" if kind == "dir" else _file_name(param))
     if kind == "dir":
         target.mkdir()
     else:
@@ -967,20 +976,3 @@ def fault_of(case: Case, result: Result) -> str:
     if result.left:
         return f"exit {result.code} but leaves {result.left[0]} behind"
     return ""
-def load_unreached(path: Path) -> dict[str, str]:
-    """``command | parameter`` -> what refuses first, from the rows ``command | parameter | reason`` of ``path``.
-
-    A row without the three parts, or a parameter given twice, raises ``ValueError`` naming the line (#1976).
-    """
-    rows: dict[str, str] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        parts = [part.strip() for part in raw.split("|", 2)]
-        if len(parts) != 3 or not all(parts):
-            raise ValueError(f"{path.name}:{number}: expected `command | parameter | reason`, got {raw!r}")
-        key = f"{parts[0]} | {parts[1]}"
-        if key in rows:
-            raise ValueError(f"{path.name}:{number}: `{key}` is listed twice")
-        rows[key] = parts[2]
-    return rows
