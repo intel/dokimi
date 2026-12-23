@@ -228,6 +228,26 @@ def test_a_stamped_atoms_file_is_read_once_so_a_pipe_can_carry_it(tmp_path):
     assert record["schema_version"] == ATOMS_RUN["schema_version"]
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
+def test_content_novelty_ground_reads_a_stamped_atoms_pipe_once(tmp_path):
+    """`ground --atoms` checks the stamp and reads the atoms from one parse, as view, probe and shorten do."""
+    fifo = tmp_path / "atoms.fifo"
+    os.mkfifo(fifo)
+    writer = threading.Thread(target=lambda: fifo.write_text(json.dumps(ATOMS_RUN), encoding="utf-8"))
+    writer.start()
+    out = tmp_path / "grounded.json"
+    args = argparse.Namespace(tool=["git"], header=None, shared_lib=None, prefix=None, tool_version=None,
+                              atoms=str(fifo), out=str(out))
+    try:
+        with mock.patch("dokimi.novelty.grounding.help_text", return_value="  --verbose  be verbose\n"):
+            cmd_novelty_ground(args)
+    finally:
+        writer.join(timeout=10)
+    grounded = json.loads(out.read_text(encoding="utf-8"))
+    assert grounded["schema_version"] == ATOMS_RUN["schema_version"]
+    assert len(grounded["atoms"]) == len(ATOMS_RUN["atoms"])
+
+
 # ---- A file without its stamp ------------------------------------------------------------------------------------
 
 
