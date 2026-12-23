@@ -161,7 +161,7 @@ def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool
     for ev in events:
         if ev.get("denied"):
             continue
-        if ev.get("rc") not in (0, None):  # failed: only a ``globbed`` kept on it (cli_traces.failed_glob) shows the file
+        if ev.get("rc") not in (0, None):  # non-zero exit: only a ``globbed`` kept on it (cli_traces.failed_glob) shows the file
             if ev.get("kind") == "command" and _globbed(installed, ev):
                 return True
             continue

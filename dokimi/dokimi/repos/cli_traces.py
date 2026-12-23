@@ -235,21 +235,26 @@ def drop_failed_searches(events: list[dict[str, Any]]) -> None:
 
 
 def drop_failed_globs(events: list[dict[str, Any]]) -> None:
-    """A command that failed (:func:`failed_glob`) showed no file of its glob operands: it has no ``globbed``. An exit that
-    only a Copilot ``success`` flag implied (``rc_from``) is not a known one."""
+    """A command whose exit says its glob operands showed no file (:func:`failed_glob`) has no ``globbed``."""
     for event in events:
-        if event.get("globbed") and event.get("kind") == "command" and failed_glob(str(event["text"]), event.get("rc"), "rc_from" not in event):
+        if event.get("globbed") and event.get("kind") == "command" and failed_glob(str(event["text"]), event.get("rc")):
             del event["globbed"]
 
 
-def failed_glob(script: str, rc: Any, exit_known: bool) -> bool:
-    """Whether a command that printed its glob operands failed. Any non-zero exit says so, but one of a last part that pipes
-    the printer on (``cat .claude/skills/*/SKILL.md | head``): under ``pipefail`` its 141 is ``cat`` stopped by the closed
-    pipe after it showed its files, so it failed only on ``rc`` 1 with the exit known (``exit_known`` false: Claude Code says
-    only that the call failed), as in :func:`_failed_read`."""
-    if rc in (None, 0):
+def failed_glob(script: str, rc: Any) -> bool:
+    """Whether the exit says a command's glob operands showed no file. Exit 1 does not: ``cat x/*`` prints its files and exits 1 on
+    a subfolder, so they stay, as :func:`_failed_read` keeps the reads of several operands. They also stay after a part that is no
+    ``cd`` or activate (the exit may not be the printer's) and on a last part piped on (under ``pipefail``, 141 once ``head``
+    closed the pipe). Claude Code gives no exit code, so its error is ``rc`` 1 here."""
+    if rc in (None, 0, 1) or not _only_setup_before_last(script):
         return False
-    return not (_walk_script(script, "")[1].cut and not (exit_known and rc == 1))
+    return not _walk_script(script, "")[1].cut
+
+
+def _only_setup_before_last(script: str) -> bool:
+    """Whether every part before the last is surely a ``cd`` or a virtualenv's activate."""
+    parts = [p for p in (_ungrouped(part.text) for part in split_script(script)) if p]
+    return all(_is_cd(p) or _is_activate(p) for p in parts[:-1])
 
 
 def failed_search(script: str, rc: Any, exit_known: bool = True) -> bool:
@@ -284,8 +289,7 @@ def _failed_read(script: str, rc: Any, exit_known: bool = True) -> bool:
     (``X="a b" cd sub`` and ``source 'my env/bin/activate'`` are surely a ``cd`` and an activate). A brace group's
     braces are not parts: ``{ cat AGENTS.md; }`` and ``cd sub && { cat AGENTS.md; }`` are one read.
     """
-    parts = [p for p in (_ungrouped(part.text) for part in split_script(script)) if p]
-    if rc in (None, 0) or not all(_is_cd(p) or _is_activate(p) for p in parts[:-1]):
+    if rc in (None, 0) or not _only_setup_before_last(script):
         return False
     walk = _walk_script(script, "")[1]
     if walk.cut and not (exit_known and rc == 1):

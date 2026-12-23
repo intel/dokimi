@@ -325,16 +325,16 @@ def skill_usage(events: list[dict[str, Any]], installed: list[str], expected: st
                 resolve: Callable[[str], str | None] | None = None) -> dict[str, Any]:
     """Which installed skills the agent used: a ``Skill`` tool call naming it, a read of its ``SKILL.md``, or a command
     whose glob operand (``globbed``: ``cat .claude/skills/x/*``) matches its ``SKILL.md`` as the shell matches it
-    (:func:`~dokimi.repos.shell_glob.shell_glob_listed`); neither refused nor failed. ``resolve`` follows the workspace's
-    links for a read path with a ``..`` in it.
+    (:func:`~dokimi.repos.shell_glob.shell_glob_listed`). A refused call counts for nothing, a failed one only for the
+    ``globbed`` its command event kept. ``resolve`` follows the workspace's links for a read path with a ``..`` in it.
 
     ``skill_invoked``: the expected skill was used (any installed one when the task names none);
     ``skill_selected_correct``: the expected skill was the first one used, ``None`` without one.
     """
     used: list[str] = []
     for e in events:
-        # a refused or failed call ran or showed no skill; a command's ``globbed`` is already left off one that failed
-        # (cli_traces.failed_glob), and stays on a pipeline whose exit is ``head``'s closing the pipe (141)
+        # a refused or failed call ran or showed no skill; a command's ``globbed`` is already left off one whose exit says
+        # its files were not shown (cli_traces.failed_glob)
         if e.get("denied") or (e.get("rc") not in (0, None) and e.get("kind") != "command"):
             continue
         for name in _event_skills(e, installed, resolve):

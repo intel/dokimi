@@ -26,7 +26,7 @@ subagent made carries ``agent``: the id of the parent's tool call that started i
 A shell command that only prints files (:func:`~dokimi.repos.shell_walk.shell_reads`) also gives a
 ``read`` event per file, before its ``command`` event: a Codex or Copilot shell command, and
 Claude Code's ``Bash`` tool. A glob operand of such a command gives no ``read`` event: its ``command`` event lists it in
-``globbed``, kept and dropped as a relative read is. Claude Code keeps the shell's directory from one ``Bash`` call to the
+``globbed``, a relative one left out as a relative read is after the shell moved. Claude Code keeps the shell's directory from one ``Bash`` call to the
 next, so once any call ran a ``cd`` in that shell (not in a subshell, a pipeline or a background
 job), or called a function that it defined with a ``cd`` in its body, later relative
 reads are not recorded, the parent's and every subagent's alike: subagents may
@@ -56,7 +56,7 @@ from dokimi.context.trace import parse_trace
 from dokimi.digest import digest_text
 from dokimi.measure import is_finite
 
-from .cli_traces import _failed_read, codex_json, copilot_json, failed_glob, failed_search, shell_walked
+from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
 from .turn_events import claude_events, usage_remainder
 from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path
 
@@ -302,10 +302,9 @@ def _note_searched(call: _BashCall, moved: bool) -> None:
 
 
 def _note_globbed(call: _BashCall, moved: bool) -> None:
-    """Put the glob operands of the call's printers on its command event, as reads are kept: not a relative one after the shell moved,
-    and none for a call that failed (:func:`~dokimi.repos.cli_traces.failed_glob`; any error is rc 1 of an unknown exit here)."""
-    failed = call.result == "error" and failed_glob(call.text, 1, exit_known=False)
-    kept = [] if failed else [rel for raw, rel in call.globbed if not (moved and not raw.startswith("/"))]
+    """Put the glob operands of the call's printers on its command event: not a relative one after the shell moved. A failed call
+    keeps them, as its error does not say that no file was shown (:func:`~dokimi.repos.cli_traces.failed_glob`)."""
+    kept = [rel for raw, rel in call.globbed if not (moved and not raw.startswith("/"))]
     if kept:
         call.event["globbed"] = kept
 

@@ -280,10 +280,11 @@ def test_a_piped_read_or_a_glob_past_a_cd_is_exposure_on_the_events_a_trace_give
     assert entry["exposed"] == 10
 
 
-def test_a_glob_past_a_cd_whose_command_failed_is_no_exposure(tmp_path):
+def test_a_glob_past_a_cd_whose_command_failed_is_exposure(tmp_path):
+    # cat exits 1 on a subfolder after it showed the files
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=_bash_events("cd .claude/skills/xpu && cat *", True)),
                                _static(_at("--privileged"))))["arms"]
-    assert entry["exposed"] == 0
+    assert entry["exposed"] == 10
 
 
 def test_a_globbed_pipe_into_head_is_exposure_on_a_claude_code_error(tmp_path):

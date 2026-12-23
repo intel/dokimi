@@ -146,9 +146,15 @@ def test_each_shape_counts_the_skill_when_it_shows_its_skill_md(command, reads, 
     assert _used(events)["skill_invoked"] is used
 
 
-@pytest.mark.parametrize("command", [f"cat {F}", f"cat {G}", "cd .claude/skills/x && cat *"])
-def test_a_failed_call_of_a_one_file_read_or_a_glob_shows_no_skill(command):
-    assert _used(_claude((command, "error")))["skills_used"] == []
+def test_a_failed_call_of_a_one_file_read_shows_no_skill():
+    assert _used(_claude((f"cat {F}", "error")))["skills_used"] == []
+
+
+@pytest.mark.parametrize("command", [f"cat {G}", "cd .claude/skills/x && cat *", f"set -o pipefail; cat {G} | head -80"])
+def test_a_failed_claude_code_call_keeps_its_glob_as_cat_exits_1_on_a_subfolder(command):
+    events = _claude((command, "error"))
+    assert [e.get("globbed") for e in events if e["kind"] == "command"] == [[G]]
+    assert _used(events)["skills_used"] == ["x"]
 
 
 @pytest.mark.parametrize("command", [f"cat {F}", f"cat {F} | head -80", f"cat {G}", f"head -n 100 {F} | cat"])
@@ -195,12 +201,18 @@ def test_a_piped_read_fails_only_on_a_known_exit_of_1(command, rc, reads):
 @pytest.mark.parametrize(("command", "rc", "used"), [
     (f"cat {G} | head -80", 0, ["x"]),
     (f"cat {G} | head -80", 141, ["x"]),  # pipefail: cat stopped by the closed pipe after it showed the skill
-    (f"cat {G} | head -80", 1, []),  # pipefail: cat failed
-    (f"cat {G} | head -80", 2, ["x"]),  # an exit other than 1 does not say cat failed
+    (f"cat {G} | head -80", 1, ["x"]),  # pipefail: cat showed the skill and exited 1 on a subfolder
+    (f"cat {G} | head -80", 2, ["x"]),
+    (f"cat {G}", 1, ["x"]),  # cat prints SKILL.md, then "Is a directory"
+    (f"head -n 100 {G}", 1, ["x"]),
+    (f"cat {G}; make test", 2, ["x"]),  # the exit is make's, after cat showed the files
+    (f"ls; cat {G}", 2, ["x"]),  # a part before that is no cd: its exit may be the one
     (f"cat {G}", 141, []),
-    (f"cat {G}", 1, []),
+    (f"cat {G}", 2, []),
+    ("cd .claude/skills/x && cat *", 2, []),
+    (f"sed -n 1,5p {G}", 4, []),  # sed stops at a subfolder
 ])
-def test_a_globbed_pipe_into_head_counts_on_exit_141_not_on_a_known_failure(command, rc, used):
+def test_a_globbed_command_keeps_its_glob_unless_its_exit_says_no_file_was_shown(command, rc, used):
     events = _codex(command, rc)
     assert [e.get("globbed") for e in events if e["kind"] == "command"] == [[G] if used else None]
     assert _used(events)["skills_used"] == used
@@ -228,12 +240,13 @@ def test_a_copilot_bash_call_carries_its_glob_operands_and_a_piped_read_survives
 
 
 @pytest.mark.parametrize(("command", "success", "code", "globbed"), [
-    (f"cat {G} | head", False, None, [G]),  # only the success flag: the exit is not known, so 141 is possible
-    (f"cat {G} | head", False, 1, None),  # a known exit of 1
+    (f"cat {G} | head", False, None, [G]),
     (f"cat {G} | head", False, 141, [G]),
-    (f"cat {G}", False, None, None),
+    (f"cat {G}", False, None, [G]),  # only the success flag: read as exit 1
+    (f"cat {G}", False, 1, [G]),
+    (f"cat {G}", False, 2, None),
 ])
-def test_a_copilot_globbed_pipe_into_head_counts_on_an_inferred_failure(command, success, code, globbed):
+def test_a_copilot_globbed_command_keeps_its_glob_on_an_inferred_failure_or_exit_1(command, success, code, globbed):
     lines = [{"type": "tool.execution_start", "data": {"toolName": "bash", "toolCallId": "a", "arguments": {"command": command}}},
              {"type": "tool.execution_complete", "data": {"toolCallId": "a", "success": success,
                                                           **({"shellExecution": {"exitCode": code}} if code else {})}}]
