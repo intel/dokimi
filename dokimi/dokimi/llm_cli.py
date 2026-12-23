@@ -229,7 +229,7 @@ def _count(value: Any) -> int:
     if isinstance(value, float) and not value.is_integer():  # int(3.5) would be 3; NaN and infinities too
         return 0
     try:
-        count = int(value)
+        count = int(value)  # count-ok: this is the reader; it returns 0 for what is not a whole number of 0 or more
     except (TypeError, ValueError, OverflowError):  # None, "n/a", a list
         return 0
     return max(count, 0)

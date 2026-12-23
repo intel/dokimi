@@ -1,11 +1,1 @@
-{
- "dokimi/harnesses/claude_json.py": 1,
- "dokimi/harnesses/command.py": 1,
- "dokimi/harnesses/egress_proxy.py": 1,
- "dokimi/harnesses/fidelity.py": 1,
- "dokimi/harnesses/null_check.py": 2,
- "dokimi/harnesses/runner.py": 2,
- "dokimi/harnesses/tbench_v1.py": 3,
- "dokimi/harnesses/trigger_probe.py": 3,
- "dokimi/llm_cli.py": 1
-}
+{}

@@ -297,6 +297,13 @@ def test_kill_strays_ends_a_backgrounded_process_left_in_the_workspace(tmp_path)
 
 
 @pytest.mark.skipif(not Path("/proc/self/cwd").exists(), reason="reads /proc")
+def test_kill_strays_spares_the_process_that_calls_it(tmp_path, monkeypatch):
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    assert tp.kill_strays(tmp_path) == []
+
+
+@pytest.mark.skipif(not Path("/proc/self/cwd").exists(), reason="reads /proc")
 def test_run_query_kills_what_the_run_left_in_its_workspace_only(tmp_path):
     import shutil
     import subprocess
