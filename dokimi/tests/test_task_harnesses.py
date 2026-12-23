@@ -747,9 +747,10 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, monkeypat
 
 
 # A `harbor` that on SIGTERM takes a moment to remove its trial container (a marker file); `up` fires the
-# timeout once its trap, line and trial exist (a SIGTERM before `sleep` misses it, which holds the 60 s grace).
+# timeout once its trap, line and trial exist. dash loses the group's SIGTERM when it reaches the forked
+# `sleep` before its exec, and the sleep would hold stdout through the 60 s grace: the trap kills it.
 _HARBOR_THAT_CLEANS_UP = """for a; do last=$a; done
-trap 'sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
+trap 'kill -KILL $! 2>/dev/null; sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
 echo "trial running"
 sleep 60 &
 echo u > "$last/up"
