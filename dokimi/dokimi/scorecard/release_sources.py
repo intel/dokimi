@@ -344,8 +344,8 @@ class _Lead(HTMLParser):
             self.title += data
         elif self._active is not None:
             self.parts[-1] += data
-        elif self._div_depth and data.strip():
-            self._active = "div"
+        elif (self._div_depth or self._landmark is not None) and data.strip():
+            self._active = "div"  # Bare text in the open landmark is a block, as in a `div` (`<main>`, `role="main"`).
             self._add_part(data)
 
     def take_inline_text(self) -> str:

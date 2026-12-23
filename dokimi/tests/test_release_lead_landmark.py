@@ -236,6 +236,15 @@ def test_text_before_a_landmark_opened_over_an_open_paragraph_is_outside_it():
     assert _lead("<div><p>Before<main>Inside text</main></div>") == ("Page", "Inside text")
 
 
+@pytest.mark.parametrize("landmark", ["main", "article role='main'", "section role='main'", "div role='main'"])
+def test_bare_text_in_a_landmark_is_a_block_whatever_its_tag(landmark):
+    """automation.md, `retirements`: the blocks are read "from inside" a `main` element or `role="main"`, so text placed
+    directly in the landmark is a block whether the landmark is a `div` or not."""
+    tag = landmark.split()[0]
+    body = f"<div><p>Announcement</p></div><{landmark}>This package is archived; use X.</{tag}><p>After</p>"
+    assert _lead(body) == ("Page", "This package is archived; use X.")
+
+
 def test_a_role_attribute_with_no_value_is_no_landmark():
     """automation.md, `retirements`: only `role="main"` marks the content: a bare `role` does not."""
     assert _lead("<p>Before</p><div role><p>Inside</p></div>") == ("Page", "Before Inside")
