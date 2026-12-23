@@ -101,6 +101,7 @@ FIELDS: dict[str, KindFields] = {
     "task_inspect": KindFields(subject=("root",), counts=("items",)),
     "cli_routes": KindFields(counts=("roots", "leaves", "tombstones")),
     "report_summary": KindFields(counts=("checks", "subjects")),
+    "context_trace_summary": KindFields(counts=("traces",)),
     "repo_ledger": KindFields(counts=("rules",)),
     "headroom": KindFields(counts=("items", "inputs")),
     "arms_reps": KindFields(subject=("library_name",), counts=("arms", "inputs")),
