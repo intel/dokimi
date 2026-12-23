@@ -32,7 +32,7 @@ CONFIDENCE = 0.95
 #: Fewer shared queries than this and the interval is not read as significant: a few queries
 #: that move alike give a narrow interval that the queries cannot back.
 MIN_QUERIES_SIGNIFICANT = 5
-#: A zero-width interval means every query moved alike, which is a sign test: it rejects at 5% from 6 queries (p = 2/2**6), not at 5 (p = 2/2**5 = 0.0625).
+#: Equal deltas (open ends) mean every query moved alike, which is a sign test: it rejects at 5% from 6 queries (p = 2/2**6), not at 5 (p = 2/2**5 = 0.0625).
 MIN_QUERIES_ZERO_WIDTH = 6
 SEED = 0
 
@@ -118,9 +118,11 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     The interval is the Student-t interval at :data:`CONFIDENCE` of the per-query deltas
     (:func:`dokimi.eval.stats.mean_ci`), clipped to [-1, 1]; without SciPy it is a percentile
     bootstrap of :data:`RESAMPLES` resamples from ``seed``. Queries that all move by the same
-    amount give a zero-width interval at that amount. ``significant`` is that the interval
-    excludes 0 before its ends are rounded to four places, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries, or on
-    :data:`MIN_QUERIES_ZERO_WIDTH` or more when the per-query deltas are all the same.
+    amount would give a zero-width interval at that amount, which is no 95% range of the delta:
+    ``ci_low`` and ``ci_high`` are then ``None`` (open), beside the ``delta`` (#2114).
+    ``significant`` is that the interval excludes 0 before its ends are rounded to four places, on
+    :data:`MIN_QUERIES_SIGNIFICANT` or more queries; when the per-query deltas are all the same, it is
+    the sign test of :data:`MIN_QUERIES_ZERO_WIDTH` or more queries that all moved the same way.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
     return _paired(baseline_rows, ablated_rows, seed)[0]
@@ -141,15 +143,17 @@ def _paired(baseline_rows: list[dict], ablated_rows: list[dict], seed: int) -> t
     low, high = ci["lo"], ci["hi"]  # unrounded: the verdict reads these, the saved ends are rounded for display
     constant = max(per_query) - min(per_query) <= 1e-9  # mutation-ok[shift-boundary]: a spread of exactly 1e-9 needs rates no hits/attempts ratio gives
     # mutation-ok[drop-clause]: mean_ci calls a sample degenerate at the same 1e-9 spread, so the second clause only guards a rounding edge of that rule
-    floor = MIN_QUERIES_ZERO_WIDTH if constant or ci.get("method") == "degenerate" else MIN_QUERIES_SIGNIFICANT
+    tied = constant or ci.get("method") == "degenerate"
+    floor = MIN_QUERIES_ZERO_WIDTH if tied else MIN_QUERIES_SIGNIFICANT
     paired = {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,
         "baseline_rate": round(fmean(base[q] for q in shared), 4),
         "ablated_rate": round(fmean(arm[q] for q in shared), 4),
         "delta": round(fmean(per_query), 4),
-        "ci_low": round(low, 4),
-        "ci_high": round(high, 4),
+        # every query moved alike: a zero-width interval there is no 95% range of the delta, so both ends are open (#2114)
+        "ci_low": None if tied else round(low, 4),
+        "ci_high": None if tied else round(high, 4),
         "significant": len(shared) >= floor and (low > 0 or high < 0),
         "queries_worse": sum(d < 0 for d in per_query),
         "queries_better": sum(d > 0 for d in per_query),

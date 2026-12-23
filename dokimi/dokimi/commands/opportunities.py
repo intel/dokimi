@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 from dokimi import cli_flags, llms_txt, opportunities
-from dokimi.artifacts import schema_errors
+from dokimi.artifacts import checked_if_stamped, schema_errors
 from dokimi.commands._output import write_report_text
 from dokimi.files import InputError
 
@@ -64,6 +64,7 @@ def _read(path: str, repository: str | None) -> tuple[str, list[opportunities.Op
         return "catalog_eval", opportunities.from_catalog_eval(data)
     if version == "judge_validity.v1":
         return "judge_validity", opportunities.from_judge_validity(data)
+    checked_if_stamped("novelty", data, path)  # a stamped file is the artifact it names
     if isinstance(data, dict) and isinstance(data.get("paired"), dict):
         try:
             return "novelty", opportunities.from_novelty(data)

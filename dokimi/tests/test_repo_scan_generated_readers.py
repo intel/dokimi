@@ -326,13 +326,93 @@ def test_a_directory_claim_is_not_settled_by_a_template(tmp_path, capsys):
 EXTENSION = "py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
 
 
-def test_a_meson_extension_module_declares_no_cython_output(tmp_path, capsys):
-    # contract: ".gitignore paragraph": Meson writes the C file of a `.pyx` source in a directory named after the extension's file name (its ABI tag and platform), which no scan knows
+def test_a_meson_extension_module_declares_the_c_file_cython_writes_for_its_pyx_source(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a Meson `extension_module` with a literal `.pyx` source declares `<file name>.c`, as Meson's Cython step names it
     files = {"meson.build": EXTENSION, "src/_impl.pyx": ""}
-    assert generated._meson("meson.build", EXTENSION) == []
-    assert generated._meson("meson.build", "extension_module('m', 'a/m.pyx')\n") == []
-    for n, path in enumerate(("_impl.p/_impl.pyx.c", "_impl.c")):
-        assert _status(tmp_path / str(n), capsys, files, path)[1:] == ("unresolved", f"tried {path}")
+    assert [(o.name, o.path, o.kind, o.target, o.line) for o in generated._meson("meson.build", EXTENSION)] == [
+        ("_impl.pyx.c", "_impl.pyx.c", "extension_module", "_impl", 2)]
+    assert [o.path for o in generated._meson("sub/meson.build", "extension_module('m', 'a/m.pyx')\n")] == ["sub/m.pyx.c"]
+    assert _status(tmp_path, capsys, files, "_impl.pyx.c")[1:] == (
+        "unresolved", f"tried _impl.pyx.c; meson.build:2 (`extension_module` `_impl`){GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "_impl.pyx.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "_impl.pyx.cpp")[1] == "unresolved"
+    assert "extension_module" not in _status(tmp_path / "c", capsys, files, "_impl.pyx.cpp")[2]
+    assert "extension_module" not in _status(tmp_path / "d", capsys, files, "_impl.c")[2]
+
+
+@pytest.mark.parametrize("override", ["override_options: ['cython_language=cpp']", "override_options: 'cython_language=cpp'",
+                                      "override_options: ['warning_level=3', 'cython_language=cpp']"])
+def test_a_meson_extension_module_with_cython_language_cpp_declares_the_cpp_file_only(override):
+    # contract: ".gitignore paragraph": with `override_options: ['cython_language=cpp']` Cython writes `<file name>.cpp`, not `.c`
+    assert [o.name for o in generated._meson("meson.build", f"py.extension_module('m', 'm.pyx', {override})\n")] == ["m.pyx.cpp"]
+
+
+@pytest.mark.parametrize("meson", [
+    "py.extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n",
+    "py.extension_module('m', 'm.pyx', override_options: [opt])\n",
+    "py.extension_module('m', 'm.pyx', override_options: 'cython_language=cpp' + x)\n",
+    "py.extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n",
+    "py.extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n",
+])
+def test_a_meson_extension_module_without_the_literal_cpp_option_declares_the_c_file(meson):
+    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.pyx.c"]
+
+
+@pytest.mark.parametrize("meson", [
+    "py.extension_module('m', src)\n",
+    "py.extension_module('m', 'a/' + name + '.pyx')\n",
+    "py.extension_module('m', 'a' + '.pyx')\n",
+    "py.extension_module('m', files('m.pyx'))\n",
+    "py.extension_module('m', ['m.pyx'] + extra)\n",
+    "py.extension_module('m', [x, 'm.pyx'][0])\n",
+    "py.extension_module('m', ['m.py', 'm.c', 'm.pxd', '.pyx'])\n",
+    "py.extension_module('m', 'm.py')\n",
+    "py.extension_module('m.pyx')\n",
+    "py.extension_module('m.pyx', 'm.c')\n",
+    "py.extension_module('m', include_directories: 'm.pyx')\n",
+    "# py.extension_module('m', 'm.pyx')\n",
+    "py.extension_module()\n",
+])
+def test_a_meson_extension_module_with_no_literal_pyx_source_declares_nothing(meson):
+    # contract: ".gitignore paragraph": a computed source, a `.py` source and a non-literal list declare nothing
+    assert generated._meson("meson.build", meson) == []
+
+
+def test_a_meson_file_that_ends_on_a_function_name_declares_nothing():
+    # contract: only a call is read; a name that is the last token of the file has no `(` after it
+    assert generated._meson("meson.build", "executable") == []
+    assert generated._meson("meson.build", "x = 1\nextension_module") == []
+
+
+def test_a_meson_extension_module_with_a_bare_override_options_name_still_declares_its_c_file():
+    # contract: only `override_options: <value>` is the option; the name alone, with no colon after it, is read as no option
+    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx', override_options)\n")] == ["m.pyx.c"]
+
+
+def test_a_meson_extension_module_whose_name_is_not_one_string_declares_its_file_with_no_target_name():
+    # contract: the target name is the first argument only when it is one literal string
+    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m' + x, 'm.pyx')\n")] == [("m.pyx.c", "")]
+    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx')\n")] == [("m.pyx.c", "m")]
+
+
+def test_a_directory_the_gitignore_ignores_above_the_base_is_not_a_build_directory_below_it(tmp_path):
+    # contract: the build directory is one below the base; an ignored directory that holds the base is no part of the path below it
+    files = {"meson.build": "", ".gitignore": "gone/\n"}
+    assert _below(tmp_path, files, "gone/sub", "gone/sub/gen.h") == ""
+    assert _below(tmp_path / "b", files, "", "gone/gen.h") == "gen.h"
+
+
+def test_an_unanchored_ignore_rule_inside_the_build_directory_does_not_make_it_a_longer_prefix(tmp_path, capsys):
+    # contract: ".gitignore paragraph": the ignored directory is the build directory only when it is the first segment below the base
+    gen = {"AGENTS.md": "- See `build/gen/x.h`.\n", ".gitignore": "gen/\n", "gen/meson.build": "custom_target('g', output: 'x.h', command: [p])\n", "a.c": ""}
+    code, claims = _run(tmp_path, capsys, gen, 'generated = "ignore"\n')
+    assert (code, claims["build/gen/x.h"]["generated"]) == (0, "gen/meson.build:1 (`custom_target` `g`)")
+    root = {**gen, "meson.build": "custom_target('r', output: 'x.h', command: [p])\n", "gen/meson.build": ""}
+    code, claims = _run(tmp_path / "r", capsys, root, 'generated = "ignore"\n')
+    assert "generated" not in claims["build/gen/x.h"]
+    assert _below(tmp_path / "b", {".gitignore": "gen/\n", "a.c": ""}, "", "build/gen/x.h") == "gen/x.h"
+    assert _below(tmp_path / "c", {".gitignore": "gen/\n", "a.c": ""}, "", "gen/x.h") == "x.h"
+    assert _below(tmp_path / "d", {".gitignore": "out/debug/\n", "a.c": ""}, "", "out/debug/x.h") == "debug/x.h"
 
 
 def test_only_the_meson_functions_are_read_after_no_dot():
@@ -341,6 +421,10 @@ def test_only_the_meson_functions_are_read_after_no_dot():
              "x.generator(p, output: 'c.h')\nconfigure_file(output: 'd.h')\n")
     assert [o.name for o in generated._meson("meson.build", meson)] == ["d.h"]
 
+
+def test_a_meson_function_name_not_followed_by_a_parenthesis_declares_nothing():
+    # contract: only a call is read; a function name inside a list is not one, whatever string follows it
+    assert generated._meson("meson.build", "names = [executable]\n'z', 'main.c'\n") == []
 
 
 @pytest.mark.parametrize("meson", [
@@ -438,6 +522,20 @@ def test_a_cmake_executable_is_not_declared_when_the_tree_sets_the_runtime_outpu
     assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
     own = {"sub/CMakeLists.txt": setting + "add_executable(toy_tests main.c)\n", "sub/main.c": ""}
     assert _status(tmp_path / "own", capsys, own, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
+@pytest.mark.parametrize("own", [
+    'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\nadd_executable(toy_tests main.c)\n',
+    'add_executable(toy_tests main.c)\nset(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n',
+])
+def test_a_cmake_executable_is_not_declared_whatever_the_order_or_directory_of_the_runtime_directory_set(tmp_path, capsys, own):
+    # contract: ".gitignore paragraph": any `set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ...)` of the tree, before or after the target, above, below or beside it, leaves the executables out
+    sub = {"sub/CMakeLists.txt": own, "sub/main.c": ""}
+    assert _status(tmp_path, capsys, sub, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+    sibling = {"a/CMakeLists.txt": own, "a/main.c": "", "b/CMakeLists.txt": "add_executable(toy_tests main.c)\n", "b/main.c": ""}
+    assert _status(tmp_path / "s", capsys, sibling, "b/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+    deeper = {"sub/CMakeLists.txt": own, "sub/main.c": "", "sub/inner/CMakeLists.txt": "add_executable(toy_tests main.c)\n", "sub/inner/main.c": ""}
+    assert _status(tmp_path / "d", capsys, deeper, "sub/inner/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
 
 
 def test_a_cmake_executable_is_declared_when_only_a_comment_or_another_variable_names_the_runtime_directory(tmp_path, capsys):
@@ -539,3 +637,149 @@ def test_a_generator_assigned_across_a_continued_line_settles_its_output(tmp_pat
     meson = "g = \\\n  generator(p, output: '@BASENAME@.h')\ng.process('a.in')\n"
     files = {"sub/meson.build": meson, "sub/a.in": ""}
     assert _status(tmp_path, capsys, files, "sub/a.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+GEN_H = {"meson.build": "custom_target('g', output: 'gen.h', command: [p])\n", "src/a.c": ""}
+GEN_H_RULE = "meson.build:1 (`custom_target` `g`)"
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n", "/build\n"])
+def test_a_path_through_the_build_directory_gets_the_rule_of_the_output_it_names(tmp_path, capsys, gitignore):
+    # contract: ".gitignore paragraph": a path equal to a declared output's path below a leading build directory is `unresolved` with the rule, and `generated = "ignore"` settles it
+    files = {**GEN_H, **({".gitignore": gitignore} if gitignore else {})}
+    code, status, why = _status(tmp_path, capsys, files, "build/gen.h")
+    assert (code, status) == (0, "unresolved")
+    assert why.endswith(f"; {GEN_H_RULE}{GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "build/gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_nested_output_named_through_the_build_directory_gets_the_rule_of_its_target(tmp_path, capsys, gitignore):
+    files = {"tests/CMakeLists.txt": "add_executable(toy_tests main.cpp)\n", "tests/main.cpp": "", **({".gitignore": gitignore} if gitignore else {})}
+    rule = "tests/CMakeLists.txt:1 (`add_executable` `toy_tests`)"
+    code, claims = _run(tmp_path, capsys, {"AGENTS.md": "- Run `build/tests/toy_tests`.\n", **files})
+    claim = claims["build/tests/toy_tests"]
+    assert (code, claim["status"], claim["generated"]) == (0, "unresolved", rule)
+    assert ("gitignore" in claim) == bool(gitignore)
+    assert claim["why"].endswith(f"; {rule}{GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "build/tests/toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize(("gitignore", "claim"), [
+    ("dist/\n", "dist/gen.h"),
+    ("gen.h\n", "out/gen.h"),
+    ("# build/\n", "build/gen.h"),
+])
+def test_a_leading_directory_the_gitignore_ignores_or_a_build_directory_name_is_taken_off(tmp_path, capsys, gitignore, claim):
+    status = _status(tmp_path, capsys, {**GEN_H, ".gitignore": gitignore}, claim, 'generated = "ignore"\n')
+    assert status[:2] == (0, "unresolved_ignored")
+    assert GEN_H_RULE in status[2]
+
+
+@pytest.mark.parametrize("name", ["build", "_build", "builddir", "out"])
+def test_each_build_directory_name_is_taken_off_without_a_gitignore(tmp_path, capsys, name):
+    assert _status(tmp_path, capsys, GEN_H, f"{name}/gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize("claim", ["dist/gen.h", "buildx/gen.h", "x/build/gen.h", "build.d/gen.h"])
+def test_a_leading_directory_that_is_neither_ignored_nor_a_build_directory_name_is_kept(tmp_path, capsys, claim):
+    code, status, why = _status(tmp_path, capsys, GEN_H, claim, 'generated = "ignore"\n')
+    assert (code, status, why) == (0, "unresolved", f"tried {claim}")
+
+
+def test_a_path_that_is_only_the_build_directory_is_not_taken_off_to_an_empty_path(tmp_path, capsys):
+    # an output of a `.cmake` module has no known path, so it sits under "", which an empty path would match
+    files = {"cmake/m.cmake": "configure_file(a.h.in gen.h)\n", ".gitignore": "build/\n"}
+    from dokimi.repos.l0.adapters import _build_names
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert generated.outputs(scan, _build_names)[1].keys() == {""}
+    assert [generated.rule_for(scan, _build_names, [p], "") for p in ("build", "out", "build/gen.h")] == ["", "", ""]
+    code, claims = _run(tmp_path / "b", capsys, {"AGENTS.md": "- See `build/` and `build/gen.h`.\n", **files})
+    assert [("generated" in c) for k, c in claims.items() if k.startswith("build")] == [False, False]
+    assert code == 0
+
+
+def test_rule_for_reads_a_path_below_the_build_directory_from_the_root_of_a_scan_that_has_tried_no_path(tmp_path):
+    from dokimi.repos.l0.adapters import _build_names
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for rel, text in GEN_H.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert not hasattr(scan, "bases")
+    assert generated.rule_for(scan, _build_names, ["build/gen.h"], "") == GEN_H_RULE
+
+
+def _below(tmp_path, files: dict[str, str], base: str, path: str) -> str:
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return generated._below_build_dir(Scan(WorkTree(tmp_path), frozenset()), base, path)
+
+
+def test_a_path_outside_the_base_or_with_no_build_directory_has_nothing_left(tmp_path):
+    # contract: the result is the path below the build directory, or "" (never None) when it has none
+    assert _below(tmp_path, GEN_H, "sub", "other/build/gen.h") == ""
+    assert _below(tmp_path / "b", GEN_H, "", "xgen.h") == ""
+    assert _below(tmp_path / "c", GEN_H, "", "build/gen.h") == "gen.h"
+
+
+def test_a_directory_below_the_base_that_the_tree_holds_is_no_build_directory(tmp_path):
+    # contract: a leading directory the tree holds is a source directory, also when a nested base is in front of it
+    files = {"sub/meson.build": "", "sub/dist/tool.sh": "", ".gitignore": "dist/\n"}
+    assert _below(tmp_path, files, "sub", "sub/dist/gen.h") == ""
+    assert _below(tmp_path / "b", {**files, ".gitignore": "gone/\n"}, "sub", "sub/gone/gen.h") == "sub/gen.h"
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_build_directory_name_the_tree_holds_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys, gitignore):
+    # contract: "any other path under a directory the tree holds is a rename": a tracked `build/` is no build directory, ignored or not
+    ignore = {".gitignore": gitignore} if gitignore else {}
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, "build/tool.sh": "", **ignore}, "build/gen.h", 'generated = "ignore"\n')
+    assert GEN_H_RULE not in why
+    assert (code, status) == ((0, "unresolved") if gitignore else (1, "fail"))
+
+
+def test_a_path_through_the_build_directory_that_no_output_declares_stays_as_it_was(tmp_path, capsys):
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, ".gitignore": "build/\n"}, "build/other.h", 'generated = "ignore"\n')
+    assert (code, status) == (0, "unresolved")
+    assert GEN_H_RULE not in why
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_tracked_link_to_a_directory_named_build_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys, gitignore):
+    # contract: "any other path under a directory the tree holds is a rename": a link to a directory is a directory the tree holds
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "tool.sh").write_text("", encoding="utf-8")
+    (tmp_path / "build").symlink_to("tools", target_is_directory=True)
+    ignore = {".gitignore": gitignore} if gitignore else {}
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, **ignore}, "build/gen.h", 'generated = "ignore"\n')
+    assert GEN_H_RULE not in why
+    assert (code, status) == ((0, "unresolved") if gitignore else (1, "fail"))
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_nested_guidance_path_through_the_build_directory_keeps_its_directory(tmp_path, capsys, gitignore):
+    # contract: ".gitignore paragraph": the build directory below the directory a path is tried from is taken off, and what is left stays below that directory
+    ignore = {".gitignore": gitignore} if gitignore else {}
+    nested = {"sub/AGENTS.md": "- See `build/gen.h`.\n", "sub/meson.build": "custom_target('g', output: 'gen.h', command: [p])\n", "sub/a.c": "", **ignore}
+    rule = "sub/meson.build:1 (`custom_target` `g`)"
+    code, claims = _run(tmp_path, capsys, nested, 'generated = "ignore"\n')
+    assert (code, claims["build/gen.h"]["status"], claims["build/gen.h"]["generated"]) == (0, "unresolved_ignored", rule)
+    near = {**nested, "meson.build": "custom_target('r', output: 'gen.h', command: [p])\n"}
+    assert _run(tmp_path / "n", capsys, near)[1]["build/gen.h"]["generated"] == rule
+    root_claim = {"AGENTS.md": "- See `sub/build/gen.h`.\n", "sub/a.c": "", "meson.build": "custom_target('r', output: 'gen.h', command: [p])\n", **ignore}
+    code, claims = _run(tmp_path / "r", capsys, root_claim, 'generated = "ignore"\n')
+    assert (code, claims["sub/build/gen.h"]["status"], "generated" in claims["sub/build/gen.h"]) == (0, "unresolved", False)

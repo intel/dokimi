@@ -39,15 +39,18 @@ _HTML_PREAMBLE = re.compile(
     r"""(?:[^>"']|"[^"]*"|'[^']*')*>.*?</\1\s*>)""",
     re.I | re.S,
 )
+_ASCII_SPACE = " \t\n\f\r"
+_ASCII_SPACES = re.compile(f"[{_ASCII_SPACE}]+")
 
 
 class EvidenceError(RuntimeError):
     def __init__(self, status: str, reason: str, *, http_status: int | None = None,
-                 location: str | None = None):
+                 location: str | None = None, log_tail: str | None = None):
         super().__init__(reason)
         self.status = status
         self.http_status = http_status
         self.location = location
+        self.log_tail = log_tail
 
 
 def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
@@ -212,6 +215,9 @@ class _Lead(HTMLParser):
         self._in_head = True  # HTML permits the opening <head> tag to be omitted.
         self._in_body: bool | None = None  # None until the explicit or implicit body starts.
         self._found_title = False
+        self._landmark: str | None = None  # The tag of the open main landmark, as in docs/start/automation.md.
+        self._landmark_depth = 0  # mutation-ok[delete-statement,bump-int]: set to 1 whenever a landmark opens, read only then
+        self._landmark_parts: set[int] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if not self._inline and self._in_body is None and tag not in _HTML_HEAD_TAGS and not self._skip:
@@ -230,6 +236,7 @@ class _Lead(HTMLParser):
             self._found_title = True
             self._active = tag
         elif self._in_body:
+            self._open_landmark(tag, attrs)
             self._start_body_block(tag)
 
     def _start_body_block(self, tag: str) -> None:
@@ -238,9 +245,35 @@ class _Lead(HTMLParser):
             self._active = None
         elif tag in self._TEXT:
             self._active = tag
-            self.parts.append("")
+            self._add_part("")
         elif self._active == "div" and tag in self._P_BLOCKS:
             self._active = None
+
+    def _open_landmark(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._landmark is None:
+            if tag not in self._VOID and _main_landmark(tag, attrs):
+                self._landmark, self._landmark_depth = tag, 1
+                self._active = None  # The text before the landmark ends here, so none of what follows joins it.
+        elif tag == self._landmark:
+            self._landmark_depth += 1
+
+    def _close_landmark(self, tag: str) -> None:
+        if tag == self._landmark:
+            self._landmark_depth -= 1
+            if not self._landmark_depth:
+                self._landmark = None
+                self._active = None  # An omitted `</p>` ends here: the text after the landmark is its own block.
+
+    def _add_part(self, text: str) -> None:
+        if self._landmark is not None:
+            self._landmark_parts.add(len(self.parts))
+        self.parts.append(text)
+
+    def blocks(self) -> list[str]:
+        """The text blocks inside the main landmarks when they hold one, else all (docs/start/automation.md, `retirements`)."""
+        found = [(index, part) for index, part in enumerate(self.parts) if part.strip()]
+        inside = [part for index, part in found if index in self._landmark_parts]
+        return inside or [part for _, part in found]
 
     def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if self._skip and self._inside_hidden(tag):
@@ -283,6 +316,7 @@ class _Lead(HTMLParser):
             return
         if self._inline:
             return
+        self._close_landmark(tag)
         if tag == "head":
             self._in_head = False
         elif tag == "body":
@@ -310,9 +344,9 @@ class _Lead(HTMLParser):
             self.title += data
         elif self._active is not None:
             self.parts[-1] += data
-        elif self._div_depth and data.strip():
-            self._active = "div"
-            self.parts.append(data)
+        elif (self._div_depth or self._landmark is not None) and data.strip():
+            self._active = "div"  # Bare text in the open landmark is a block, as in a `div` (`<main>`, `role="main"`).
+            self._add_part(data)
 
     def take_inline_text(self) -> str:
         text = "".join(self.parts)
@@ -353,8 +387,17 @@ def _html_lead(content: str, tag: str, lines: int) -> tuple[str, str] | None:
     page.feed(content)
     if tag in _HTML_EMBEDDABLE_HEAD and not (page.title or page.parts):
         return None  # These blocks can also appear at the start of Markdown.
-    opening = " ".join([part for part in page.parts if part.strip()][:lines])
+    opening = " ".join(page.blocks()[:lines])
     return " ".join(page.title.split()), " ".join(opening.split())
+
+
+def _main_landmark(tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+    """A `main` element, or a first ARIA role of `main` in any ASCII case (ARIA's fallback to a later role is not modelled)."""
+    if tag == "main":
+        return True
+    role = next((value for name, value in attrs if name == "role"), None) or ""
+    first = _ASCII_SPACES.split(role.strip(_ASCII_SPACE))[0]
+    return first.lower() == "main"
 
 
 def _markdown_body(content: str) -> str:
