@@ -20,6 +20,7 @@ import pytest
 
 from dokimi.repos import links, source
 from dokimi.repos.source import GitTree, SourceArgumentError, SourceError, WorkTree
+from tests.cli_inprocess import run_main
 
 
 def _repo(tmp_path: Path, links: dict[str, str]) -> Path:
@@ -266,9 +267,9 @@ def test_the_link_walk_lives_apart_so_source_stays_under_the_line_cap():
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess:
-    import sys
-    return subprocess.run([sys.executable, "cli.py", *args], capture_output=True, text=True,
-                          cwd=Path(__file__).resolve().parents[1], timeout=15)
+    """In this process: a fresh interpreter's start alone outlasted a 15 s bound on a busy runner. A read
+    blocked on a FIFO is still bounded, by pytest-timeout's SIGALRM, which interrupts it."""
+    return run_main(list(args), cwd=Path(__file__).resolve().parents[1])
 
 
 def test_a_link_to_a_file_with_a_trailing_slash_names_no_file_in_both_trees(tmp_path):
@@ -367,10 +368,7 @@ def test_a_fifo_is_not_opened_or_called_a_link(tmp_path):
 def test_repo_commands_return_on_a_fifo_guidance_file(tmp_path, command, name):
     """#1272: ``repo scan`` and ``repo budget`` on a plain directory whose guidance file is a FIFO do not block."""
     os.mkfifo(tmp_path / name)
-    try:
-        run = _cli("repo", command, str(tmp_path))
-    except subprocess.TimeoutExpired:
-        pytest.fail(f"repo {command} blocked on a FIFO {name}")
+    run = _cli("repo", command, str(tmp_path))  # blocked on the FIFO, it fails at the test's timeout
     assert "Traceback" not in run.stderr + run.stdout, run.stderr
     assert run.returncode in (0, 1, 2)
 
