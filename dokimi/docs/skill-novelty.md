@@ -841,7 +841,8 @@ python cli.py skill routing skill:path/to/skill \
 A bare path, as `SKILL` or as a `--competitors` value, is a skill: its directory or `SKILL.md`.
 As `SKILL`, a file that is not a `SKILL.md` is refused; as a competitor it is skipped with a
 warning. Pass `text:PATH` to use a file's text as a candidate. A same-name skill at a different
-path can compete if the visible name and description together differ from the gold card.
+path can compete when its description makes its visible card distinct. Every candidate
+must have a unique name and description combination.
 
 `--against <dir>` takes the competitors from a skill directory instead: every skill the catalog
 lists except the artifact itself. A `skills.yaml` at the root decides what the catalog lists;
