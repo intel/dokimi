@@ -7,33 +7,15 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterable
 from argparse import Namespace
 from pathlib import Path
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import _write_target, load_artifact, save_artifact, stamp
 from dokimi.atomic_write import publishes_by_rename, tmp_sibling
-from dokimi.commands._output import exit_on_unwritable
+from dokimi.commands._output import exit_on_unwritable, protect_inputs
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
-
-
-def _same_file(left: Path, right: Path) -> bool:
-    if os.path.realpath(left) == os.path.realpath(right):
-        return True
-    try:
-        return left.samefile(right)
-    except OSError:
-        return False
-
-
-def _protect_inputs(out: Path, inputs: Iterable[Path]) -> None:
-    rejected = out.with_name(out.name + ".rejected")
-    for source in inputs:
-        for target in (out, rejected):
-            if _same_file(target, source):
-                raise InputError(f"--out would overwrite or remove release check input {source} via {target}")
 
 
 def _prepare_output(out: Path) -> None:
@@ -65,14 +47,15 @@ def _evidence_inputs(spec: dict, spec_path: Path, base: Path) -> list[Path]:
 
 
 def _check(args: Namespace) -> None:
-    from dokimi.scorecard.release import checks
+    from dokimi.scorecard.release import checks, require_package_readmes
 
     spec = load_artifact("release_check_spec", args.spec)
+    require_package_readmes(spec)
     base = args.spec.resolve().parent
     inputs = _evidence_inputs(spec, args.spec, base)
     if args.out:
         try:
-            _protect_inputs(args.out, inputs)
+            protect_inputs(args.out, inputs, "release check")
             _prepare_output(args.out)
         except (OSError, ValueError) as exc:
             raise InputError(f"cannot write {args.out}: {exc}") from None
@@ -87,13 +70,25 @@ def _check(args: Namespace) -> None:
         cli_output.emit_leaf("release check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",
                              verdict="fail" if "FAIL" in statuses else None if "INCONCLUSIVE" in statuses else "pass")
     else:
-        for row in data["items"]:
-            reason = f" ({row['reason']})" if "reason" in row else ""
-            print(f"{row['action']} {row['status']} {row['item']}{reason}")
+        _print_rows(data["items"])
     if "FAIL" in statuses:
         sys.exit(EXIT_FAILURE)
     if "INCONCLUSIVE" in statuses:
         sys.exit(EXIT_INCONCLUSIVE)
+
+
+def _print_rows(items: list[dict]) -> None:
+    """One line per row; under it each page check that did not pass, then the kept end of a failed run's output."""
+    for row in items:
+        reason = f" ({row['reason']})" if "reason" in row else ""
+        print(f"{row['action']} {row['status']} {row['item']}{reason}")
+        for check in row.get("checks", []):
+            if check["status"] != "PASS":
+                where = "".join(f", {label}{check[key]}" for key, label in (("location", "at "), ("http_status", "HTTP "))
+                                if key in check)
+                print(f"  {check['check']} {check['status']} ({check['reason']}{where})")
+        for line in row.get("log_tail", "").splitlines():
+            print(f"  | {line}")
 
 
 def register(sub) -> None:

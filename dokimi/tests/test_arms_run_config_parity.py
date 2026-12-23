@@ -28,9 +28,9 @@ from dokimi.cli import parse_args
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
     DEFAULT_ANSWER_PROVIDER,
-    DEFAULT_GENERATOR_MODEL,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.eval import JudgePanel
 from dokimi.eval.arm_runner import ArmRunner
@@ -202,7 +202,7 @@ def _defaults(io) -> dict:
         "max_iterations": 6, "max_tokens": None, "grounded_from_topics": False,
         "stats_correction": "holm", "temperature": None, "seed": None,
         "session_turns": None, "turn_reminder": None, "judge_context_mode": "arm",
-        "doc_top_k": [5], "doc_rerank_threshold": [0.3],
+        "doc_top_k": [DEFAULT_RETRIEVAL_TOP_K], "doc_rerank_threshold": [0.3],
         "library_name": "demo", "library_id": f"local:{io['docs']}", "concurrency": 5,
         "judge": (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER, None, None), "panel": None,
         "judge_library_name": "demo", "judge_baseline_arm": "baseline", "judge_concurrency": 5,
@@ -271,14 +271,14 @@ def test_arms_run_without_judge_never_calls_it(runner_calls, io):
 
 def test_arms_run_hands_a_panel_its_roles_and_the_judge_settings(runner_calls, io):
     # --judge-model left out: parse_args puts the --judge-provider default judge in its place, not the
-    # answerer's family (a claude answerer, so the openai judge is the generator).
+    # answerer's family (a claude answerer, so the openai default judge runs).
     _run(_arms_run(io, "--judge", "--judge-panel", "technical_expert,doc_reviewer",
                    "--model", "claude-sonnet-5-5", "--judge-provider", "openai", "--judge-temperature", "1"))
 
     assert runner_calls.runs == [{
         **_defaults(io), "judge": None, "model": "claude-sonnet-5-5",
-        "panel": [("technical_expert", DEFAULT_GENERATOR_MODEL, "openai", 1.0, None),
-                  ("doc_reviewer", DEFAULT_GENERATOR_MODEL, "openai", 1.0, None)],
+        "panel": [("technical_expert", DEFAULT_JUDGE_MODEL, "openai", 1.0, None),
+                  ("doc_reviewer", DEFAULT_JUDGE_MODEL, "openai", 1.0, None)],
     }]
 
 
@@ -320,7 +320,7 @@ def test_matrix_run_hands_a_panel_its_roles_in_each_cell(runner_calls, io):
 
     assert runner_calls.runs == _cells({
         **_defaults(io), "judge": None,
-        "panel": [("technical_expert", DEFAULT_GENERATOR_MODEL, "openai", 1.0, None)],
+        "panel": [("technical_expert", DEFAULT_JUDGE_MODEL, "openai", 1.0, None)],
     })
 
 

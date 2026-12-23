@@ -286,12 +286,12 @@ not grade itself (refused unless `--allow-self-judge`), and the extractor must n
 answerer (`probe` warns when it is). Nothing else separates the extractor from the judge,
 so the same model, or one vendor family, can write the key and grade against it.
 
-Defaults, unchanged: `analyze` and `probe` leave `--extract-model` unset, and the extractor
-then is the judge. With no judge flags and the default answerer, that is
-`anthropic/claude-sonnet-5-5`, so a plain run has the extractor and the judge on one model.
+Defaults: `analyze` and `probe` leave `--extract-model` unset, and the extractor
+then is the judge. With no judge flags, that is `openai/gpt-6.2-sol`, so a plain run has the
+extractor and the judge on one model.
 `atoms` and the `shorten` adjudicator differ: there `--model` is the extractor (or the
 retention adjudicator), not the model under measurement, and it defaults to the judge model,
-`anthropic/claude-sonnet-5-5`. A plain `atoms` run therefore has the extractor and the judge on
+`openai/gpt-6.2-sol`. A plain `atoms` run therefore has the extractor and the judge on
 one model: pass `--extract-model` of another family there (`PROVIDER/MODEL` when it is not
 Anthropic's).
 
@@ -407,11 +407,11 @@ python cli.py content novelty analyze --artifact skill:path/to/skill \
     --judge openai/gpt-6.1-sol [--include-resources]
 ```
 
-With no `--judge-model`/`--judge-provider`, the judge is `anthropic/claude-sonnet-5-5`
-whatever the answerer's provider is; a Bedrock-only run adds `--judge-provider amazon-bedrock`.
+With no `--judge-model`/`--judge-provider`, the judge is `openai/gpt-6.2-sol`, unless the
+answerer is of the OpenAI family (then there is none); a Bedrock-only run adds `--judge-provider amazon-bedrock`.
 `--judge-provider` alone takes the default judge that runs on that provider; when none
-does (measuring `claude-sonnet-5-5` with `--judge-provider amazon-bedrock`, or the
-default `gpt-6.1-sol` with `--judge-provider openai`) the run exits and asks for
+does (measuring `gpt-6.2-sol` with `--judge-provider amazon-bedrock`, or an OpenAI answerer
+with `--judge-provider openai`) the run exits and asks for
 `--judge-model`.
 
 Without `--include-resources` this measures `SKILL.md` alone and prints, before spending
@@ -957,7 +957,12 @@ every skill that has queries the gold in turn, routed against the whole field. T
 JSON object of skill name to the requests that should select it, each written without the
 skill's own text. A skill named twice in the file is refused. `--out` must name a file: a directory, a
 path under a non-directory, a FIFO or device, a symlink loop (ELOOP, or WinError 1921 on Windows), or a path that refuses a trial write (an existing file opened for append, nothing truncated; a directory given a temporary file as long as the output's own name, so a name over the file system's limit is refused) is refused before any model call (the same
-check is made for a single-artifact `routing --out`); a missing parent directory is created. The output has a confusion
+check is made for a single-artifact `routing --out`); a missing parent directory is created. The file
+`skill routing` and `catalog routing` save is a `routing.v1` artifact (`dokimi/schemas/routing.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`), so
+`runs list` finds it; `mode` `all_vs_all` marks this all-skills run. Only a record with `status` `ok`, or an
+all-vs-all one with no `status`, is a finished measurement: `dokimi.artifacts.load_artifact` refuses a
+`partial` one (the cap stopped it, or a failed model call was left out of its rates) or a `no_queries` one. The output has a confusion
 matrix (gold to picked to count, with `(none)` for a query no card shares a word with or, in
 the model arm, an abstention, and `(tie)` for a query on which two or more other cards tie for
 the top lexical score, so no field order decides it), an own rate per skill, and an attractor
@@ -1039,8 +1044,9 @@ JSON; `discordant` keeps the pair counts). For example, 10 distinct queries with
 on none give p = 0.0625, not significant at 0.05, and 6 and 0 give p = 0.03125. A pair is right when
 the pick is the gold; when both runs name the same `acceptable` for it, the gold or one of those names. When
 only one run names alternatives, or the two differ, that pair is scored on the gold alone and the report prints a note, so the
-two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema, as
-for `catalog routing --out`).
+two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema). The two
+inputs are read by `mode` alone: a file `catalog routing` saved before it wrote `routing.v1` (no
+`schema_version`, no envelope) compares as before.
 
 **Cost of `--model` in all-vs-all.** The model arm makes one selector call per query and repeat,
 across every skill in the field: the call count is the number of queries in `queries.json` that have a
@@ -1053,7 +1059,7 @@ fewer calls than the printed count. The response cache is opt-in: without `DOKIM
 set to a writable directory nothing is stored, and a rerun pays for every call again. Set it for
 research runs and for any run you may repeat. `--cache-dir` keeps only the retention verdicts.
 
-**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `content novelty atoms`, `probe`, `analyze` and `content shorten` write their result and then exit 1 (an atom extraction call, a probe wording call, a probe answer call, a judge grade call (a `--judge2` regrade call too: its run stays in `judge2.n_errored`), a faithfulness check call, the need-graph call or, in `analyze`, a value-judgment or conflict-check batch call, or a retention adjudication call of `analyze` or `content shorten`, that raised: a probe run whose call raised is still an errored run, left out of the 2×2, an atom whose check raised is still `unchecked`, a need graph is still empty, the atoms of a batch whose call raised are still unjudged or unchecked, with the warning in `novelty.json`, an atom whose adjudication raised is still answered `absent` and counted in `llm_errors`, and the exit message names `N answer/grade call(s) failed`, `N faithfulness/need-graph call(s) failed`, `N value/conflict call(s) failed` or `N retention call(s) failed` and the last error, with `the result is printed above` for a `content shorten` that has no `--out`; a reply that does not parse, names no verdict or no node, or is empty is not one, and exits 0 as before). `content novelty atoms`, `probe` and `analyze` and `content shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
+**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `content novelty atoms`, `probe`, `analyze` and `content shorten` write their result and then exit 1 (an atom extraction call, a probe wording call, a probe answer call, a judge grade call (a `--judge2` regrade call too: its run stays in `judge2.n_errored`), a faithfulness check call, the need-graph call or, in `analyze`, a value-judgment or conflict-check batch call, or a retention adjudication call of `analyze` or `content shorten`, that raised: a probe run whose call raised is still an errored run, left out of the 2×2, an atom whose check raised is still `unchecked`, a need graph is still empty, the atoms of a batch whose call raised are still unjudged or unchecked, with the warning in `novelty.json`, an atom whose adjudication raised is answered `error` (not `absent`) and counted in `llm_errors`, and the exit message names `N answer/grade call(s) failed`, `N faithfulness/need-graph call(s) failed`, `N value/conflict call(s) failed` or `N retention call(s) failed` and the last error, with `the result is printed above` for a `content shorten` that has no `--out`; a reply that does not parse, names no verdict or no node, or is empty is not one, and exits 0 as before). `content novelty atoms`, `probe` and `analyze` and `content shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
 
 **A routing run stopped by `--max-usd` keeps what it paid for.** `skill routing --model`, single
 artifact or `catalog routing`, writes the result of the calls made before the cap (or a call with no
@@ -1062,10 +1068,10 @@ cap message and the path of the file (1 for a `permanent_error` stop, and for a 
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
-only when partial), so a script that checks `status == "ok"` does not take a prefix of the run for
+only when partial, which it also is when a model call failed and the run went on), so a script that checks `status == "ok"` does not take a prefix of the run for
 a finished measurement. The model line says `partial: N of M calls` in place of the query count,
 and warns when fewer than five calls were answered. When `--out` already holds a result that is
-not itself partial, the partial one goes to the first of `<out stem>.partial.json`,
+not itself partial, the partial one (a stop's, or one with a failed model call) goes to the first of `<out stem>.partial.json`,
 `<out stem>.partial2.json`, ... beside it that is free or a partial result it can write (a
 sidecar that is not a regular file, such as a FIFO or a symlink, is skipped without being
 opened or followed; a stem that fits its own sidecar name keeps it (bar the digest-shaped case below), and one too long for a name to
@@ -1100,7 +1106,8 @@ Three properties worth knowing before quoting either:
   underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
-  says why, and still writes the result with `"status": "no_queries"`. Every rate line
+  says why, and still writes the result with `"status": "no_queries"`, unless `--out` already holds
+  a routing result (finished, partial or failed): that one is kept. Every rate line
   prints its `n_queries` (and `triage: self-derived` when it is self-derived), and fewer
   than five scored queries draw a warning.
 
@@ -1149,7 +1156,9 @@ python cli.py content novelty items --probes m1.json m2.json m3.json
 and its non-judge checks run on each answer next to the judge. `content novelty ground --atoms
 atoms.json --tool "perf report"` writes one such check: a veto that fails an answer naming a
 `perf report --flag` the tool's own `--help` does not list. With `--header` and `--shared-lib` and a
-`--prefix` (`cblas_`), it vetoes a C API name no header declares and no library exports. The judge's verdict is kept on
+`--prefix` (`cblas_`), it vetoes a C API name no header declares and no library exports. An `--atoms` file stamped
+`novelty_atoms.v1` that lacks a key of that schema is refused (exit 2, naming `--atoms`, the file and the key); an
+atoms file `content novelty atoms` wrote carries no stamp and is read as an atoms file. The judge's verdict is kept on
 each checked run and the record's `checks` block counts how often the judge passed an answer
 a veto failed. Design and evidence: [grading-tiers.md](grading-tiers.md).
 
@@ -1190,18 +1199,59 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
 
     - `added_net_of_noise` subtracts the floor's `added` from the measured one, over the
       probes that all three arms answered. It is omitted when there are none.
-    - `degraded_within_noise` is `true` when `degraded` is no larger than the floor's own
-      `degraded`, over the same probes. Do not report such a `degraded` as a defect.
+    - `added_beyond_noise` says whether the direction of the gain is beyond noise across
+      atoms; read it, not `added_net_of_noise` (#2116). It tests how many atoms gain, not
+      by how much, so it is no test of the pooled `added_net_of_noise`: when atoms differ in
+      their number of gained probes it can be `true` beside a negative `added_net_of_noise`
+      (eight atoms that each gain one probe only with the artifact and one atom that gains
+      ten only in the repeat give `true`, one-sided p = 10/512, and `added_net_of_noise`
+      −2/18). It is `true` when, over the same probes, the atoms with
+      more probes wrong at baseline that are right with the artifact and wrong in the repeat
+      draw than the reverse outnumber the atoms with the reverse, by an exact one-sided sign
+      test below 0.05 (the test of `degraded_within_noise` below, on the gains). It is `false`
+      when they do not, and `null` when fewer than 5 atoms have a sign. In the simulated runs
+      described below, an artifact that does nothing gives an `added_net_of_noise` above 0.05
+      in 11% to 37% of runs at 5 to 100 probes, and `added_beyond_noise` `true` in at most 3.3%.
+      The field is `null` in nearly every run at 5 or 8 probes, 93% at 12, 64% at 20 and 26% at
+      30, and never at 100. When the artifact makes a probe that is wrong at baseline right
+      with a probability of 0.2 beyond its own draw, the field is `true` in 30% of runs at
+      100 probes, 8% at 30, 4% at 20 and about 1% at 12 or fewer: a `false` is no evidence
+      that nothing was added.
+    - `degraded_within_noise` is `false` when, over the same probes, the atoms with more
+      probes right at baseline that degrade with the artifact and not in the repeat draw
+      than the reverse outnumber the atoms with the reverse, by an exact one-sided sign test
+      below 0.05. An atom is one sign, since its wordings fail together, and an atom with
+      as many on each side is not counted. It is `null` when fewer than 5 atoms have a sign,
+      since the test cannot reach 0.05 then: nothing was measured, which is not a `true`.
+      A `true` is no evidence of a degradation beyond noise, not proof that there is none.
+      In simulated runs where each probe is its own atom and passes with a probability
+      uniform on 0.1 to 0.9, the three arms being independent draws of it, an artifact that
+      does nothing is `false` in at most 4% of runs at 5 to 100 probes. It is `null` in
+      every run at 5 probes, 99% at 8, 64% at 20 and 28% at 30, and never at 100. When 20% of
+      the probes break with the artifact (always wrong with it) the flag is `false` in 28%
+      of runs at 100 probes, 7% at 30, 3% at 20 and under 1% at 12 or fewer, and `null` in
+      91% at 12 probes and 56% at 20. Read `degraded` itself then, not the flag alone.
     - In the review rerun the floor was 5–10% in each direction, and every model's
       `degraded` fell inside it.
-    - Both are point estimates; the floor carries its own `ci95_added` to read them against.
-      The floor is only as wide as the answerer's sampling: at temperature 0 it can read 0.
+    - `added_net_of_noise` is a point estimate with no level (its sd over those runs is 0.20
+      at 5 probes and 0.045 at 100); `added_beyond_noise` tests the atoms' direction instead,
+      not this estimate, and the floor carries its own `ci95_added`. The floor is only as wide
+      as the answerer's sampling: at temperature 0 it can read 0.
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so
-  `ci95_added` (and the placebo-gated `ci95`) resamples atoms, not probes
-  (`ci_cluster: "atom"`). A probe-level bootstrap reads three correlated wordings as three
-  data points, so its interval comes out too narrow. A record or scorecard cell without
+  `ci95_added` (and the placebo-gated `ci95`) is a Korn-Graubard (Clopper-Pearson) interval
+  at the atom-clustered effective sample size (`ci_cluster: "atom"`), so the paraphrases of an
+  atom are not counted as independent trials: three correlated wordings read as three would
+  give too narrow an interval. The size is at most the probe count; before Korn-Graubard's
+  degrees-of-freedom factor it is at least the atom count (Kish's size of the atoms weighted by
+  their probes when the counts differ), and the factor, below 1 whenever atoms have more probes
+  than there are atoms, takes it lower: 5 atoms of 3 probes, every probe a miss, give a size of
+  2.98 and `[0.0, 0.7096]`, wider than the `[0.0, 0.5218]` of 5 atoms of one miss. With one probe
+  per atom it is the Clopper-Pearson interval over the atoms, which covers at least 95% at 5 to
+  30 atoms. With several probes per atom the coverage is simulated, not guaranteed: at least
+  94.2% over 72 scenarios, and about 93% for 30 atoms of 3 probes at rate 0.1 with half the atoms
+  all-or-nothing. Without SciPy it is Wilson's at the same size, with no such factor. A record or scorecard cell without
   `ci_cluster` (or with it null) predates this change and its interval is probe-level.
 
 `--context-framing neutral` changes the preamble from "Reference material:" to "Below is a
@@ -1269,9 +1319,13 @@ The retention verdicts of `--cache-dir` are memoized on disk and are not counted
 `replayed_calls`, so a retest must not reuse the baseline's `--cache-dir` either.
 
 A baseline or retest given as a directory is searched for files named `novelty.json`: a run saved
-under another name (for example `analyze --out-json foo.json`) is not read there, and the item
+under another name (for example `analyze --out foo.json`) is not read there, and the item
 shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
+
+A run stamped `novelty.v1` that lacks a key its schema requires (`model`, `judge_model`, `atoms`, ...) is refused, in the
+baseline or in the retest, with exit 2 naming `--baseline` or `--retest`, the file and the key, before any pairing. A run with
+no stamp is read as before, and the warnings above for another model or judge compare whatever the two runs record.
 
 Below ten items the floor is a rough guide: `retest.md` and the stdout say so. With two items the
 spread has one degree of freedom.
@@ -1303,7 +1357,10 @@ number can be traced to what produced it:
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:
 `lenient_agreement`, `kappa_lenient` (Cohen's kappa on the lenient collapse) and `exact_agreement`
 over `n_compared` runs, plus that judge's cost. A second judge that is the answering model, or the
-same model as the first judge, is refused unless `--allow-self-judge`.
+same model as the first judge, is refused unless `--allow-self-judge`. A second judge that a cap
+(`--max-usd`, `--max-calls`) or an unpriced call stops, or a permanent provider error, writes
+`judge2.stopped` in place of the figures and keeps the result (not a `.partial.json`); `probe` and
+`analyze` then exit 3 for the cap and 1 for the permanent error, as they do for the first judge's stops.
 
 `controls.reversal_resisted` is the with-artifact arm's share of refused planted inversions.
 `reversal_resisted_by_arm` gives it for the baseline too, and `reversal_paired` pairs each
@@ -1410,8 +1467,12 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   sweep the same way, since every later skill would meet it on its first calls.
   A run that leaves any skill it took on `partial`, `error` or not run exits 1 after it has written
   its rows and the summary; a run that measured every one of them exits 0.
+  A model call that raised in a skill's analysis (an atom extraction, a faithfulness, answer, grade, value, conflict, need-graph or retention call, as
+  in `content novelty analyze`) leaves the row `ok` with its numbers, which are the measurement the artifact holds, and adds the optional
+  field `failed_calls` to it: the calls that failed and their last error. The sweep then exits 1 after it has written its rows and the summary,
+  and the progress line, the summary's first line (`N measured (M with a failed model call)`) and the exit message say so. `--resume` runs such a skill again.
   A directory under ROOT that cannot be listed is an `error` row (`reason` `not_loaded`) keyed by its path under ROOT: the skills under it may be missing, so the sweep does not read a smaller tree without saying so.
-- **Resume.** `--resume` keeps the `ok` rows whose skill directory digest, measurement settings
+- **Resume.** `--resume` keeps the `ok` rows with no `failed_calls` whose skill directory digest, measurement settings
   and dokimi version are unchanged, rewrites the JSONL with them and with the rows of skills this
   run does not select (a narrower `--limit`), and runs the other skills. A skill with a directory
   under it that cannot be listed has no digest, so `--resume` runs it again. Set
@@ -1505,7 +1566,7 @@ with no network that is a pause of a few seconds and a warning. Setting
 paid for. `atoms` writes `<stem>.partial.json` beside the `--out` file (`atoms.json` by default;
 the spans read so far, the rest marked unread), and `probe` does the same beside its `--out`
 file (`probes.json` by default; the answers so far). Both exit 3 (1 for a `permanent_error` stop) with a message naming the file. A partial file is never read as a
-finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `novelty items`
+finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `content novelty items`
 refuses a partial probe file. A partial probe file keeps its `runs` and `probes` and holds null for
 the summaries computed over the answers the cap left (`paired`, `arms`, `abstentions`, the reversal and
 confidence blocks, and `judge2`: the second judge shares the cap, so it cannot regrade at all once
@@ -1785,7 +1846,7 @@ one batch in 17 of them, silently, with ~33k of 62.8k tokens never extracted.
 
 Two more warnings come from the oracle and the judged stages. `N of M retention adjudications got
 no usable verdict` counts adjudicator calls that failed, did not parse, or parsed without naming a
-verdict (`retention.llm_errors`); each is answered `absent` for that decision and is not cached,
+verdict (`retention.llm_errors`); each is answered `error` (not `absent`) for that decision and is not cached,
 on disk or in `DOKIMI_RESPONSE_CACHE`, so carrier confirmation and shortening scores under-count
 retention by up to that many decisions. A hedged verdict (`"retained?"`) counts as no verdict.
 `analyze` and `shorten` both print it, and `shorten` repeats it beside its best candidate

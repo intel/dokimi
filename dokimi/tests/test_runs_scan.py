@@ -35,11 +35,15 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "plugin_delta.v1": ({}, "oneTBB", "m", None),
     "subject_scorecard.v2": ({}, "docs-subject", None, "2026-10-04T17:47:19.175356Z"),
     "skill_evidence.v1": ({}, "s", None, "2026-10-31T10:05:00Z"),
+    "skill_drift.v1": ({}, "skills/example", None, "2026-12-14T00:00:00+00:00"),
+    "skill_drift_spec.v1": ({}, None, None, None),
     "novelty.v1": ({}, "skill:/tmp/run/accel-tuning/SKILL.md", "answerer-m",
                    "2026-10-04T17:47:16.841483Z"),
     "novelty_atoms.v1": ({}, "skill:/tmp/run/accel-tuning/SKILL.md", "answerer-m", None),
     "delivery.v1": ({}, "linux-cpu", None, "2026-11-23T12:00:00Z"),
     "novelty_retest.v1": ({}, "skill:/s/one", None, None),
+    "routing.v1": ({}, "skill:/s/perf", "selector-m", None),
+    "skill_sensitivity.v1": ({}, "skill:/s/perf", "selector-m", None),
     "task_runs.v1": ({}, None, "haiku", "2026-01-01T00:00:00Z"),
     "task_journal.v1": ({}, "grade", None, None),
     "agent_run.v1": ({}, None, "fixture-model", "2026-11-01T00:00:00+00:00"),
@@ -48,6 +52,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "choice_scan.v1": ({}, 'Example Toolkit', None, '2026-12-02T00:00:00Z'),
     "release_check_spec.v1": ({}, 'example', None, None),
     "release_check.v1": ({}, 'example', None, None),
+    "install_eval.v1": ({}, 'Extension for Scikit-learn (sklearnex)', None, None),
     "ai_ready_scorecard.v1": ({}, 'Example', None, '2026-12-02T00:00:00Z'),
     "findings.v1": ({}, "Example", None, None),
     "explore_runs.v1": ({"model": "explorer-m"}, None, "explorer-m", "2026-10-04T17:47:15.816155Z"),
@@ -55,6 +60,11 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "skill_discovery.v1": ({}, None, "m", "2026-11-01T10:00:00+00:00"),
     "repo_readiness.v1": ({"generated_at": "2026-10-03T00:00:00Z"}, "toy", None,
                           "2026-10-03T00:00:00Z"),
+    "visibility_scenarios.v1": ({}, "Demo Library", None, None),
+    "visibility_discovery.v1": ({}, "Demo Library", "example-model", None),
+    "visibility_intents.v1": ({}, "Demo", None, None),
+    "visibility_query_families.v1": ({}, "Demo", None, None),
+    "visibility_review.v1": ({}, "Demo", "reviewer", None),
     "tool_preference.v1": ({}, None, "claude-haiku-5-5", "2026-10-14T00:00:00+00:00"),
     "repo_environment.v1": ({}, "toy@4ff761e2d943", None, None),
     "plan.v1": ({}, "skill:onetbb", "claude-sonnet-4-6", "2026-10-21T00:00:00Z"),
@@ -73,8 +83,11 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "skill_coverage.v1": ({}, "demo", "claude-sonnet-5-5", None),
     "leak.v1": ({}, "questions.json", None, None),
     "need_graph.v1": ({}, "dpnp-io", None, None),
-    "eval_coverage.v1": ({}, "dpnp-io", None, None),
+    "eval_coverage.v2": ({}, "dpnp-io", None, None),
+    "eval_drafts.v1": ({}, "dpnp-io", "amazon-bedrock/us.anthropic.claude-sonnet-5-5", None),
+    "coverage_map.v1": ({}, None, None, None),
     "catalog_eval.v1": ({}, "demo-catalog", None, None),
+    "catalog_similar.v1": ({}, None, None, None),
     "reach_matrix.v1": ({}, None, None, "2026-10-31T04:37:00+00:00"),
     "repo_hits_judged.v1": ({}, "review_replay_pr3098", "gpt-5.1", None),
     "security_report.v1": ({}, "repo-runs/b1", "m", None),
@@ -94,7 +107,10 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "docs_run.v1": ({}, None, None, "2026-11-01T00:00:00+00:00"),
     "dashboard.v1": ({}, "demo", "demo-judge", "2026-11-01T00:00:00+00:00"),
     "baseline_manifest.v1": ({}, "demo", None, None),
+    "memory_event.v1": ({}, None, None, None),
     "memory_probe.v1": ({}, None, "synthetic-fixture", None),
+    "memory_snapshot.v1": ({}, None, None, None),
+    "memory_dream.v1": ({}, None, "synthetic-fixture", None),
     "opportunities.v1": ({}, "static.json:AGENTS.md", None, None),
 }
 
@@ -140,7 +156,8 @@ def test_a_superseded_version_is_still_an_artifact(tmp_path, version):
     (found,) = scan(tmp_path).artifacts
 
     assert (found.schema_version, found.kind) == (version, kinds.VERSION_KINDS[version])
-    assert found.subject == {"questions.v1": "demo", "subject_scorecard.v1": "s"}[version]
+    subjects = {"questions.v1": "demo", "subject_scorecard.v1": "s", "eval_coverage.v1": "dpnp-io"}
+    assert found.subject == subjects[version]
 
 
 def test_distinct_values_of_a_list_are_all_kept_and_joined(tmp_path):

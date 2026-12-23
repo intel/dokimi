@@ -4,6 +4,12 @@
 name: ci
 
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   push:
     branches: [ main ]
   # labeled/unlabeled: skip-changelog and schema-break-ok are read from the labels of the
@@ -24,7 +30,7 @@ permissions:
 # A new push to a PR supersedes the run in flight; other runs get a group of their own (run_id), as a shared one drops queued main pushes.
 # A label the steps do not read gets one too and skips its jobs, so it cancels nothing: https://github.com/intel/dokimi/actions/runs/42551017626
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name) && github.run_id) || github.event.pull_request.number || github.run_id }}
+  group: ci-${{ (github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name) && github.run_id) || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -113,7 +119,8 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_suppression_reasons.py
-      # No new JSON/YAML parse whose try does not catch RecursionError, past scripts/deep_parse_baseline.json.
+      # No new JSON/YAML/TOML parse whose try does not catch RecursionError, past scripts/deep_parse_baseline.json,
+      # and none whose try names only the decode error and not ValueError, past scripts/digit_limit_baseline.json.
       - name: Deep parse ratchet
         if: ${{ !cancelled() }}
         env:
@@ -125,7 +132,13 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_test_only_code.py
-      # The five checks above in one short report, for the step summary and the sticky PR comment
+      # No new int(x) of a value that may be read from a parsed harness or CLI result, past scripts/count_reads_baseline.json (#2006).
+      - name: Count reads
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_count_reads.py
+      # The seven checks above in one short report, for the step summary and the sticky PR comment
       # (cli-interface-comment.yml); never fails, each check's own step is the gate.
       - name: Gardening checks report
         if: ${{ !cancelled() }}
@@ -260,6 +273,23 @@ jobs:
           skip=()
           if [ "$SKIP" = true ]; then skip=(--skip-label); fi
           python scripts/check_changelog_fragment.py --base "origin/$BASE_REF" --head HEAD "${skip[@]}"
+      # A PR that changes project.version is a release PR, opened by release-pr.yml or by hand: the merge ref
+      # must pass what the release will (scripts/check_release.py), so a note merged after it was collected fails here.
+      - name: Release readiness (release PRs)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          version() { python -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])'; }
+          head=$(version < pyproject.toml)
+          base=$(git show "origin/$BASE_REF:dokimi/pyproject.toml" | version)
+          if [ "$head" = "$base" ]; then echo "project.version unchanged ($head): not a release PR"; exit 0; fi
+          python scripts/check_release.py "v$head"
+          python scripts/release_notes.py body "$head" > /dev/null
+      # Every workflow is in the release gate or excluded with a reason (.github/release-gate.yml).
+      - name: Release gate covers every workflow
+        if: ${{ !cancelled() }}
+        run: python scripts/check_release_gate.py check
       # Fails a comment block over two lines that the PR adds or edits; AGENTS.md has the rule.
       - name: Comment blocks
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -328,7 +358,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654  # v5.2.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -426,6 +456,8 @@ jobs:
           "$bin/python" -c 'from dokimi.repos import load_manifest; from dokimi.repos.source import WorkTree; print(load_manifest(WorkTree("."), "repo.yaml").tasks)'
           "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json > "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json --fail-on fail > "$RUNNER_TEMP/scan.json"
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-baseline.json" > /dev/null
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json --baseline "$RUNNER_TEMP/repo-baseline.json" > "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json" --format annotations
 
@@ -434,6 +466,8 @@ jobs:
   test:
     name: Tests (py${{ matrix.python-version }})
     needs: static
+    # In the release gate a static failure does not stop these: every failure shows in one run.
+    if: ${{ !cancelled() && (needs.static.result == 'success' || inputs.release) }}
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -488,6 +522,10 @@ jobs:
           else
             pytest -n auto --outcomes --outcomes-report=outcomes-result.json --journeys-report=journeys-result.json
           fi
+      # The calibration cells too slow for a PR skip themselves above; -m weekly selects them (#2046). One leg, weekly and manual runs.
+      - name: Run weekly calibration cells
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.coverage
+        run: pytest -n auto -m weekly tests/test_calibration_registry.py
       # Test files this PR adds or changes run 20 times under -n auto, seeds 1-20, at most 10 files (#1035).
       # Coverage leg only: it has the history to diff. No test file changed: nothing runs.
       - name: Repeat changed tests
@@ -546,7 +584,7 @@ jobs:
           version: '11.3.1'
 
   # Mutates only the package lines a PR changes and runs the tests covering each (scripts/mutate_changed.py).
-  # Survivors go to the step summary, annotations and a sticky PR comment (cli-interface-comment.yml); MUTATION_GATE=true fails on one.
+  # Survivors go to the step summary, annotations and a sticky PR comment (cli-interface-comment.yml); MUTATION_GATE=scoped fails on one under scripts/mutation_gate_paths.txt, true on one anywhere.
   mutation-diff:
     name: Mutation of changed lines
     if: github.event_name == 'pull_request'
@@ -565,8 +603,8 @@ jobs:
           cache-dependency-path: dokimi/requirements.lock.txt
       - name: Install deps
         run: pip install --no-deps --require-hashes -r requirements.lock.txt
-      # No new mutant after 900 s (80 mutants took at most 810 s on ten merged PRs); MUTATION_GATE=true fails on an unwaived
-      # survivor and ships unset, warn and comment only, as 7 of those ten PRs leave one (vchamarthi/dokimi#89).
+      # No new mutant after 900 s (80 mutants took at most 810 s on ten merged PRs); MUTATION_GATE=scoped or true fails on an unwaived
+      # survivor (see above) and ships unset, warn and comment only, as 7 of those ten PRs leave one (vchamarthi/dokimi#89).
       - name: Mutate changed lines
         timeout-minutes: 22
         env:
@@ -574,7 +612,12 @@ jobs:
           MUTATION_GATE: ${{ vars.MUTATION_GATE }}
         run: |
           gate=()
-          if [ "$MUTATION_GATE" = true ]; then gate=(--fail-on-survivor); fi
+          case "$MUTATION_GATE" in
+            scoped) gate=(--gate-paths scripts/mutation_gate_paths.txt) ;;
+            true) gate=(--fail-on-survivor) ;;
+            "") ;;
+            *) printf '::warning::MUTATION_GATE is "%s", not scoped or true: the job warns only\n' "$MUTATION_GATE" ;;
+          esac
           python scripts/mutate_changed.py --base "origin/$BASE_REF" --max-mutants 80 --budget 900 \
             --mutant-timeout 120 --json mutation-diff.json --markdown mutation-diff.md \
             --comment-json mutation-diff-comment.json "${gate[@]}"
@@ -582,6 +625,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           if [ -f mutation-diff.md ]; then cat mutation-diff.md; else echo "No report: see the Mutate changed lines log."; fi >> "$GITHUB_STEP_SUMMARY"
+      # Every mutant with its status and path, kept for the weeks research/records/experiment/X069.md reads: the comment gives
+      # inconclusive mutants as a count only. cli-interface-comment.yml takes mutation-diff-result and does not read this.
+      - name: Keep the per-mutant report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mutation-diff-report
+          path: dokimi/mutation-diff.json
+          retention-days: 35
+          if-no-files-found: warn
       # For cli-interface-comment.yml (workflow_run, write token): this job's token is read-only, so it never posts.
       # Plain data only: the poster treats it as untrusted and re-validates every field.
       - name: Package the result for the PR comment
@@ -605,6 +658,8 @@ jobs:
   fidelity:
     name: Fidelity golden (claude-code 2.1.318)
     needs: static
+    # In the release gate a static failure does not stop these: every failure shows in one run.
+    if: ${{ !cancelled() && (needs.static.result == 'success' || inputs.release) }}
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -641,7 +696,7 @@ jobs:
   # regenerate requirements.lock.txt -- without failing anyone's PR.
   test-latest:
     name: Tests (latest deps, py3.13)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -659,12 +714,55 @@ jobs:
           DOKIMI_REQUIRE_RAGAS: '1'
         run: pytest -q -n auto
 
+  # Each optional extra as `pip install dokimi[extra]` gives it today: a fresh resolve, pip check, the smoke test and
+  # its import. Weekly and in the release gate: an extra that no longer installs is found before a release ships.
+  extras-smoke:
+    name: Extra installs
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release
+    runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {extra: ragas, module: ragas}
+          - {extra: ocr, module: docling}
+          - {extra: mcp, module: mcp}
+          - {extra: embeddings, module: sentence_transformers}
+          - {extra: typed-scorer, module: laya}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/build-venv"
+          "$RUNNER_TEMP/build-venv/bin/python" -m pip install --require-hashes -r requirements-ci.lock.txt
+          "$RUNNER_TEMP/build-venv/bin/python" -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/dist"
+      - name: Install the extra, check it and import it
+        env:
+          EXTRA: ${{ matrix.extra }}
+          MODULE: ${{ matrix.module }}
+        run: |
+          python -m venv "$RUNNER_TEMP/extra"
+          py="$RUNNER_TEMP/extra/bin/python"
+          wheel=$(ls "$RUNNER_TEMP"/dist/*.whl)
+          "$py" -m pip install "${wheel}[${EXTRA}]"
+          "$py" -m pip check
+          # The smoke test looks for the `dokimi` console script on PATH, as an activated venv has it.
+          export PATH="$RUNNER_TEMP/extra/bin:$PATH"
+          smoke="$PWD/scripts/smoke_installed.py"
+          cd "$RUNNER_TEMP" && "$py" "$smoke" && "$py" -c "import importlib, sys; importlib.import_module(sys.argv[1])" "$MODULE"
+
   # Whole suite on the lock under four fresh random seeds a week, to find order dependence before it fails a PR.
   # Schedule and dispatch only: https://github.com/intel/dokimi/issues/1059
   test-seeds:
     name: Tests (seed)
     timeout-minutes: 30
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -675,7 +773,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: main
+          # The release gate tests the commit it releases; the weekly run, main.
+          ref: ${{ inputs.release && github.sha || 'main' }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
@@ -701,6 +800,8 @@ jobs:
   package-smoke:
     name: Package install smoke test (py${{ matrix.python-version }})
     needs: static
+    # In the release gate a static failure does not stop these: every failure shows in one run.
+    if: ${{ !cancelled() && (needs.static.result == 'success' || inputs.release) }}
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     timeout-minutes: 15
     strategy:

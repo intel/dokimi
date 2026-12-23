@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, List, Optional
 
+from dokimi.defaults import DEFAULT_RETRIEVAL_TOP_K
+
 from .base import Treatment
 from .arms import (
     BaselineTreatment,
@@ -29,7 +31,7 @@ from .specs import CODE_MODE_KIND, ArmPart, parse_arm_spec
 
 def create_treatment(
     spec: str,
-    top_k: int = 5,
+    top_k: int = DEFAULT_RETRIEVAL_TOP_K,
     rerank_threshold: float = 0.3,
     cache_dir: Optional[Path] = None,
 ) -> Treatment:
@@ -109,7 +111,7 @@ def _build(part: ArmPart, *, top_k: int, rerank_threshold: float,
 
 def create_treatments(
     specs: List[str],
-    top_k: int = 5,
+    top_k: int = DEFAULT_RETRIEVAL_TOP_K,
     rerank_threshold: float = 0.3,
     cache_dir: Optional[Path] = None,
 ) -> List[Treatment]:

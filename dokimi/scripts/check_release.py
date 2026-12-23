@@ -11,6 +11,9 @@ Ready means: the tag is ``v`` + ``project.version`` of pyproject.toml,
 CHANGELOG.md has a ``## [X.Y.Z]`` section with entries, and changelog.d/ holds
 no fragment that ``scriv collect`` has not folded in yet. The release workflow
 runs it before building; run it on the release PR first. See docs/releasing.md.
+
+It finds the fenced code and HTML comment blocks of CHANGELOG.md with ``dokimi.markdown_blocks`` (markdown-it-py, in
+requirements-ci.lock.txt) from this checkout, so a fence or a comment in a block quote or a list item counts as one.
 """
 
 from __future__ import annotations
@@ -19,162 +22,118 @@ import argparse
 import re
 import sys
 import tomllib
+from bisect import bisect_right
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
+if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
+    sys.path.insert(0, str(PROJECT))
+
+from markdown_it import MarkdownIt  # noqa: E402 - after the sys.path line, like the import below
+
+from dokimi.markdown_blocks import Blocks, fenced_lines, read as read_blocks  # noqa: E402 - use the source checkout
+
+_PARAGRAPHS = MarkdownIt("commonmark").disable(["inline", "text_join"])   # the block rules give the paragraphs' lines
+
 # A release section has entries, not just a category heading.
-_ENTRY = re.compile(r"^\s*[-*] \S", re.MULTILINE)
+_ENTRY = re.compile(r"^\s*[-*] \S")
 
 
-# A backtick fence's info string has no backtick: ```x``` is an inline span.
-# A fence may open on a list item's own line (``- ```md``).
-_ITEM = r"(?:[-*+]|\d{1,9}[.)])"
-_FENCE = re.compile(rf"^ {{0,3}}(?:{_ITEM} {{1,4}})?(`{{3,}}(?=[^`]*$)|~{{3,}})")
-_LIST = re.compile(rf"^ {{0,3}}{_ITEM} ")
-_TICKS = re.compile(r"`+")
-_EMPTY = re.compile(r"<!---?>")
-_THEMATIC = re.compile(r"^ {0,3}([-*_])(?: *\1){2,} *$")
-_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
-_MARKER = re.compile(rf"( {{0,3}}{_ITEM})( +)")
-# A heading, a block quote, a bullet, a ``1.`` item (only 1 interrupts a paragraph) or an HTML comment at the start of a line ends the paragraph a code span lives in.
-_BLOCK = re.compile(r"^(?: {0,3}(?:#{1,6}(?:\s|$)|>|<!--)|\s*(?:[-*+]|1[.)]) \S)")
+# What a closed HTML comment, an escape or a code span may cover; a code span does not cross a blank line.
+_INLINE = re.compile(
+    r"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|<!--(?:-?>|.*?-->)", re.DOTALL)
 
 
-def _interrupts(line: str) -> bool:
-    """Whether a list item line may interrupt a paragraph: a bullet or item ``1`` may, ``2.`` may not."""
-    return bool(re.match(r" {0,3}(?:[-*+]|1[.)]) ", line))
+# A closed HTML comment in raw HTML.
+_CLOSED = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
 
 
-def _content(line: str) -> int:
-    """The column a list item line's content starts at, where its continuation lines must indent to."""
-    marker = _MARKER.match(line)
-    return len(marker[1]) + (len(marker[2]) if len(marker[2]) <= 4 else 1)
+def _strip(rows: list[str]) -> tuple[list[str], set[int]]:
+    """``rows`` without their closed comments, and the rows that start inside one."""
+    text = "\n".join(rows)
+    starts = [0]
+    for row in rows[:-1]:
+        starts.append(starts[-1] + len(row) + 1)
+    inside: set[int] = set()
+
+    def remove(found: re.Match[str]) -> str:
+        if found[0].startswith("`"):
+            return re.sub(r"[^\n]", "x", found[0])   # a code span's text is no entry
+        if not found[0].startswith("<!--"):
+            return found[0]
+        inside.update(range(bisect_right(starts, found.start()), bisect_right(starts, found.end() - 1)))
+        return "\n" * found[0].count("\n")
+
+    return _INLINE.sub(remove, text).split("\n"), inside
 
 
-def _fence_item(line: str, column: int, in_list: bool, content: int) -> tuple[bool, int]:
-    """The list item state after a fence opens at ``column``: it stays in the item only if indented to its content."""
-    if _LIST.match(line):
-        return True, _content(line)
-    return (True, content) if in_list and column >= content else (False, 0)
+def _raw_html(blocks: Blocks) -> set[int]:
+    """The rows of the HTML blocks that are no comment: raw HTML, where a heading or a bullet is text."""
+    return set().union(*blocks.html) - set().union(*blocks.comments)
 
 
-def _in_list(line: str, in_list: bool, para: bool, content: int) -> bool:
-    """Whether the unindented ``line`` is in a list item: an item, or a lazy continuation of one."""
-    if _THEMATIC.match(line):
-        return False
-    if in_list and not _LIST.match(line) and len(line) - len(line.lstrip(" ")) >= content:
-        return True   # indented to the item's content: part of the item, even a block quote
-    if _LIST.match(line) or not (para and in_list) or _BLOCK.match(line):
-        return bool(_LIST.match(line))
-    return True
+def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
+    """For each line, whether it starts outside fenced code, indented code and an HTML comment, and its text.
 
-
-def _closes(lines: list[str], row: int, col: int, size: int) -> bool:
-    """Whether a backtick run of exactly ``size`` follows, within the paragraph."""
-    for number in range(row, len(lines)):
-        line = lines[number][col:] if number == row else lines[number]
-        if number > row and (not line.strip() or _FENCE.match(line) or _BLOCK.match(line)):
-            return False
-        if any(len(run[0]) == size for run in _TICKS.finditer(line)):
-            return True
-        if _HEADING.match(lines[row]):   # a heading is one line: no span runs past it
-            return False
-    return False
-
-
-def _inline(lines: list[str], row: int, in_comment: bool, span: int) -> tuple[str, bool, int]:
-    """The visible text of ``lines[row]`` and the comment and code span state at its end."""
-    line, text, col = lines[row], [], 0
-    if span:
-        text.append("x")
-    while col < len(line):
-        if in_comment:
-            end = line.find("-->", col)
-            if end < 0:
-                break
-            col, in_comment = end + 3, False
-        elif span:
-            match = next((m for m in _TICKS.finditer(line, col) if len(m[0]) == span), None)
-            if match is None:
-                break
-            col, span = match.end(), 0
-        elif line.startswith("<!--", col):
-            empty = _EMPTY.match(line, col)   # ``<!-->`` and ``<!--->`` end where they open
-            col, in_comment = (empty.end(), False) if empty else (col + 4, True)
-        elif line[col] == "\\":
-            text.append(line[col:col + 2])
-            col += 2
-        elif line[col] == "`":
-            size = len(_TICKS.match(line, col)[0])
-            span = size if _closes(lines, row, col + size, size) else 0
-            text.append("x" if span else "`" * size)
-            col += size
-        else:
-            text.append(line[col])
-            col += 1
-    return "".join(text), in_comment, span
-
-
-def _scan(lines: list[str]) -> list[tuple[bool, str]]:
-    """For each line, whether it starts outside a fence and a comment, and its visible text.
-
-    The text has HTML comments removed and each inline code span (which may
-    run over several lines) replaced by ``x``; a fence line, a line inside a
-    fence and the part of a line inside a comment have none. Fence markers
-    inside a comment, comment markers inside a fence or a code span, and an
-    escaped ``\\<`` mean nothing; backticks inside a comment are literal.
+    A fence or a comment inside a block quote or a list item is one too. ``markdown_blocks.read`` has the blocks.
+    The text of a line has each closed comment removed, also a multi-line one that is inline in a paragraph, and
+    the rest of a comment block that is not closed (it runs to the end of its container); a code span or an escape
+    hides a ``<!--`` from this. A code span's characters are ``x``. A line in code or in a raw HTML block has no text.
     """
-    scanned, opener, in_comment, span = [], "", False, 0
-    base = 0   # the open fence's container indent: a line less indented ends the fence
-    in_list = False   # in a list item
-    content = 0   # the column the current list item's content starts at
-    para = False   # the last line was paragraph text a following line may lazily continue
-    for row, line in enumerate(lines):
-        if opener and line.strip() and len(line) - len(line.lstrip(" ")) < base:
-            opener = ""   # the list item holding the fence ended
-        if opener:
-            scanned.append((False, ""))
-            para = False
-            if re.match(rf"^ {{{base},{base + 3}}}({re.escape(opener[0])}{{3,}})\s*$", line) and (
-                    len(line.strip()) >= len(opener)):
-                opener = ""
-            continue
-        fence = None if in_comment or span else _FENCE.match(line)
-        if fence and para and not in_list and _LIST.match(line) and not _interrupts(line):
-            fence = None   # ``2. ~~~`` inside a paragraph is text, not a list item holding a fence
-        if fence:
-            in_list, content = _fence_item(line, fence.start(1), in_list, content)
-            opener, base, para = fence[1], (content if in_list else 0), False
-            scanned.append((False, ""))
-            continue
-        if not (in_comment or span) and line.startswith(("    ", "\t")) and not in_list and not para:
-            para = False   # indented code: its comment markers and backticks are literal
-            scanned.append((True, ""))
-            continue
-        if line.strip() and not line.startswith(("    ", "\t")):
-            in_list = _in_list(line, in_list, para, content)
-            if _LIST.match(line):
-                content = _content(line)
-        starts_visible = not in_comment
-        text, in_comment, span = _inline(lines, row, in_comment, span)
-        # a heading, a thematic break or a line of only comment is no paragraph text
-        proper = bool(text.strip()) and not _HEADING.match(line) and not _THEMATIC.match(line)
-        # an indented line of a paragraph keeps it open, even when only comment is visible
-        para = proper or (para and bool(line.strip()) and line.startswith(("    ", "\t")))
-        scanned.append((starts_visible, text))
-    return scanned
+    source = "\n".join(line.replace("\r", "") for line in lines)
+    blocks = read_blocks(source)
+    code = fenced_lines(blocks.fences).union(*blocks.indented)
+    shown = ["" if row in code else line.replace("\r", "") for row, line in enumerate(lines)]
+    # A comment opened in a paragraph closes only inside it (a heading or a bullet ends the paragraph), and a comment
+    # block's line may hold text after its comment.
+    tokens = _PARAGRAPHS.parse(source)
+    paragraphs = [range(*tok.map) for tok in tokens if tok.type == "paragraph_open" and tok.map]
+    inside: set[int] = set()   # the rows that start inside a comment
+    for span in (*paragraphs, *blocks.comments):
+        stripped, rows = _strip(shown[span.start:span.stop])
+        shown[span.start:span.stop] = stripped
+        inside.update(span.start + row for row in rows)
+    for span in blocks.comments:
+        cut = next((row for row in span if "<!--" in shown[row]), None)
+        if cut is not None:
+            shown[cut] = shown[cut][:shown[cut].index("<!--")]
+            inside.update(span[span.index(cut) + 1:])
+            shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
+    # A comment a top-level HTML block leaves open (``<!-- a --> <!-- b``, ``<details>`` then ``<!-- b``) goes on past
+    # the block, as in the page: its rows up to the next ``-->`` are inside it.
+    for tok in tokens:
+        if tok.type == "html_block" and tok.level == 0 and tok.map and "<!--" in _CLOSED.sub("", tok.content):
+            rows = range(tok.map[1], len(lines))
+            end = next((row for row in rows if row not in code and "-->" in lines[row]), len(lines) - 1)
+            inside.update(range(tok.map[1], end + 1))
+    # A line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry (a browser hides a comment in it).
+    for row in _raw_html(blocks):
+        shown[row] = ""
+    visible = [row not in code and row not in inside for row in range(len(lines))]
+    return visible, [line if shown_ else "" for line, shown_ in zip(shown, visible, strict=True)]
 
 
-def _section(changelog: str, version: str) -> tuple[list[str], int, int, list[tuple[bool, str]]] | None:
+def _visible(lines: list[str]) -> list[bool]:
+    """For each line, whether it starts outside fenced code, indented code and HTML comments, as CommonMark reads them."""
+    return _read(lines)[0]
+
+
+def _markup(lines: list[str]) -> list[bool]:
+    """For each line, whether a heading or a bullet may start on it: visible, and not in a raw HTML block."""
+    raw = _raw_html(read_blocks("\n".join(line.replace("\r", "") for line in lines)))
+    return [shown and row not in raw for row, shown in enumerate(_visible(lines))]
+
+
+def _section(changelog: str, version: str) -> tuple[list[str], int, int, list[str]] | None:
     lines = changelog.split("\n")
-    scanned = _scan(lines)
+    visible, texts = _read(lines)
     start = re.compile(rf"^## \[{re.escape(version)}\]")
-    begin = next((i for i, line in enumerate(lines) if scanned[i][0] and start.match(line)), None)
+    begin = next((i for i, line in enumerate(lines) if visible[i] and start.match(line)), None)
     if begin is None:
         return None
     end = next((i for i in range(begin + 1, len(lines))
-                if scanned[i][0] and lines[i].startswith(("## ", "<a id="))), len(lines))
-    return lines, begin, end, scanned
+                if visible[i] and lines[i].startswith(("## ", "<a id="))), len(lines))
+    return lines, begin, end, texts
 
 
 def release_notes(changelog: str, version: str) -> str | None:
@@ -192,19 +151,22 @@ def release_notes(changelog: str, version: str) -> str | None:
     return re.sub(r"\A(?:[ \t]*\n)+", "", body).rstrip()   # keep the first line's indent
 
 
-def _entries(scanned: list[tuple[bool, str]]) -> bool:
-    return any(_ENTRY.search(text) for visible, text in scanned if visible)
+def _entries(texts: list[str]) -> bool:
+    return any(_ENTRY.match(text) for text in texts)
 
 
 def _has_entry(notes: str) -> bool:
     """Whether the notes hold a bullet outside HTML comments and fenced code blocks."""
-    return _entries(_scan(notes.split("\n")))
+    return _entries(_read(notes.split("\n"))[1])
 
 
 def _section_has_entry(changelog: str, version: str) -> bool:
-    """Like ``_has_entry`` on the section's notes, but a comment opened on its heading still counts."""
+    """Whether the section holds a bullet outside HTML comments and fenced code blocks, as the whole file reads them."""
     section = _section(changelog, version)
-    return section is not None and _entries(section[3][section[1] + 1:section[2]])
+    if section is None:
+        return False
+    _, begin, end, texts = section
+    return _entries(texts[begin + 1:end])
 
 
 def problems(tag: str, project: Path = PROJECT) -> tuple[list[str], str | None]:
@@ -221,7 +183,74 @@ def problems(tag: str, project: Path = PROJECT) -> tuple[list[str], str | None]:
     pending = sorted(p.name for p in (project / "changelog.d").glob("*.md") if p.name != "README.md")
     if pending:
         found.append(f"changelog.d/ has uncollected fragments: {', '.join(pending)}")
+    recipe = project.parent / "conda-recipe" / "meta.yaml"
+    if recipe.is_file():
+        recipe_version = re.search(r"^    version: (\S+)$", recipe.read_text(encoding="utf-8"), re.MULTILINE)
+        if not recipe_version or recipe_version.group(1) != version:
+            found.append(f"conda-recipe/meta.yaml package.version is "
+                         f"{recipe_version.group(1) if recipe_version else 'missing'}, not {version}")
+    released = _last_release(version, project)
+    if notes:
+        found += _notes_problems(notes, version, released)
+    if released:
+        found += _stale_docs(released, project)
     return found, notes
+
+
+def _notes_problems(notes: str, version: str, released: str | None) -> list[str]:
+    """The notes fit a Release in some form, and the version is not below what they call for after ``released``."""
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import release_notes as forms   # here: release_notes imports this module
+
+    found = []
+    section = forms.parse(notes)
+    body, form = forms.fitted(section, forms.categories(), forms.changelog_link("intel/dokimi", version))
+    if form is None:
+        found.append(f"the release notes do not fit {forms.BUDGET:,} characters in any form ({len(body):,}): "
+                     "run scripts/release_notes.py body for the characters per category")
+    if released:
+        found += _bump_problems(version, released, {name: len(e) for name, e in section.categories.items()}, forms)
+    return found
+
+
+def _last_release(version: str, project: Path) -> str | None:
+    """The newest release tag before ``version``, without its ``v``; None outside git or before the first."""
+    import subprocess
+
+    # --exclude: a Release published by hand has tagged HEAD with this version; compare with the one before.
+    done = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", f"v{version}",
+                           "HEAD"], cwd=project, capture_output=True, text=True, check=False)
+    released = done.stdout.strip().removeprefix("v")
+    return None if done.returncode or not released or released == version else released
+
+
+# Wording true only until the next release: main set against the last one, or a feature that waits for one.
+_UNTIL_RELEASED = re.compile(r"\bmain\b|until a release|not yet released|next release", re.IGNORECASE)
+
+
+def _stale_docs(released: str, project: Path) -> list[str]:
+    """Lines of the user docs that tie a change to main against ``released``: this release makes them untrue."""
+    named = re.compile(rf"(?<![\w.]){re.escape(released)}(?!\w|\.\d)")
+    docs = [project.parent / "README.md", project / "README.md", *sorted((project / "docs").rglob("*.md"))]
+    found = []
+    for path in docs:
+        if not path.is_file() or path.name == "releasing.md":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if (named.search(line) and _UNTIL_RELEASED.search(line)) or "source checkout of main" in line:
+                found.append(f"{path.relative_to(project.parent)}:{number} sets main against v{released}, "
+                             "which this release makes untrue: say which release has the change (docs/releasing.md)")
+    return found
+
+
+def _bump_problems(version: str, released: str, counts: dict[str, int], forms) -> list[str]:
+    """A version below what the notes call for (a Changed entry in a patch release) is a problem; above it is a choice."""
+    expected = forms.next_version(released, counts)
+    if expected and tuple(map(int, version.split("."))) < tuple(map(int, expected.split("."))):
+        return [f"v{version} is below what the notes call for after v{released}: {expected} "
+                f"(docs/releasing.md, Version numbers)"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

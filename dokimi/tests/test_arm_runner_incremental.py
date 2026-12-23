@@ -434,7 +434,7 @@ _CHECKPOINT_EDITS = {
 def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_run, monkeypatch, changed, message):
     args, checkpoint, resource, calls, agent_calls, _ = resumable_skill_run
     if changed == "model":
-        args.extend(["--model", "gpt-4o"])
+        args.extend(["--model", "openai/gpt-4o", "--judge-model", "other-judge"])
     changed_lookup = {"route": ("resolve_model", lambda model, provider: "new-route"),
                       "commit": ("dokimi_commit", lambda: "0" * 40)}
     if changed in changed_lookup:
@@ -841,7 +841,7 @@ def test_a_run_wide_stop_is_set_while_another_question_holds_the_lock_for_its_sa
         q2["checks"] += mine
         try:
             if second:
-                stop.wait(2)  # set at once with the fix; before it, only after q0's save, which waits for this
+                stop.wait(30)  # set at once with the fix; before it, only after q0's save, which waits for this
             real_halt(stop)
         finally:
             if second:
@@ -850,7 +850,7 @@ def test_a_run_wide_stop_is_set_while_another_question_holds_the_lock_for_its_sa
     def record(done):
         if [r["question_id"] for r in done] == ["q0"]:
             in_save.set()
-            assert q2_checked.wait(10)
+            assert q2_checked.wait(60)  # longer than q2's wait above, so that one ends first without the fix
 
     real_answer = arm_runner_mod.ArmRunner._answer_question
 

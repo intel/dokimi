@@ -7,7 +7,8 @@ The benchmark produces long-lived JSON artifact kinds: ``questions``,
 ``answers``, ``eval`` (LLM-judge scores), ``arms`` (treatment-arm comparisons),
 ``task_runs`` (executable task results), ``explore_runs`` (ExploreBench
 localization results), ``novelty`` (what an artifact's content adds to one
-model), ``novelty_atoms`` (the per-atom verdicts of one ``novelty`` run), ``guidance_reach`` (L1 reach probes), ``skill_discovery`` (which
+model), ``novelty_atoms`` (the per-atom verdicts of one ``novelty`` run), ``routing`` and ``skill_sensitivity``
+(whether a skill is selected against its competitors, and which sentence of its description moves that), ``guidance_reach`` (L1 reach probes), ``skill_discovery`` (which
 skills a harness lists, from where), ``repo_readiness`` (L0 claim
 checks), ``tool_preference`` (which of two equal tools a model picks, and
 what moves it), ``repo_environment`` (static inspection of what a
@@ -78,17 +79,28 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "plugin_delta": "plugin_delta.v1",
     "subject_scorecard": "subject_scorecard.v2",
     "skill_evidence": "skill_evidence.v1",
+    "catalog_similar": "catalog_similar.v1",
+    "skill_drift": "skill_drift.v1",
+    "skill_drift_spec": "skill_drift_spec.v1",
     "novelty": "novelty.v1",
     "novelty_atoms": "novelty_atoms.v1",
     "novelty_retest": "novelty_retest.v1",
+    "routing": "routing.v1",
+    "skill_sensitivity": "skill_sensitivity.v1",
     "task_runs": "task_runs.v1",
     "task_journal": "task_journal.v1",
+    "visibility_scenarios": "visibility_scenarios.v1",
+    "visibility_discovery": "visibility_discovery.v1",
+    "visibility_intents": "visibility_intents.v1",
+    "visibility_query_families": "visibility_query_families.v1",
+    "visibility_review": "visibility_review.v1",
     "agent_run": "agent_run.v1",
     "eval_controls": "eval_controls.v1",
     "answer_key": "answer_key.v1",
     "choice_scan": "choice_scan.v1",
     "release_check": "release_check.v1",
     "release_check_spec": "release_check_spec.v1",
+    "install_eval": "install_eval.v1",
     "ai_ready_scorecard": "ai_ready_scorecard.v1",
     "findings": "findings.v1",
     "explore_runs": "explore_runs.v1",
@@ -98,6 +110,9 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "tool_preference": "tool_preference.v1",
     "repo_environment": "repo_environment.v1",
     "memory_probe": "memory_probe.v1",
+    "memory_event": "memory_event.v1",
+    "memory_snapshot": "memory_snapshot.v1",
+    "memory_dream": "memory_dream.v1",
     "plan": "plan.v1",
     "result": "result.v1",
     "run": "run.v1",
@@ -112,7 +127,9 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "cli_routes": "cli_routes.v1",
     "repo_ledger": "repo_ledger.v1",
     "need_graph": "need_graph.v1",
-    "eval_coverage": "eval_coverage.v1",
+    "eval_coverage": "eval_coverage.v2",
+    "eval_drafts": "eval_drafts.v1",
+    "coverage_map": "coverage_map.v1",
     "skill_coverage": "skill_coverage.v1",
     "catalog_eval": "catalog_eval.v1",
     "reach_matrix": "reach_matrix.v1",
@@ -144,13 +161,16 @@ SCHEMA_VERSIONS: dict[str, str] = {
 SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
     "questions": ("questions.v1",),
     "subject_scorecard": ("subject_scorecard.v1",),
+    "eval_coverage": ("eval_coverage.v1",),
 }
 
 
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
-INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph",
-                                         "cli_routes", "report_summary", "baseline_manifest", "memory_probe"})
+INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger",
+                                         "need_graph", "coverage_map",
+                                         "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
+                                         "memory_event", "memory_snapshot", "memory_dream"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")
@@ -294,6 +314,25 @@ def validate_artifact(kind: str, data: dict) -> None:
     if errors:
         details = "\n".join(f"  - {e}" for e in errors)
         raise ArtifactValidationError(f"{kind} artifact validation failed:\n{details}")
+
+
+def checked_if_stamped(kind: str, data: Any, path: Path | str, *, flag: str = "") -> Any:
+    """``data`` as read from ``path``, refused when it carries a ``schema_version`` of ``kind`` and fails that schema.
+
+    A file that names a schema by its stamp and lacks a key the schema requires is not that artifact, so a reader
+    that accepted it would answer for a different file than the one written. A file with no stamp of ``kind`` (a
+    list, a legacy shape, another kind) is returned as it is: its reader decides. The refusal is an
+    :class:`~dokimi.files.InputError` ``<flag> <path> is not a valid <kind> artifact: ...`` naming each failing key
+    (docs/quickstart.md "Exit codes": a malformed input file exits 2).
+    """
+    stamps = (SCHEMA_VERSIONS[kind], *SUPERSEDED_VERSIONS.get(kind, ()))
+    if not isinstance(data, dict) or data.get("schema_version") not in stamps:
+        return data
+    try:
+        validate_artifact(kind, data)
+    except ArtifactValidationError as exc:
+        raise InputError(f"{flag + ' ' if flag else ''}{path} is not a valid {kind} artifact: {exc}") from exc
+    return data
 
 
 def stamp(kind: str, data: dict) -> dict:
@@ -483,25 +522,49 @@ def _is_partial_novelty(kind: str, data: dict) -> bool:
     return kind == "novelty" and ("partial" in data or data.get("status") == "partial")
 
 
+def _unfinished_routing(kind: str, data: dict) -> str | None:
+    """Why a ``routing`` or ``skill_sensitivity`` record is not a finished measurement, or None when it is one:
+    the schema lets it say ``partial`` (a stop, or failed calls left out), ``no_queries`` or ``failed``."""
+    if kind not in ("routing", "skill_sensitivity"):
+        return None
+    status = data.get("status", "ok")  # a finished all-vs-all record has none
+    if status == "ok" and "partial" in data:  # the block alone marks a stop, as in _is_partial_novelty
+        status = "partial"
+    if status == "ok":
+        return None
+    why = {"partial": "the run stopped early or left failed model calls out of its rates",
+           "no_queries": "no query had a content word, so nothing was measured",
+           "failed": "model call failures left no shared queries"}.get(status) if isinstance(status, str) else None
+    why = why or f"its status is {status!r}"  # not one the schema allows: refused here, before validation
+    return f"is not a finished {kind} measurement (status {status}): {why}. Rerun the command for one"
+
+
 def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict:
     """Read and (optionally) validate an artifact of ``kind`` from ``path``.
 
     Every failure is an :class:`~dokimi.files.InputError` naming ``path``: a file that is
     missing, unreadable, not UTF-8 or JSON, not a JSON object, or that fails the schema, and
-    the partial file of an unfinished novelty or arms run.
+    the partial file of an unfinished novelty or arms run, a routing or sensitivity record that is
+    not a finished measurement (:func:`_unfinished_routing`), and a ``choice_scan`` or ``agent_run`` with a
+    ``partial`` block (a ``--max-usd`` or ``--max-calls`` limit stopped it).
     """
     data = read_json_input(path)
     if not isinstance(data, dict):
         raise InputError(f"{path} is not a {kind} artifact: expected a JSON object, got {type(data).__name__}")
+    block = data.get("partial")
+    reason = block.get("reason") if isinstance(block, dict) else None
+    advice = ("Drop --max-usd to run unmetered" if reason == "no_price" else
+              "Fix the provider error and rerun" if reason == "permanent_error" else
+              "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
+              "Rerun with a higher --max-usd, or without the cap")
     if _is_partial_novelty(kind, data):
-        block = data.get("partial")
-        reason = block.get("reason") if isinstance(block, dict) else None
         raise InputError(f"{path} is a partial novelty artifact: the run was stopped before it "
-                         "finished, so it is not a finished analysis. " + (
-                             "Drop --max-usd to run unmetered" if reason == "no_price" else
-                             "Fix the provider error and rerun" if reason == "permanent_error" else
-                             "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
-                             "Rerun with a higher --max-usd, or without the cap"))
+                         f"finished, so it is not a finished analysis. {advice}")
+    if kind in ("choice_scan", "agent_run") and isinstance(block, dict):
+        raise InputError(f"{path} is a partial {kind} artifact: a --max-usd or --max-calls limit stopped the run before it finished, so "
+                         f"it is not a complete measurement. {advice}")
+    if refusal := _unfinished_routing(kind, data):
+        raise InputError(f"{path} {refusal}")
     if kind == "arms":
         from dokimi.records import partial_refusal
 

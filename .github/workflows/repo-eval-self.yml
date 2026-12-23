@@ -6,6 +6,12 @@ name: repo-eval-self
 # Scan guidance, check changed tasks and smoke-test harness edits using this commit's Dokimi.
 # Manual dispatch checks every task by default.
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.agent-eval/**'
@@ -31,7 +37,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: repo-eval-self-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -45,7 +51,7 @@ jobs:
       dokimi-repository: ${{ github.repository }}
       dokimi-action-repository: ${{ github.repository }}
       manifest: .agent-eval/repo-eval.yaml
-      tasks: ${{ inputs.tasks || 'changed' }}
+      tasks: ${{ inputs.tasks || (inputs.release && 'all') || 'changed' }}
       smoke-tasks: fix-degrade-pre review-pr-conventions review-clean-diff
       # Harness changes select the smoke set. Guidance-only edits still run the scan.
       smoke-paths: >-

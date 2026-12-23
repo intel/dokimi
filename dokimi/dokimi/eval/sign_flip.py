@@ -20,10 +20,13 @@ ends are the same on every Python.
 
 The interval is every ``theta`` with ``p(theta)`` at least :data:`ALPHA`, uncorrected; each end is bisected between the mean (where p is 1) and a far bound past
 every delta and 0 (1 past the extreme, twice it from 1 on), where the shifted deltas share one sign and p is at its floor, ``2 / 2**n`` over n deltas exact.
-So an end is open (``None``) at 5 or fewer deltas, and both are bounded from 6 on, whatever the ties.
+So an end is open (``None``) at 5 or fewer deltas, and both are bounded from 6 on, however many of them tie, unless
+every one does: then both are open at every n (:func:`sign_flip_interval`, #2045).
 
 Whether 0 is inside is the caller's own p's call (the caller passes it): 0 is inside exactly when that p is at least
-ALPHA, so the interval excludes 0 exactly when p < ALPHA. Exact up to :data:`EXACT_MAX` non-zero shifted deltas,
+ALPHA, so the interval excludes 0 exactly when p < ALPHA. A row whose every value is 0 or 1 takes Tango's score
+interval instead, which does not invert p (:func:`sign_flip_row`, #2045), and so does a gate row of pass rates over
+runs (:mod:`dokimi.eval.pass_rate_interval`, #2118). Exact up to :data:`EXACT_MAX` non-zero shifted deltas,
 with one cached ``2**k x k`` sign matrix per k and one matrix-vector product per theta; Monte Carlo above, with one
 :data:`N_RESAMPLES` x n sign matrix drawn once from the seed and reused at every theta (common random numbers), so the
 ends are the same from run to run. Its columns of the changed deltas are the draws :func:`sign_flip_p`
@@ -46,6 +49,8 @@ import sys
 from collections.abc import Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING
+
+from dokimi.eval.paired_proportion import paired_delta_ends
 
 if TYPE_CHECKING:
     import numpy as np
@@ -269,9 +274,11 @@ def sign_flip_interval(deltas: list[float], p_zero: float | None, seed: int = 0,
     ``p_zero`` is the row's p, :func:`sign_flip_p` of ``deltas`` (``None``: every delta tied, no evidence
     against 0): it decides whether 0 is inside.
 
-    Every delta tied gives ``(0.0, 0.0)`` from 6 deltas on, and ``p_zero`` is ``None``: no evidence against 0, but
-    any shift off 0 moves all n deltas to one side, which the test rejects at ``2 / 2**n``, as eight +20 deltas give
-    ``(20.0, 20.0)``. At 5 or fewer the ends are open, as at every row of so few.
+    Every delta tied (within its :func:`tie_widths`, so ``p_zero`` is ``None``) gives open ends ``(None, None)`` at
+    every n. Inverting the test there would give ``(0.0, 0.0)`` from 6 deltas on, as any shift off 0 moves all n
+    deltas to one side and the test rejects it at ``2 / 2**n``; but a zero-width "95%" interval where no pair changed
+    reads as a measured zero, and it covers a true nonzero delta in no dataset (#2045). Eight +20 deltas are a
+    constant shift, not a tie, and still give ``(20.0, 20.0)``.
 
     A largest ``|delta|`` above ``max float / (8 * n)`` would take the far bound, the shifted deltas or the pattern
     sums out of the float range: the search then runs on the deltas divided by a power of two (exact), with
@@ -284,6 +291,8 @@ def sign_flip_interval(deltas: list[float], p_zero: float | None, seed: int = 0,
     huge ones are divided, so their widths and the step do not underflow; an end that comes back below the smallest
     float is that float, on its side of 0, never 0, since the end is off 0 whenever the row's p is below
     :data:`ALPHA`."""
+    if all(abs(x) <= w for x, w in zip(deltas, tie_widths(magnitudes, len(deltas)), strict=True)):
+        return None, None  # nothing changed, nothing measured
     unit = tie_scale(magnitudes)
     k = _scale_exponent(deltas, unit)
     scaled_unit = math.ldexp(unit, -k)
@@ -376,8 +385,9 @@ def _rounded(end: float | None) -> float | None:
     return None if end is None else round_off_zero(end, 4)
 
 
-def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool,
-                  magnitudes: Sequence[float] | None = None) -> dict:
+# mutation-ok[bump-int]: both callers (eval/stats.py, repos/compare.py) pass seed, so its default is never read
+def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool, magnitudes: Sequence[float] | None = None,
+                  counts: tuple[float, float, float, str] | None = None) -> dict:
     """The test of one row, as both row builders print it: :func:`eval.stats.describe_deltas` (arms) and
     :func:`repos.compare.sign_flip_summary` (repo compare). They shape their own keys around this.
 
@@ -386,10 +396,26 @@ def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool,
     (:func:`sign_flip_interval`, rounded). ``n_changed`` counts the deltas not within their :func:`tie_widths` of 0.
     ``magnitudes`` is :func:`pair_magnitudes` of the pairs the deltas come from; without it a tie is within
     :data:`EPS` of 0.
+
+    ``counts`` is :func:`~dokimi.eval.pass_rate_interval.score_counts` of the row's values: ``(gained, lost, n,
+    method)`` of a row whose every value is 0 or 1 (``tango_score``) or of a ``repo compare`` gate row of pass rates
+    over 2 or more runs a task (``tango_score_clustered``, #2118). When a pair of it changed, from 2 pairs on, the interval is Tango's score
+    interval instead (:func:`~dokimi.eval.paired_proportion.paired_delta_ends` of the counts, ``method`` theirs,
+    unrounded in ``lo`` and ``hi`` as the inversion's are, so an end between 0 and 5e-5 keeps its side of 0): the
+    inversion covers 88.5% of pass/fail rows at 8 tasks near a pass rate of 0.9, Tango's at least 97% from 2 to 30
+    tasks (#2045); on rates over 3 runs it covers 90.1% at 12 tasks near 0.9, the clustered counts at least 96.0%
+    (#2118). It no longer inverts ``p``, so it can exclude 0 where p is 0.05 or more (five gained, none lost: p
+    0.0625); on 0/1 values it includes 0 at no p below 0.05 from 2 to 60 pairs. ``p`` stays the sign-flip test's.
+    ``method`` names the interval.
     """
     p = sign_flip_p(deltas, seed=seed, exact=exact, magnitudes=magnitudes)
-    lo, hi = sign_flip_interval(deltas, p, seed=seed, rounded=False, magnitudes=magnitudes)
-    return {"p": p, "lo": lo, "hi": hi, "ci_lo": _rounded(lo), "ci_hi": _rounded(hi),
+    ends: tuple[float | None, float | None]
+    if counts is not None and counts[0] + counts[1] > 0 and len(deltas) > 1:
+        ends, method = paired_delta_ends(*counts[:3]), counts[3]
+    else:
+        ends, method = sign_flip_interval(deltas, p, seed=seed, rounded=False, magnitudes=magnitudes), METHOD
+    lo, hi = ends
+    return {"p": p, "lo": lo, "hi": hi, "ci_lo": _rounded(lo), "ci_hi": _rounded(hi), "method": method,
             "n_changed": sum(abs(d) > w for d, w in zip(deltas, tie_widths(magnitudes, len(deltas)), strict=True))}
 
 

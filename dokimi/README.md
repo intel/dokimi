@@ -9,6 +9,8 @@ Will the agent pick your skill when a user needs it? Does a new build instructio
 
 [Choose a workflow](https://intel.github.io/dokimi/) · [Install Dokimi](https://intel.github.io/dokimi/start/#install) · [See measurements from oneDAL](https://intel.github.io/dokimi/preparing-a-repository-evidence/#e1)
 
+[Start a product skill from public main](https://github.com/intel/dokimi/blob/main/dokimi/docs/start/product-skill.md) with a ready-to-use agent prompt, an example and a key-free cost preview. [See the full interview and comparison](https://intel.github.io/dokimi/start/create-skill/).
+
 Context layers it can measure: local Markdown/URL documentation, Context7 and
 real MCP servers, skills (`SKILL.md` and bundles), agent profiles (system
 prompts), plugins, and whole code repositories with their own tasks and graders
@@ -128,21 +130,21 @@ Context benchmark
 Executable and agentic tracks
   tasks               Run Docker coding tasks through Codex, Claude Code or Harbor harnesses
   explore             Run file/line localization tasks (ExploreBench)
-  repo                Validate a repository's repo-eval.yaml, fetch pinned sources, size its context, probe guidance reach
+  repo                Scan a repository's guidance, fetch pinned sources, size its context, probe guidance reach
   catalog             Check which skills/tasks in an external checkout load cleanly
-  context             Read a run's context window from its trace (no LLM call)
+  trace               Read a run's context window from its trace (no LLM call)
 
 Content analysis
-  novelty             Measure what an artifact's content adds to a model
-  run                 Run the static documentation benchmark
-  ingest              Convert PDF/Office/HTML to Markdown via Docling
+  content novelty     Measure what an artifact's content adds to a model
+  docs check          Run the static documentation benchmark
+  data import         Convert PDF/Office/HTML to Markdown via Docling
 
 Results and registries
   report              Render reports (incl. model-compare)
-  compare             Compare static benchmark snapshots
+  docs compare        Compare static benchmark snapshots
   baseline            Save and compare evaluation baselines
   dashboard           Generate dashboard Markdown/JSON
-  dataset             Export artifacts to JSONL/Parquet/Hugging Face
+  data export         Export artifacts to JSONL/Parquet/Hugging Face
   catalog             List/show products and subject descriptors; check external skill catalogs
 ```
 
@@ -212,12 +214,12 @@ python cli.py benchmark run --target onetbb --reps 3
 
 The pipeline reads a golden set under `--questions-root` or a set from `--questions-from`, or else discovers (or loads) personas and generates (or reuses) questions from them; it then answers each question in context-arm and baseline conditions, scores both answers with an independent judge, and writes model metadata, token usage, `question_set_hash`, reports, and trust-gate signals. For compatibility, persisted answer/evaluation JSON still uses the legacy `with_docs` and `without_docs` keys for those two conditions.
 
-For fair multi-model comparisons, generate one question set and reuse it:
+For fair multi-model comparisons, use the same question set and judge in every run:
 
 ```bash
-python cli.py benchmark run --target onedal --out-dir results/onedal_seed
-python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model gpt-6-astra
-python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model anthropic/claude-opus-5-5
+python cli.py benchmark run --target onedal --judge anthropic/claude-sonnet-5-5 --out-dir results/onedal_seed
+python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5 --out-dir results/onedal_gpt-6-astra
+python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model anthropic/claude-opus-5-5 --judge anthropic/claude-sonnet-5-5 --out-dir results/onedal_claude-opus-5-5
 ```
 
 Generated artifacts — answer runs, judge scores and benchmark snapshots — go under `results/`, `reports/`, `answers/`, `eval/` or `baselines/`; those paths are git-ignored and no captured run is committed. Curated, version-controlled *inputs* live under `data/` (`data/skills/fastcontext/`, `data/agent_profiles/`, `data/explore_tasks/`) — see [`data/README.md`](https://github.com/intel/dokimi/blob/main/dokimi/data/README.md). Product skills, question sets and personas are evaluation content: they come from a separate content repository and are passed in by path (`skill:<path>`, `--questions <path>`, `--questions-root <dir>`).

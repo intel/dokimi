@@ -38,6 +38,7 @@ from typing import Any
 
 from dokimi.digest_entries import listed_entries
 from dokimi.eval_coverage import _evals_files, _is_task, read_evals_rows
+from dokimi.markdown_cell import cell
 from dokimi.novelty.client import LLMClient
 
 SCHEMA_VERSION = "skill_coverage.v1"
@@ -457,7 +458,7 @@ def coverage_report(skill: SkillDoc, requirements: list[Requirement], checks: li
 
 def _cell(text: str) -> str:
     """A Markdown table cell: pipes escaped, line breaks flattened so the row stays one line."""
-    return " ".join(str(text).replace("|", "\\|").splitlines())
+    return cell(text)
 
 
 def render_markdown(report: dict[str, Any]) -> str:

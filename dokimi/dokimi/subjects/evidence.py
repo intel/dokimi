@@ -20,6 +20,7 @@ from typing import Any
 
 from dokimi import __version__
 from dokimi.eval.comparison_verdict import decide
+from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
 from dokimi.eval.sign_flip import ALPHA, METHOD
 from dokimi.subjects.evidence_check import build_protocol, comparability, is_alias
 
@@ -129,6 +130,8 @@ def _result(cell: dict[str, Any], arm: str, row: dict[str, Any],
     # The recorded ci_method, not the current implementation's constant: a historical scorecard keeps
     # the method it ran. Unrecorded, it is None and the protocol lists it as unresolved.
     test = sig.get("ci_method")
+    if test == TANGO_METHOD:  # a pass/fail arm's interval is Tango's; its p and verdict are the sign-flip test's
+        test = METHOD
     # Only the sign-flip test decides significant_adjusted by p_adjusted < alpha alone; an older test
     # (student_t also needed Wilcoxon) states no rule, so a consumer never recomputes another verdict.
     rule = None

@@ -9,6 +9,23 @@ SPDX-License-Identifier: Apache-2.0
 
 A suite can pass every case and still miss the work users care about. Map real requests to cases, inspect the gaps and check that your grader catches a known failure.
 
+## Create a product skill from user work
+
+Give your coding agent the [product skill intake workflow](../../data/skills/dokimi-design-evals/references/product-skill-intake.md)
+and point it to the workspace and sources you authorize. Start with a real
+task and what a good result looks like. The agent interviews you about gaps,
+inspects the product evidence, and records source decisions in `brief.md` so
+the work can resume across sessions.
+
+The handoff includes `skills/NAME/SKILL.md`, reviewed scenario notes exported
+as skill-creator `evals.json`, and a plan for a reviewer to keep separate holdout
+cases. Run the workflow's local checks and [import the cases as answer questions](../answer-formats.md)
+before comparing answers with `baseline` and `skill:` arms. The importer
+assigns the skill name to every case, so use a separately labeled set for
+[skill selection](../evaluating-treatments.md#skill-selection-does-the-agent-load-the-right-skill).
+A [worked example](../../data/skills/dokimi-design-evals/references/product-skill-example.md)
+shows the brief, skill, and cases.
+
 <a id="25-build-tasks-from-real-work"></a>
 
 ## Build tasks from real work
@@ -78,15 +95,27 @@ Before using documentation as agent context, run documentation metrics on struct
 
 **Availability:** Available on main.
 
-Provide a frozen need graph and explicit needs labels on the eval checks. Inspect uncovered needs, relevance and supported coverage floors. Building the graph is a separate step: `dokimi eval graph` (one model call, paid).
+Provide a frozen need graph. dokimi maps each eval check to the graph nodes it grades (a model call per new check, cached in a sidecar). Inspect uncovered needs, relevance and supported coverage floors. Building the graph is a separate step: `dokimi eval graph` (one paid model call, with one retry for an unusable reply when the cap allows it). Drafting is a separate paid step, `dokimi eval draft-evals EVALS --graph GRAPH --draft-evals OUT`: it needs a complete coverage map (run `eval coverage` first), drafts an eval for each uncovered core and rare_critical node into OUT, never into your evals, and keeps only the drafts its mapper maps back to their own node. Each kept draft records its target node, the graph digest, the model and the prompt version. A rerun drafts every target again; drafting does not resume.
 
-**Input:** A frozen need graph and eval checks with explicit need labels.
+**Input:** A frozen need graph and the eval checks; dokimi maps each check to the graph nodes it grades, in a sidecar file.
 
 **Scope and limits:** Basic eval coverage in main; graph builder on main ([#594](https://github.com/intel/dokimi/pull/594) (merged)); broader [#331](https://github.com/intel/dokimi/issues/331).
 
+For executable tasks, the mapper sees the active instruction and excerpts from
+task-local checker and verifier sources. Changes to verifier files invalidate
+the task's cached mapping.
+
+Coverage map and report paths must be separate from their inputs and outside
+verifier directories. With a controls report, both outputs must live outside
+the task directories.
+An unwritable destination exits 2. If the map becomes unwritable during a run,
+the command attempts to save a recovery map and prints its path. Pass that path
+to `--map` to resume. A spend stop keeps completed mappings and draws. The
+scorecard keeps Action 5 open while mapping is incomplete or stopped.
+
 **Result:** Coverage gaps within the declared need-space model, not all possible user work.
 
-**Next step:** Use the existing coverage command with your frozen graph and explicit labels. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
+**Next step:** Run `eval coverage` with your frozen graph; the mapping goes to `coverage-map.json`, not your eval files. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
 
 [Coverage command reference](https://intel.github.io/dokimi/reference/cli/eval/) · [Implementation](../../dokimi/commands/eval_coverage.py) · [Back to feature tree](README.md)
 

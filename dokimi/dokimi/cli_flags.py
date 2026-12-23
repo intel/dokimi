@@ -29,12 +29,15 @@ __all__ = [
     "CONCEPTS",
     "FLAG_MOVES",
     "OWNED_STEMS",
+    "RETIRED_FLAGS",
     "Concept",
     "Flag",
     "FlagMove",
     "JoinedValues",
+    "RetiredFlag",
     "add",
     "registry_problems",
+    "retired_reason",
 ]
 
 
@@ -331,7 +334,7 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         name="online",
-        help="network checks of a catalog's skills, opt in",
+        help="network checks of the packages and links a catalog's skills or a repository's guidance name, opt in",
         canonical=(Flag("--online", kind="flag", meaning="also check packages and links over the network"),),
         banned=(),
     ),
@@ -542,6 +545,18 @@ class FlagMove:
 
 
 @dataclass(frozen=True)
+class RetiredFlag:
+    """A flag the leaves took and no longer take, with no spelling to move to: argv that uses it exits 2 with ``why``.
+
+    ``leaves`` are the argv paths it is retired on; the same spelling is live on other leaves.
+    """
+
+    old: str
+    why: str
+    leaves: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
 class FlagJoin:
     """Two old flags that became one value: ``provider`` and ``model`` are now ``new PROVIDER/MODEL``.
 
@@ -565,7 +580,8 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
     ("content", "novelty", "analyze"), ("content", "novelty", "atoms"), ("content", "novelty", "probe"),
     ("skill", "propose"), ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
-    ("subjects", "run"), ("tools", "preference"),
+    ("subjects", "run"), ("tools", "preference"), ("memory", "dream"), ("memory", "recall"),
+    ("visibility", "generate"), ("visibility", "review"), ("visibility", "run"),
 )
 
 
@@ -647,6 +663,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
     )),
     FlagMove("--max-tokens", "--max-output-tokens", leaves=(
+        ("memory", "dream"),
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
         ("content", "novelty", "probe"), ("skill", "propose"), ("content", "shorten"),
@@ -707,6 +724,34 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--baseline-json", "--baseline", leaves=(("arms", "plugin-delta"),)),
     FlagMove("--base", "--baseline", leaves=(("docs", "compare"),)),
 )
+
+RETIRED_FLAGS: tuple[RetiredFlag, ...] = (
+    RetiredFlag(
+        "--top-k",
+        "--top-k was removed from `eval questions generate`: the seed topics are extracted from the doc source "
+        "without a breadth, so the flag changed nothing there. Drop it; `retrieval.top_k` of the config still "
+        "sets the breadth of the commands that retrieve docs",
+        leaves=(("eval", "questions", "generate"),),
+    ),
+)
+
+
+RETIRED_VALIDATE_OPTIONS: tuple[str, ...] = (
+    "--manifest", "--manifest-file", "--cache-dir", "--out", "--json", "--fail-on", "--help",
+)
+RETIRED_VALIDATE_VALUE_OPTIONS: frozenset[str] = frozenset({"--manifest", "--manifest-file", "--cache-dir", "--out", "--fail-on"})
+
+
+def retired_reason(tokens: Iterable[str], leaf: tuple[str, ...]) -> str | None:
+    """Why a flag in ``tokens`` (the argv after the leaf's name) is retired on ``leaf``, or None when none is."""
+    for token in tokens:
+        if token == "--":  # the end of options: what follows is positional
+            return None
+        name = token.partition("=")[0]
+        for retired in RETIRED_FLAGS:
+            if name == retired.old and leaf in retired.leaves:
+                return retired.why
+    return None
 
 
 

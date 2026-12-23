@@ -16,6 +16,7 @@
         "unresolved": {"type": "integer", "minimum": 0},
         "basename": {"type": "integer", "minimum": 0, "description": "How many of the `ok` claims are `ok_basename`: a bare name that resolved to a file elsewhere in the tree, so the gate cannot see it moved. The writer omits it when none is; `ok` still counts them."},
         "suffix": {"type": "integer", "minimum": 0, "description": "How many of the `ok` claims are `ok_suffix`: a path that resolved only below a directory the text does not name, so the gate cannot see it moved. The writer omits it when none is; `ok` still counts them."},
+        "comment": {"type": "integer", "minimum": 0, "description": "How many of the `ok` claims are `ok_comment`: an identifier the tracked non-doc files spell only in a comment, so its verdict hangs on that comment. The writer omits it when none is; `ok` still counts them."},
         "fail": {"type": "integer", "minimum": 0},
         "total": {"type": "integer", "minimum": 0},
         "ignored": {"type": "integer", "minimum": 0, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `scan.toml` (`.github/dokimi/` or `.dokimi/`) [[ignore]] entry matched). The writer omits it when none is; `unresolved` still counts them."}
@@ -35,6 +36,8 @@
         "id": {"type": "string"},
         "tree": {"type": "string"},
         "sha": {"type": ["string", "null"], "description": "Full commit SHA of a git source; null for a working tree."},
+        "head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The commit HEAD pointed at when the scan opened a working tree that is the top level of a git repository; null for a pinned source (sha names its commit), for a directory that is no git top level, for a checkout where a tracked path names a configured content filter (such as git lfs) or that tracks a submodule, for a SHA-256 repository, and when git fails. Absent from files saved before it."},
+        "dirty": {"type": ["boolean", "null"], "description": "Whether a tracked file differed from head or an untracked, not ignored file existed when the scan opened the working tree; null whenever head is null. Absent from files saved before it."},
         "manifest": {"type": "string"}
       }
     },
@@ -45,6 +48,20 @@
       "items": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]}
     },
     "adapters_detected": {"type": "boolean", "description": "True when the manifest declared no build_systems and the adapters were chosen from the files at the root."},
+    "adapters_off": {
+      "type": "array",
+      "description": "One entry per adapter (bazel, make, cmake, pytest, pre-commit) that is off while a scanned file names a command of it with a word to check (a hook id for pre-commit), a Bazel label or a fence of BUILD code (#1750): those give no claim. Changes no count, status or exit code. Absent when there is none, and from reports written before it was added.",
+      "items": {
+        "type": "object",
+        "required": ["adapter", "places", "count", "reason"],
+        "properties": {
+          "adapter": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]},
+          "places": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each such command or label, sorted by file then line."},
+          "count": {"type": "integer", "minimum": 1},
+          "reason": {"type": "string", "description": "Why the adapter is off: the marker files detection found none of, or that the manifest's build_systems does not list it."}
+        }
+      }
+    },
     "counts": {"$ref": "#/$defs/counts"},
     "by_source": {
       "type": "object",
@@ -73,23 +90,48 @@
       ]
     },
     "typecheck": {"oneOf": [{"type": "null"}, {"type": "object", "description": "The Python-fence check (§8.2): tool and its version, the interpreter (null: unknown), fence counts."}], "description": "null when the check was not requested."},
-    "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, a missing also_scan file, no guidance at all. Also `instruction file not scanned: <path> (<harnesses>)` for a tracked instruction file (one `repo inspect` lists, local-private ones excepted) that no guidance glob or also_scan entry matches; that warning changes no count and is no reason for `incomplete`."},
+    "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, an alternative of a brace in `guidance.globs` (`guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)`) that matches no file while the glob matches one, a missing also_scan file, no guidance at all. Also `instruction file not scanned: <path> (<harnesses>)` for a tracked instruction file (one `repo inspect` lists, local-private ones excepted) that no guidance glob or also_scan entry matches; that warning changes no count and is no reason for `incomplete`, and a scan.toml [[unscanned]] entry that matches the file drops it (the file is then in `scan_config.unscanned`)."},
+    "online": {
+      "type": "object",
+      "description": "Only a `repo scan --online` report has it (#2109). The `http(s)` links of the scanned files that the run requested, one request per distinct URL: `checked` URLs and `unchecked` ones (`not_checked` counts them by reason: `network` error, `dns` failure with no answer in the run, `internal` redirect into a non-public host, `over_cap` URLs past the 100 of the run); `dead_links`, each link that answered 404 or 410, or whose host does not resolve while another probe got an answer, at its file and line. A dead link is a `warn` finding `link-dead`, never a claim: no count, status, baseline comparison, verdict or exit code depends on it.",
+      "required": ["checked", "unchecked", "not_checked", "dead_links"],
+      "properties": {
+        "checked": {"type": "integer", "minimum": 0},
+        "unchecked": {"type": "integer", "minimum": 0},
+        "not_checked": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "dead_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "line", "url", "why"],
+            "properties": {
+              "file": {"type": "string"},
+              "line": {"type": "integer", "minimum": 1},
+              "url": {"type": "string"},
+              "why": {"type": "string", "description": "`link <url> returned <404|410>`, or that the link does not resolve (DNS failure)."}
+            }
+          }
+        }
+      }
+    },
     "incomplete": {"type": "boolean", "description": "True when an also_scan file is missing, a guidance file or Bazel build input cannot be read, or no guidance file was scanned; `repo scan --fail-on fail` then exits 1."},
     "incomplete_reasons": {"type": "array", "items": {"type": "string"}, "description": "The warnings that make the scan incomplete, as they appear in `warnings` and in its order; empty when the scan is complete. Absent from reports written before it was added."},
     "referenced_unscanned": {
       "type": "array",
-      "description": "Tracked Markdown files that a resolved path claim of a scanned file names exactly and the scan does not read, one hop: each with the claims that name it. Changes no count, status or exit code. Absent from reports written before it was added.",
+      "description": "Tracked Markdown files that a resolved path claim of a scanned file names exactly and the scan does not read, one hop: each with the claims that name it, the counts the doc would give and, when scan.toml acknowledges it, the reason: `acknowledged` is the reason of the [[unscanned]] entry (#1753), which `scan_config.unscanned` lists with its `path`, `reason`, `line` (of its header, null when unknown) and `matched` (the files of `referenced_unscanned` and the unscanned instruction files it acknowledges; a file counts for the first entry that matches it; absent from older reports). Changes no count, status or exit code. Absent from reports written before it was added.",
       "items": {
         "type": "object",
         "required": ["file", "named_by"],
         "properties": {
           "file": {"type": "string"},
-          "named_by": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each claim, sorted by file then line."}
+          "named_by": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each claim, sorted by file then line."},
+          "counts": {"$ref": "#/$defs/counts", "description": "The claims the doc gives when scanned as an also_scan doc, with the same scan.toml settings; in no total, count, by_file entry or exit code of the report. Absent when the doc cannot be read, and from reports written before it was added."},
+          "acknowledged": {"type": "string", "description": "The reason of the scan.toml [[unscanned]] entry whose path matches the doc (#1753); absent when none does."}
         }
       }
     },
     "scan_config": {"type": ["object", "null"], "description": "The repository's scan.toml (.github/dokimi/scan.toml, else .dokimi/scan.toml) as applied (#851): the file read as `source`, identifier policy, each ignore with its hit count, the line of its [[ignore]] header (line, null when unknown), redundant (true when gitignored, generated or dependencies = \"ignore\" settles every claim it matched), gitignore (the first such .gitignore rule), settled_by ({setting, rule} of the setting that settles the first claim it matched, null when it is needed or matched none; absent from older reports), `gitignored_open`, `generated_open` and `dependencies_open` (the unresolved claims that setting would settle while it is off, 0 when it is on; absent from older reports), `errors`, and `warnings` (both files exist; absent from older reports)."},
-    "baseline": {"type": ["object", "null"], "description": "With --baseline: fail claims the baseline report also fails (known), the rest (new), and baseline failures gone (fixed)."},
+    "baseline": {"type": ["object", "null"], "description": "With --baseline: `source`, the fail claims the baseline report also fails (`known`), the rest (`new`), and baseline failures gone (`fixed`). Also, matched by file, kind, text and their order among equal claims: `added` (claims of this report the baseline lacks), `gone` (the baseline's that this report lacks) and `changed` (final status differs), lists of `{file, line, kind, claim}` plus `status` (added, gone) or `old` and `new` (changed), their counts `n_added`, `n_gone` and `n_changed`, and `changed_by` (count per `\"<old> -> <new>\"`). Absent from reports written before these fields. When both reports have `scan_config`: `demoted` (baseline failures not failed now that still resolve nowhere, held as `unresolved_identifier`, or as `unresolved_ignored` by an `[[ignore]]` entry or a setting the baseline lacked; not counted in `fixed`) and `settings_changed` (a list of strings, each a setting that differs from the baseline's)."},
     "claims": {
       "type": "array",
       "items": {
@@ -104,6 +146,7 @@
           "claim": {"description": "The text the guidance claims; a repository claim keeps whatever its static output wrote."},
           "why": {},
           "ctx": {},
+          "match": {"type": "string", "description": "The tree path a path claim resolved to; for a bare name the nearest of its matches (a directory its list item names, then the most leading directories shared with the guidance file). With `--baseline`, on a `fail_regressed` claim whose match left the tree, the file the guidance meant at the baseline. Absent when the claim names no one file (a glob, a brace, an Action); older reports have none."},
           "generated": {"type": "string", "description": "The build rule that declares the missing path as an output, as `meson.build:3 (`custom_target` `gen`)`; present only on a claim such a rule made `unresolved` (#1708)."}
         }
       }

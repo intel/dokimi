@@ -246,9 +246,12 @@ def test_a_negation_in_another_clause_does_not_cancel_avoid(tmp_path):
 
 def test_a_run_of_adverbs_before_avoid_is_read_in_linear_time(tmp_path):
     """Each adverb matches one alternative only, so a long run before a non-adverb does not backtrack."""
-    import time
+    from functools import partial
+
+    from dokimi.external.command_checks import _prohibited
+    from tests.growth_timing import GROWTH_LIMIT, growth
+
     body = "# Tool\n\n" + "Never " + "simply " * 40 + "stop; avoid `pip install flask`.\n"
-    start = time.monotonic()
-    findings = _found(_review(tmp_path, body), "install-unpinned")
-    assert time.monotonic() - start < 2
-    assert findings == []
+    assert _found(_review(tmp_path, body), "install-unpinned") == []
+    ratio, prohibited = growth(lambda k: partial(_prohibited, "Never " + "simply " * k + "stop; avoid "), 40)
+    assert ratio < GROWTH_LIMIT and prohibited is True

@@ -7,12 +7,15 @@ SPDX-License-Identifier: Apache-2.0
 
 Should you ship the new skill, shorten it, or spend the next afternoon fixing a misleading instruction? Dokimi runs your agent on the same questions or coding tasks with and without the change. You can see which answers improved, which tests started passing, and what the extra context cost.
 
+The latest PyPI release is [Dokimi 0.3.0](https://pypi.org/project/dokimi/0.3.0/). This site is built from the `main` branch and can cover changes that are still in development. [Release notes and upgrades](release-notes.md)
+
 **One example from a real repository.** On eight oneDAL coding tasks run twice with Haiku 4.5, the agent passed the formatting check in **5 of 16 runs** with the original setup. With named formatting and check commands plus one line in the repository instructions, it passed **12 of 16**. Hidden-test passes moved from **11 to 12**. That gives a maintainer a specific reason to keep the change: it helped this agent produce patches that met the formatting requirement. [See the experiment, controls and newer-model results](preparing-a-repository-evidence.md#e1).
 
 ## Choose the question you need answered
 
 | When you are deciding… | What Dokimi shows you |
 |---|---|
+| **How do I create my first product skill?** | [Give your agent an assignment or try a sample](start/product-skill.md). [Follow the interview](start/create-skill.md) and preview the cost of comparing the draft with a baseline. |
 | **Should we ship this context?** | Compare [answers with and without docs, MCP, skills or a profile](evaluating-treatments.md#quick-start). Read the changed answers alongside the aggregate score and cost. For code, [run a task verifier](coding-harnesses.md#plan-one-run-from-a-source-checkout). |
 | **What should I change in this skill?** | [Probe and shorten a skill](features/skills.md). See what the model learned, what it already knew and what a shorter version loses. Check bundled scripts and references before a paid run. |
 | **Why did the agent ignore my tool or skill?** | [Test discovery and selection](features/discovery.md) against real alternatives. [Change a sentence in the description](skill-sensitivity.md) and see which requests switch. |

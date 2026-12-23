@@ -27,12 +27,13 @@ from typing import Any
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
+from dokimi.eval.pass_rate_interval import SCORE_METHODS
 from dokimi.eval.sign_flip import ALPHA, EPS, min_sign_flip_p
 from dokimi.eval.stats import adjust_pvalues
 from dokimi.files import InputError, read_json_input
 
 from .compare import PRIMARY, compare, load_batches, parse_selector, selector_matches
-from .compare_interval import format_interval, format_value
+from .compare_interval import format_interval, format_value, includes_zero
 from .compare_tasks import CompareError
 
 KEEP, REVIEW, INSUFFICIENT = "keep", "review", "insufficient-evidence"
@@ -293,19 +294,33 @@ def format_ledger(result: dict[str, Any]) -> str:
         lines.append(f"{where}, {e['measure'] or 'not measured'}: {e['verdict']}")
         if e["paired"]:
             d = e["delta"]
-            ci = format_interval(d["lo"], d["hi"])  # an end is open (None) at 5 or fewer paired cases
+            ci = format_interval(d["lo"], d["hi"])  # an end is open (None) as sign_flip_summary leaves it
             label = "mean score" if e["measure"] == "score" else "pass rate"  # a score is not a success rate
             means = f"{format_value(e['baseline_mean'])} -> {format_value(e['treatment_mean'])}"
             lines.append(f"  paired {e['paired']} of {e['linked']} linked: {label} {means}, "
                          f"delta {format_value(d['mean'], signed=True)} {ci}, p {_p(e['p'])}, "
                          f"p_holm {_p(e['p_holm'])}, up/down/tied {e['up']}/{e['down']}/{e['tied']}")
         lines.append(f"  {e['reason']}")
+        if e["paired"] and (note := _interval_note(e, result["alpha"])):
+            lines.append(note)
         if e["missing"]:
             lines.append(f"  no finished cell for: {', '.join(e['missing'])}")
         lines.append(f"  hypothesis: {e['hypothesis']}")
         lines += [f"  warning: {w}" for w in e["warnings"]]
     lines += [f"warning: {w}" for w in result["warnings"]]
     return "\n".join(lines)
+
+
+def _interval_note(e: dict[str, Any], alpha: float) -> str | None:
+    """Why Tango's interval may exclude 0 on a result its p leaves undecided, or, on pass rates over runs, include 0
+    on one its p decides (#2118), as ``repo compare`` notes it."""
+    d = e["delta"]
+    name, p = ("p", e["p"]) if e["p_holm"] is None else ("p_holm", e["p_holm"])
+    if d["method"] not in SCORE_METHODS or p is None or includes_zero(d["lo"], d["hi"]) != (p < alpha):
+        return None
+    side = ("includes", "<") if p < alpha else ("excludes", "≥")
+    return (f"  the interval {format_interval(d['lo'], d['hi'])} {side[0]} 0 but {name} {p:.4g} is {side[1]} {alpha}: "
+            f"the interval is Tango's score interval, not the sign-flip test's; {name} decides this result")
 
 
 def _p(value: float | None) -> str:

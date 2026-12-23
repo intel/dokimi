@@ -14,7 +14,9 @@ statically. It makes no network or model call.
 The Dokimi site publishes its own [llms.txt](https://intel.github.io/dokimi/llms.txt).
 The site build copies the Markdown sources for guides and the generated CLI reference.
 A guide at `page/` has a `page.md` copy, and a section backed by `README.md` also has an
-`index.md` copy. Browse the rendered site for the API reference and links into the source repository.
+`index.md` copy. Links into the source repository point to GitHub in these copies.
+The HTML pages point to `llms.txt` and to their Markdown alternate where available.
+Browse the rendered site for the API reference.
 
 ```bash
 dokimi docs llms-txt site/llms.txt          # a file
@@ -39,7 +41,9 @@ labeled link may put its destination in angle brackets. A bare autolink such as
 `<https://example.com/quickstart.md>` does not satisfy the links check. The `when_not_to_use` check looks for the heading. Name an alternative in
 the section to help agents choose another tool.
 
-Fenced examples and HTML comments do not satisfy the structure checks. Links in code spans do
+Fenced examples and HTML comments do not satisfy the structure checks. A fenced example is read as CommonMark
+reads it, in a block quote or a list item too, and a fence line ends a paragraph, so an HTML comment opened in
+that paragraph does not run across the example. Links in code spans do
 not count as documentation links. Their text still counts toward the token budget.
 
 ## Output and exit code

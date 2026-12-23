@@ -11,6 +11,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # Pointing Dokimi At An External Content Repository
 
+Starting from a product request? [Create a skill in your own workspace](start/product-skill.md) and preview a paired evaluation before connecting a provider.
+
 ## API, CLI, MCP, custom and skill evals
 
 An external suite can exercise the same operation through several interfaces.
@@ -90,7 +92,8 @@ and candidate hooks, external diff tools and filesystem monitors are not run.
 Exit 0 means the deterministic checks passed, exit 1 reports validation findings,
 and exit 2 reports unusable input or output. A failed validation rewrites the
 receipts with failure; an input error removes earlier success receipts and leaves
-an error report when the output directory is usable. The directory must be empty
+an error report only in an output directory that already exists and is usable (a
+new `--out-dir` is not made). The directory must be empty
 or contain only this command's earlier receipts, and must be outside the entire
 catalog checkout and its ancestors. The directory itself is never renamed or
 removed, so it may be a mount point, the current directory or sit under a
@@ -356,7 +359,7 @@ root publication paperwork (`skill-card.md` and a `BENCHMARK.md` whose first hea
 `_`-prefixed helpers, tests and `evals/` folders, hidden and vendored folders, and nested skills are
 not counted, nor is a skill at the root of the scanned checkout. The check then gives no count and no `warn`; it gives a
 `note` (`bundle-file-unchecked`) that says why, when the search cannot see every name: a bundle over 2000 files, more than 50 named
-documents to read, a named document over 1 MiB (truncated: the note names the file, and its names are not read), not UTF-8, a symlink or a FIFO, a hidden folder that cannot be listed. The command, content and script checks give the same note for a folder they cannot list (`the script check did not read .h: the folder cannot be listed`), since the files in it are not checked; a row has one such note, with the reason of each check after the bundled-file check's. A skill with any other folder that cannot be listed does not load: its row is an error that names the folder, and the scan goes on. A folder that cannot be listed and that no skill's load error names (one above the skills, a hidden folder inside a skill, which the loader leaves out, or one inside a skill that fails before it lists its files) is an error row of its own in `catalog check` (named for the folder, its `error` saying the skills under it may be missing), and the `skill-catalog:` arm and `--catalog` (`catalog trigger-set`, `catalog trigger-probe`; exit 2) refuse any folder they cannot list but one under a `template` folder, since they cannot tell which skills it holds. `catalog formats` refuses every folder it cannot list (exit 2), a `template` one too, because it lists the packages under a template (as not loadable) and a table without them would be smaller than the tree. Skills with
+documents to read, a named document over 1 MiB (truncated: the note names the file, and its names are not read), not UTF-8, a symlink or a FIFO, a hidden folder that cannot be listed. The command, content and script checks give the same note for a folder they cannot list (`the script check did not read .h: the folder cannot be listed`), since the files in it are not checked; a row has one such note, with the reason of each check after the bundled-file check's. A skill with any other folder that cannot be listed does not load: its row is an error that names the folder, and the scan goes on. A folder that cannot be listed and that no skill's load error names (one above the skills, a hidden folder inside a skill, which the loader leaves out, or one inside a skill that fails before it lists its files) is an error row of its own in `catalog check` (named for the folder, its `error` saying the skills under it may be missing), and the `skill-catalog:` arm and `--catalog` (`eval triggers generate`, `catalog trigger-probe`; exit 2) refuse any folder they cannot list but one under a `template` folder, since they cannot tell which skills it holds. `catalog formats` refuses every folder it cannot list (exit 2), a `template` one too, because it lists the packages under a template (as not loadable) and a table without them would be smaller than the tree. Skills with
 `disable-model-invocation: true` are exempt from the description checks.
 
 The scan also reads the scripts a skill bundles: each `.sh`, `.bash` and `.py` file, and each file that
@@ -386,7 +389,7 @@ package with no version is a `warn` with the count of distinct packages for the 
 same install shown twice is one, and a command inside the quoted text of an `echo` or `printf` is not an install (unless a `$(...)` or backtick substitution in it runs it, or the output is piped to a shell); a requirements
 file, a local path, a URL or a `git+` source is not counted. `npx tsc` and `npx tsserver` are not counted when the file installs `typescript` where the `npx` runs (that directory or one above it), a `--prefix`, `--dir` or `-C` target counting only once the script has `cd`ed into it; an `npm uninstall` or `pnpm remove` of `typescript` in the same directory after the install takes it away again, so `npx tsc` after it is counted (an uninstall aimed at another directory with `--prefix`, with `--dry-run`, or a global one with `-g`, does not); an install with `--package-lock-only`, `--dry-run`, `--no-bin-links`, or `--save-dev` with `--omit=dev`, provides nothing. These checks read a Cyrillic or Greek look-alike letter, a fullwidth letter, or a typographic dash as its Latin letter or `-`, so `сurl | bash` with a Cyrillic `с` is still a `pipe-to-shell`; the letter list is short, and a look-alike outside it escapes. Installs are read from code only: the fenced
 blocks and code spans of a prose file (Markdown, `.mdx`, `.txt`, `.rst`, `.adoc`), and the whole of any other
-text file, such as a script. A `.json` file is read as its strings, keys included, each cut where a sentence ends (`, `, `. `, `! ` or `? ` outside quotes); a file that does not parse as JSON is read as text. For a JSON `assertions` array, the install check skips the string
+text file, such as a script. A fenced block is read as CommonMark reads it: in a block quote or a list item too, without the `>` or the item's indentation, and closed only by a fence of the same character, at most three columns in and at least as long; an unclosed one runs to the end of its container. A `.json` file is read as its strings, keys included, each cut where a sentence ends (`, `, `. `, `! ` or `? ` outside quotes); a file that does not parse as JSON is read as text. For a JSON `assertions` array, the install check skips the string
 `pattern` of a `not_contains_pattern` assertion because it names text the answer must omit. The scan reads at most 200
 bundled files of 256 KiB or less; a binary or non-UTF-8 file counts toward the 200 too and is not checked. A skill at the root of a
 checkout reads its own `SKILL.md` only.
@@ -447,6 +450,12 @@ carries it under `granularity` with `hints_only: true` and no verdict. Its `next
 names a planned, paid follow-up command (a model run over the candidates), which is not
 yet available; its flags may change before it lands. The thresholds are conservative and
 the section is a shortlist, not a judgement.
+
+### Similar skills at scale (`catalog similar`)
+
+`catalog check` compares every pair of skills, which does not scale to a catalog of thousands. `catalog similar ROOT` is the candidate pass for those: free, no model and no embedding. Exact copies (SHA-256 of the description and body, whitespace normalised) and near copies (MinHash over 8-word body shingles, confirmed at body Jaccard 0.8 and description word Jaccard 0.5, ignoring stop words) collapse first, so a fork is not counted as a neighbour. Bodies shorter than eight words participate only in exact copy detection. Each remaining skill keeps its `--top-k` nearest descriptions (default 10, TF-IDF cosine at least 0.25). A pair survives when the two skills share a trigger word with a Jaccard of at least 0.10, or their description cosine is at least 0.50. With `--same-domain`, the pair must also share the first path segment under ROOT. Only mutual neighbours count. The search keeps at most `--top-k` neighbours per skill, so ties at the cutoff can leave some skills outside the cluster. Increase `--top-k` to include a larger tied group. The connected components of the surviving pairs are the clusters.
+
+`--out DIR` writes `similar.json` (a `catalog_similar.v1` artifact with every cluster, edge, copy and stage timing) and `similar.md` (the largest clusters). Clusters are candidates for a reader or a routing run, never a verdict: description similarity did not predict routing confusion in the #424 measurements. A large cluster usually means chaining through shared terms; read its edges in the JSON or rerun with `--same-domain`.
 
 ### Repair receipt (`catalog repair-receipt`)
 

@@ -10,7 +10,8 @@ in-process as ``cli.main`` runs it, offline: provider keys unset, every model ca
 fake, ``PATH`` holding only ``git``. A command must exit with the code the quickstart gives, print
 no traceback, leave nothing behind, and make no model call before it refuses a path it cannot read.
 
-The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; the list only shrinks.
+The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; a row is added only for a case that
+a better good value made the contract reach (#1976), and is deleted when the command is fixed.
 A case the command answers in the same words as a good value, the path it was given aside, is skipped as not
 reached, never passed (#1961): a command that refuses the good value by its name never read the bad file.
 """
@@ -18,7 +19,9 @@ reached, never passed (#1961): a command that refuses the good value by its name
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -243,6 +246,67 @@ def test_trace_consistency_is_held_to_the_contract():
     assert {"--outcomes", "--contract"} <= names
 
 
+UNREACHED_PARAMS = Path(__file__).parent / "data" / "cli_fault_unreached_params.txt"
+
+
+def _exempt_commands(rows) -> set[str]:
+    """The commands with an active `*` row: it says why none of their parameters is reached."""
+    return {c for c, name, _f, _r, gate in rows if name == "*" and gate == "on"}
+
+
+def test_an_inactive_wildcard_row_exempts_no_command_from_the_content_inventory():
+    """An off `*` row (an extra now installed) is no exemption, as in `_problems`."""
+    rows = [("a b", "*", "unreached", "why", "off"), ("c d", "*", "unreached", "why", "on"),
+            ("e f", "--x", "missing", "why", "on")]
+    assert _exempt_commands(rows) == {"c d"}
+
+
+@pytest.mark.skipif(not faults.MODES_ENFORCED, reason="the unreadable case needs mode bits that are honoured")
+def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_listed():
+    """#1976: a content-fault case that the command answers as it answers the good value never read its file. The
+    parameters that still have such a case must be exactly the rows of `cli_fault_unreached_params.txt`."""
+    listed = set(faults.load_unreached(UNREACHED_PARAMS).keys())
+    exempt = _exempt_commands(ROWS)
+    found = set()
+    for command, params in PARAMS.items():
+        for param in params if command not in exempt else []:
+            good = faults.run(command, None, param)
+            cases = [c for c in faults.cases(param) if c.fault in faults.CONTENT_FAULTS]
+            if any(not faults.reached(faults.run(command, c), good) for c in cases):
+                found.add(f"{command} | {param.name}")
+    assert not found - listed, f"content cases never read their file; give a good value or filler, or list them: {sorted(found - listed)}"
+    assert not listed - found, f"every case reads its file now; delete the rows: {sorted(listed - found)}"
+
+
+def test_the_unreached_list_reads_its_rows_and_names_the_line_of_a_malformed_one(tmp_path):
+    """#1976: a row without a parameter or a reason, or a parameter listed twice, fails with its line number."""
+    good = tmp_path / "good.txt"
+    good.write_text("# c\n\na b | --x | refuses first | and more\n", encoding="utf-8")
+    assert faults.load_unreached(good) == {"a b | --x": "refuses first | and more"}
+    for text, line in (("a b --x reason\n", 1), ("# c\na b | --x\n", 2), ("a b | | why\n", 1), ("a | --x | \n", 1),
+                       ("a | --x | one\n\na | --x | two\n", 3)):
+        bad = tmp_path / "bad.txt"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=rf"^bad\.txt:{line}: "):
+            faults.load_unreached(bad)
+
+
+def test_the_long_answers_repeat_every_answer_of_the_fixture_whatever_its_text():
+    """The `answers.v1` fixture's own answers are extended, not matched by their words."""
+    doc = json.loads(faults._long_answers(json.dumps({"answers": [
+        {"with_docs": {"answer": "a"}, "without_docs": {"answer": "b"}},
+        {"with_docs": {"answer": "c"}, "without_docs": {"answer": "d"}}]})))
+    assert [r[s]["answer"] for r in doc["answers"] for s in ("with_docs", "without_docs")] == [
+        "a. " * 100, "b. " * 100, "c. " * 100, "d. " * 100]
+
+
+def test_a_good_arms_run_names_its_plugin_set_by_a_sha256_digest():
+    """#1976: `plugin_set_id` of the good `arms.v1` runs is `sha256:` and 64 hex digits, one per plugin set."""
+    ids = {name: json.loads(faults._plugin_run(name))["plugin_set_id"] for name in ("none", "caveman")}
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", v) for v in ids.values())
+    assert ids["none"] != ids["caveman"]
+
+
 def _digest() -> str:
     keys = sorted(f"{c} | {n} | {f}" for c, n, f, _r, _g in ROWS)
     return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:12]
@@ -327,6 +391,22 @@ def test_a_case_that_differs_from_the_good_value_by_its_path_alone_is_not_reache
     assert not faults.reached(in_tree_bad, in_tree_good)
 
 
+def test_a_report_named_after_the_input_in_the_answer_is_not_a_difference_of_the_case():
+    """#2057: `eval judge agreement` answers `saved to <dir>/answers_crossjudge.json`; the directory of the case alone is no read."""
+    saved = "Cross-judge report saved to {} (+ .md)\n"
+    good_dir, bad_dir = _run_dir("a1"), _run_dir("b2")
+    good = Result(0, saved.format(good_dir / "good" / "answers_crossjudge.json"), "", 0, [], str(good_dir / "good" / "answers"))
+    bad = Result(0, saved.format(bad_dir / "bad" / "answers_crossjudge.json"), "", 0, [], str(bad_dir / "bad" / "answers"))
+    assert not faults.reached(bad, good)
+    # A name derived from the stem alone, with no path in front of it, reads the same.
+    good = Result(0, "wrote good/answers_crossjudge.json\n", "", 0, [], str(good_dir / "good" / "answers"))
+    bad = Result(0, "wrote bad/answers_crossjudge.json\n", "", 0, [], str(bad_dir / "bad" / "answers"))
+    assert not faults.reached(bad, good)
+    # A different report is a different answer.
+    other = Result(0, saved.format(bad_dir / "bad" / "other.json"), "", 0, [], str(bad_dir / "bad" / "answers"))
+    assert faults.reached(other, good)
+
+
 def test_a_value_inside_a_longer_name_in_the_answer_is_not_replaced():
     """A short value (`bad`) is replaced as a whole path, never as the start of another word (`bados`, `manifestos`) that would make two different names one."""
     good = _answer(err="Error: cannot read good/manifestos\n", given="good/manifest")
@@ -351,9 +431,9 @@ def test_a_reader_named_by_suffix_or_inside_its_tree_gets_a_value_the_command_op
     subject = next(p for p in PARAMS["subjects run"] if p.name == "subject")
     manifest = next(p for p in PARAMS["repo scan"] if p.name == "--manifest")
     assert faults._good_value(subject, root) == str(root / "good" / "subject.toml")
-    assert faults._bad_value(Case(subject, "empty", True), root, outside) == str(root / "bad.toml")
+    assert faults._bad_value(Case(subject, "empty", True), root, outside) == str(root / "bad" / "subject.toml")
     assert faults._good_value(manifest, root) == os.path.join("good", "manifest")
-    assert faults._bad_value(Case(manifest, "empty", True), root, outside) == "bad"
+    assert faults._bad_value(Case(manifest, "empty", True), root, outside) == os.path.join("bad", "manifest")
 
 
 def test_a_run_without_symlinks_still_finds_git_and_cleans_up(monkeypatch, tmp_path):

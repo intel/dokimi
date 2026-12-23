@@ -16,6 +16,7 @@ import pytest
 from tests import deep_yaml
 
 DEEP = "[" * 200000 + "]" * 200000  # balanced: the parsers recurse on the nesting before they reach the end
+HUGE_INT = "9" * 5000  # past Python's 4300-digit limit: tomllib, json and yaml raise a plain ValueError for it
 
 
 def _deep(tmp_path: Path, name: str = "input.json", text: str = DEEP) -> Path:
@@ -143,6 +144,43 @@ def test_upstream_manifest_refuses_a_deeply_nested_manifest_naming_it(tmp_path):
         load_manifest(path, 0)
 
 
+def test_upstream_manifest_refuses_a_5000_digit_number_naming_the_file(tmp_path):
+    from dokimi.external.upstream import load_manifest
+    from dokimi.files import InputError
+
+    path = tmp_path / "manifest.json"
+    path.write_text('{"n": ' + HUGE_INT + "}", encoding="utf-8")
+    with pytest.raises(InputError, match="not a readable JSON manifest") as exc:
+        load_manifest(path, 0)
+    assert str(path) in str(exc.value)
+
+
+def _candidates(path):
+    from dokimi.repos.choices import load_candidate_file
+    return load_candidate_file(str(path))
+
+
+def _probes(path):
+    from dokimi.repos.probes import load_probe_file
+    return load_probe_file(str(path))
+
+
+def _split_lock(path):
+    from dokimi.eval.leakgate import lock_split
+    return lock_split({"t1": "train"}, {"t1": "body"}, path, "2026-12-22T00:00:00Z")
+
+
+@pytest.mark.parametrize("load, name, message", [(_candidates, "c.yaml", "--candidates "), (_probes, "p.yaml", "--probes "),
+                                                 (_split_lock, "split.lock.json", "")],
+                         ids=["candidates", "probes", "split-lock"])
+def test_a_user_file_holding_a_5000_digit_number_is_refused_naming_it(tmp_path, load, name, message):
+    path = tmp_path / name
+    path.write_text('{"x": ' + HUGE_INT + "}", encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        load(path)
+    assert str(exc.value).startswith(f"{message}{path}")
+
+
 def test_skill_manifest_reports_a_deeply_nested_manifest_as_unreadable(tmp_path):
     from dokimi.skills.formats import _manifest
 
@@ -178,11 +216,11 @@ def test_context7_settings_refuses_a_deeply_nested_runtime_config_naming_it(tmp_
 
 
 def test_eval_coverage_refuses_a_deeply_nested_evals_json_naming_it(tmp_path):
-    from dokimi.eval_coverage import read_labels
+    from dokimi.eval_coverage import read_eval_rows
 
     path = _deep(tmp_path, "evals.json")  # a file root: _evals_files reads it as the one evals.json
     with pytest.raises(ValueError, match="not a skill-creator evals.json") as exc:
-        read_labels(path)
+        read_eval_rows(path)
     assert str(path) in str(exc.value)
 
 
@@ -331,6 +369,57 @@ def test_subject_toml_refuses_a_deeply_nested_descriptor_naming_it(tmp_path):
     with pytest.raises(InputError, match="is not valid TOML") as exc:
         load_subject(path)
     assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
+
+
+def test_subject_toml_refuses_an_integer_past_the_digit_limit_naming_it(tmp_path):
+    from dokimi.files import InputError
+    from dokimi.subjects.loader import load_subject
+
+    path = _deep(tmp_path, "subject.toml", text="a = " + HUGE_INT)
+    with pytest.raises(InputError, match="is not valid TOML") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
+
+
+@pytest.mark.parametrize("text", ["a = " + DEEP, "a = " + HUGE_INT], ids=["nested", "integer"])
+def test_catalog_show_of_a_subject_toml_the_parser_refuses_exits_through_the_input_error(tmp_path, text):
+    import argparse
+
+    from dokimi.commands.subjects import cmd_subjects_show
+    from dokimi.files import InputError
+
+    path = _deep(tmp_path, "subject.toml", text=text)
+    with pytest.raises(InputError) as exc:
+        cmd_subjects_show(argparse.Namespace(subject=str(path)))
+    assert str(exc.value).startswith(f"cannot load subject: {path} is not valid TOML")
+
+
+@pytest.mark.parametrize("text, message", [("x = " + DEEP, "nested too deeply"), ("n = " + HUGE_INT, "not valid TOML")],
+                         ids=["nested", "integer"])
+def test_task_toml_the_parser_refuses_is_a_value_error_naming_the_directory(tmp_path, text, message):
+    from dokimi.harnesses.tasks import read_task_config
+
+    (tmp_path / "task.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=message) as exc:
+        read_task_config(tmp_path)
+    assert str(tmp_path) in str(exc.value)
+
+
+def test_task_md_frontmatter_holding_a_5000_digit_number_is_a_value_error_naming_the_file(tmp_path):
+    from dokimi.harnesses.tasks import read_task_config
+
+    (tmp_path / "task.md").write_text("---\nn: " + HUGE_INT + "\n---\nDo it.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="task.md frontmatter is not valid YAML") as exc:
+        read_task_config(tmp_path)
+    assert str(tmp_path) in str(exc.value)
+
+
+@pytest.mark.parametrize("text", ["model = " + DEEP, "model = " + HUGE_INT], ids=["nested", "integer"])
+def test_a_codex_config_the_parser_refuses_is_read_as_one_with_no_model(tmp_path, text):
+    from dokimi.novelty import cli_preset
+
+    (tmp_path / "config.toml").write_text(text, encoding="utf-8")
+    assert cli_preset.codex_config({"CODEX_HOME": str(tmp_path)}) == (None, "its config.toml sets no `model`")
 
 
 def test_subject_toml_refuses_a_malformed_descriptor_naming_it(tmp_path):

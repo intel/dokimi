@@ -101,7 +101,7 @@ What a stopped run leaves behind depends on the step:
   `error` too. If the cap stops it while the
   paraphrase or reversal wordings are built, nothing is written.
 - Each exits 3 (1 when a permanent provider error stopped it) with a message that names the partial file. A partial file is never read as a
-  finished one: the atom readers and `novelty items` refuse it. A later stopped run replaces
+  finished one: the atom readers and `content novelty items` refuse it. A later stopped run replaces
   an earlier partial file, but never a finished one: if `<stem>.partial.json` holds anything
   other than a partial result, the new one goes to `<stem>.partial2.json` (and so on).
 - `analyze` keeps nothing as a finished result when the measurement is cut short: it stops before
@@ -153,9 +153,9 @@ python cli.py content novelty probe --artifact skill:skills/my-skill --atoms ato
 
 The extractor must not be the model under measurement, or the model writes its own answer
 key — `probe` warns when it detects that. Without `--extract-model`/`--model`, `atoms` (and
-the `shorten` adjudicator) use the default judge, `anthropic/claude-sonnet-5-5`, the same
+the `shorten` adjudicator) use the default judge, `openai/gpt-6.2-sol`, the same
 model `analyze` extracts with; an extractor from another provider needs `--extract-model PROVIDER/MODEL`. `probe`
-and `analyze` measure `openai/gpt-6.1-sol` unless given `--model`. On `atoms` and `shorten`, `--model`
+and `analyze` measure `anthropic/claude-haiku-5-5` unless given `--model`. On `atoms` and `shorten`, `--model`
 is the extractor or the adjudicator, not the answerer; see [Choosing the extractor and the judge](skill-novelty.md#choosing-the-extractor-and-the-judge).
 `atoms.json` records which
 files it came from and `probe` rebuilds exactly that set, refusing if the artifact's files changed since.

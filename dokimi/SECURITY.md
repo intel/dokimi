@@ -49,18 +49,14 @@ The project is pre-1.0; only the latest `main` is supported. Fixes land on
 `requirements-mutation.lock.txt`, `requirements-fuzz.lock.txt` and
 `requirements-conda-lock.lock.txt`) reports no advisory.
 
-The locks pin filelock 4.2.4 although every litellm release up to 1.106.6
-declares `filelock<4.0`. filelock 3.32.7, the newest version under that cap, has
-thirteen advisories, all fixed in 4.2.1. litellm lifted the cap on its main
-branch (`filelock<5`, BerriAI/litellm#49137) but has not released it yet, and its
-own code calls only `FileLock(path, timeout=..., mode=...)`, which 4.x keeps. So
-both lock headers pass `--override=requirements-overrides.txt`
-(`filelock>=4.2.1`), and every install that includes `requirements.lock.txt`
-passes `--no-deps`: the locks are the full closure, and pip's resolver would
-otherwise refuse litellm's declared cap (`pip check` reports that one mismatch).
-`pip install dokimi` outside the locks still resolves a filelock below 4 until
-litellm releases the change. Drop the override file and those `--no-deps` flags
-once a litellm release allows filelock 4.
+The locks pin filelock 4.3.1. filelock 3.32.7, the newest version under the
+`filelock<4.0` cap of older litellm releases (1.108.0 among them), has thirteen
+advisories, all fixed in 4.2.1. litellm 1.112.0, the oldest release `pyproject.toml` allows,
+declares `filelock<5`, so an install outside the locks resolves a filelock 4,
+and `pip check` passes on an install of `requirements.lock.txt` with its dependencies.
+Both lock headers still pass `--override=requirements-overrides.txt`
+(`filelock>=4.2.1`), and every install that includes `requirements.lock.txt` still
+passes `--no-deps`, which the cap needed; [#383](https://github.com/intel/dokimi/issues/383) drops both.
 
 The locks do not contain ragas: it is the optional `[ragas]` extra (`eval score ragas`,
 `answers generate --ragas`), which installs ragas 0.3.9 and diskcache 5.6.3. Their

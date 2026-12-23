@@ -13,14 +13,18 @@ from collections.abc import Iterator
 from html.parser import HTMLParser
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-import httpx
+import idna
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
+from dokimi import markdown_blocks
 from dokimi.frontmatter import parse_frontmatter
+
+if TYPE_CHECKING:
+    import httpx
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
 _SOURCE_TIMEOUT = 20.0
@@ -35,15 +39,18 @@ _HTML_PREAMBLE = re.compile(
     r"""(?:[^>"']|"[^"]*"|'[^']*')*>.*?</\1\s*>)""",
     re.I | re.S,
 )
+_ASCII_SPACE = " \t\n\f\r"
+_ASCII_SPACES = re.compile(f"[{_ASCII_SPACE}]+")
 
 
 class EvidenceError(RuntimeError):
     def __init__(self, status: str, reason: str, *, http_status: int | None = None,
-                 location: str | None = None):
+                 location: str | None = None, log_tail: str | None = None):
         super().__init__(reason)
         self.status = status
         self.http_status = http_status
         self.location = location
+        self.log_tail = log_tail
 
 
 def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
@@ -54,7 +61,8 @@ def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
                           ("listings", ("source",)), ("pages", ("source", "markdown"))):
         for index, item in enumerate(spec.get(group, [])):
             for field in fields:
-                if field in item:
+                module_ignores = group == "retirements" and item.get("scope") == "module" and field != "docs"
+                if field in item and not module_ignores:
                     yield f"{group}/{index}/{field}", item[field]
     for name, target in spec.get("docs_files", {}).items():
         yield f"docs_files/{name}", target
@@ -72,9 +80,15 @@ def source_url(target: str) -> bool:
             raise EvidenceError("FAIL", "source must be a local path or an HTTP(S) URL")
         if parts.username is not None or "?" in target or "#" in target:
             raise EvidenceError("FAIL", "source URL must omit credentials, query and fragment")
-        if not httpx.URL(target).host:
+        host = parts.hostname
+        if not host:
             raise EvidenceError("FAIL", "source URL must name a host")
-    except (ValueError, httpx.InvalidURL) as exc:
+        if re.search(r"[\x00-\x20\x7f]", parts.netloc) or re.search(r"[\x00-\x1f\x7f]", target):
+            raise EvidenceError("FAIL", "invalid source URL")
+        _ = parts.port
+        if not host.isascii():
+            idna.encode(host)
+    except ValueError as exc:
         raise EvidenceError("FAIL", "invalid source URL") from exc
     return True
 
@@ -83,49 +97,69 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
     remote = source_url(target)
     try:
         if remote:
-            try:
-                return asyncio.run(_read_remote_source(target, accept))
-            except TimeoutError as exc:
-                raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline") from exc
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
+            text, _ = asyncio.run(_read_remote_source(target, accept, for_snapshot=False))
+            return text
         return _read_local_source(base / target)
     except EvidenceError as exc:
         exc.location = target
         raise
 
 
-async def _read_remote_source(target: str, accept: str) -> str:
+def read_http_source(target: str, *, accept: str = "text/html, text/plain, application/json") -> tuple[str, int | None]:
+    """Read archivable HTTP evidence and report only direct HTTP statuses."""
+    return asyncio.run(_read_remote_source(target, accept, for_snapshot=True))
+
+
+async def _read_remote_source(target: str, accept: str, *, for_snapshot: bool) -> tuple[str, int | None]:
+    try:
+        import httpx
+    except ModuleNotFoundError as exc:
+        if exc.name != "httpx":
+            raise
+        raise EvidenceError("INCONCLUSIVE", "online evidence requires httpx from the full Dokimi package") from exc
+    body_status = None
     # One deadline also covers redirects and responses that keep sending bytes
     # often enough to avoid the HTTP client's inactivity timeout.
-    async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
-        headers = {"Accept": accept, "Accept-Encoding": "identity"}
-        request = client.build_request("GET", target, headers=headers)
-        for _ in range(client.max_redirects + 1):
-            response = await client.send(request, stream=True)
-            try:
-                if response.next_request is None:
-                    return await _remote_text(response)
-                request = response.next_request
-            finally:
-                # Automatic redirect following buffers the preceding response.
-                await response.aclose()
+    try:
+        async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
+            headers = {"Accept": accept, "Accept-Encoding": "identity"}
+            request = client.build_request("GET", target, headers=headers)
+            for redirects in range(client.max_redirects + 1):
+                response = await client.send(request, stream=True)
+                try:
+                    if response.next_request is None:
+                        status = None if for_snapshot and redirects else response.status_code
+                        body_status = status if for_snapshot else None
+                        return await _remote_text(response, status, for_snapshot=for_snapshot), status
+                    request = response.next_request
+                finally:
+                    # Automatic redirect following buffers the preceding response.
+                    await response.aclose()
+    except TimeoutError as exc:
+        raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline", http_status=body_status) from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise EvidenceError("INCONCLUSIVE", "could not reach source", http_status=body_status) from exc
     raise EvidenceError("INCONCLUSIVE", "source exceeded the redirect limit")
 
 
-async def _remote_text(response: httpx.Response) -> str:
+async def _remote_text(response: httpx.Response, status: int | None, *, for_snapshot: bool) -> str:
     if response.status_code in {404, 410}:
-        raise EvidenceError("FAIL", "source does not exist", http_status=response.status_code)
+        raise EvidenceError("FAIL", "source does not exist", http_status=status)
     if response.status_code != 200:
-        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}", http_status=response.status_code)
+        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}", http_status=status)
+    body_status = status if for_snapshot else None
     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-        raise EvidenceError("INCONCLUSIVE", "source sent compressed evidence despite requesting identity")
+        raise EvidenceError("INCONCLUSIVE", "source sent compressed evidence despite requesting identity",
+                            http_status=body_status)
     data = bytearray()
     async for chunk in response.aiter_raw(chunk_size=64 * 1024):
         if len(data) + len(chunk) > _SOURCE_LIMIT:
-            raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit")
+            raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit", http_status=body_status)
         data.extend(chunk)
-    return data.decode(response.encoding or "utf-8", errors="replace")
+    text = data.decode(response.encoding or "utf-8", errors="replace")
+    if for_snapshot and len(text.encode("utf-8", errors="replace")) > _SOURCE_LIMIT:
+        raise EvidenceError("INCONCLUSIVE", "decoded source exceeds the evidence size limit", http_status=status)
+    return text
 
 
 def _require_regular(info: os.stat_result) -> None:
@@ -181,6 +215,9 @@ class _Lead(HTMLParser):
         self._in_head = True  # HTML permits the opening <head> tag to be omitted.
         self._in_body: bool | None = None  # None until the explicit or implicit body starts.
         self._found_title = False
+        self._landmark: str | None = None  # The tag of the open main landmark, as in docs/start/automation.md.
+        self._landmark_depth = 0  # mutation-ok[delete-statement,bump-int]: set to 1 whenever a landmark opens, read only then
+        self._landmark_parts: set[int] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if not self._inline and self._in_body is None and tag not in _HTML_HEAD_TAGS and not self._skip:
@@ -199,6 +236,7 @@ class _Lead(HTMLParser):
             self._found_title = True
             self._active = tag
         elif self._in_body:
+            self._open_landmark(tag, attrs)
             self._start_body_block(tag)
 
     def _start_body_block(self, tag: str) -> None:
@@ -207,9 +245,35 @@ class _Lead(HTMLParser):
             self._active = None
         elif tag in self._TEXT:
             self._active = tag
-            self.parts.append("")
+            self._add_part("")
         elif self._active == "div" and tag in self._P_BLOCKS:
             self._active = None
+
+    def _open_landmark(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._landmark is None:
+            if tag not in self._VOID and _main_landmark(tag, attrs):
+                self._landmark, self._landmark_depth = tag, 1
+                self._active = None  # The text before the landmark ends here, so none of what follows joins it.
+        elif tag == self._landmark:
+            self._landmark_depth += 1
+
+    def _close_landmark(self, tag: str) -> None:
+        if tag == self._landmark:
+            self._landmark_depth -= 1
+            if not self._landmark_depth:
+                self._landmark = None
+                self._active = None  # An omitted `</p>` ends here: the text after the landmark is its own block.
+
+    def _add_part(self, text: str) -> None:
+        if self._landmark is not None:
+            self._landmark_parts.add(len(self.parts))
+        self.parts.append(text)
+
+    def blocks(self) -> list[str]:
+        """The text blocks inside the main landmarks when they hold one, else all (docs/start/automation.md, `retirements`)."""
+        found = [(index, part) for index, part in enumerate(self.parts) if part.strip()]
+        inside = [part for index, part in found if index in self._landmark_parts]
+        return inside or [part for _, part in found]
 
     def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if self._skip and self._inside_hidden(tag):
@@ -252,6 +316,7 @@ class _Lead(HTMLParser):
             return
         if self._inline:
             return
+        self._close_landmark(tag)
         if tag == "head":
             self._in_head = False
         elif tag == "body":
@@ -279,9 +344,9 @@ class _Lead(HTMLParser):
             self.title += data
         elif self._active is not None:
             self.parts[-1] += data
-        elif self._div_depth and data.strip():
-            self._active = "div"
-            self.parts.append(data)
+        elif (self._div_depth or self._landmark is not None) and data.strip():
+            self._active = "div"  # Bare text in the open landmark is a block, as in a `div` (`<main>`, `role="main"`).
+            self._add_part(data)
 
     def take_inline_text(self) -> str:
         text = "".join(self.parts)
@@ -322,8 +387,17 @@ def _html_lead(content: str, tag: str, lines: int) -> tuple[str, str] | None:
     page.feed(content)
     if tag in _HTML_EMBEDDABLE_HEAD and not (page.title or page.parts):
         return None  # These blocks can also appear at the start of Markdown.
-    opening = " ".join([part for part in page.parts if part.strip()][:lines])
+    opening = " ".join(page.blocks()[:lines])
     return " ".join(page.title.split()), " ".join(opening.split())
+
+
+def _main_landmark(tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+    """A `main` element, or a first ARIA role of `main` in any ASCII case (ARIA's fallback to a later role is not modelled)."""
+    if tag == "main":
+        return True
+    role = next((value for name, value in attrs if name == "role"), None) or ""
+    first = _ASCII_SPACES.split(role.strip(_ASCII_SPACE))[0]
+    return first.lower() == "main"
 
 
 def _markdown_body(content: str) -> str:
@@ -368,8 +442,9 @@ def _feed_inline_tokens(parser: _Lead, tokens: list[Token]) -> None:
 
 
 def fenced_block(content: str, index: int) -> str:
-    blocks = (token for token in _MARKDOWN.parse(content) if token.type == "fence")
-    for position, block in enumerate(blocks, start=1):
-        if index == position:
-            return block.content
+    fences = markdown_blocks.read(content).fences
+    if index <= len(fences):
+        if not fences[index - 1].closed:
+            raise EvidenceError("INCONCLUSIVE", f"fenced block {index} has no closing fence")
+        return fences[index - 1].content
     raise EvidenceError("FAIL", f"document has no fenced block {index}")

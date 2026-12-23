@@ -39,7 +39,8 @@
           "message": {"description": "The finding's message as the match records it (the grader's first 200 characters), read as `comment` is."},
           "label": {"enum": ["same point", "related", "unrelated", null], "description": "`null`: unjudged, `error` says why."},
           "reason": {"type": ["string", "null"], "description": "The judge's one sentence; `null` when unjudged."},
-          "error": {"type": "string", "description": "Why the pair is unjudged: its full text was not found, no judge reply parsed, or the judge call failed."}
+          "error": {"type": "string", "description": "Why the pair is unjudged: its full text was not found, no judge reply parsed, or the judge call failed."},
+          "prompt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])", "description": "The SHA-256 of the judge's prompt for the pair (its full texts); a later run of the same judge takes the label of a pair whose prompt still has this hash instead of a new call. Absent when the full text was not found, and in a file written before it was recorded."}
         }
       }
     },

@@ -9,7 +9,6 @@ import argparse
 import contextlib
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, cast
 
@@ -25,15 +24,15 @@ from dokimi.defaults import (
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_PROVIDER,
     DEFAULT_MAX_TOKENS_PER_QUESTION,
-    DEFAULT_RETRIEVAL_TOP_K,
     DEFAULT_RESULTS_SUFFIX,
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
 )
+from dokimi.commands._shared import resolve_top_k
 from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm_cli import SamplingError
-from dokimi.files import InputError, refuse_device
+from dokimi.files import InputError, refuse_device, unlistable
 from dokimi.model_names import check_bedrock_model
 
 
@@ -94,6 +93,7 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         context7_id=None,
         doc_source=doc_source,
         max_tokens_per_question=max_tokens_per_question,
+        top_k=resolve_top_k(None),
         force_regen=force_regen,
         questions_from=questions_from,
         product_key=entry.key,
@@ -288,7 +288,7 @@ def _resolved_benchmark_plan(entry, args: argparse.Namespace) -> dict:
         "judge": f"{args.judge_provider}/{args.judge_model}",
         "questions_from": getattr(args, "questions_from", None),
         "questions_root": getattr(args, "questions_root", None),
-        "retrieval": f"semantic-only, top_k={DEFAULT_RETRIEVAL_TOP_K}",
+        "retrieval": f"semantic-only, top_k={resolve_top_k(None)}",
         "arms": "without_docs vs with_docs",
         "max_tokens_per_question": getattr(args, "max_tokens", DEFAULT_MAX_TOKENS_PER_QUESTION),
         "concurrency": getattr(args, "concurrency", DEFAULT_CONCURRENCY),
@@ -322,15 +322,16 @@ def _check_questions_from(questions_from: str, key: str) -> tuple[Path, list, st
     return qf, records, None
 
 
-def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], None]) -> None:
-    """Preflight the golden set under a questions root; each problem is an input refusal."""
+def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], None], out_dir: str) -> None:
+    """Preflight the golden set under a questions root, and the set cached in ``out_dir`` against it; each
+    problem is an input refusal."""
     from dokimi.orchestrator.pipeline import load_questions_payload
 
     root = Path(questions_root)
     golden = root / f"{key.lower()}_golden.json"
-    if not root.is_dir():
-        refuse(f"questions root not found: {root}")
-        return
+    why = unlistable(root)  # before Python 3.14, is_file() under a root that cannot be listed raises PermissionError (#2020)
+    if why or not root.is_dir():
+        return refuse(f"--questions-root: {root} {why}" if why else f"questions root not found: {root}")
     if not golden.is_file():
         refuse(f"questions root has no golden set: {golden}")
         return
@@ -343,8 +344,32 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
         bad = next((i for i, q in enumerate(cast(List[Any], golden_questions)) if not isinstance(q, dict)), None)
         if bad is not None:
             refuse(f"golden set item {bad} is not a dict: {golden}")
+            return
     except Exception as exc:  # noqa: BLE001 - any load failure refuses the run, with its message
         refuse(f"golden set invalid: {golden} ({exc})")
+        return
+    from dokimi.commands.pipeline_run import check_cached_set
+
+    check_cached_set(out_dir, key, golden, golden_questions, refuse)
+
+
+def _refuse_unusable_paths(plan: dict, refuse: Callable[[str], None]) -> bool:
+    """Refuse an output dir that cannot be made and written, before anything makes a directory; True when it is, or
+    when the questions root is not a directory or holds no golden set (_check_golden_set names that refusal). The probe
+    makes nothing that stays (#1309: an existing directory passes mkdir, so a file made in it shows it takes files)."""
+    from dokimi.commands._output import probe_output_dir
+
+    refused = False
+    try:
+        probe_output_dir(plan["output_dir"])
+    except OSError as exc:
+        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
+        refused = True
+    root = None if plan["questions_from"] else plan["questions_root"]  # --questions-from takes precedence
+    if root:
+        golden = Path(root) / f"{plan['target'].lower()}_golden.json"
+        refused = refused or unlistable(root) is not None or not (Path(root).is_dir() and golden.is_file())  # _check_golden_set names it
+    return refused
 
 
 def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], errors: list[str],
@@ -392,16 +417,9 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
         refusals.append(message)
         errors.append(message)
 
-    try:
-        out_dir = Path(plan["output_dir"])
-        out_dir.mkdir(parents=True, exist_ok=True)
-        # #1309: an existing directory passes mkdir; creating a file in it shows it takes files.
-        with tempfile.TemporaryFile(dir=out_dir):
-            pass
-    except OSError as exc:
-        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
-
-    _check_doc_source(plan, entry, refuse, errors, warnings)
+    # A path that is refused is known before the doc source is built, which makes its cache directory (docs/quickstart.md, "Exit codes").
+    if not _refuse_unusable_paths(plan, refuse):
+        _check_doc_source(plan, entry, refuse, errors, warnings)
 
     if plan["questions_from"]:
         qf, questions, problem = _check_questions_from(plan["questions_from"], entry.key)
@@ -412,7 +430,7 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
 
     # Check golden set only if no external questions source (--questions-from takes precedence)
     if plan["questions_root"] and not plan["questions_from"]:
-        _check_golden_set(plan["questions_root"], entry.key, refuse)
+        _check_golden_set(plan["questions_root"], entry.key, refuse, plan["output_dir"])
 
     same = _warn_judge_independence(
         answer_provider=args.provider,

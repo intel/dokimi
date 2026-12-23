@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 import sysconfig
 import tempfile
@@ -23,7 +24,9 @@ from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
 from dokimi.files import InputError
 
-from .release_sources import EvidenceError, fenced_block, is_html_document, page_lead, read_source, source_url
+from .release_blocks import quickstart_block
+from .release_sources import EvidenceError, is_html_document, page_lead, read_source, source_url
+from .run_output import joined, log_tail
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -70,6 +73,7 @@ if (-not $?) { exit 1 }
 
 
 def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process.run) -> dict[str, Any]:
+    require_package_readmes(spec)
     items = [item.record() for item in _items(spec, base, runner)]
     for missing in ("pages", "docs_files"):
         if not spec.get(missing):
@@ -83,6 +87,7 @@ def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process
 
 
 def check_items(spec: dict, base: Path, action: int, item: str, *, runner: process.Runner = process.run) -> list[dict]:
+    require_package_readmes(spec)
     selected = [candidate for candidate in _items(spec, base, runner) if (candidate.action, candidate.name) == (action, item)]
     if not selected:
         raise InputError("release specification has no matching item")
@@ -96,11 +101,7 @@ def _items(spec: dict, base: Path, runner: process.Runner) -> Iterator[_ReleaseI
     if spec.get("retirements") == []:
         yield _ReleaseItem(2, "retirement list", None)
     for item in spec.get("retirements", []):
-        package = item["package"]
-        yield _ReleaseItem(2, f"{package} PyPI status", partial(_pypi_status, item, base), _pypi_status_source(item))
-        for name in ("readme", "docs"):
-            yield _ReleaseItem(2, f"{package} {name} banner", partial(_banner, item, name, base), item[name])
-        yield _ReleaseItem(2, f"{package} import warning", partial(_warning, item, runner))
+        yield from _retirement_items(item, base, runner)
     for item in spec.get("listings", []):
         yield _ReleaseItem(3, item["id"], partial(_listing, item, base), item["source"])
     for item in spec.get("pages", []):
@@ -113,7 +114,7 @@ def _items(spec: dict, base: Path, runner: process.Runner) -> Iterator[_ReleaseI
 class _ReleaseItem:
     action: int
     name: str
-    execute: Callable[[], None] | None
+    execute: Callable[[], list[dict[str, Any]] | None] | None
     source: str | None = None
 
     def record(self) -> dict[str, Any]:
@@ -128,16 +129,28 @@ class _ReleaseItem:
         if self.execute is None:
             return {**row, "status": "PASS", "reason": "no retirements declared"}
         try:
-            self.execute()
+            page_checks = self.execute()
         except EvidenceError as exc:
-            if exc.location:
-                row["location"] = exc.location
-            if exc.http_status is not None:
-                row["http_status"] = exc.http_status
-            return {**row, "status": exc.status, "reason": str(exc)}
+            return {**row, **_failure(exc)}
         except OSError:
             return {**row, "status": "INCONCLUSIVE", "reason": "could not launch or prepare check"}
-        return {**row, "status": "PASS"}
+        if page_checks is None:
+            return {**row, "status": "PASS"}
+        status = _status(page_checks)
+        first = next(check for check in page_checks if check["status"] == status)
+        return {**row, **{key: value for key, value in first.items() if key != "check"}, "checks": page_checks}
+
+
+def _failure(exc: EvidenceError) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    if exc.location:
+        result["location"] = exc.location
+    if exc.http_status is not None:
+        result["http_status"] = exc.http_status
+    result = {**result, "status": exc.status, "reason": str(exc)}
+    if exc.log_tail:
+        result["log_tail"] = exc.log_tail
+    return result
 
 
 def _status(items: list[dict[str, Any]]) -> str:
@@ -147,13 +160,17 @@ def _status(items: list[dict[str, Any]]) -> str:
 def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
     if spec.get("workaround"):
         raise EvidenceError("FAIL", "install or quickstart required a workaround")
-    commands = [_fenced_source(spec[phase], base) for phase in ("install", "run")]
+    texts = {phase: _fenced_source(spec[phase], base) for phase in ("install", "run")}
     with tempfile.TemporaryDirectory(prefix="dokimi-release-") as tmp:
         workspace = Path(tmp)
+        shell = _selected_shell(spec)
+        commands = [_command(text, spec[phase].get("language"), workspace, phase, shell) for phase, text in texts.items()]
         env, _ = _venv(workspace, runner)
-        preflight = spec.get("preflight")
-        if preflight and not runner(preflight, cwd=workspace, env=env, timeout=30).ok:
-            raise EvidenceError("INCONCLUSIVE", "required release hardware or environment is unavailable")
+        if preflight := spec.get("preflight"):
+            probe = runner(preflight, cwd=workspace, env=env, timeout=30)
+            if not probe.ok:
+                raise EvidenceError("INCONCLUSIVE", "required release hardware or environment is unavailable",
+                                    log_tail=_output_tail(probe, workspace))
         _quickstart_command(commands, workspace, env, runner, spec)
 
 
@@ -161,10 +178,31 @@ def _fenced_source(item: dict[str, Any], base: Path) -> str:
     source = item["source"]
     content = read_source(source, base)
     try:
-        return fenced_block(content, item["block"])
+        return quickstart_block(source, content, item["block"])
     except EvidenceError as exc:
         exc.location = source
         raise
+
+
+def _selected_shell(spec: dict[str, Any]) -> str:
+    return spec.get("shell") or ("cmd" if os.name == "nt" else "sh")
+
+
+def _command(text: str, language: str | None, workspace: Path, phase: str, shell: str) -> str:
+    """The shell text of a published block: a Python block is written to a file and run by the environment's `python`.
+
+    The file is named by its absolute path, quoted for ``shell``, since an install block may have changed directory."""
+    if language is None:
+        return text
+    if language != "python":
+        raise InputError(f"quickstart/{phase}/language: {language!r} is not supported; use python or omit it (#1996)")
+    path = workspace / f"quickstart-{phase}.py"
+    path.write_text(text, encoding="utf-8", errors="replace")
+    if shell == "cmd":
+        return f'python "{path}"'
+    if shell == "powershell":
+        return "python '" + str(path).replace("'", "''") + "'"
+    return f"python {shlex.quote(str(path))}"
 
 
 def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:
@@ -174,8 +212,10 @@ def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:
     settings = {"HOME": str(home), "USERPROFILE": str(home), "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
                 "PYTHONNOUSERSITE": "1", "VIRTUAL_ENV": str(venv)}
     env = process.Env.only(SYSTEM_ENV, settings)
-    if not runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120).ok:
-        raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment")
+    created = runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120)
+    if not created.ok:
+        raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment",
+                            log_tail=_output_tail(created, workspace))
     bindir = venv_bin(venv)
     interpreter = bindir / ("python.exe" if os.name == "nt" else "python")
     env = process.Env.only(SYSTEM_ENV, {**settings, "PATH": os.pathsep.join([str(bindir), *_host_path()])})
@@ -203,7 +243,7 @@ def _host_path() -> list[str]:
 
 def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
                         runner: process.Runner, spec: dict[str, Any]) -> None:
-    selected = spec.get("shell") or ("cmd" if os.name == "nt" else "sh")
+    selected = _selected_shell(spec)
     phase = workspace / "quickstart-started"
     env = replace(env, set={**env.set, "DOKIMI_RELEASE_PHASE": str(phase)})
     install, quickstart = commands
@@ -227,11 +267,12 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
         argv = [selected, "-e", "-c", "\n".join([install, ': > "$DOKIMI_RELEASE_PHASE"', quickstart])]
     result = runner(argv, cwd=workspace, env=env, timeout=600, input=shell_input)
     if phase.is_file():
-        _require_success(result, "documented quickstart", infer_environment=False, location=spec["run"]["source"])
+        _require_success(result, "documented quickstart", workspace, infer_environment=False, location=spec["run"]["source"])
     else:
         source = spec["install"]["source"]
-        _require_success(result, "documented install", location=source)
-        raise EvidenceError("FAIL", "install ended before the documented quickstart ran", location=source)
+        _require_success(result, "documented install", workspace, location=source)
+        raise EvidenceError("FAIL", "install ended before the documented quickstart ran", location=source,
+                            log_tail=_output_tail(result, workspace))
 
 
 def _cmd_script(commands: list[str]) -> str:
@@ -257,13 +298,20 @@ def _cmd_script(commands: list[str]) -> str:
     return "\r\n".join([*lines, "exit 0", ""])
 
 
-def _require_success(result: process.Completed, name: str, *, infer_environment: bool = True,
+def _require_success(result: process.Completed, name: str, workspace: Path, *, infer_environment: bool = True,
                      location: str | None = None) -> None:
     if result.ok:
         return
+    tail = _output_tail(result, workspace)
     if result.timed_out or (infer_environment and _ENV_ERROR.search(result.stderr + result.stdout)):
-        raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}", location=location)
-    raise EvidenceError("FAIL", f"{name} exited {result.returncode}", location=location)
+        raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}", location=location, log_tail=tail)
+    raise EvidenceError("FAIL", f"{name} exited {result.returncode}", location=location, log_tail=tail)
+
+
+def _output_tail(result: process.Completed, workspace: Path) -> str:
+    """The end of stdout then stderr, the workspace path replaced; empty, so no row field, when the run printed nothing
+    (automation.md, `quickstart`)."""
+    return log_tail(joined(result.stdout, result.stderr), workspaces=(str(workspace), str(workspace.resolve())))
 
 
 def _pypi_status_source(item: dict[str, Any]) -> str:
@@ -291,12 +339,13 @@ def _warning(item: dict[str, Any], runner: process.Runner) -> None:
         env, interpreter = _venv(work, runner)
         installed = runner([interpreter, "-m", "pip", "install", "--", f"{item['package']}=={item['final_version']}"],
                            cwd=work, env=env, timeout=600)
-        _require_success(installed, "final release install")
+        _require_success(installed, "final release install", work)
         imported = runner([interpreter, "-W", "always", "-c", _IMPORT_WITH_WARNINGS, item["module"]], cwd=work, env=env, timeout=60)
-        _require_success(imported, "import of final release")
+        _require_success(imported, "import of final release", work)
         successor = item["successor"].casefold()
         if not any(_retirement_warning(line, successor) for line in imported.stderr.splitlines()):
-            raise EvidenceError("FAIL", "final release import emitted no warning naming the successor")
+            raise EvidenceError("FAIL", "final release import emitted no warning naming the successor",
+                                log_tail=_output_tail(imported, work))
 
 
 def _retirement_warning(line: str, successor: str) -> bool:
@@ -306,6 +355,24 @@ def _retirement_warning(line: str, successor: str) -> bool:
     message = line[marker.end():]
     retires = marker[1] in {"DeprecationWarning", "PendingDeprecationWarning"} or _RETIRED.search(message)
     return bool(retires) and successor in message.casefold()
+
+
+def require_package_readmes(spec: dict[str, Any]) -> None:
+    """Refuse a package retirement without the README the `retirements` item of docs/start/automation.md requires."""
+    for index, item in enumerate(spec.get("retirements", [])):
+        if item.get("scope") != "module" and "readme" not in item:
+            raise InputError(f'retirements/{index}: readme is required unless scope is "module"')
+
+
+def _retirement_items(item: dict[str, Any], base: Path, runner: process.Runner) -> Iterator[_ReleaseItem]:
+    if item.get("scope") == "module":
+        name = item["module"]  # The package goes on: its PyPI status and README stay current.
+    else:
+        name = item["package"]
+        yield _ReleaseItem(2, f"{name} PyPI status", partial(_pypi_status, item, base), _pypi_status_source(item))
+        yield _ReleaseItem(2, f"{name} readme banner", partial(_banner, item, "readme", base), item["readme"])
+    yield _ReleaseItem(2, f"{name} docs banner", partial(_banner, item, "docs", base), item["docs"])
+    yield _ReleaseItem(2, f"{name} import warning", partial(_warning, item, runner))
 
 
 def _json(text: str) -> dict[str, Any]:
@@ -341,13 +408,29 @@ def _same_json_scalar(observed: Any, expected: Any) -> bool:
     return isinstance(observed, bool) == isinstance(expected, bool) and observed == expected
 
 
-def _page(item: dict[str, Any], base: Path) -> None:
-    title, lead = page_lead(read_source(item["source"], base), item.get("lead_lines", 5))
-    if not all(t.casefold() in title.casefold() for t in item["title"]):
-        raise EvidenceError("FAIL", "page title omits expected words")
-    if not all(t.casefold() in lead.casefold() for t in item["lead"]):
-        raise EvidenceError("FAIL", "page opening omits the current answer")
-    _text_file(item["markdown"], base)
+def _page(item: dict[str, Any], base: Path) -> list[dict[str, Any]]:
+    """Run the title, lead and Markdown copy checks of a page (docs/start/automation.md, `pages`)."""
+    source = item["source"]
+    try:
+        title, lead = page_lead(read_source(source, base), item.get("lead_lines", 5))
+    except EvidenceError as exc:
+        titled = opened = _failure(exc)
+    else:
+        titled = _phrases(item["title"], title, "page title omits expected words", source)
+        opened = _phrases(item["lead"], lead, "page opening omits the current answer", source)
+    try:
+        _text_file(item["markdown"], base)
+    except EvidenceError as exc:
+        copy = _failure(exc)
+    else:
+        copy = {"status": "PASS"}
+    return [{"check": "title", **titled}, {"check": "lead", **opened}, {"check": "markdown", **copy}]
+
+
+def _phrases(expected: list[str], text: str, reason: str, source: str) -> dict[str, Any]:
+    if all(t.casefold() in text.casefold() for t in expected):
+        return {"status": "PASS"}
+    return {"location": source, "status": "FAIL", "reason": reason}
 
 
 def _text_file(path: str, base: Path) -> None:

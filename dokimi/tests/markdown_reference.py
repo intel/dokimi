@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""markdown-it-py as the reference for three Markdown readers (#1672).
+"""markdown-it-py as the reference for the Markdown readers of `READERS` (#1672).
 
 `reference(text)` reads the block tokens of CommonMark as line sets (0-based). One function per reader
-compares what the reader takes as code, headings and HTML comment blocks with them and returns its
+compares what the reader takes as code, fences, headings and HTML comment blocks with them and returns its
 discrepancies as `(kind, place)`, the place being a 1-based line of the document (or, for a heading
 the reader offers, its text). `READERS` maps a reader's dotted name to its function: a reader is added
 as one function and one entry. The known discrepancies are the rows of data/markdown_reference_baseline.txt.
@@ -24,8 +24,8 @@ from markdown_it import MarkdownIt
 DATA = Path(__file__).resolve().parent / "data" / "markdown_reference_baseline.txt"
 
 # The baseline only shrinks: a row added, deleted or swapped changes this count or digest, so review sees it.
-BASELINE_ROWS = 400
-BASELINE_DIGEST = "3042fd560465"
+BASELINE_ROWS = 490
+BASELINE_DIGEST = "262247867eca"
 
 Place = int | str
 Discrepancy = tuple[str, Place]
@@ -43,10 +43,11 @@ def _code_lines(lines: list[str], span: range) -> set[int]:
 
 def reference(text: str) -> dict[str, Any]:
     """Block labels of markdown-it, by 0-based line: `code` (non-blank content lines of fenced and indented
-    code), `code_any` (every line of a code block), `fence_content`, `headings` (first line -> (level, text)),
+    code), `code_any` (every line of a code block), `fence_content`, `fence_any` (every line of a fence, its
+    opener and closer included), `headings` (first line -> (level, text)),
     `heading_any` and `comment` (non-blank lines of an HTML block that starts with `<!--`)."""
-    ref: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "headings": {},
-                           "heading_any": set(), "comment": set()}
+    ref: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "fence_any": set(),
+                           "headings": {}, "heading_any": set(), "comment": set()}
     lines = text.split("\n")
     tokens = _MD.parse(text)
     for i, tok in enumerate(tokens):
@@ -61,6 +62,7 @@ def _add_block(ref: dict[str, Any], lines: list[str], tok: Any, inner: str) -> N
         # the content of a fence that ends with a text with no final newline has no newline after its last line
         body = range(lo + 1, lo + 1 + tok.content.count("\n") + bool(tok.content) * (not tok.content.endswith("\n")))
         ref["code_any"].update(range(lo, hi))
+        ref["fence_any"].update(range(lo, hi))
         ref["fence_content"].update(body)
         ref["code"] |= _code_lines(lines, body)
     elif tok.type == "code_block":
@@ -179,6 +181,99 @@ def check_headings(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     return missed + [("not-a-heading-offered", h) for h, n in left.items() if n > 0]
 
 
+def _differ(want: set[int], got: set[int], missed: str, extra: str) -> list[Discrepancy]:
+    rows: list[Discrepancy] = [(missed, k + 1) for k in sorted(want - got)]
+    return rows + [(extra, k + 1) for k in sorted(got - want)]
+
+
+def check_blocks(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    """The shared reader against reference(), which reads the tokens itself: fence content, code blocks, headings
+    (lines, level and text) and comment lines. The readers moved onto it (#1672, step 5) map its blocks to their
+    own output and are not compared one by one."""
+    from dokimi import markdown_blocks
+
+    blocks = markdown_blocks.read(text)
+    lines = text.split("\n")
+    body = {k for f in blocks.fences for k in f.body}
+    code = markdown_blocks.fenced_lines(blocks.fences) | {k for r in blocks.indented for k in r}
+    heads = {k for h in blocks.headings for k in range(h.start, h.end)}
+    comment = set().union(*(_code_lines(lines, r) for r in blocks.comments))
+    titled = {h.start: (h.level, h.text) for h in blocks.headings}
+    return (_differ(ref["fence_content"], body, "fence-line-missed", "not-fenced-read-as-fenced")
+            + _differ(ref["code_any"], code, "code-line-missed", "prose-read-as-code")
+            + _differ(ref["heading_any"], heads, "heading-line-missed", "not-a-heading-read-as-heading")
+            + [("heading-level-or-text-differs", k + 1) for k in sorted(ref["headings"])
+               if k in titled and titled[k] != ref["headings"][k]]
+            + _differ(ref["comment"], comment, "comment-line-missed", "prose-read-as-comment"))
+
+
+def check_fenced_view(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    """`skill_markdown.fenced_view` against the fence lines of markdown-it (#1672). A line is dropped as fenced
+    when its index in `text.splitlines()` is the first member of none of the tuples; the opener and the closer
+    are dropped too, so the lines compared are the whole fence, `reference()`'s `fence_any`. A document line
+    that `splitlines` cuts in several (a form feed, a line separator) is dropped when none of its pieces is kept."""
+    from dokimi.external import skill_markdown
+
+    kept = {i for i, _ in skill_markdown.fenced_view(text)}
+    seen: set[int] = set()
+    fenced: set[int] = set()
+    line = 0
+    for i, piece in enumerate(text.splitlines(keepends=True)):
+        (seen if i in kept else fenced).add(line)
+        line += piece.endswith(("\n", "\r"))
+    got = fenced - seen
+    want = ref["fence_any"]
+    return ([("fence-line-missed", k + 1) for k in sorted(want - got)]
+            + [("not-fenced-read-as-fenced", k + 1) for k in sorted(got - want)])
+
+
+_CANONICAL_HEADING = re.compile(r"#{1,6} \S[^\r]*")
+_LINE_END = re.compile(r"\r\n|\r|\n")
+_SECTION = re.compile(r'<section level="[1-6]" title="[^"]*">')
+
+
+def _sectioned_lines(text: str) -> set[int] | None:
+    """The 0-based lines of `text` that `guidance_format` turns into a `<section>`, read from its rendering: every
+    line of the body but the closing tags is a line of the document, in order, after a leading front matter block.
+    None when it refuses the file (a line that looks like one of its tags): nothing is rendered to compare."""
+    from dokimi.repos import guidance_format
+
+    try:
+        rendered = guidance_format.to_format(text, "xml")
+    except guidance_format.FormatError:
+        return None
+    cut = cut_front_matter(text)
+    front = cut[1] if cut else 0
+    k, sections = front, set()
+    for line in rendered.split("\n")[front + 1:-1]:
+        if line != "</section>":
+            if _SECTION.fullmatch(line):
+                sections.add(k)
+            k += 1
+    return sections
+
+
+def check_guidance_format(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    """The sections of `to_format(text, "xml")` against the ATX headings of markdown-it (#1672). Only a canonical
+    heading (`#`s, one space, a title, no CR, from the first column) becomes a section, so that `restore` gives the
+    file back; a heading in another spelling is its own kind. A Setext heading is no wanted section, and a file
+    the reader refuses reports nothing."""
+    sectioned = _sectioned_lines(text)
+    if sectioned is None:
+        return []
+    # markdown-it ends a line at CR, LF or CRLF, the reader only at LF: both sides go to markdown-it's lines
+    lf_lines = text.split("\n")
+    starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
+    atx = [k for k in sorted(ref["headings"]) if k + 1 not in ref["heading_any"] or k + 1 in ref["headings"]]
+    # a heading after a lone CR sits inside an LF-terminated line that holds that CR, which is no canonical heading
+    canonical = {k for k in atx if _CANONICAL_HEADING.fullmatch(lf_lines[text.count("\n", 0, starts[k])])}
+    lf_starts = line_starts(text)
+    got = {bisect.bisect_right(starts, lf_starts[n]) - 1 for n in sectioned}
+    return ([("heading-not-sectioned", k + 1) for k in sorted(canonical - got)]
+            + [("heading-spelling-not-sectioned", k + 1) for k in atx if k not in canonical and k not in got]
+            + [("section-not-a-heading", k + 1) for k in sorted(got - set(atx))])
+
+
 # reader -> (its function, the kinds it can report)
 READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tuple[str, ...]]] = {
     "novelty.spans.segment": (check_segment, tuple(
@@ -187,6 +282,13 @@ READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tup
         + [f"comment-read-as-{x}" for x in ("text", "heading", "code", "nothing")] + ["prose-read-as-comment"])),
     "repos.l0.markdown.split": (check_split, ("fence-line-missed", "not-fenced-read-as-fenced")),
     "novelty.routing.headings_as_queries": (check_headings, ("h2-h3-missed", "not-a-heading-offered")),
+    "markdown_blocks.read": (check_blocks, (
+        "fence-line-missed", "not-fenced-read-as-fenced", "code-line-missed", "prose-read-as-code",
+        "heading-line-missed", "not-a-heading-read-as-heading", "heading-level-or-text-differs",
+        "comment-line-missed", "prose-read-as-comment")),
+    "external.skill_markdown.fenced_view": (check_fenced_view, ("fence-line-missed", "not-fenced-read-as-fenced")),
+    "repos.guidance_format.to_format": (check_guidance_format, (
+        "heading-not-sectioned", "heading-spelling-not-sectioned", "section-not-a-heading")),
 }
 
 

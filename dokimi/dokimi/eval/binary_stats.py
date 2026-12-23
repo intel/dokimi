@@ -43,11 +43,14 @@ from __future__ import annotations
 
 import math
 from statistics import NormalDist
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 # Both tracks must round p-values and bound rates the same way, or the two
 # reports disagree on what "0.0" means: round_p and wilson are the shared ones.
-from dokimi.eval.stats import ALPHA, round_p, wilson, bootstrap_ci
+from dokimi.eval.stats import ALPHA, round_p, wilson
+
+# Tango's interval lives apart, so that the sign-flip rows of eval.stats can take it (#2045).
+from dokimi.eval.paired_proportion import paired_delta_interval
 
 #: Fewest paired tasks before a result is returned at all. Unlike the judged
 #: track this is not a power threshold — McNemar's exact p is honest at any n —
@@ -143,7 +146,6 @@ def mcnemar_test(
     control: Sequence[bool],
     *,
     confidence: float = 0.95,
-    seed: int = 0,
     units: Optional[Sequence[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """McNemar's exact test on paired pass/fail outcomes.
@@ -172,8 +174,11 @@ def mcnemar_test(
         over the *shared* cells only. The two disagree whenever any cell is
         excluded, and sharing a name invited reading one number as the other.
     ``ci_lo`` / ``ci_hi``
-        Percentile bootstrap interval for ``paired_pass_rate_delta``, resampling
-        the per-task ``{-1, 0, +1}`` outcomes.
+        Tango's score interval for ``paired_pass_rate_delta`` with a 0.5 continuity
+        correction, at ``ci_confidence`` (:func:`paired_delta_interval`), which covers the
+        true paired delta in at least 95% of samples at 8 to 30 pairs in the coverage check
+        of #1588. Like ``p_exact`` it assumes independent pairs: the ``pseudo_replicated``
+        caveat of the module docstring applies to it too.
     ``p_exact``
         Two-sided exact binomial p, or ``None`` with no discordant pair.
     ``significant``
@@ -192,24 +197,20 @@ def mcnemar_test(
         )
 
     gained = lost = both_passed = both_failed = 0
-    deltas: List[float] = []
     for t, c in zip(treatment, control, strict=True):
         t, c = bool(t), bool(c)
         if t and not c:
             gained += 1
-            deltas.append(1.0)
         elif c and not t:
             lost += 1
-            deltas.append(-1.0)
         else:
             both_passed += 1 if t else 0
             both_failed += 0 if t else 1
-            deltas.append(0.0)
 
-    n = len(deltas)
+    n = len(treatment)
     n_units = len(set(units)) if units is not None else n
     p_exact = round_p(exact_binomial_two_sided(gained, gained + lost))
-    ci = bootstrap_ci(deltas, confidence=confidence, seed=seed)
+    ci_lo, ci_hi = paired_delta_interval(gained, lost, n, confidence)
     return {
         "test": "mcnemar_exact",
         "n": n,
@@ -221,8 +222,8 @@ def mcnemar_test(
         "n_both_failed": both_failed,
         "n_discordant": gained + lost,
         "paired_pass_rate_delta": round((gained - lost) / n, 4),
-        "ci_lo": ci["lo"],
-        "ci_hi": ci["hi"],
+        "ci_lo": ci_lo,
+        "ci_hi": ci_hi,
         "ci_confidence": confidence,
         "p_exact": p_exact,
         "significant": None if p_exact is None else p_exact < ALPHA,

@@ -29,7 +29,7 @@ from collections import deque
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .budget import _CODE_BLOCK, IMPORT, _normalize, _strip_code_spans
+from .budget import IMPORT, _normalize, _strip_code_spans, _without_fences
 from .harness_profile import HarnessProfile
 from .login_carry import LOGIN_FILES
 from .reach_reps import _covers, _dir, checks_surprises
@@ -58,7 +58,7 @@ class ImportGraph:
                 text = tree.read_text(target)  # a link reads as its target
             except (OSError, ValueError, RuntimeError):  # RuntimeError: a link loop before Python 3.13
                 continue
-            prose = _strip_code_spans(_CODE_BLOCK.sub("", text))
+            prose = _strip_code_spans(_without_fences(text))
             found = IMPORT.findall(prose)
             for route in routes:
                 here = route.rsplit("/", 1)[0] + "/" if "/" in route else ""

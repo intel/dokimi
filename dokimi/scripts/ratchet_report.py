@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""One short report for the five gardening checks, written for someone who has never seen them.
+"""One short report for the seven gardening checks, written for someone who has never seen them.
 
 Each check (``scripts/check_tree_walks.py`` and the others that use ``scripts/ratchet_common.py``) writes
 ``<check>.json`` into the directory named by ``RATCHET_RESULTS`` and still fails its own step on a new problem.
@@ -40,6 +40,15 @@ CHECKS = {
         "\"too deeply nested\" error), which reaches the user as a crash instead of a clear message.",
         "Read a JSON file with `dokimi.files.read_json_input(path)`; otherwise catch `RecursionError` next to the "
         "parse and turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."),
+    "digit_limit": (
+        "File read can crash on a number of thousands of digits",
+        "a file read can crash on a number of thousands of digits",
+        "A JSON, YAML or TOML file holding an integer of more than 4300 digits makes the parser fail with a plain "
+        "`ValueError` (Python's \"Exceeds the limit for integer string conversion\"), not with the parser's own error, "
+        "so a handler that names only the parser's error lets it reach the user as a crash.",
+        "Add `ValueError` next to the parser's own error and keep that handler (`JSONDecodeError` and `TOMLDecodeError` are "
+        "subclasses of `ValueError`, `YAMLError` and `YamlRefused` are not), and turn it into a clear "
+        "refusal. If the file is not untrusted, end the line with `# digits-ok: <reason>`."),
     "test_only_code": (
         "Function that only tests use",
         "a function is used only by tests",
@@ -58,6 +67,13 @@ CHECKS = {
         "A `noqa`, `type: ignore` or `nosec` comment tells the linter, type checker or security scanner to stay "
         "quiet on that line; with no reason written, nobody can tell later whether it is still needed.",
         "Write the reason after it, for example `# noqa: E731 - <why the rule does not apply here>`."),
+    "count_reads": (
+        "Count read from a result with int()",
+        "a count read from a harness result is converted with int()",
+        "A harness result parsed from JSON can hold `NaN`, an infinity, `true` or a negative number; `int()` raises on "
+        "the first two and takes the others as a count.",
+        "Read the count with `harnesses/claude_json._count`, which returns `None` for a value that is not a finite "
+        "number of 0 or more. If the value is not read from a document, end the line with `# count-ok: <reason>`."),
 }
 # a problem with the baseline file itself, by its kind (ratchet_common.BASELINE_KINDS)
 _LIST = "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`)"

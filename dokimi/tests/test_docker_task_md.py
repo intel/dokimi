@@ -819,6 +819,25 @@ def test_in_container_probe_checks_both_layouts_grader_dirs(tmp_path, monkeypatc
         assert path in seen["PROBE_TASK_FILES"].splitlines()
 
 
+def test_in_container_probe_goes_on_when_the_image_env_prints_null(tmp_path, monkeypatch):
+    """`docker image inspect` printing ``null`` (no Env) names no image variable and does not stop the probe."""
+    import dokimi.harnesses.container_agent as ca
+    from dokimi.process import FakeRunner
+
+    exec_client = FakeRunner(lambda call: reply("{}"))
+    sandbox = ca.ContainerSandbox(network="n", proxy_name="p", allow=[], binary=None,
+                                  _scratch=tmp_path, runner=exec_client)
+    task = load_task(_no_secret_task_md(tmp_path))
+
+    def docker(args, log, **kw):
+        return reply("null" if args[:2] == ["image", "inspect"] else "sha256:abc")
+
+    sandbox.run_probe("c1", task.path, {"DOKIMI_HOST_ONLY_VAR": "v"}, None, docker, None)
+    argv = exec_client.calls[0].argv
+    env_file = Path(argv[argv.index("--env-file") + 1]).read_text(encoding="utf-8")
+    assert any(line.startswith("PROBE_ENV_DENY=DOKIMI_HOST_ONLY_VAR:") for line in env_file.splitlines())
+
+
 def test_exec_env_yaml_false_and_null(tmp_path, monkeypatch):
     """YAML ``false`` is forwarded as ``false``; a null value is not forwarded but listed."""
     for var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
@@ -867,3 +886,14 @@ def test_redaction_catches_a_bare_scheme_less_proxy_echoed_by_a_step(monkeypatch
     assert _redact("other user:p@ss@proxy:912") == "other ***@proxy:912"
     monkeypatch.setenv("http_proxy", "user@proxy:912")  # no password: nothing to hide
     assert _redact("mail user@proxy:912") == "mail user@proxy:912"
+
+
+def test_verifier_copies_stage_for_opted_in_tasks(tmp_path):
+    task = load_task(_task_md(tmp_path))
+    task.metadata["visibility_stages"] = True
+    cli = _capture()
+    out = tmp_path / "out"
+    out.mkdir()
+    DockerSolverHarness(harness_id="docker-oracle", mode="oracle", runner=cli)._verify(
+        task, "c1", out, log=io.StringIO())
+    assert ["cp", "c1:/logs/verifier/visibility-stage.txt", str(out / "visibility-stage.txt")] in cli.args

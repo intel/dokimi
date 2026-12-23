@@ -4,7 +4,7 @@
 """#1882 (point 1): a backticked call ``name(...)`` is checked as the identifier ``name``.
 
 `is_patched` and `get_version` are defined in `pkg/__init__.py` (the first scan) or renamed there (the second);
-dotted names (`pkg.is_patched`) are the part of #1882 left to follow-ups and still give no claim.
+a dotted name (`pkg.is_patched`) is read by `test_repo_scan_dotted_identifiers.py` (#1922).
 """
 
 from __future__ import annotations
@@ -70,12 +70,14 @@ def test_a_quoted_parenthesis_does_not_close_a_call_into_a_compound_expression(t
 
 @pytest.mark.parametrize("span", [
     "is_patched(", "is_patched() extra", "is_patched()()", "is_patched(x)(y)", "is_patched((x)", "(x)", "()",
-    "dlopen(..., RTLD_GLOBAL)", "print()", "pkg.is_patched()", "pkg.is_patched",
+    "dlopen(..., RTLD_GLOBAL)", "print()",
 ])
 def test_a_span_that_is_not_a_call_of_a_name_gives_no_claim(tmp_path, capsys, span):
+    # Test-narrowed: `pkg.is_patched()` and `pkg.is_patched` now give claims (#1922), pinned in test_repo_scan_dotted_identifiers.py.
     assert _scan(tmp_path, RENAMED, f"- `{span}` reports it.\n", capsys) == []
 
 
 def test_a_call_of_a_scoped_name_is_the_claim_of_the_scoped_name(tmp_path, capsys):
+    # Test-narrowed: `std` is no namespace this tree declares, so the claim is unresolved, not fail (#2106).
     assert _scan(tmp_path, CODE, "- `std::gone_move(x)` and `std::gone_move` differ.\n", capsys) == [
-        (1, "std::gone_move", "fail"), (1, "std::gone_move", "fail")]
+        (1, "std::gone_move", "unresolved"), (1, "std::gone_move", "unresolved")]

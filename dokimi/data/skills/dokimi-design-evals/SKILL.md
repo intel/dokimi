@@ -1,8 +1,14 @@
 ---
 name: dokimi-design-evals
-description: Design, review or repair evals (tasks, verifiers, negative controls, coverage report) for a skill or repository before a dokimi run. Use when asked to write evals, add tasks for a subject, check whether existing evals or graders can be trusted, or state what a suite does not cover. Not for running a benchmark or comparing arms.
+description: Design, review or repair evals for a skill or repository before a Dokimi run. Use when asked to turn an expert's product workflow into a skill and answer cases, write tasks and negative controls, audit a grader, or identify missing coverage. Not for running a benchmark or comparing arms.
 ---
 # Design evals that measure the user's work
+
+To author a product skill, follow the [product skill intake](references/product-skill-intake.md).
+Interview the owner, inspect product evidence, and record approved scenarios
+outside the skill directory. Export the reviewed scenarios to `evals.json` and
+have an independent reviewer reserve cases before tuning. Use the task workflow
+below when success requires a verifiable change to a workspace.
 
 An eval set makes four separate claims. Keep them apart in everything you write:
 

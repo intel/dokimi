@@ -8,7 +8,10 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .core import Scan
 
 PYPROJECT = "pyproject.toml"
 _NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?=\s*(?:$|[\[(<>=!~;@]))")  # PEP 508: the leading name
@@ -30,6 +33,19 @@ def found_in(known: dict[str, dict[str, str]], target: str, paths: list[str], ex
     return known.get(normalize(target.split("/")[0]))
 
 
+def noted(scan: Scan, target: str, paths: list[str], why: str, verdict: tuple[str, str]) -> tuple[str, str]:
+    """``verdict`` of the path or glob ``target`` the tree lacks, after recording for :meth:`.Scan.add` the declared dependency
+    its first part names (:func:`found_in`), when ``verdict`` kept the reason ``why``: no ``.gitignore`` or build rule settled it (#1742).
+    A first part with a wildcard is never a declared name, which holds no ``*``, ``?`` or ``[``. The reason of a glob names no base,
+    so a claim that finds no dependency drops what an earlier claim of the same reason recorded: its first part is a directory at its bases."""
+    seen = scan.cached("dependencied", dict)
+    if verdict[1] == why and (dep := found_in(scan.cached("declared", lambda: declared(scan.text(PYPROJECT))), target, paths, scan.exists)):
+        seen[why] = dep
+    else:
+        seen.pop(why, None)
+    return verdict
+
+
 def recorded(seen: dict[str, dict[str, str]], status: str, why: str) -> dict[str, str] | None:
     """The dependency ``seen`` holds for an ``unresolved`` reason ``why`` that starts with a reason it recorded.
 
@@ -44,8 +60,9 @@ def recorded(seen: dict[str, dict[str, str]], status: str, why: str) -> dict[str
     return None
 
 
-def note_of(dep: dict[str, str]) -> str:
-    return f"{dep['name']} is a dependency declared in {dep['source']} ({dep['table']}), so this is likely a path in that package"
+def note_of(dep: dict[str, str], kind: str = "path") -> str:
+    what = "a name" if kind == "identifier" else "a path"
+    return f"{dep['name']} is a dependency declared in {dep['source']} ({dep['table']}), so this is likely {what} in that package"
 
 
 def _names(table: str, requirements: Any) -> list[tuple[str, str]]:
@@ -59,12 +76,12 @@ def declared(text: str) -> dict[str, dict[str, str]]:
     """Each declared project, by its PEP 503 name, to its ``name`` as written and the first ``table`` that lists it.
 
     Read from ``[project].dependencies``, then each list of ``[project.optional-dependencies]``, then
-    ``[build-system].requires``. A file that is not TOML, nested too deep to parse, or a table of the wrong shape, declares nothing.
+    ``[build-system].requires``. A file that is not TOML, nested too deep, holding a number past the parser's limit, or a table of the wrong shape, declares nothing.
     The project's own ``[project].name`` is never one of them.
     """
     try:
         data = tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, RecursionError):  # the scanned tree is untrusted: a deep nesting must not stop the scan
+    except (ValueError, RecursionError):  # the scanned tree is untrusted: neither a deep nesting nor a 5000-digit integer (a plain ValueError; TOMLDecodeError is one too) may stop the scan
         return {}
     project, build = data.get("project"), data.get("build-system")
     project = project if isinstance(project, dict) else {}

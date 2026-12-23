@@ -31,6 +31,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_PROVIDER,
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
+    TOP_K_HELP,
 )
 from dokimi.eval.question_text import EmptyQuestionError
 from dokimi.artifacts import safe_file_name
@@ -48,10 +49,13 @@ def run_config_from_args(args: argparse.Namespace, **overrides) -> ArmsRunConfig
     """
     from dataclasses import fields
 
+    from dokimi.commands._shared import resolve_top_k
     from dokimi.eval.arms_run import ArmsRunConfig
 
     values = {f.name: getattr(args, f.name) for f in fields(ArmsRunConfig) if hasattr(args, f.name)}
-    return ArmsRunConfig(**{**values, **overrides})
+    values.update(overrides)
+    values["top_k"] = resolve_top_k(values["top_k"])  # the flag, else the config, else the default (#1969)
+    return ArmsRunConfig(**values)
 
 
 def _flags_config(args: argparse.Namespace) -> ArmsRunConfig:
@@ -276,30 +280,45 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
     print(f"OK Saved matrix report:   {out_md}")
 
 
+def _check_delta_fields(flag: str, path: object, artifact: dict) -> None:
+    """Raise ``ValueError`` naming ``flag``, ``path`` and the key when ``plugin_set``, ``plugin_set_id`` or ``harness``
+    is not a string or null: all three are copied into the delta, whose schema takes only those, and the write would
+    refuse it after the comparison (docs/quickstart.md "Exit codes": a malformed input file exits 2, before any work).
+    The other copied fields are typed by ``arms.v1``, which ``load_artifact`` has checked."""
+    for key in ("plugin_set", "plugin_set_id", "harness"):
+        if key in artifact and artifact[key] is not None and not isinstance(artifact[key], str):
+            raise ValueError(f"{flag} {path}: `{key}` is not a string or null (got {type(artifact[key]).__name__})")
+
+
 def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     """Compare paired no-plugin/plugin arms artifacts."""
     from dokimi.artifacts import load_artifact
+    from dokimi.commands._output import check_artifact_output
     from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
     from dokimi.records import records
     from dokimi.report.plugin_delta_report import render_plugin_delta_report
     from dokimi.runs.baseline import resolve_ref
 
+    out_json = Path(args.out_json) if args.out_json else Path("results/arms/plugin_delta.json")
+    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
+    # Exit 2 before the JSON is written or a directory is made, as docs/quickstart.md ("Exit codes") says of an output that cannot be written.
+    check_artifact_output(str(out_json), keep_parents=False)
+    check_artifact_output(str(out_md), replace_read_only=False, keep_parents=False)  # the report is written in place
     baseline_path = resolve_ref(args.baseline_json, "arms")
     try:
         baseline = load_artifact("arms", baseline_path)
         plugin = load_artifact("arms", Path(args.plugin_json))
-        for path, artifact in ((baseline_path, baseline), (args.plugin_json, plugin)):
+        for flag, path, artifact in (("--baseline", baseline_path, baseline), ("--plugin-json", args.plugin_json, plugin)):
+            _check_delta_fields(flag, path, artifact)
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
         output = compare_plugin_runs(baseline, plugin)
     except (PluginDeltaError, ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot compute plugin delta: {exc}") from exc
 
-    out_json = Path(args.out_json) if args.out_json else Path("results/arms/plugin_delta.json")
     _save_artifact_or_exit("plugin_delta", output, out_json)
     print(f"OK Saved plugin delta: {out_json}")
 
-    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
     _write_report(out_md, render_plugin_delta_report(output))
     print(f"OK Saved plugin delta report: {out_md}")
 
@@ -368,8 +387,7 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
                             choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(arms_run_p)
-    arms_run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
-                            help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
+    arms_run_p.add_argument("--top-k", type=positive_int, default=None, dest="top_k", help=TOP_K_HELP)
     arms_run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
                             help="Min relevance score for a doc to be kept after reranking")
     arms_run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
@@ -507,8 +525,7 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     parser.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
                         choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(parser)
-    parser.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
-                        help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
+    parser.add_argument("--top-k", type=positive_int, default=None, dest="top_k", help=TOP_K_HELP)
     parser.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
                         help="Min relevance score for a doc to be kept after reranking")
     parser.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",

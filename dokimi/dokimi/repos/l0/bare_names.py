@@ -3,7 +3,9 @@
 
 """Where a bare file name in guidance is read: in the directory a parent list item names, or in ``.github/workflows/``.
 
-A bare name is otherwise ``ok_basename`` when some file has it, which cannot see a rename or a move, and never ``fail``
+A bare name is otherwise ``ok_basename`` when some file has it. A scan alone cannot see a rename or a move and never
+fails it; with ``--baseline`` a name whose file is renamed or deleted, or whose matched file of several is deleted, is
+``fail_regressed``, while a name with one match whose file moves under the same name stays ``ok_basename``
 (docs/repo-evaluation-contract.md, section 8).
 """
 
@@ -23,18 +25,34 @@ _DIR_SPAN = re.compile(r"/?[\w@+.][\w@+./-]*")  # a code span read as the name o
 
 
 def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] | None:
-    """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``."""
-    if not under or "/" in name or any(c in name for c in "*<>{?["):
+    """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``.
+
+    A glob of ``*`` is read as ``<under>/<name>`` (:func:`_glob_verdict`); a name with a ``?``, ``[``, ``<placeholder>`` or ``{brace}`` keeps its reading."""
+    if not under or "/" in name or any(c in name for c in "?[<>{"):
         return None
     path = posixpath.join(under, name)
     if sub := scan.submodule_of([path]):
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
+    if "*" in name:
+        return _glob_verdict(scan, under, name, path)
     if scan.exists(path):
+        scan.matched = path
         return "ok", path
     if _suffix(scan, name):
         return None
     why = f"{under}/ exists but {path} does not; a bare name in a list item under one that names {under}/ is read there"
     return scan._missing(_probes(scan, under, name), False, why, "fail")
+
+
+def _glob_verdict(scan: Scan, under: str, pat: str, path: str) -> tuple[str, str]:
+    """``ok`` naming a match of the glob ``path`` (``pat`` in ``under``, or in the directory a link ``under`` names), else ``fail``
+    unless a ``.gitignore`` or build rule explains the miss. ``scan.matched`` stays empty: any file the glob matches satisfies it."""
+    real = scan._dir_of(under) or under  # mutation-ok[drop-clause]: `under` is a directory list_dirs found with `_is_dir`, so `_dir_of` gives no None
+    if hit := scan._glob_hit(pat, real):
+        return "ok", f"glob {path} -> e.g. {posixpath.join(under, posixpath.relpath(hit, real))}"
+    why = f"{under}/ exists but nothing in it matches {pat}; a bare glob in a list item under one that names {under}/ is read there"
+    probes = scan._probes(path) + [posixpath.normpath(posixpath.join(real, n)) for n in scan._probes(pat)]
+    return scan._missing(list(dict.fromkeys(probes)), False, why, "fail")
 
 
 def _suffix(scan: Scan, name: str) -> bool:
@@ -48,15 +66,52 @@ def _probes(scan: Scan, directory: str, name: str) -> list[str]:
     return [posixpath.join(directory, name), posixpath.normpath(posixpath.join(real, name))]
 
 
-def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str, written_bare: bool) -> tuple[str, str]:
+def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str, written_bare: bool,
+         near: tuple[str, ...] = ()) -> tuple[str, str]:
     """The verdict of a bare ``name`` that is at none of ``cands``: see :func:`workflow_verdict` (only when ``written_bare``: the
-    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved`` (:meth:`Scan._unplaced` notes a declared dependency)."""
+    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved`` (:meth:`Scan._unplaced` notes a declared dependency).
+
+    The reason names the match nearest the claim (:func:`nearest`; ``near`` are the directories the claim's list item names) and ``scan.matched`` holds it."""
     if written_bare and (flow := workflow_verdict(scan, file, name, is_dir)):
         return flow
-    hits = scan._named(name, is_dir)
+    hits = nearest(scan, scan._named(name, is_dir), file, near)
     if any(not scan.submodule_of([h]) for h in hits):
+        scan.matched = hits[0]
         return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
     return scan._unplaced(name, cands, is_dir, tried)
+
+
+def nearest(scan: Scan, hits: list[str], file: str, near: tuple[str, ...]) -> list[str]:
+    """``hits`` by nearness to a claim in ``file``: outside a submodule, under a directory of ``near``, then the most leading
+    directories shared with ``file`` (a match under its own directory shares all of them); the path order of ``hits`` breaks a tie."""
+    parts = posixpath.dirname(file).split("/") if "/" in file else []
+
+    def key(hit: str) -> tuple[bool, bool, int]:
+        shared = 0  # mutation-ok[bump-int]: the start is the same for every hit, so the order is the same
+        for a, b in zip(parts, hit.split("/")[:-1], strict=False):  # mutation-ok[bump-int]: the last directory of a hit matters only when the hit sits in an ancestor of the file, which the caller resolves before any bare name
+            if a != b:
+                break
+            shared += 1  # mutation-ok[bump-int]: another step scales every count alike, so the order is the same
+        return bool(scan.submodule_of([hit])), not any(hit.startswith(d + "/") for d in near), -shared
+
+    return sorted(hits, key=key)
+
+
+def item_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, tuple[str, ...]]:
+    """For each code span of a list item with another one, the directories its other spans name (see :func:`_span_dir`), keyed
+    by the index of the span in ``pieces.spans``. A span of a paragraph has none."""
+    members: dict[int, list[int]] = {}
+    for i, (n, _, _) in enumerate(pieces.spans):
+        item = pieces.item_of.get(n, n if n in pieces.items else None)
+        if item is not None:
+            members.setdefault(item, []).append(i)
+    found: dict[int, tuple[str, ...]] = {}
+    for idx in members.values():
+        dirs = {i: _span_dir(scan, pieces.spans[i][1], bases) for i in idx}
+        for i in idx:
+            if named := tuple(dict.fromkeys(d for j, d in dirs.items() if j != i and d)):
+                found[i] = named
+    return found
 
 
 def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[str, str] | None:
@@ -68,6 +123,7 @@ def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[st
     if sub := scan.submodule_of([path]):
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
+        scan.matched = path
         return "ok", path
     if scan._named(name, False) or _suffix(scan, name):
         return None

@@ -88,7 +88,7 @@ from .task_image import (ignore_top_level_skills, ready_image, upload_environmen
                          workdir_args)
 from .task_env import _exec_env, exec_env_file, unresolved_env  # noqa: F401 (_exec_env re-exported)
 from .tbench_v1 import reward as _pytest_reward
-from .verifier_reward import clear_reward_files, exit_code_verdict, pull_reward
+from .verifier_reward import clear_reward_files, exit_code_verdict, prepare_solver_output, pull_reward, pull_visibility_stage
 from .tasks import (  # noqa: F401  (timeouts re-exported)
     _DEFAULT_BUILD_TIMEOUT,
     _DEFAULT_VERIFY_TIMEOUT,
@@ -152,8 +152,7 @@ class DockerSolverHarness:
         _refuse_unrunnable(task, self.mode, self.agent_location)
         output_dir = Path(output_dir) if output_dir else None
         plan = self._plan(task, record=None if dry_run else output_dir)
-        if output_dir:
-            output_dir.mkdir(parents=True, exist_ok=True)
+        prepare_solver_output(output_dir, dry_run=dry_run)
         model = model or self.model_default
 
         operations = [
@@ -385,17 +384,11 @@ class DockerSolverHarness:
         cpus_raw = task.environment.get("cpus")
         cpus = str(cpus_raw) if cpus_raw is not None else "4"
 
-        # A malformed external task.toml (e.g. memory_mb as a string with a
-        # unit already attached) must not crash the whole run -- fall back
-        # to the historical default instead.
         memory_mb_raw = task.environment.get("memory_mb")
-        try:
-            memory = f"{int(memory_mb_raw)}m" if memory_mb_raw is not None else "2g"
-        except (TypeError, ValueError):
-            memory = "2g"
+        memory = f"{int(memory_mb_raw)}m" if memory_mb_raw is not None else "2g"  # count-ok: load_task refuses a non-finite or negative memory_mb (#2100)
         # PID 1 must outlive the solve and the verifier: when it exits, an
         # in-container agent dies mid-solve and the verifier finds no container.
-        lifetime = int(max(1800.0, (task.timeout_sec or _DEFAULT_SOLVE_TIMEOUT)
+        lifetime = int(max(1800.0, (task.timeout_sec or _DEFAULT_SOLVE_TIMEOUT)  # count-ok: load_task refuses a non-finite timeout_sec (#2100)
                            + _task_verify_timeout(task) + 600))
         self._docker(["rm", "-f", container], log, check=False)
         network = sandbox.network if sandbox else start_network(plan, solve_in_container=inside)
@@ -682,6 +675,7 @@ class DockerSolverHarness:
                                 log, check=False, timeout=_task_verify_timeout(task), env=values)
         if verifier is not None:
             verifier["pytest"] = pytest_counts((proc.stdout or "") + (proc.stderr or ""))
+        pull_visibility_stage(self._docker, container, output_dir, log, enabled=task.metadata.get("visibility_stages") is True)
         if step.parser != "reward-file":  # terminal-bench: the pytest summary is the verdict
             verdict, tests = _pytest_reward((proc.stdout or "") + (proc.stderr or ""))
             (output_dir / "verifier_tests.json").write_text(json.dumps(

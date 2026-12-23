@@ -55,22 +55,22 @@ dokimi benchmark preflight --target onetbb
 dokimi benchmark run --target onetbb
 ```
 
-Defaults: `results/<target>_final/`, `openai/gpt-6.1-sol` answer model, `anthropic/claude-sonnet-5-5` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
+Defaults: `results/<target>_final/`, `anthropic/claude-haiku-5-5` answer model, `openai/gpt-6.2-sol` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
 
-For fair model/context comparisons, seed once and reuse questions:
+For fair model/context comparisons, reuse the seed questions and keep the judge fixed:
 
 ```bash
-dokimi benchmark run --target onetbb --out-dir results/onetbb_seed
-dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra
+dokimi benchmark run --target onetbb --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_seed
+dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5
 ```
 
-On the 0.2.0 release this flag is `--output-dir`; `--out-dir` needs a source checkout of main.
+0.2.0 and earlier spell this flag `--output-dir`.
 
 See [user-flow.md](user-flow.md) for target/generalization rules.
 
 ## Pipeline
 
-On the 0.2.0 release the `--out` flags in these steps are `--output`; `--out` needs a source checkout of main.
+0.2.0 and earlier spell the `--out` flags in these steps `--output`.
 
 Commands use the installed CLI. For source-relative paths, run from the inner `dokimi/` package directory, not the outer checkout root. Use
 `--help` on any subcommand for the full option list.
@@ -107,13 +107,15 @@ dokimi eval questions generate \
   --personas personas/oneTBB.json \
   --count 2 \
   --validate \
-  --model gpt-6.1-sol
+  --model openai/gpt-6.1-sol
 ```
 
 Extracts seed topics from the docs, generates questions per persona × topic,
 LLM-validates them (threshold 60/100), and deduplicates via embeddings
 (similarity > 0.85). Expected output: ~30–50 unique questions in
 `questions/oneTBB.json`.
+
+A verdict needs enough questions: a `—` means the set was too small to give a verdict, and a `no` means the evidence did not clear 0.05, not that there is no effect; at 8 questions a `no` is weak evidence ([how many questions a verdict needs](benchmarking-and-comparison.md#how-many-questions-a-verdict-needs)).
 
 ### Step 3 — Generate context-arm and baseline answers
 
@@ -196,9 +198,10 @@ REPO=uxlfoundation/oneTBB
 dokimi eval personas discover --product $PRODUCT --repo $REPO --count 5 && \
 dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
-dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol \
+dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model openai/gpt-6.1-sol \
   --out answers/$PRODUCT.json && \
-dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 && \
+dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 \
+  --out eval/$PRODUCT.json && \
 dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --out reports/$PRODUCT.md
 ```
 
@@ -234,21 +237,20 @@ artifacts under `results/` ([runs.md](runs.md)).
 
 ## Cost estimate
 
-For 35 questions on the defaults, `gpt-6.1-sol` ($2/$10 per MTok input/output)
-answering and generating and `claude-sonnet-5-5` ($2/$10) judging:
+For 35 questions on the defaults, `claude-haiku-5-5` ($0.10/$0.50 per MTok input/output)
+answering, `gpt-6.1-sol` ($2/$10) generating and `gpt-6.2-sol` ($2/$10) judging:
 
 | Step | Calls | Approx. cost |
 | --- | --- | --- |
 | Persona discovery | a few | $0.20 |
 | Question generation | ~35 | $0.20 |
-| Answer generation | ~70 (context arm + baseline) | $2 |
+| Answer generation | ~70 (context arm + baseline) | $0.10 |
 | Judge scoring | ~70 | $5 |
-| **Total** | | **~$7** |
+| **Total** | | **~$5.50** |
 
-These are the earlier measured figures (on `gpt-5.5` + `claude-sonnet-4-5`, ~$13)
-scaled by list price, not a new measurement. The defaults changed on 2026-10-13,
-so results from before are not comparable with older baselines; re-baseline — see
-[Default models](benchmarking-and-comparison.md#default-models).
+The estimate scales earlier measurements by the current models' list prices.
+Use the new defaults for both sides of a comparison.
+[Default models](benchmarking-and-comparison.md#default-models)
 
 Costs scale roughly linearly with question count. Token counts are recorded
 per answer in `answers/<product>.json`.
@@ -262,7 +264,7 @@ failed check.
 |------|---------|----------|
 | 0 | The command ran and, if it checks something, the check passed. | |
 | 1 | A verdict or a gate that ran and failed, or a runtime failure the command reports (a model call, a model call that failed and the run went on, a run, a clone or fetch); `skill routing`, `content novelty atoms`, `probe` and `analyze` and `catalog routing` write their result first, with a status that is not `ok` where the file has one, while `tools preference` and `repo hits judge` record the failed item in their output and exit 0; a crash that escapes is 5. `eval judge validate --strict` and `eval leak`/`eval redteam` that fail as blocked. | `baseline compare --max-context-drop 0` over a regression, `repo reach` with a harness binary that cannot run, `eval triggers generate --fail-on warn` over a lint finding |
-| 2 | A bad invocation: a missing, unreadable or malformed input file, a configuration the agent's CLI rejects (`repo run --tools all` with a `.mcp.json` the CLI does not accept: refused before any cell runs), a device given as one (`<flag> <path>: not a file`), a flag combination the command refuses, an output file that cannot be written, a missing provider credential, a source string that is malformed, unpinned or not a repository root. | `baseline save` on a bad eval file, `evaluate --questions` on an empty or non-JSON file (`--questions <path>: <reason>`), `benchmark preflight` with no golden set, `repo scan --manifest ../x.yaml` |
+| 2 | A bad invocation: a missing, unreadable or malformed input file (a file whose `schema_version` names a schema it does not satisfy, such as a `novelty.v1` run without `model` at `content novelty retest`, is malformed: `<flag> <path> is not a valid <kind> artifact`), a configuration the agent's CLI rejects (`repo run --tools all` with a `.mcp.json` the CLI does not accept: refused before any cell runs), a device given as one (`<flag> <path>: not a file`), a flag combination the command refuses, an output file that cannot be written, a missing provider credential, a source string that is malformed, unpinned or not a repository root. | `baseline save` on a bad eval file, `evaluate --questions` on an empty or non-JSON file (`--questions <path>: <reason>`), `benchmark preflight` with no golden set, `repo scan --manifest ../x.yaml` |
 | 3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) and kept the partial output (`tools preference`, `content novelty atoms`, `probe` and `analyze`, `skill routing` and `catalog routing`, `repo run` when the batch budget is the only reason a cell was not started (with a cell error or a failed probe too it exits 1, 5 for a cell that crashed of the machinery; a batch that started no cell exits 1), and `repo hits judge`; a stop on a permanent provider error, on 3 judge calls in a row failing with one error, or a `skill routing`, `content novelty atoms`, `probe` or `analyze` or `catalog routing` run with a failed model call (for `probe` and `analyze`, a probe answer or judge grade call too; for `atoms` and `analyze`, a faithfulness check call, and for `analyze` the need-graph call), exits 1; `eval personas discover` refuses its one call before it runs, so nothing is written), or the result is undecided (`trace consistency --contract`: a rule depends on an unlabelled write; `eval judge validate`: a pass whose interval straddles the gate, or a variant no pair was built for, with `--strict` making it 1; `eval leak`: an item that could not be checked, or none could; `eval redteam`: a graded question not measured, or nothing graded; `eval judge agreement --strict`: an arm NOT MEASURED, or no arm to compare; `repo security --fail-on`: an unfinished cell or an arm with no measured cell, when no arm failed and every model has a baseline cell). | `tools preference --max-usd 5` with calls not run; `eval judge validate` with too few bases |
 | 4 | Invalid: the result is not comparable or not trustworthy: a model that differs from the baseline's, or one that cannot be verified, under `baseline compare --strict` or the regression gate (`--max-context-drop` or `--max-lift-drop`); under `repo security --fail-on`, a model with no baseline cell when no arm failed; under `eval judge agreement --strict`, an arm JUDGE-DEPENDENT; under `runs baseline save --expect-previous`, a baseline that no longer points to the run expected (a stale baseline, the pointer left as it was). | `baseline compare --strict` over a baseline scored with another judge |
 | 5 | Infrastructure failure: a crash (an uncaught exception) in any command, with its traceback on stderr. For a command that emits the cli_output document, `--json` prints its `infra` document on stdout first. Also a `repo run` cell that crashes (a harness that exits nonzero before its first trace line, unless the cap killed it, a docker daemon or CLI failure that stops the agent, a scratch directory that vanished): the batch keeps the other cells and exits 5. | `backends --json` when `detect` raises; `repo run` with the docker daemon down |
@@ -286,7 +288,21 @@ or an unpriced model stopped it short, and `eval personas discover` exits 3 when
 the budget or an unpriced call stops them and they keep a partial file, and 1 when they keep
 nothing (`content shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
 stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
-its rows, when any skill it took on is `partial`, `error` or not run).
+its rows, when any skill it took on is `partial`, `error` or not run, or is `ok` with a model call that failed: its row then holds `failed_calls`).
+`eval coverage` exits 3 when a budget stops its mapping and 1 when a permanent provider error stops it (no key, an unknown
+model, a refused account; fix the provider and rerun). `eval draft-evals` exits 3 when a budget stops its drafting (the
+drafts made before the stop are kept, and a rerun drafts every target again) and 1 when a permanent provider error stops
+it or a draft call fails and the run goes on. Drafting never runs on an unmapped eval set (exit 2).
+A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,
+after the result is written with its `judge2.stopped` (the result is kept, not a partial file).
+`skill sensitivity` exits 1 once it has saved its result when a model call failed and the run went on, as `skill routing` does.
+`eval score pointwise`, `eval score pairwise`, `eval score checklist`, `eval judge wording`, `eval judge agreement` and `eval questions refine` exit 1 once they have saved their report and printed its "saved" line when a model call was lost and the run went on (a judge or gap-fill call that failed, or a reply that did not parse after the retries), with the count of lost calls and the report's path on stderr; `eval judge agreement --strict` exits 1, not 3 or 4, when a call was lost.
+`eval triggers generate --rewrite` exits 1, with the stop reason on stderr and no set written, when a permanent provider error (an invalid key, an unknown model) stops its rewrite calls; a cap stop exits 1 the same way.
+`eval skill-coverage` exits 1, with the stop reason on stderr and no map written, when a permanent provider error stops its two calls.
+`eval skill-coverage` exits 1 too, with the stop reason on stderr and no map written, when `--max-usd` stops it mid-run, after its first call; a `--max-usd` below its estimate, or a `--max-calls` below its two calls, exits 3 before the first call.
+A call with no price is a budget stop (row 3): when the very first call of `content novelty atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3, and the stop writes its partial file, which is kept even when the file holds nothing or one answer.
+`eval personas discover` prices its one call from the price list before it is made, so a reply with no price is no stop for it: it writes its personas and exits 0.
+`eval questions analyze` and `eval questions review` take a call with no price, the first or a later one, as a mid-run budget stop: `analyze` exits 1, and `review` exits 3 when the stop leaves a checkpoint from this run and 1 when no complete review was saved.
 `eval questions analyze` and `eval questions review` exit 3 before the first call if `--max-usd` is used with a CLI login.
 `eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications.
 `eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it saved no complete review.

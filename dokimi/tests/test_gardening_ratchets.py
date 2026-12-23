@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -206,6 +207,7 @@ def test_test_only_code_update_never_adds_an_entry(tmp_path):
     assert only.main(argv) == 1
 
 
+@pytest.mark.timeout(300)  # five scripts parse the whole tree, ~30 s here: past the default 60 s on a slow runner
 def test_repo_baselines_pass_on_this_tree():
     for name in ("check_tree_walks", "check_deep_parse", "check_suppression_reasons", "check_test_cross_imports",
                  "check_test_only_code"):
@@ -311,7 +313,7 @@ def _result(new: dict[str, int]) -> dict[str, dict]:
 
 def test_the_report_says_the_result_in_one_plain_sentence():
     clean = report.markdown(_result({}), [])
-    assert clean.startswith("**No new problems; the 5 gardening checks passed.**")
+    assert clean.startswith("**No new problems; the 7 gardening checks passed.**")
     two = report.markdown(_result({"tree_walks": 1, "test_cross_imports": 1}), [])
     assert two.startswith("**2 new problems: a function copies dokimi's unreadable-folder helper, and a test imports "
                           "from another test.**")
@@ -319,7 +321,7 @@ def test_the_report_says_the_result_in_one_plain_sentence():
     for jargon in ("ratchet", "baseline", "RecursionError", "noqa"):
         assert jargon not in top
     assert "<details><summary>Second copy of the unreadable-folder helper (1)</summary>" in two
-    assert "<details><summary>Passed (3)</summary>" in two
+    assert "<details><summary>Passed (5)</summary>" in two
     assert "Function that only tests use (0)" not in two  # a check with nothing to report is only in Passed
 
 
@@ -327,7 +329,7 @@ def test_a_check_that_wrote_no_result_is_said_not_passed():
     data = _result({})
     del data["deep_parse"]
     assert report.markdown(data, [report.CHECKS["deep_parse"][0]]).startswith(
-        "**No new problems found, but 1 of the 5 gardening checks did not report.**")
+        "**No new problems found, but 1 of the 7 gardening checks did not report.**")
 
 
 def test_the_comment_workflow_carries_the_same_check_texts_as_the_report():
@@ -391,6 +393,23 @@ def test_test_only_code_ignores_untracked_files(tmp_path):
     _git(tmp_path, "add", ".")
     _write(tmp_path / "dokimi" / "results" / "run.json", '{"called": "helper"}\n')
     assert only.find(tmp_path) == ["dokimi/dokimi/m.py:1:helper"]
+
+
+@pytest.mark.parametrize("changelog", ["dokimi/CHANGELOG.md", "dokimi/changelog.d/20261217_fix.md"])
+def test_test_only_code_reads_a_fragment_as_the_changelog_it_becomes(tmp_path, changelog):
+    # a release moves the fragments into CHANGELOG.md; the verdict must not change when it does
+    _only_tree(tmp_path)
+    _write(tmp_path / changelog, "- **Fixed** `helper` returns 1.\n")
+    assert only.find(tmp_path) == []
+
+
+def test_the_large_file_hook_lets_the_changelog_grow():
+    # every release adds a section and CHANGELOG.md keeps every entry, so a size cap would stop a release
+    config = (PROJECT.parent / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    hook = config.split("- id: check-added-large-files", 1)[1].split("- id:", 1)[0]
+    exclude = next(line.split(":", 1)[1].strip() for line in hook.splitlines() if line.strip().startswith("exclude:"))
+    assert re.search(exclude, "dokimi/CHANGELOG.md")
+    assert not re.search(exclude, "dokimi/docs/README.md")
 
 
 @pytest.mark.parametrize("src, expected", [
@@ -710,6 +729,90 @@ def test_suppression_reasons_does_not_take_a_coverage_pragma_in_any_case_for_a_r
 def test_deep_parse_flags_a_toml_parse(tmp_path, call):
     src = f"import tomllib\ntry:\n    {call}\nexcept tomllib.TOMLDecodeError:\n    pass\n"
     assert deep.sites(_write(tmp_path / "m.py", src)) == [3]
+
+
+def test_the_recursion_rule_leaves_the_no_alias_loader_alone(tmp_path):
+    # it refuses deep nesting as YamlRefused itself, so a handler for that is enough
+    src = "try:\n    load_no_alias_yaml(s)\nexcept YamlRefused:\n    pass\n"
+    assert deep.sites(_write(tmp_path / "m.py", src)) == []
+
+
+# --- digit limit (#2173) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("src, expected", [
+    # a handler for the decode error alone lets an integer past the digit limit out
+    ("try:\n    json.loads(s)\nexcept json.JSONDecodeError:\n    pass\n", [2]),
+    ("try:\n    tomllib.loads(s)\nexcept (OSError, tomllib.TOMLDecodeError):\n    pass\n", [2]),
+    ("try:\n    yaml.safe_load(s)\nexcept yaml.YAMLError:\n    pass\n", [2]),
+    ("try:\n    yaml.safe_load(s)\nexcept YamlRefused:\n    pass\n", [2]),
+    # dokimi.yaml_safe's loader, called by its bare name or through the module
+    ("try:\n    load_no_alias_yaml(s)\nexcept YamlRefused:\n    pass\nexcept yaml.YAMLError:\n    pass\n", [2]),
+    ("try:\n    yaml_safe.load_no_alias_yaml(s)\nexcept YamlRefused:\n    pass\n", [2]),
+    ("try:\n    load_no_alias_yaml(s)\nexcept (yaml.YAMLError, ValueError):\n    pass\n", []),
+    # ValueError, or a class above it, stops it: in the same handler, a later one, or an enclosing try
+    ("try:\n    json.loads(s)\nexcept (json.JSONDecodeError, ValueError):\n    pass\n", []),
+    ("try:\n    json.loads(s)\nexcept json.JSONDecodeError:\n    pass\nexcept ValueError:\n    pass\n", []),
+    ("try:\n    json.loads(s)\nexcept json.JSONDecodeError:\n    pass\nexcept Exception:\n    pass\n", []),
+    ("try:\n    try:\n        json.loads(s)\n    except json.JSONDecodeError:\n        pass\nexcept ValueError:\n    pass\n", []),
+    ("try:\n    json.loads(s)\nexcept BaseException:\n    pass\n", []),
+    ("try:\n    json.loads(s)\nexcept:\n    pass\n", []),
+    # a try that names no decode error is not this rule's (RecursionError is the other one's)
+    ("try:\n    json.loads(s)\nexcept OSError:\n    pass\n", []),
+    ("try:\n    x()\nexcept json.JSONDecodeError:\n    json.loads(s)\n", []),  # a handler body is not the try's body
+    ("try:\n    def f():\n        json.loads(s)\nexcept json.JSONDecodeError:\n    pass\n", []),
+    # an inner try that names the decode error is still open when the outer one catches only OSError
+    ("try:\n    try:\n        json.loads(s)\n    except json.JSONDecodeError:\n        pass\nexcept OSError:\n    pass\n", [3]),
+    ("try:\n    json.loads(s)  # digits-ok: dokimi's own file\nexcept json.JSONDecodeError:\n    pass\n", []),
+    ("try:\n    json.loads(s)  # deep-ok: our own cache\nexcept json.JSONDecodeError:\n    pass\n", [2]),  # the other rule's waiver
+    ("E = (OSError, json.JSONDecodeError)\ntry:\n    json.loads(s)\nexcept E:\n    pass\n", [3]),
+    ("E = (ValueError, json.JSONDecodeError)\ntry:\n    json.loads(s)\nexcept E:\n    pass\n", []),
+])
+def test_digit_limit_sites(tmp_path, src, expected):
+    assert deep.digit_sites(_write(tmp_path / "m.py", src)) == expected
+
+
+def test_each_rule_has_its_own_baseline_and_a_site_the_other_does_not_see(tmp_path, capsys):
+    _write(tmp_path / "dokimi" / "m.py", "import json\ndef f(s):\n    try:\n        return json.loads(s)\n"
+           "    except (json.JSONDecodeError, RecursionError):\n        return None\n")
+    _write(tmp_path / "dokimi" / "n.py", "import json\ndef f(s):\n    try:\n        return json.loads(s)\n"
+           "    except ValueError:\n        return None\n")
+    assert deep.scan(tmp_path) == {"dokimi/n.py": [4]} and deep.scan_digits(tmp_path) == {"dokimi/m.py": [4]}
+    digits = tmp_path / "d.json"
+    digits.write_text("{}\n")
+    argv = ["--root", str(tmp_path), "--rule", "digits", "--baseline", str(digits)]
+    assert deep.main(argv) == 1
+    assert "dokimi/m.py" in capsys.readouterr().out
+    digits.write_text('{"dokimi/m.py": 1}\n')
+    assert deep.main(argv) == 0
+
+
+def test_the_digit_limit_advice_keeps_a_yaml_handler_for_the_yaml_errors():
+    import yaml
+
+    from dokimi.yaml_safe import YamlRefused
+    assert not issubclass(yaml.YAMLError, ValueError) and not issubclass(YamlRefused, ValueError)
+    advice = deep.describe_digits("m.py", 1)[2]
+    assert "add ValueError next to the parse's own error, keeping that handler" in advice
+    assert "YAMLError and YamlRefused are not" in advice and "the decode errors are subclasses" not in advice
+    fix = report.CHECKS["digit_limit"][3]
+    assert "keep that handler" in fix and "`YAMLError` and `YamlRefused` are not" in fix
+    assert "the parser's own errors are subclasses" not in fix
+
+
+@pytest.mark.parametrize("flag", ["--baseline", "--base", "--b"])
+def test_a_baseline_flag_needs_the_rule_it_belongs_to(tmp_path, flag):
+    with pytest.raises(SystemExit):
+        deep.main(["--root", str(tmp_path), flag, str(tmp_path / "b.json")])
+    with pytest.raises(SystemExit):
+        deep.main(["--root", str(tmp_path), f"{flag}={tmp_path / 'b.json'}"])
+
+
+def test_without_a_rule_both_rules_run_against_their_own_baselines(tmp_path, capsys):
+    _write(tmp_path / "dokimi" / "m.py", "import json\ndef f(s):\n    try:\n        return json.loads(s)\n"
+           "    except (json.JSONDecodeError, RecursionError):\n        return None\n")
+    assert deep.main(["--root", str(tmp_path)]) == 1  # a new site of the digit rule only, past scripts/digit_limit_baseline.json
+    assert "dokimi/m.py" in capsys.readouterr().out
 
 
 def test_a_toml_parse_of_a_deeply_nested_document_raises_recursion_error():

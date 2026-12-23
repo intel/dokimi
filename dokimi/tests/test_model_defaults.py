@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Pinned on purpose, by value: a default decides which model answers and which one
 # judges, so moving one changes every default-flag result and its cost and has to show
 # up here as a deliberate edit. Every surface shares the same three pairs.
-ANSWER = ("gpt-6.1-sol", "openai")
+ANSWER = ("claude-haiku-5-5", "anthropic")
 GENERATOR = ("gpt-6.1-sol", "openai")
-JUDGE = ("claude-sonnet-5-5", "anthropic")
+JUDGE = ("gpt-6.2-sol", "openai")
 
 
 def test_the_defaults_are_the_pinned_values():

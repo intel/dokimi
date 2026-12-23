@@ -5,17 +5,21 @@
 
 Each answers a reviewer question the raw ``added`` rate cannot: is the gain just context
 (placebo), is it above run-to-run noise (a repeat of the baseline), and how wide is the
-interval when the paraphrases of one atom are not independent (resample atoms).
+interval when the paraphrases of one atom are not independent (an atom-clustered effective size).
 """
 
 from __future__ import annotations
 
-from dokimi.eval.stats import bootstrap_statistics, percentile_bounds
+import math
+
+from dokimi.eval.proportion_ci import clopper_pearson, student_t_ppf
 
 # A second no-artifact answer of the same probe, sampled as a new draw. Its flips against
 # the baseline are what ``added`` and ``degraded`` would be if the artifact did nothing.
 REPEAT_ARM = "no_artifact_repeat"
 PLACEBO_ARM = "placebo"
+# Level of the sign tests behind ``degraded_within_noise`` (#2044) and ``added_beyond_noise`` (#2116).
+DEGRADED_ALPHA = 0.05
 
 
 def _key(run) -> tuple[str, str, str]:
@@ -27,25 +31,46 @@ def _usable(runs, arm: str) -> dict:
             if r.arm == arm and r.probe_kind != "reversal" and not r.errored}
 
 
-def clustered_ci(
-    per_atom: dict[str, list[float]], *, iterations: int = 400, seed: int = 0
-) -> list[float] | None:
-    """Percentile bootstrap of a probe rate that resamples atoms, not probes.
+def _effective_size(clusters: list[list[float]]) -> float:
+    """The atom-clustered effective sample size of the pooled rate: at most the probe count, and the degrees-of-freedom factor can take it below the atom count."""
+    k = len(clusters)
+    total = sum(len(c) for c in clusters)
+    p = sum(sum(c) for c in clusters) / total
+    mbar = total / k
+    var = sum((sum(c) - p * len(c)) ** 2 for c in clusters) / (k * (k - 1) * mbar ** 2)
+    # Kish's size of the atoms as weights: the atom count for equal probe counts, less for unequal ones.
+    floor = total ** 2 / sum(len(c) ** 2 for c in clusters)
+    n_eff = min(total, max(floor, p * (1 - p) / var)) if var > 0 and 0 < p < 1 else floor
+    # Korn-Graubard's degrees-of-freedom adjustment: 1 with one probe per atom, 1 without SciPy.
+    t_probes, t_atoms = student_t_ppf(0.975, total - 1), student_t_ppf(0.975, k - 1)
+    if t_probes is not None and t_atoms is not None:  # mutation-ok[drop-clause]: one SciPy, both or neither
+        n_eff = max(1.0, n_eff * (t_probes / t_atoms) ** 2)
+    return n_eff
 
-    The paraphrases of one atom succeed or fail together, so a probe-level bootstrap
-    reads three correlated wordings as three data points and comes out too narrow.
+
+def clustered_ci(per_atom: dict[str, list[float]]) -> list[float] | None:
+    """Korn-Graubard 95% interval of a probe rate at the atom-clustered effective sample size.
+
+    The paraphrases of one atom succeed or fail together, so counting three correlated wordings
+    as three trials comes out too narrow. Before the degrees-of-freedom factor the effective size
+    lies between the atom count, as if an atom's paraphrases were one probe, and the probe count,
+    as if they were independent (with unequal probe counts per atom the lower end is Kish's size
+    of the atoms as weights, below the atom count). The factor is below 1 whenever atoms have
+    more probes than there are atoms, so it takes the size lower still (5 atoms of 3 probes, every
+    probe a miss: 2.98, about 0.6 times the atom count, and the interval ``[0.0, 0.7096]`` is wider
+    than the ``[0.0, 0.5218]`` of 5 atoms of one miss). With one probe per atom this is exactly the
+    Clopper-Pearson interval over the atoms, which covers at least 95% at 5 to 30 atoms where a
+    percentile bootstrap covered as little as 22.5% (#1589). With several probes per atom the
+    coverage is simulated, not guaranteed: 94.2% at the lowest of 72 scenarios, and about 93% for
+    30 atoms of 3 probes at rate 0.1 with half the atoms all-or-nothing.
+    Without SciPy it is Wilson's interval at the effective size, with no degrees-of-freedom factor.
     """
     clusters = [values for values in per_atom.values() if values]
     if len(clusters) < 5:
         return None
-
-    def pooled_rate(picked: list[int]) -> float:
-        chosen = [clusters[i] for i in picked]
-        total = sum(len(c) for c in chosen)
-        return sum(sum(c) for c in chosen) / total
-
-    means = bootstrap_statistics(len(clusters), pooled_rate, n_resamples=iterations, seed=seed)
-    lo, hi = percentile_bounds(means, 0.95)
+    total = sum(len(c) for c in clusters)
+    n_eff = _effective_size(clusters)
+    lo, hi = clopper_pearson(sum(sum(c) for c in clusters) / total * n_eff, n_eff)
     return [round(lo, 4), round(hi, 4)]
 
 
@@ -120,26 +145,57 @@ def _common_flips(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> di
     keys = [k for k in with_runs if k in baseline and k in repeat]
     if not keys:
         return None
-    added = degraded = floor_added = floor_degraded = 0
+    # mutation-ok[bump-int]: only added - floor_added is read, so a common start cancels
+    added = floor_added = 0
+    net: dict[str, int] = {}
+    gained: dict[str, int] = {}
     for key in keys:
         before = baseline[key].correct(scoring)
         after = with_runs[key].correct(scoring)
         again = repeat[key].correct(scoring)
         added += after and not before
-        degraded += before and not after
         floor_added += again and not before
-        floor_degraded += before and not again
+        net[key[0]] = net.get(key[0], 0) + (before and not after and again) - (before and after and not again)
+        gained[key[0]] = gained.get(key[0], 0) + (not before and after and not again) - (not before and again and not after)
     n = len(keys)
-    return {"added": added / n, "degraded": degraded / n,
-            "floor_added": floor_added / n, "floor_degraded": floor_degraded / n}
+    return {"added": added / n, "floor_added": floor_added / n,
+            "degraded_only_with": sum(v > 0 for v in net.values()),
+            "degraded_only_repeat": sum(v < 0 for v in net.values()),
+            "added_only_with": sum(v > 0 for v in gained.values()),
+            "added_only_repeat": sum(v < 0 for v in gained.values())}
+
+
+def _beyond_noise(only_with: int, only_repeat: int) -> bool | None:
+    """Whether the atoms whose probes flip more with the artifact than in the repeat draw outnumber
+    those where the repeat flips more, by an exact one-sided sign test below :data:`DEGRADED_ALPHA`;
+    ``None`` when so few atoms have a sign that even all of them on the artifact's side could not
+    reach that level (fewer than 5). An atom's wordings fail together, so the atom, not the probe,
+    is one sign; with no artifact effect the two counts are exchangeable, so the one-sided tail is
+    the share of ``Binomial(n, 1/2)`` at or below ``only_repeat``."""
+    n = only_with + only_repeat
+    # mutation-ok[shift-boundary]: 0.5 ** n is 1/2**n, never exactly 0.05
+    if 0.5 ** n >= DEGRADED_ALPHA:
+        return None
+    tail = sum(math.comb(n, i) for i in range(only_repeat + 1)) / 2 ** n
+    # mutation-ok[shift-boundary]: tail is k / 2**n, never exactly 0.05
+    return tail < DEGRADED_ALPHA
+
+
+def _degraded_within_noise(only_with: int, only_repeat: int) -> bool | None:
+    """``False`` only when :func:`_beyond_noise` finds the degradation beyond the repeat draw's (#2044)."""
+    beyond = _beyond_noise(only_with, only_repeat)
+    return None if beyond is None else not beyond
 
 
 def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> dict:
     """The control keys :func:`~dokimi.novelty.measure.paired_outcomes` adds when the
     placebo or the repeat arm ran; empty otherwise, so old outputs are unchanged.
 
-    ``added_net_of_noise`` and ``degraded_within_noise`` are omitted when no probe was
-    answered in all three arms: a pass for a degradation nobody measured is worse than none.
+    ``added_net_of_noise``, ``added_beyond_noise`` and ``degraded_within_noise`` are omitted when no
+    probe was answered in all three arms: a pass for a degradation nobody measured is worse than none.
+    ``added_beyond_noise`` is ``True`` when more atoms gain with the artifact and not in the repeat
+    draw than the reverse, by :func:`_beyond_noise` (#2116); it and ``degraded_within_noise`` are
+    ``None`` when fewer than 5 atoms have a sign.
     """
     fields: dict = {}
     gated = placebo_gated(runs, baseline_arm=baseline_arm, with_arm=with_arm, scoring=scoring)
@@ -152,7 +208,9 @@ def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> d
                                scoring=scoring)
         if common is not None:
             fields["added_net_of_noise"] = round(common["added"] - common["floor_added"], 4)
-            fields["degraded_within_noise"] = common["degraded"] <= common["floor_degraded"]
+            fields["added_beyond_noise"] = _beyond_noise(common["added_only_with"], common["added_only_repeat"])
+            fields["degraded_within_noise"] = _degraded_within_noise(
+                common["degraded_only_with"], common["degraded_only_repeat"])
     return fields
 
 

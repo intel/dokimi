@@ -281,10 +281,10 @@ def test_a_failure_in_the_middle_does_not_stop_the_later_commands(tmp_path):
 
 def test_a_command_that_outlives_the_timeout_is_recorded_as_timed_out_and_the_rest_still_run(tmp_path):
     marks = tmp_path / "marks"
-    touch = [PY, "-c", "import sys; open(sys.argv[1], 'a').write(sys.argv[2])", str(marks)]
     task = _hidden_task(tmp_path, commands=[
         {"name": "slow", "argv": [PY, "-c", "import time; time.sleep(30)"]},
-        {"name": "after", "argv": touch + ["a"]}])
+        # the limit is every step's: sh, not a python start, has to end inside the same 1 s
+        {"name": "after", "argv": ["sh", "-c", 'printf a >> "$1"', "sh", str(marks)]}])
     rd, _runner = _run_task(tmp_path, task, timeout_s=1)
     record = json.loads((rd / command.RECORD).read_text())
     slow, after = record["groups"]["commands"]

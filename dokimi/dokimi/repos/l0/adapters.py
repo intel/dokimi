@@ -22,7 +22,7 @@ from typing import Callable
 import yaml
 
 from ..project_markers import MAKEFILE_NAMES
-from . import braces, node_files, pytest_files
+from . import command_claims, node_files, pytest_files
 from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
 from .starlark_tokens import TOKEN as _TOKEN, argument, spans, tokens as _tokens
@@ -347,6 +347,8 @@ def label_claims(scan: Scan, file: str, line: int, text: str) -> bool:
     if labels and "bazel" in scan.adapters:
         for label in labels:
             check_label(scan, file, line, label, text)
+    elif labels:
+        note_off(scan, "bazel", file, line)
     return bool(labels)
 
 
@@ -403,6 +405,14 @@ def reads_as_build(scan: Scan, fence: Fence) -> bool:
 
 
 def check_starlark(scan: Scan, file: str, fence: Fence) -> None:
+    """Check the macros, keyword arguments and labels of a fence of BUILD code; with the bazel adapter off, keep its place (#1750)."""
+    if "bazel" in scan.adapters:
+        _check_starlark(scan, file, fence)
+    else:
+        note_off(scan, "bazel", file, fence.line)
+
+
+def _check_starlark(scan: Scan, file: str, fence: Fence) -> None:
     code = "\n".join(text for _, text in fence.lines)
     facts = _bazel_facts(scan)
     for m in re.finditer(r"^(\w+)\(", code, re.M):
@@ -640,7 +650,8 @@ def _cmake_source(scan: Scan, file: str, line: int, src: str, text: str) -> None
             if not d.startswith("..")]
     hit = next((d for d in dirs if scan.exists(posixpath.join(d, "CMakeLists.txt"))), None)
     if hit is not None:
-        scan.add(file, line, "cmake_src", src, "ok", f"{posixpath.normpath(posixpath.join(hit, 'CMakeLists.txt'))} exists", text)
+        found = posixpath.normpath(posixpath.join(hit, "CMakeLists.txt"))
+        scan.add(file, line, "cmake_src", src, "ok", f"{found} exists", text, match=found)
     elif cd is None:
         scan.add(file, line, "cmake_src", src, "unresolved",
                  f"no CMakeLists.txt in {', '.join(dirs) or src}; it depends on where the command runs", text)
@@ -661,22 +672,21 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             continue
         if t.startswith("-"):
             continue
-        path, _, node = t.partition("::")
+        path, node, holes = command_claims.pytest_word(t)
+        if holes and not path.strip("*/"):
+            continue  # nothing but placeholders
         kind, r = "pytest_path", scan.resolve_path(file, path)
+        if holes and r and r[0] == "fail":
+            r = "unresolved", r[1]  # a template: the file a placeholder names may not exist yet, as for `<run>` in a path claim
         # with --pyargs pytest imports the name first, and reads it as a path only when no module has it
         if pyargs and _MODULE_NAME.match(path) and not (r and r[0].startswith("ok")):
             kind, r = "pytest_module", _pytest_module(scan, file, path)
+            scan.matched = r[1] if r[0] == "ok" else ""  # the module's file
         if r is None:
             continue
-        scan.add(file, line, kind, path, r[0], r[1], text)
+        scan.add(file, line, kind, path, r[0], r[1], text, match=scan.matched if r[0].startswith("ok") and "{" not in path else "")  # a brace is judged per alternative
         if node and not dynamic(node):
-            # `tests/{a,b}.py::test_x` names the node in each file: every one that is found, by path, by bare name or below a directory the text does not name, must define it
-            alts = braces.expand(path)
-            vs = [r] if alts is None else [scan.resolve_path(file, a, alt=True) for a in alts]
-            over = alts is None and braces.over_cap(path)  # past the cap each brace is read as `*`, and the node in each file that matches
-            hits = node_files.node_files(scan, file, [path] if over else alts or [], vs, ancestors, glob_regex)
-            if hits:
-                scan.add(file, line, "pytest_node", t, *braces.defined_in(hits, scan.text, node), text)
+            node_files.check_node(scan, file, line, path, node, r, text, ancestors, glob_regex)
 
 
 def _pytest_module(scan: Scan, file: str, name: str) -> tuple[str, str]:
@@ -723,11 +733,9 @@ def _python(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
 
 # ---------------------------------------------------------------- pre-commit
 def _pre_commit(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    if len(toks) < 3 or toks[1] != "run" or toks[2].startswith("-"):
+    if not _names_something(toks):
         return
     hook = toks[2]
-    if dynamic(hook):
-        return
 
     def make() -> set[str] | None:
         if ".pre-commit-config.yaml" not in scan.file_set:
@@ -762,3 +770,29 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "python": ("pytest", _python), "python3": ("pytest", _python),
     "pre-commit": ("pre-commit", _pre_commit),
 }
+OFF_KEY = "adapters_off"  # in the scan's cache: per adapter that is off, the places the guidance names its commands (#1750)
+
+
+def run_command(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
+    """Check a command by the adapter its first word names; when that adapter is off, keep the place (#1750)."""
+    entry = COMMANDS.get(toks[0])
+    if entry is not None and entry[0] in scan.adapters:
+        entry[1](scan, file, line, toks, text)
+    elif entry is not None and _names_something(toks):
+        note_off(scan, entry[0], file, line)
+
+
+def _names_something(toks: list[str]) -> bool:
+    """Whether a command gives its adapter a word to check: a target, path or label, not only options (``make -j4``).
+    ``python`` counts only as ``python -m pytest``; ``pre-commit`` only as ``pre-commit run <hook>`` with a hook id written out."""
+    if toks[0] == "pre-commit":
+        return len(toks) >= 3 and toks[1] == "run" and not toks[2].startswith("-") and not dynamic(toks[2])
+    args = toks[1:]
+    if toks[0] in ("python", "python3"):
+        args = toks[3:] if toks[1:3] == ["-m", "pytest"] else []
+    return any(not a.startswith("-") for a in args)
+
+
+def note_off(scan: Scan, adapter: str, file: str, line: int) -> None:
+    """Keep ``file:line`` as a place where the guidance names a command or label of ``adapter``, which is off."""
+    scan.cached(OFF_KEY, dict).setdefault(adapter, set()).add((file, line))

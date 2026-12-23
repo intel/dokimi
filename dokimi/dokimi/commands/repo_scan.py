@@ -17,6 +17,7 @@ import re
 import sys
 from typing import Any
 
+from dokimi.commands.repo_online import dead_link_findings
 from dokimi.files import InputError, read_json_input
 
 
@@ -56,11 +57,11 @@ def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...
     listed = set(tree.files())
     # budget lists a rule or import that is also a guidance name (CLAUDE.local.md, or a rule linked to it) as guidance,
     # not as a rule or import: such a guidance entry that loads and that the default globs do not match is checked too
-    from dokimi.repos.manifest import match_glob
+    from dokimi.repos.guidance_globs import matches_guidance
 
     def _unmatched_guidance(e) -> bool:
         return (e["kind"] == "guidance" and e["when"] != "off"
-                and not any(match_glob(g, e["path"]) for g in manifest.guidance_globs))
+                and not matches_guidance(manifest.guidance_globs, e["path"]))
 
     reached = ((e["kind"], _listed(tree, listed, e["path"])) for e in entries
                if e["kind"] in ("rule", "import") or _unmatched_guidance(e))
@@ -71,7 +72,7 @@ def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...
                                   and (kind != "import" or _target(tree, p).endswith(".md"))]
                                  + [t for t in linked if t is not None]))
     # a file the default globs match is checked anyway, so the note counts only the files they do not match
-    new = [p for p in loaded if not any(match_glob(g, p) for g in manifest.guidance_globs)]
+    new = [p for p in loaded if not matches_guidance(manifest.guidance_globs, p)]
     if new:
         print(f"note: also checking {len(new)} files Claude Code loads beyond the default globs: rules, @ imports, "
               "and guidance names such as CLAUDE.local.md", file=sys.stderr)
@@ -162,10 +163,11 @@ def _skipped_guidance(tree, manifest, names: tuple[str, ...] = (), rules: bool =
     profile (``CLAUDE.local.md``), a Markdown file the default guidance imports (``imported``), and a directory
     that could not be listed. A Bazel build input is counted by ``scan_repo``, only when the Bazel adapter is on."""
     from dokimi.repos.budget import RULE_GLOB
+    from dokimi.repos.guidance_globs import matches_guidance
     from dokimi.repos.manifest import match_glob
 
     def checked(path: str) -> bool:
-        return (any(match_glob(g, path) for g in (*manifest.guidance_globs, *manifest.also_scan))
+        return (matches_guidance(manifest.guidance_globs, path) or any(match_glob(g, path) for g in manifest.also_scan)
                 or bool(rules and RULE_GLOB.match(path)) or posixpath.basename(path) in names
                 or path in getattr(tree, "skipped_dirs", ()) or path in imported)  # a directory hides any of them
 
@@ -181,6 +183,26 @@ def _target(tree, path: str) -> str:
         return tree.resolve(path)
     except (SourceError, OSError, ValueError):
         return path
+
+
+def tree_link(tree) -> Callable[[str], bool]:
+    """Whether a path the tree lists is a symlink: it resolves to another path, or to none (a dangling link or a loop)."""
+    from dokimi.repos import SourceError
+
+    def is_link(path: str) -> bool:
+        try:
+            return tree.resolve(path, dirs=True) != path
+        except (SourceError, OSError, ValueError):
+            return True
+
+    return is_link
+
+
+def tree_dirs(tree) -> set[str]:
+    """The directories the scan counts as present: those of the tracked files and the submodules a checkout holds."""
+    from dokimi.repos.l0.core import Scan
+
+    return Scan(tree, frozenset()).dir_set
 
 
 def _listed(tree, listed: set[str], path: str) -> str | None:
@@ -212,6 +234,11 @@ def read_baseline(args: argparse.Namespace) -> tuple[dict, str] | None:
         raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
         raise InputError(f"--baseline {source}: every entry of claims must be an object")
+    config = doc.get("scan_config")
+    ignore = config.get("ignore") if isinstance(config, dict) else None
+    if ignore is not None and (not isinstance(ignore, list) or not all(
+            isinstance(e, dict) and (e.get("kind") is None or isinstance(e["kind"], str)) for e in ignore)):
+        raise InputError(f"--baseline {source}: scan_config.ignore must be a list of objects whose kind is a string or absent")
     return doc, source
 
 
@@ -365,6 +392,27 @@ def _claim_finding(claim: dict, severity: str) -> dict:
     return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
 
 
+def _has_finding(status: str) -> bool:
+    """Whether a claim of this status is a finding of its own in the summary: a failure, or an `unresolved*` but `unresolved_ignored`."""
+    cls = status.split("_", 1)[0]
+    return cls == "fail" or (cls == "unresolved" and status != "unresolved_ignored")
+
+
+def _changed_findings(base: object, by_file: dict[str, list[dict]]) -> None:
+    """Add to ``by_file`` an `info` finding `baseline-changed` (`<kind>: `<claim>`: <old> -> <new>`, at its line) for the first
+    ``SHOWN_CHANGED`` claims the `baseline` block lists as changed, leaving out one whose status gives it a finding already
+    (a `fail*` or an `unresolved*` other than `unresolved_ignored`)."""
+    from dokimi.cli_output import finding
+    from dokimi.commands._shared import SHOWN_CHANGED
+
+    own = [c for c in (base.get("changed") if isinstance(base, dict) else None) or []
+           if not _has_finding(str(c.get("new")))]
+    for c in own[:SHOWN_CHANGED]:
+        line = c.get("line") if type(c.get("line")) is int and c["line"] >= 1 else None
+        message = f"{c.get('kind')}: `{str(c.get('claim'))[:80]}`: {c.get('old')} -> {c.get('new')} since the baseline"
+        by_file.setdefault(str(c.get("file")), []).append(finding("info", "baseline-changed", message, str(c.get("file")), line))
+
+
 def _ignore_findings(scan_config: object) -> list[dict]:
     """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
     claims a setting that is `ignore` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
@@ -412,6 +460,44 @@ def _settled_by(entry: dict) -> tuple[object, object]:
     return "gitignored", entry.get("gitignore")
 
 
+def _unscanned_findings(scan_config: object, listed: object) -> list[dict]:
+    """An `info` finding per `[[unscanned]]` entry that matched no file (`unused_unscanned`), or that matched only docs
+    of `referenced_unscanned` that now give no `fail` and no open `unresolved` claim (`stale_unscanned`), at the
+    entry's header in the settings file (#1753)."""
+    from dokimi.cli_output import finding
+
+    if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
+        return []
+    counts = {item.get("file"): item.get("counts") for item in listed if isinstance(item, dict)} if isinstance(listed, list) else {}
+    out = []
+    for entry in scan_config.get("unscanned") or []:
+        if not isinstance(entry, dict):
+            continue
+        line = entry.get("line") if type(entry.get("line")) is int and entry["line"] >= 1 else None
+        matched = entry.get("matched") or []
+        if not matched:
+            out.append(finding("info", "unused_unscanned", f"[[unscanned]] entry {entry.get('path')} matched no file; "
+                                                          "remove it or fix its path", scan_config["source"], line))
+        elif clean := _scans_clean([counts.get(f) for f in matched]):
+            docs = "the doc now scans" if len(matched) == 1 else f"the {len(matched)} docs now scan"
+            out.append(finding("info", "stale_unscanned", f"[[unscanned]] entry {entry.get('path')}: {docs} clean ({clean}); "
+                                                         "drop the entry or list it under guidance.also_scan",
+                               scan_config["source"], line))
+    return out
+
+
+def _scans_clean(counts: list) -> str | None:
+    """``12 ok, 0 unresolved, 0 fail`` (``3 unresolved (3 ignored)`` when settled ones are) for docs whose counts hold no
+    `fail` and no open `unresolved` claim, summed; None when one does, or has no counts (an instruction file, a doc not read)."""
+    if not all(isinstance(c, dict) for c in counts):
+        return None
+    ok, unresolved, fail, ignored = (sum(c[k] for c in counts if type(c.get(k)) is int and c[k] > 0)
+                                     for k in ("ok", "unresolved", "fail", "ignored"))
+    if fail or unresolved > ignored:
+        return None
+    return f"{ok} ok, {unresolved} unresolved" + (f" ({ignored} ignored)" if ignored else "") + f", {fail} fail"
+
+
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
                   tree_files: Iterable[str] = (), verdict: str | None = None, gate: bool = False) -> list[dict]:
     """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
@@ -429,10 +515,12 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
-    the settings file.
+    the settings file, and so is an `[[unscanned]]` entry that is unused or stale (`_unscanned_findings`).
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
+    With `--baseline`, a claim the `baseline` block lists as changed that has no finding by its status is an `info` finding
+    `baseline-changed` at its line, the first 20 of them.
     """
     from dokimi.cli_output import finding
     from dokimi.commands._shared import unscanned_note
@@ -453,6 +541,9 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
         else:
             continue
         by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
+    for file, dead in dead_link_findings(payload).items():  # --online: a warning, whatever the gate (#2109)
+        by_file.setdefault(file, []).extend(dead)
+    _changed_findings(payload.get("baseline"), by_file)
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
     manifest = _manifest_path(payload, manifest_source)
@@ -461,8 +552,10 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
+    warned.extend(_adapters_off_findings(payload))
     warned.extend(_settings_findings(payload.get("scan_config"), manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
+    warned.extend(_unscanned_findings(payload.get("scan_config"), payload.get("referenced_unscanned")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
           "findings": warned}]
@@ -482,16 +575,31 @@ def _manifest_path(payload: dict, source: tuple[str, ...] | None) -> str | None:
 def _warning_file(payload: dict, warning: str, manifest: str | None, named: list[str]) -> str | None:
     """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
 
-    A settings error is at `scan_config["source"]`, a guidance glob or `guidance/also_scan` with no match at the manifest
+    A settings error is at `scan_config["source"]`, a guidance glob (or an alternative of one) or `guidance/also_scan` with no match at the manifest
     (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
-    at that file, the longest of `named` that the text starts with."""
+    at that file, the longest of `named` that the text starts with. `<file> is not read: ...` (a stray `scan.toml`) is at
+    that file."""
     config = payload.get("scan_config") or {}
     if config.get("source") and warning in (config.get("errors") or []):
         return str(config["source"])
-    if warning.startswith(("guidance glob matches no file: ", "guidance/also_scan matches no file: ")):
+    if warning.startswith(("guidance glob matches no file: ", "guidance glob alternative matches no file: ",
+                           "guidance/also_scan matches no file: ")):
         return manifest
     for prefix in ("guidance file not scanned: ", "build file not scanned: "):
         if warning.startswith(prefix):
             rest = warning.removeprefix(prefix)
             return next((f for f in named if rest.startswith(f + ": ")), None)
-    return None
+    return next((f for f in named if warning.startswith(f + " is not read: ")), None)
+
+
+def _adapters_off_findings(payload: dict) -> list[dict]:
+    """An `info` finding `adapter-off` per entry of `adapters_off` (#1750), with its note as the message, at the first
+    place the guidance names a command of that adapter."""
+    from dokimi.cli_output import finding
+    from dokimi.repos.l0.adapters_off import adapters_off_notes
+
+    out = []
+    for note, first in adapters_off_notes(payload):
+        file, _, line = first.rpartition(":")
+        out.append(finding("info", "adapter-off", note, file or first, int(line) if line.isdigit() else None))
+    return out

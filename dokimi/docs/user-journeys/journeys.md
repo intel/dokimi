@@ -360,7 +360,8 @@ with no testable task stay unverified and are listed as such.
 of the assessment.
 
 **Today.** Catalog scanning (`python cli.py catalog check`), routing and
-novelty exist. A per-claim assessment report is **proposed**.
+novelty exist. [Skill drift](../skill-drift.md) reports evidence for
+reviewed claims across versions and environments.
 
 **Connections.** Usually continues as J6.
 
@@ -487,7 +488,7 @@ down in the PR.
 
 #### UC-J07-004 State coverage gaps
 
-- **AC-J07-007** An eval set's report lists the capabilities or areas it has no task for. *Partial: `eval coverage` lists the core and rare_critical nodes of a frozen need graph that no eval's `needs` names; `eval graph` builds that graph from the skill's name and description and refuses to overwrite it. The user interview and drafting labels are #331.*
+- **AC-J07-007** An eval set's report lists the capabilities or areas it has no task for. *Partial: `eval coverage` lists the core and rare_critical nodes of a frozen need graph that no eval maps to, the mapping being a dokimi-owned sidecar; `eval graph` builds that graph from the skill's name and description and refuses to overwrite it. The user interview is #331; drafting is `eval draft-evals` (paid, one draft per uncovered core or rare_critical node, kept only when the mapper maps it back).*
 
 ---
 
@@ -589,8 +590,9 @@ what exactly differs (the declared change); what else might differ (confounds).
   with a warning, on the common questions only. The warning is not a refusal:
   the user decides whether the intersection answers their question.
 - *Cached questions differ from the golden set.* A pipeline run reuses the
-  questions cached in its output directory until `--force`, and warns
-  when they differ from the golden set.
+  questions cached in its output directory only while they are the golden set;
+  one that differs is refused (exit 2) until `--force` or a fresh output
+  directory.
 - *One arm name, two prompts.* An arm whose prompt digest differs across runs is
   refused: those runs measured different things under one name.
 - *No question source.* Questions are generated, and the run warns and names
@@ -630,7 +632,7 @@ cost of both runs.
 #### UC-J10-002 Know when runs are not comparable
 
 - **AC-J10-005** Comparing runs whose question-set hashes differ warns and names the hashes; the comparison continues on common questions.
-- **AC-J10-006** Questions cached in a run's output directory are reused over the question root until regeneration is forced, and a cached set that differs from the golden set warns.
+- **AC-J10-006** Questions cached in a run's output directory are reused with the question root while they are its golden set; a cached set that differs from the golden set is refused (exit 2) until regeneration is forced.
 - **AC-J10-007** Comparing runs where one arm name carries different prompt digests is refused.
 
 #### UC-J10-003 Declare an arbitrary change as the variant

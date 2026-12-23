@@ -21,20 +21,21 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import bare_names, branches, braces, generated, own_repo, workflows
+from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
-from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
+from .dependencies import note_of, noted, recorded
+from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
-from .own_files import corpus_words, is_own_file, lexical
+from .own_files import CorpusWords, corpus_words, is_own_file, lexical
+from .references import check_references, links_outside_text, read_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
+from ..instruction_rules import paths_from_root
 
-# Identifiers found only in prose are not in the code.
-DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 ROOT_FILES = frozenset({
     *MAKEFILE_NAMES, "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
     "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
@@ -43,6 +44,7 @@ ROOT_FILES = frozenset({
 })
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 _PROMPT = re.compile(r"^\s*(?:\$|>|#\s*\$)\s+")
+_DOLLAR = re.compile(r"^\s*\$\s+")  # the prompt after which the lines with none are pasted output: a line that starts with `> ` may be the output of `npm run build`
 _PLACEHOLDER = re.compile(r"^(?:<[^>]+>|\{[^}]+\}|\$\w+|\$\{[^}]+\}|\.\.\.)$")
 # `actions/checkout@v6`, `owner/repo/sub@<sha>…`: a GitHub Action reference, not a path in the tree; without the ref,
 # an Action a workflow step uses is `ok`. A ref ending in a file extension (`assets/icon@2x.png`) is a file name.
@@ -95,13 +97,6 @@ def _fill(pat: str, fill: str) -> str:
     return re.sub(r"\?", fill[0], re.sub(r"\*+", fill, pat.replace("**/", "")))
 
 
-def is_doc(path: str) -> bool:
-    name = posixpath.basename(path)
-    if name == "CMakeLists.txt" or name.startswith("requirements"):
-        return False
-    return path.lower().endswith(DOC_SUFFIXES)
-
-
 @dataclass
 class Scan:
     """One L0 scan of one snapshot: the facts it reads lazily, and the claims it found."""
@@ -130,7 +125,7 @@ class Scan:
         self.by_name: dict[str, list[str]] = {}  # basename -> files and directories
         for x in sorted(self.file_set | (self.dir_set - {"."})):
             self.by_name.setdefault(posixpath.basename(x), []).append(x)
-        self._words: set[str] | None = None
+        self._words: CorpusWords | None = None
         self._cache: dict[str, Any] = {}  # adapter facts
         self._own_slug, self._own_link = own_repo.patterns(self.repo_url)
         self._cd: list[str] | None = None  # directories a shell fence has `cd`-ed to; [] when not in the tree
@@ -158,17 +153,19 @@ class Scan:
         self.text(path)
         return self.unread.get(path)
 
-    def words(self) -> set[str]:
-        """Every word in tracked non-doc text files, for identifier claims."""
+    def corpus(self) -> CorpusWords:
+        """Every word in tracked non-doc text files (``every``, comments included) and where a word only a comment holds is (#1863)."""
         if self._words is None:
             own = frozenset(lexical(p) for p in self.manifest_paths)
             corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
             self.preload(corpus)
-            self._words = corpus_words(self._texts.get(f, "") for f in corpus)
+            self._words = corpus_words((f, self._texts.get(f, "")) for f in corpus)
         return self._words
 
-    def cached(self, key: str, make: Any) -> Any:
+    def cached(self, key: str, make: Any = None) -> Any:
         if key not in self._cache:
+            if make is None:  # a read only: no placeholder goes in for a later user of the facts to take
+                return None
             self._cache[key] = make()
         return self._cache[key]
 
@@ -251,15 +248,15 @@ class Scan:
         link = self.own_link(url)
         return link[0] if link else None
 
-    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "") -> None:
+    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "", match: str = "") -> None:
         mixed = braces.MIXED in why
         dep = None if mixed else recorded(self.cached("dependencied", dict), status, why)  # the dependency `_unplaced` found for this reason
         if dep:
-            why = f"{why}; {note_of(dep)}"
+            why = f"{why}; {note_of(dep, kind)}"
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match))
 
-    def _explanation(self, status: str, why: str) -> frozenset[str]:
+    def explanation(self, status: str, why: str) -> frozenset[str]:
         """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
         if recorded(self.cached("dependencied", dict), status, why):
             return frozenset({"dependency"})
@@ -269,7 +266,7 @@ class Scan:
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False,
-                     under: str | None = None) -> tuple[str, str] | None:
+                     under: str | None = None, near: tuple[str, ...] = ()) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         A bare name in a list item nested under one that names the directory ``under`` is read in it: ``ok`` or ``fail``.
@@ -279,12 +276,13 @@ class Scan:
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
+        self.matched = self.glob_hit = ""
         p = raw.strip().rstrip(".,:;")
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
-            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under), self.exists),
-                                self._explanation)
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near), self.exists),
+                                self.explanation)
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -304,18 +302,19 @@ class Scan:
         held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = self._glob(bases, rel) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands)
+        verdict = self._glob(bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
         return self._as_branch(p, verdict)
 
-    def _lookup(self, file: str, p: str, rel: str, cands: list[str]) -> tuple[str, str]:
+    def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
         """The verdict of a path that is not a glob, tried at each of ``cands`` (see :meth:`resolve_path`)."""
         is_dir, tried = rel.endswith("/"), "tried " + ", ".join(cands)
         for c in cands:
             if self.exists(c):
+                self.matched = c
                 return ("fail", f"{c} is a file, not a directory") if is_dir and self.is_file(c) else ("ok", c)
         target = posixpath.normpath(rel).strip("/")
         if "/" not in target:
-            return bare_names.bare(self, file, target, is_dir, cands, tried, "/" not in p)
+            return bare_names.bare(self, file, target, is_dir, cands, tried, "/" not in p, near)
         parent_relative = target.startswith("../")
         paths = [c for c in cands if c != ".." and not c.startswith("../")]
         for c in paths:
@@ -327,15 +326,14 @@ class Scan:
         hits = [] if parent_relative else [x for x in self._named(posixpath.basename(target), is_dir)
                                           if x.endswith("/" + target)]
         if hits:
+            self.matched = hits[0]
             return "ok_suffix", f"below a directory the text does not name; {len(hits)} match(es), e.g. {hits[0]}"
         return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
 
     def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
-        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does."""
-        status, reason = self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else "")
-        if reason == why and (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
-            self.cached("dependencied", dict)[why] = dep
-        return status, reason
+        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does (:func:`.dependencies.noted`)."""
+        # mutation-ok[take-branch]: generated.outputs keys by_name by Output.name, a basename (generated._output), so a target with a / is never in it
+        return noted(self, target, paths, why, self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else ""))
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
         """The files and directories called ``name``; only the directories (or links to one) if ``is_dir``."""
@@ -359,18 +357,20 @@ class Scan:
         return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
-        """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
+        """``ok`` for an ``unresolved`` or ``ok_suffix`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
 
-        Only ``unresolved``: a ``fail`` or ``ok_suffix`` found the path's directory or the path itself. A name
-        whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
+        A ``fail`` found the path's directory or the path itself at a base; an ``ok_suffix`` only a directory of that name
+        below one the text does not name (``docs/release/`` for ``release/*``), which the branch reading comes before (#2087).
+        A name whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
         directory) is a path. Left ``unresolved``, its reason also names each file the branch reading skipped, once.
         """
-        if verdict[0] != "unresolved" or self._is_dir(name.split("/")[0]):
+        if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]):
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
         if branch:
+            self.matched = self.glob_hit = ""  # a branch is no file of the tree: the suffix match is not the claim's
             return "ok", branch
-        notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()]
+        notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
 
     def _reads_as_action(self, name: str, cands: list[str]) -> bool:
@@ -393,8 +393,8 @@ class Scan:
             return ""
         return "".join(f"; {f} was not read ({why})" for f, why in workflows.unread_action_files(self).items())
 
-    def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
-        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
+    def _glob(self, bases: list[str], rel: str, file: str, near: tuple[str, ...]) -> tuple[str, str]:
+        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`); a glob of a name alone in ``file`` like a bare name."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
         pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
@@ -402,6 +402,7 @@ class Scan:
             full = posixpath.normpath(posixpath.join(b, pat))
             hit = self._match(glob_regex(full), is_dir)
             if hit:
+                self.glob_hit = hit
                 return "ok", f"glob {full} -> e.g. {hit}"
         parent = posixpath.dirname(pat)
         if parent and not template and not any(c in parent for c in "*?["):  # a literal parent directory
@@ -410,8 +411,9 @@ class Scan:
         if parent:
             hit = self._match(glob_regex("*/" + pat), is_dir)
             if hit:
+                self.glob_hit = hit
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
-        elif bare := self._bare_glob(pat, is_dir):
+        elif bare := self._bare_glob(pat, is_dir, file, near):
             return bare
         prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
         for b in bases:
@@ -419,8 +421,8 @@ class Scan:
             for p in self._probes(posixpath.normpath(posixpath.join(b, pat))):
                 # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
                 prefix_ok[p] = prefix_ok.get(p, False) or ok
-        return self._missing(list(prefix_ok), is_dir, f"glob {pat} matches nothing in the tree; a build may create it",
-                             "unresolved", prefix_ok)
+        why = f"glob {pat} matches nothing in the tree; a build may create it"
+        return noted(self, pat, [posixpath.normpath(posixpath.join(b, pat)) for b in bases], why, self._missing(list(prefix_ok), is_dir, why, "unresolved", prefix_ok))
 
     def _in_parent(self, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
         """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.
@@ -439,7 +441,8 @@ class Scan:
                 rx, pre = glob_regex(name), "" if real in ("", ".") else real + "/"  # `real` is literal, no glob
                 hit = self._match(rx, is_dir, pre)
                 if hit:
-                    return "ok", f"glob {full} -> e.g. {posixpath.join(d, posixpath.relpath(hit, real))}"
+                    self.glob_hit = posixpath.join(d, posixpath.relpath(hit, real))
+                    return "ok", f"glob {full} -> e.g. {self.glob_hit}"
             below = [posixpath.normpath(posixpath.join(real, n)) for n in self._probes(name)]  # only the name is filled
             probes = self._probes(full) + below
             failed = failed or self._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
@@ -450,17 +453,18 @@ class Scan:
         return next((x for x in self._every() if x.startswith(pre) and rx.match(x[len(pre):])
                      and (not is_dir or self._is_dir(x))), None)
 
-    def _bare_glob(self, pat: str, is_dir: bool) -> tuple[str, str] | None:
-        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory
-        (a directory if ``is_dir``)."""
+    def _glob_hit(self, pat: str, real: str) -> str | None:
+        """The first file or directory below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
+        return self._match(glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
+
+    def _bare_glob(self, pat: str, is_dir: bool, file: str, near: tuple[str, ...]) -> tuple[str, str] | None:
+        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory (a directory if ``is_dir``), naming the match nearest ``file`` (:func:`.bare_names.nearest`)."""
         rx = glob_regex(pat)
-        hits = [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n]
-                if not is_dir or self._is_dir(x)]
-        if not hits:
+        if not (hits := bare_names.nearest(self, [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n] if not is_dir or self._is_dir(x)], file, near)):
             return None
+        self.glob_hit = hits[0]
         dirs = len({posixpath.dirname(x) for x in hits})
-        return "ok_basename", (f"bare glob; {len(hits)} match(es) in {dirs} "
-                               f"director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}")
+        return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"
 
     def _probes(self, full: str) -> list[str]:
         """Files the glob ``full`` names, to ask the ``.gitignore`` about: a probe of a few names, not every one.
@@ -524,7 +528,7 @@ class Scan:
             return "ok", f"{head} stands for a directory; {pat} matches {hit}"
         return "unresolved", f"{head} stands for a directory outside the tree; nothing to check {pat} against"
 
-    def check_link(self, file: str, line: int, target: str, ctx: str) -> None:
+    def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str]) -> None:
         tgt = target.strip("<>")
         if tgt.startswith(("#", "mailto:")):
             return
@@ -555,12 +559,13 @@ class Scan:
             else:
                 more = f"; none of the {splits} splits of ref and path is in the tree" if splits > 1 and not found else ""
                 why = f"resolves to {path}" if found else f"{path} does not exist"
-                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
+                hint = "" if found else reference_hint(labels, target.strip("<>"))
+                self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
-    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None) -> None:
-        from . import adapters
+    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = ()) -> None:
+        from . import adapters, command_claims
         toks = tokens(span)
-        if toks and toks[0] in adapters.COMMANDS:
+        if toks and (toks[0] in adapters.COMMANDS or command_claims.reads(toks)):
             self.check_command(file, line, span, ctx)
             self._cd, self._cd_stack = None, []
             return
@@ -569,16 +574,15 @@ class Scan:
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return
         if braces.pathlike(span) or span in ROOT_FILES:
-            r = self.resolve_path(file, span, prose=True, under=under)
+            r = self.resolve_path(file, span, prose=True, under=under, near=near)
             if r:
                 r = config_fail(span, r, self.exists) or r
-                self.add(file, line, "path", span, r[0], r[1], ctx)
-        else:
+                self.add(file, line, "path", span, r[0], r[1], ctx, match=self.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative
+        elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
-    def check_command(self, file: str, line: int, text: str, ctx: str) -> None:
-        from . import adapters
-
+    def check_command(self, file: str, line: int, text: str, ctx: str, listed: bool = False) -> None:
+        from . import adapters, command_claims
         items = shell_items(text)
         ops = [x if isinstance(x, str) else "" for x in items]  # the operator at each position, if it is one
         for i, toks in enumerate(items):
@@ -588,13 +592,8 @@ class Scan:
             if toks[0] in ("cd", "pushd", "popd"):
                 self._chdir(file, toks, ops[i - 1] if i else "", ops[i + 1] if i + 1 < len(ops) else "")
                 continue
-            if toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
-                r = self.resolve_path(file, toks[1])
-                if r:
-                    self.add(file, line, "script_path", toks[1], r[0], r[1], text)
-            entry = adapters.COMMANDS.get(toks[0])
-            if entry is not None and entry[0] in self.adapters:
-                entry[1](self, file, line, toks, text)
+            command_claims.check(self, file, line, toks, text, ancestors(file), listed)  # `ancestors` is given: that module cannot import this one
+            adapters.run_command(self, file, line, toks, text)
 
     @property
     def cd_dirs(self) -> list[str] | None:
@@ -628,17 +627,16 @@ class Scan:
                     if not d.startswith("..") and self.exists(d) and not self.is_file(d)]
 
     def check_fence(self, file: str, fence: Fence) -> None:
-        from . import adapters
-
+        from . import adapters, command_claims
         if fence.lines and (fence.lang in STARLARK_LANGS or fence.lang in PYTHON_LANGS):
             code = textwrap.dedent("\n".join(text for _, text in fence.lines)).split("\n")
             fence = Fence(fence.line, fence.lang, [(n, t) for (n, _), t in zip(fence.lines, code, strict=True)])  # in a list item
-            if "bazel" in self.adapters and (fence.lang in STARLARK_LANGS or adapters.reads_as_build(self, fence)):
+            if fence.lang in STARLARK_LANGS or adapters.reads_as_build(self, fence):  # with bazel off, a place of #1750
                 adapters.check_starlark(self, file, fence)
             return
         if fence.lang not in SHELL_LANGS:
             return
-        for n, raw in logical_lines(fence.lines):
+        for n, raw in command_claims.prompted(logical_lines(fence.lines, _PROMPT, _DOLLAR), _PROMPT, _DOLLAR):
             s = raw.strip()
             wrapped = _WRAPPED.match(s)
             if wrapped:
@@ -648,31 +646,32 @@ class Scan:
                 s = wrapped.group(1)
             s = _TRAILING_COMMENT.sub("", _PROMPT.sub("", s))
             if s and not s.startswith("#"):
-                self.check_command(file, n, s, raw)
+                self.check_command(file, n, s, raw, listed=fence.lang == "")
         self._cd, self._cd_stack = None, []
 
     def check_file(self, file: str) -> None:
         from . import versions
 
-        pieces = split(self.text(file))
+        text = self.text(file)
+        pieces, found = split(text), read_references(text)
+        pieces.links = links_outside_text(pieces.links, found.literal)  # every check below reads these, not the parentheses that are text
         for n, target, ctx in pieces.links:
-            self.check_link(file, n, target, ctx)
+            self.check_link(file, n, target, ctx, found.labels)
+        check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
+        near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
-            self.check_span(file, n, span, ctx, under.get(i))
+            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()))
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)
 
 
 def ancestors(file: str) -> list[str]:
-    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried."""
-    bases = []
-    d = posixpath.dirname(file)
-    while d:
-        bases.append(d)
-        d = posixpath.dirname(d)
-    return [*bases, ""]
+    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried.
+    The root only for a file whose paths the harness reads from the root (:func:`~dokimi.repos.instruction_rules.paths_from_root`, #2073)."""
+    parts = [] if paths_from_root(file) else file.split("/")[:-1]
+    return [*("/".join(parts[:i]) for i in range(len(parts), 0, -1)), ""]
 
 
 def _heredoc_tag(text: str) -> tuple[str, bool]:
@@ -696,17 +695,19 @@ def _heredoc_tag(text: str) -> tuple[str, bool]:
     return "", False
 
 
-def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """Physical fence lines -> shell lines: backslash continuations joined and heredoc bodies dropped.
-
-    A joined line keeps the number of its first line. A comment line ends a continuation, as in a shell.
-    """
+def logical_lines(lines: list[tuple[int, str]], prompt: re.Pattern[str] = re.compile(r"(?!)"), start: re.Pattern[str] | None = None) -> list[tuple[int, str]]:
+    """Physical fence lines -> shell lines: backslash continuations joined and heredoc bodies dropped. A joined line keeps the number of its first line,
+    and a comment line ends a continuation. After the first line ``start`` (``prompt``, when none) matches, a line with no ``prompt`` that no command
+    continues is pasted output: kept alone, it joins nothing."""
     out: list[tuple[int, str]] = []
-    first, joined = 0, ""
-    heredoc, dash = "", False
+    first, joined, heredoc, dash, seen = 0, "", "", False, False
     for n, raw in lines:
         if heredoc:
             heredoc = "" if heredoc in (raw, raw.strip(), raw.lstrip("\t") if dash else raw) else heredoc
+            continue
+        seen = seen or bool((start or prompt).match(raw))
+        if seen and not joined and not prompt.match(raw):
+            out.append((n, raw))
             continue
         code = "" if raw.lstrip().startswith("#") else _TRAILING_COMMENT.sub("", raw)
         if code.rstrip().endswith("\\") and raw.rstrip().endswith("\\"):  # not a backslash then a comment
@@ -724,11 +725,11 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 def _substitutions(text: str) -> str:
     """``$(...)``, ``${...}`` and backtick substitutions -> ``$_``, so each stays inside its word."""
-    out, i, padded = [], 0, text + ")"  # a ``$(`` that only the added ``)`` closes is unclosed
+    out, i, padded, found = [], 0, text + ")", dict[int, int]()  # ``padded``: a ``$(`` only its added ``)`` closes is unclosed; ``found``: ends read so far
     while i < len(text):
         c, end = text[i], 0  # ``end``: the index past a closed substitution, 0 for none
         if c == "$" and text.startswith("$(", i):
-            end = substitution_end(padded, i + 2)
+            end = substitution_end(padded, i + 2, found)
         elif c == "$" and text.startswith("${", i):
             depth, end = 0, i + 1
             while end < len(text) and (end == i + 1 or depth):
@@ -764,7 +765,9 @@ def shell_items(text: str) -> list[list[str] | str]:
     assignments and ``sudo`` / ``env`` / ``time``. A ``<placeholder>`` becomes ``$_``, like an
     expansion: the word it is in is not literal text.
     """
-    text = _REDIRECT.sub(" ", _FILL_IN.sub("$_", _substitutions(text)))
+    from . import command_claims
+
+    text = _REDIRECT.sub(" ", _FILL_IN.sub(command_claims.PLACEHOLDER, _substitutions(text)))
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -772,6 +775,7 @@ def shell_items(text: str) -> list[list[str] | str]:
         words = list(lexer)
     except ValueError:
         words = text.split()
+    words = [command_claims.marked(w) for w in words]
     out: list[list[str] | str] = []
     current: list[str] = []
     for w in words:

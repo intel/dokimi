@@ -151,7 +151,9 @@ def merge_repeats(sessions: list[Session]) -> tuple[list[Session], list[str]]:
             record_ids.update(session.record_ids)
             notes.append(f"{session.name}: repeats records of {first.name} (a resumed or forked session); read as one")
         errors = [e for s in (first, *rest) for e in s.errors]  # #938: a merged log's skipped records still count
-        merged.append(Session(first.name, in_time_order(events), errors, record_ids=record_ids) if rest else first)
+        sidechain_only = all(session.sidechain_only for session in (first, *rest))
+        merged.append(Session(first.name, in_time_order(events), errors,
+                              sidechain_only=sidechain_only, record_ids=record_ids) if rest else first)
     return merged, notes
 
 
@@ -265,11 +267,22 @@ def _memory_events(rec: dict[str, Any]) -> list[Event]:
     """Preserve explicit injection paths and successful result IDs for memory usage."""
     attachment = rec.get("attachment")
     if rec.get("type") == "attachment" and isinstance(attachment, dict):
-        paths = _injected_paths(attachment)
-        if paths:
-            return [Event("memory_injection", "", paths=paths)]
+        return _injection_events(attachment)
     return [Event("tool_success", "", tool_id=block["tool_use_id"]) for block in _tool_results(rec)
             if isinstance(block.get("tool_use_id"), str) and block.get("is_error", False) is False]
+
+
+def _injection_events(attachment: dict[str, Any]) -> list[Event]:
+    paths = _injected_paths(attachment)
+    events = [Event("memory_injection", "", paths=paths)] if paths else []
+    kind = attachment.get("type")
+    if kind == "nested_memory" and not paths:
+        events.append(Event("memory_gap", ""))
+    if kind == "relevant_memories":
+        memories = attachment.get("memories")
+        if not isinstance(memories, list) or len(paths) != len(memories):
+            events.append(Event("memory_gap", ""))
+    return events
 
 
 def _injected_paths(attachment: dict[str, Any]) -> tuple[str, ...]:

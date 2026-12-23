@@ -98,8 +98,8 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
     if stop is None:
         cli_output.emit_leaf(kind, payload, **fields)
     else:
-        cli_output.emit(cli_output.stop_document(kind, payload, stop, limit_code=cli_output.limit_code_of(payload),
-                                                 **fields))
+        cli_output.emit(cli_output.stop_document(kind, payload, stop,
+                                                 limit_code=cli_output.limit_code_of(payload, stop), **fields))
 
 
 def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
@@ -181,7 +181,7 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     out_json = Path(args.out_json) if args.out_json else out_dir / "novelty.json"
     state.update(payload=result.artifact, partial=bool(result.partial), out=out_json)  # kept for --json
     exit_if_analyze_partial(result, out_json)  # a run the cap stopped keeps what it paid for
-    stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
+    judge2_stop = stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
     save_artifact("novelty", result.artifact, out_json)
     state["saved"] = True  # novelty.json is this run's from here on (a failed write names no file)
     verdicts_path = save_panel_verdicts(result, out_json)
@@ -204,7 +204,7 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     print(f"OK Saved atom verdicts:    {atom_verdicts_path}")
     print(f"OK Saved atoms:            {atoms_path}")
     _print_headline(result.artifact)
-    exit_if_calls_failed(analyze_failed_calls(result), out_json)
+    exit_if_calls_failed(analyze_failed_calls(result), out_json, judge2_stop)
 
 
 def run_paid_leaf(args: argparse.Namespace, kind: str, body: Callable[[argparse.Namespace, dict], None]) -> None:
@@ -276,8 +276,8 @@ def _emit_paid(args: argparse.Namespace, kind: str, state: dict, stop: SystemExi
     if stop is None:
         cli_output.emit_leaf(kind, payload, **fields)
     else:
-        cli_output.emit(cli_output.stop_document(kind, payload, stop, limit_code=cli_output.limit_code_of(payload),
-                                                 **fields))
+        cli_output.emit(cli_output.stop_document(kind, payload, stop,
+                                                 limit_code=cli_output.limit_code_of(payload, stop), **fields))
 
 
 def cmd_novelty_atoms(args: argparse.Namespace) -> None:
@@ -303,7 +303,7 @@ def _novelty_atoms(args: argparse.Namespace, state: dict) -> None:
     out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
     check_artifact_output(str(out))  # exit 2 before the first paid call, as probe refuses its --out (#94 F2)
     check_artifact_output(str(fresh_partial_destination(out)))
-    extractor = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "extractor", args)
+    extractor = cost.client(args.extract_model or args.model, cost.extractor_provider(args, args.provider), "extractor", args)
     state["clients"] = [extractor]
     spans = segment(artifact_bundle.text)
     cap = settings.values["max_atoms"]
@@ -385,7 +385,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.commands.novelty_atoms_file import (measured_atoms, sampling_record,
                                                     warn_answer_key, warn_unread)
     from dokimi.novelty.answer_key import parse_answer_key
-    from dokimi.novelty.atoms import load_atoms_record
+    from dokimi.commands.novelty_view_inputs import load_checked_atoms
     from dokimi.novelty.answer_key_check import check_answer_key
     from dokimi.novelty.measure import SelfJudgeError, check_self_judge
     from dokimi.novelty.report import build_probe_record
@@ -394,7 +394,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty import cli_preset
 
     preset = cli_preset.apply(args, report=False)  # roles and refusals now; the warnings once the key is known
-    atoms, saved_spans, saved = load_atoms_record(args.atoms)
+    atoms, saved_spans, saved = load_checked_atoms(args.atoms)
     if preset:
         saved_extractor = saved.get("extractor")
         cli_preset.print_report(preset, args.cli_preset, key_saved=True,
@@ -442,7 +442,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
         sampling=sampling_record(args, atoms, saved), framing=args.context_framing,
     )
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
-    stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
+    judge2_stop = stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
     state["payload"] = payload
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
     failed = failed_calls_note(probe_set=probe_set, measure_result=result)
@@ -456,7 +456,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
             f"degraded {row['degraded']}  still-missing {row['still_missing']}  "
             f"(n={row['n_paired']})"
         )
-    exit_if_calls_failed(failed, out)
+    exit_if_calls_failed(failed, out, judge2_stop)
 
 
 def _write_item_analysis(payload: dict, out: Path) -> None:
@@ -528,13 +528,13 @@ def _novelty_shorten(args: argparse.Namespace, state: dict) -> None:
         measured_atoms, no_candidate_line, score_candidates, warn_unread)
     from dokimi.novelty.artifact import load_artifact_ref
     from dokimi.novelty.answer_key import parse_answer_key
-    from dokimi.novelty.atoms import load_atoms_record
+    from dokimi.commands.novelty_view_inputs import load_checked_atoms
     from dokimi.novelty.bundle import entry_point_only
     from dokimi.novelty.retention import error_warning
     from dokimi.novelty.shorten import pick_best
     from dokimi.commands.novelty_budget import exit_if_calls_failed, failed_calls_note
 
-    atoms, spans, saved = load_atoms_record(args.atoms)
+    atoms, spans, saved = load_checked_atoms(args.atoms)
     key = parse_answer_key(saved.get("bundle"))  # parsed once at load; the scorer takes the record
     _kind, _name, _description, frontmatter, _body = load_artifact_ref(args.artifact)
     try:
@@ -601,6 +601,8 @@ def cmd_novelty_view(args: argparse.Namespace) -> None:
     from dokimi.novelty.attribute import attribute_spans
     from dokimi.novelty.report import render_annotated_html, render_annotated_markdown
 
+    out = Path(args.out) if args.out else Path(f"annotated.{args.format}")
+    check_artifact_output(str(out), replace_read_only=False, keep_parents=False)  # exit 2 before any work; the view is written in place (docs/quickstart.md "Exit codes")
     if args.atom_labels is not None and not args.atom_labels.strip():
         raise InputError("--atom-labels needs a file path")
     if args.atom_labels is not None and not args.atom_verdicts:
@@ -630,7 +632,6 @@ def cmd_novelty_view(args: argparse.Namespace) -> None:
     attributions = attribute_spans(spans, atoms, outcomes=outcomes, categories=categories)
     render = render_annotated_html if args.format == "html" else render_annotated_markdown
     title = f"{artifact['artifact']['ref']} × {artifact['model']}"
-    out = Path(args.out) if args.out else Path(f"annotated.{args.format}")
     write_report_text(out, render(attributions, title=title))
     print(f"OK Saved annotated view: {out}")
     print(colour_note(args.atom_verdicts))

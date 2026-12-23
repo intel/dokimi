@@ -113,8 +113,7 @@ for an input kind such as a question set, and for a `run_id` that is not a run i
 
 - `repo run` writes its batches to `repo-runs/`, and its files carry no
   `schema_version`;
-- `eval score pointwise` writes to `eval/` unless `--name` is given, and `eval score panel`
-  writes to `eval/`;
+- `eval score panel` writes to `eval/`;
 - `eval questions generate` and `eval questions refine` write to `questions/`,
   `eval questions review` and `eval questions analyze` to `reports/`,
   `eval personas discover` to `personas/`, `repo reach` to `reach-out/`,
@@ -190,7 +189,9 @@ run removes those files and, in a run directory (below), their reports. Other fi
 are not artifacts (a report saved with `--out`) stay, and so do the directories, bar the
 subdirectories of a run directory that its removal leaves empty (below).
 An artifact with no `run_id` (an input kind such as a question set, or a file saved
-before the envelope) is in no run: only `runs rm PATH` removes it. Neither command
+before the envelope) is in no run, unless the `run.json` of a run directory lists it (the
+question set an `evaluate` run reads, the one `eval questions generate --out-dir` writes):
+`runs list`, `show`, `rm` and `gc` take that one with its run; any other only `runs rm PATH` removes. Neither command
 touches a path outside the root. A run with a directory of its own
 ([#94](https://github.com/intel/dokimi/issues/94) R2, docs/run-directories.md) also
 takes the report beside each of its artifacts there (`arms.v1.md` beside
@@ -362,11 +363,15 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 
 A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
---eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
+--eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers,
+`eval questions analyze|refine|review --questions RUN` its questions and `eval questions generate
+--personas RUN` its personas.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and
-`benchmark run|batch` write a [run directory](run-directories.md) so far; of them `answers generate`,
-`evaluate` and `benchmark run|batch` list `answers`, and `evaluate` and `benchmark run|batch` an `eval`:
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate`,
+`benchmark run|batch`, `eval score pointwise|reference|pairwise|checklist`, `eval personas discover --out-dir`
+and `eval questions generate|analyze|refine|review --out-dir` write a [run directory](run-directories.md) so far;
+of them `answers generate`, `evaluate` and `benchmark run|batch` list `answers`, and `evaluate`,
+`benchmark run|batch`, `eval score pointwise` and `eval score reference` (on an answers.v1 file) an `eval`:
 until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:
 
 - **a file**, read as before: a file at that path always wins;

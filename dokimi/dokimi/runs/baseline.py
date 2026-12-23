@@ -328,9 +328,10 @@ def _same_but_case(directory: Path, name: str) -> str | None:
 
 
 def _artifacts_of(root: Path, run_id: str) -> int:
-    """How many artifacts under ``root`` carry ``run_id``. Raises ``InputError`` for none."""
+    """How many artifacts under ``root`` are in the run ``run_id`` (:attr:`Artifact.run`: they carry it, or its
+    run.json lists them). Raises ``InputError`` for none."""
     result = scan(root)
-    found = sum(1 for a in result.artifacts if a.run_id == run_id)
+    found = sum(1 for a in result.artifacts if a.run == run_id)
     if found:
         return found
     raise InputError(f"no artifact under the runs root {plain(root.as_posix())}/ has the run_id "

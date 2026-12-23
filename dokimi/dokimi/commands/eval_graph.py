@@ -5,8 +5,8 @@
 
 The graph is built from the skill's name and description only; the body is read off the
 disk with the frontmatter but never reaches the model. The written file is the frozen
-input: the command never replaces an existing file, since every ``needs`` label points at
-its ids.
+input: the command never replaces an existing file, since the coverage map (``eval coverage``)
+points at its ids.
 """
 
 from __future__ import annotations
@@ -18,14 +18,18 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, TypeVar
 
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.needs import NeedGraph
+
+T = TypeVar("T")
 
 
 def _frozen(out: Path) -> InputError:
@@ -130,41 +134,74 @@ def _provider_and_model(args: argparse.Namespace) -> tuple[str, str]:
     return PROVIDER_ALIASES.get(provider, provider), model
 
 
-def _graph_cost(client: LLMClient, cap: float | None) -> dict:
-    spend = client.spend()
-    spent = round(spend.spent_usd, 6)
-    return {"spent_usd": spent, "cap_usd": cap, "calls": spend.calls,
-            "priced": not spend.unpriced_calls if spend.calls else None,
-            "remaining_usd": round(cap - spent, 6) if cap is not None and not spend.unpriced_calls else None}
-
-
 def _graph_failed(args: argparse.Namespace, client: LLMClient, message: str,
                   *, status: str = "failed", reason: str | None = None) -> NoReturn:
     if args.json:
         from dokimi.cli_output import emit_leaf
+        from dokimi.novelty.cost import cost_block
 
-        emit_leaf("eval graph", None, status=status, reason=reason or message, cost=_graph_cost(client, args.max_usd))
+        emit_leaf("eval graph", None, status=status, reason=reason or message,
+                  cost=cost_block(client, args.max_usd))
     print(message, file=sys.stderr)
     sys.exit(EXIT_FAILURE)
 
 
-def _author(name: str, description: str, args: argparse.Namespace, client: LLMClient) -> tuple[NeedGraph, bool]:
-    """Ask the graph author for the graph. Returns (graph, unmetered); exits 1 on a failed call."""
-    from dokimi.novelty.client import SpendCapReached
-    from dokimi.novelty.needs import build_need_graph
+def _asked(call: Callable[[int], T]) -> T:
+    """``call(attempt)``, asked once more when its reply is unusable: no JSON, or no node (#331).
+
+    The second ask has its own draw index, so the response cache cannot replay the first reply (a
+    reply with a node is cached even when it is only a goal restatement). It is billed to the run's
+    one cap like every call. A second bad reply propagates to the caller.
+    """
+    from dokimi.novelty.client import UnparseableReply
 
     try:
-        return build_need_graph(name, description, client=client, strict=True), False
+        return call(0)
+    except UnparseableReply as exc:
+        print(f"Warning: the model's reply was unusable ({exc}); asking once more", file=sys.stderr)
+    return call(1)
+
+
+def _author(name: str, description: str, args: argparse.Namespace,
+            client: LLMClient) -> tuple[NeedGraph, bool, int]:
+    """Ask the graph author for the graph. Returns (graph, unmetered, goal nodes removed); exits 1 on a failed call.
+
+    A reply is unusable when no node is left once the ``Goal:`` restatement is removed, so the
+    retry covers a goal-only reply too.
+    """
+    from dokimi.novelty.client import SpendCapReached, UnparseableReply
+    from dokimi.novelty.needs import build_need_graph, drop_goal_nodes
+
+    no_node = f"Error: the model returned no usable need node for {name}; nothing was written"
+
+    def ask(attempt: int) -> tuple[NeedGraph, bool, int]:
+        try:
+            graph = build_need_graph(name, description, client=client, strict=True, draw=attempt)
+            unmetered = False
+        except SpendCapReached as exc:
+            reply = exc.reply
+            # A reply cut at the output ceiling is no graph, priced or not (as LLMClient.text refuses it).
+            if exc.reason != "no_price" or reply is None or exc.truncated:
+                raise
+            # The call is paid for and its reply is the graph, as measure.py keeps such a reply.
+            graph, unmetered = _graph_from_unmetered(name, description, reply), True
+        goal_nodes = drop_goal_nodes(graph)
+        if not graph.nodes:
+            if unmetered:  # the spend cap cannot authorize a retry after an unpriced call
+                _graph_failed(args, client, no_node)
+            raise UnparseableReply("no usable need node")
+        return graph, unmetered, goal_nodes
+
+    try:
+        return _asked(ask)
     except SpendCapReached as exc:
-        reply = exc.reply or ""
-        # A reply cut at the output ceiling is no graph, priced or not (as LLMClient.text refuses it).
-        if exc.reason != "no_price" or not reply.strip() or exc.truncated:
-            _graph_failed(args, client, f"{exc}; nothing was written", status="budget_stopped")
-        # The call is paid for and its reply is the graph, as measure.py keeps such a reply.
-        return _graph_from_unmetered(name, description, reply), True
+        _graph_failed(args, client, f"{exc}; nothing was written", status="budget_stopped")
+    except UnparseableReply:
+        _graph_failed(args, client, no_node)
     except Exception as exc:  # noqa: BLE001 - an unreachable model exits non-zero, not "an empty graph"
         _graph_failed(args, client, f"Error: the graph-author call failed: {exc}; nothing was written",
                       reason="The graph-author call failed. See stderr.")
+
 
 
 def cmd_eval_graph(args: argparse.Namespace) -> None:
@@ -178,22 +215,23 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     provider, model = _provider_and_model(args)
     client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
-    graph, unmetered = _author(name, description, args, client)
-    if not graph.nodes:
-        _graph_failed(args, client, f"Error: the model returned no usable need node for {name}; nothing was written")
+    graph, unmetered, goal_nodes = _author(name, description, args, client)
     if unmetered:  # said only once the reply is a graph: a refusal names no graph
         print(f"Warning: no price is known for {provider}/{model}, so this call could not be metered; "
               "its reply is the graph", file=sys.stderr)
-    graph.provenance = {"model": f"{provider}/{model}", "prompt_version": PROMPT_VERSION, "draws": 1}
+    graph.provenance = {"model": f"{provider}/{model}", "prompt_version": PROMPT_VERSION, "draws": 1,
+                        "removed": {"goal_label": goal_nodes}}
     data = graph.as_dict()
     if args.json:
-        _publish_json(data, out, _graph_cost(client, args.max_usd))
+        from dokimi.novelty.cost import cost_block
+
+        _publish_json(data, out, cost_block(client, args.max_usd))
         return
     _publish(data, out)
     counts = graph.summary()["by_path_class"]
     print(f"{out}: {len(graph.nodes)} nodes ("
           + ", ".join(f"{c} {n}" for c, n in counts.items() if n) + ")")
-    print("Every node is a hypothesis: review the file, then label the evals' `needs` with its ids.")
+    print("Every node is a hypothesis: review the file, then run `dokimi eval coverage` to map the evals to its ids.")
 
 
 _NO_HARD_LINKS = {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP}
@@ -239,12 +277,10 @@ def register(eval_sub) -> None:
     """Add ``eval graph`` to the ``eval`` group."""
     from dokimi.commands.novelty_run import add_spend_cap
     from dokimi.commands._shared import judge_ref as model_ref
-    from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-
-    default = f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
+    from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF as default
     p = eval_sub.add_parser(
         "graph",
-        help="Build the need graph for `eval coverage` from a skill's name and description (one model call)",
+        help="Build the need graph for `eval coverage` from a skill's name and description (one retry for an unusable reply)",
     )
     p.add_argument("skill", help="Skill directory or SKILL.md; only its name and description are sent")
     p.add_argument("--out", required=True,

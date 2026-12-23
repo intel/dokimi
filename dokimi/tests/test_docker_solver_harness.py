@@ -226,9 +226,9 @@ def test_start_container_zero_cpus_is_honored_not_defaulted(tmp_path, monkeypatc
     assert run_call[run_call.index("--cpus") + 1] == "0"
 
 
-def test_start_container_malformed_memory_falls_back_instead_of_crashing(tmp_path, monkeypatch):
-    # Regression: `int(memory_mb)` raised uncaught if a task.toml author
-    # wrote a unit-suffixed string (e.g. "512m") instead of a bare number.
+def test_a_unit_suffixed_memory_is_refused_when_the_task_loads(tmp_path, monkeypatch):
+    # `int(memory_mb)` raised uncaught on a unit-suffixed string ("512m"); then it fell back
+    # to 2g in _start_container. load_task refuses it (docs/contributing-terminal-bench-task.md, task.toml settings).
     task_dir = tmp_path / "bad-memory-task"
     (task_dir / "tests").mkdir(parents=True)
     (task_dir / "environment").mkdir()
@@ -237,11 +237,8 @@ def test_start_container_malformed_memory_falls_back_instead_of_crashing(tmp_pat
         '[metadata]\ntags = []\n\n[environment]\nmemory_mb = "512m"\n',
         encoding="utf-8",
     )
-    task = load_task(task_dir)
-    calls = _start(task, "container-5")
-
-    run_call = next(c for c in calls if c[0] == "run")
-    assert run_call[run_call.index("--memory") + 1] == "2g"
+    with pytest.raises(ValueError, match=r"task\.toml \[environment\] memory_mb must be a finite number of 0 or more, not '512m': "):
+        load_task(task_dir)
 
 
 def test_start_container_drops_capabilities_and_bounds_pids(tmp_path, monkeypatch):
@@ -824,7 +821,7 @@ def test_agent_run_scores_docker_solver_timeout_and_keeps_activity(tmp_path, act
     evidence = container_evidence(result, out, tmp_path, [])
     assert evidence["verdict"] == "FAIL" and evidence["points"] == 0
     replied = activity != "none"
-    assert _live_cost([evidence]) == {"spent_usd": 0.0, "calls": int(replied), "priced": False if replied else None}
+    assert _live_cost([evidence]) == {"spent_usd": 0.0, "calls": int(replied), "priced": False}  # a killed session's bill is unknown
 
 
 def test_a_docker_step_without_a_budget_that_hangs_errors_the_cell(tmp_path):
@@ -976,3 +973,14 @@ def test_ordinary_harbor_no_reward_nonzero_exit_keeps_scalar_fallback(tmp_path):
     result = create_harness("docker-oracle", runner=_pipeline(reward=None, answer=crash)).run(
         task, output_dir=tmp_path / "out")
     assert result.reward == 0
+
+
+def test_solver_output_discards_stale_visibility_stage_when_collection_is_off(tmp_path):
+    from dokimi.harnesses.verifier_reward import prepare_solver_output
+
+    marker = tmp_path / 'visibility-stage.txt'
+    marker.write_text('import', encoding='utf-8')
+    prepare_solver_output(tmp_path, dry_run=True)
+    assert marker.is_file()
+    prepare_solver_output(tmp_path, dry_run=False)
+    assert not marker.exists()

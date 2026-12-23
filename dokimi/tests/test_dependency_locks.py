@@ -338,7 +338,7 @@ def test_the_core_lock_job_runs_every_command_form_of_the_core_jobs_of_repo_eval
     must fail core-lock, not a caller's job."""
     workflows = ROOT.parent / ".github" / "workflows"
     caller = yaml.safe_load((workflows / "repo-eval.yml").read_text(encoding="utf-8"))
-    core_jobs = [job for job in caller["jobs"].values() if any(step.get("with", {}).get("deps") == "core" for step in job["steps"])]
+    core_jobs = [job for job in caller["jobs"].values() if any("core" in str(step.get("with", {}).get("deps")) for step in job["steps"])]  # scan: core unless scan-online
     assert len(core_jobs) == 2, "validate and scan install the core lock"
     wanted = _dokimi_forms([step["run"] for job in core_jobs for step in job["steps"] if "run" in step])
     assert {name for name, _ in wanted} == {"eval check", "report summary", "repo scan"}
@@ -392,7 +392,7 @@ def test_core_lock_is_the_closure_of_the_core_requirements_inside_the_main_lock(
         for line in (ROOT / "requirements-core.txt").read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     }
-    assert direct == {"pyyaml", "jsonschema", "regex", "markdown-it-py"}
+    assert direct == {"idna", "pyyaml", "jsonschema", "regex", "markdown-it-py", "packaging"}
     closure = set(direct)
     while grown := {name for name, who in parents.items() if who & closure} - closure:
         closure |= grown
@@ -496,26 +496,25 @@ def _runs(job: dict) -> str:
 
 
 def test_the_release_files_never_share_a_job_with_unhashed_upgrades() -> None:
-    """Only test-newest resolves past the lock, on the release's own tree, and attach and pypi wait for it."""
+    """No release.yml job resolves past the lock: the newest releases are tested by the gate's ci.yml run, on runners
+    of their own, and the jobs that sign and upload wait for the build, which waits for the gate."""
     jobs = _release_jobs()
-    upgrading = sorted(name for name, job in jobs.items() if "--upgrade" in _runs(job))
-    assert upgrading == ["test-newest"], upgrading
-    assert "pytest" in _runs(jobs["test-newest"])
-    for publisher in ("attach", "pypi"):
-        needs = jobs[publisher]["needs"]
-        assert {"build", "test-newest"} <= set([needs] if isinstance(needs, str) else needs), (publisher, needs)
-    checkouts = [[s.get("with") for s in jobs[j]["steps"] if s.get("uses", "").startswith("actions/checkout@")]
-                 for j in ("build", "test-newest")]
-    assert checkouts[0] == checkouts[1] and len(checkouts[0]) == 1, checkouts
+    assert not [name for name, job in jobs.items() if "--upgrade" in _runs(job)]
+    assert jobs["gate"]["uses"] == "./.github/workflows/gate.yml"
+    assert "gate" in jobs["build"]["needs"] and "needs.gate.result == 'success'" in jobs["build"]["if"]
+    for publisher in ("attach", "pypi", "create-release"):
+        assert "build" in jobs[publisher]["needs"], publisher
 
 
 def test_the_release_gate_tests_what_the_weekly_latest_run_tests() -> None:
-    """The `[ragas]` extra is published, so its tests run before a release, not skip: as ci.yml's test-latest."""
-    latest = yaml.safe_load((ROOT.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["test-latest"]
-    steps = [{k: s.get(k) for k in ("run", "env")} for s in latest["steps"] if "run" in s]
-    gate = [{k: s.get(k) for k in ("run", "env")} for s in _release_jobs()["test-newest"]["steps"] if "run" in s]
-    assert gate == steps and "[ragas]" in _runs(latest), (gate, steps)
-    assert any((s["env"] or {}).get("DOKIMI_REQUIRE_RAGAS") == "1" for s in gate), gate
+    """The `[ragas]` extra is published, so its tests run before a release, not skip: ci.yml's test-latest runs in
+    the gate, which calls ci.yml in release mode."""
+    ci = yaml.safe_load((ROOT.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    latest = ci["jobs"]["test-latest"]
+    assert "inputs.release" in latest["if"] and "[ragas]" in _runs(latest)
+    assert any((s.get("env") or {}).get("DOKIMI_REQUIRE_RAGAS") == "1" for s in latest["steps"])
+    gate = yaml.safe_load((ROOT.parent / ".github/workflows/gate.yml").read_text(encoding="utf-8"))
+    assert gate["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml" and gate["jobs"]["ci"]["with"]["release"] is True
 
 
 def test_a_replacement_update_is_exempt_from_the_release_age_wait() -> None:
@@ -813,7 +812,7 @@ def test_an_install_without_no_deps_is_reported_and_one_with_it_is_not() -> None
 
 
 def test_every_install_of_the_main_lock_passes_no_deps() -> None:
-    """SECURITY.md: the main lock overrides litellm's filelock cap, so an install without --no-deps cannot resolve.
+    """SECURITY.md: every install of the main lock passes --no-deps until #383 drops it with the filelock override.
     Not covered: a command built at run time (a variable holding the file name or the pip command, eval)
     and Markdown examples."""
     found = {name: _installs_of_the_main_lock(script) for name, script in _install_scripts().items()}

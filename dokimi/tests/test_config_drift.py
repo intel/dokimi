@@ -140,3 +140,31 @@ def test_config_check_cli_passes_with_populated_content_roots(tmp_path, monkeypa
     (questions_root / "demo_golden.json").write_text("[]", encoding="utf-8")
 
     assert main(["--tasks-root", str(tasks_root), "--questions-root", str(questions_root)]) == 0
+
+
+def test_load_products_config_reads_the_path_it_is_given(tmp_path):
+    """An explicit path is the file read, not the committed default."""
+    path = tmp_path / "products.yaml"
+    path.write_text("products:\n  only-here:\n    github_repo: x/y\n", encoding="utf-8")
+    cfg = load_products_config(path)
+    assert list(cfg.products) == ["only-here"]
+
+
+def test_empty_products_file_loads_as_an_empty_config(tmp_path):
+    """A file with no content is an empty mapping, not a malformed root."""
+    path = tmp_path / "products.yaml"
+    path.write_text("", encoding="utf-8")
+    cfg = load_products_config(path)
+    assert cfg.raw == {}
+    assert cfg.products == {}
+
+
+def test_product_without_github_repo_is_not_drift():
+    """A product that declares no repo has nothing to disagree with the registry about."""
+    registry = ProductRegistry()
+    with_repo = [e for e in registry.list() if e.repo]
+    assert with_repo, "no registry entry declares a repo, nothing to compare"
+    entry = with_repo[0]
+    products = load_products_config()
+    products.products = {entry.key: {}}
+    assert detect_registry_drift(registry=registry, products=products) == []

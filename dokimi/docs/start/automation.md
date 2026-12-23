@@ -7,6 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 For coding agents operating Dokimi and maintainers integrating checks into automation. Start from an explicit subject, scope and output location; select the same workflow a human would use.
 
+When the user needs a new product skill, [take the authoring assignment](product-skill.md#give-your-agent-the-assignment), [initialize a workspace](create-skill.md) and follow its `AUTHORING.md` with the product expert. Record the next open question in `brief.md` so another agent can resume the interview.
+
 ## Produce a key-free catalog report
 
 After [installation](README.md):
@@ -55,11 +57,20 @@ The specification identifies the `product` and `profile` and can include
 these fields. Relative source paths are relative to the specification.
 
 - `quickstart` names `install` and `run`, each with its source document and
-  one-based `block` number. Dokimi executes both fenced shell blocks as
-  published, in the same shell session on the machine running Dokimi, with
-  a fresh Python environment and home directory. Use only trusted sources.
-  Run specifications that execute remote snippets on a disposable machine
-  or in a container.
+  one-based `block` number. A source is a Markdown document, whose blocks are
+  its fenced code blocks, or a rendered HTML page, whose blocks are its
+  `<pre>` elements in page order (line numbers left out). Dokimi executes
+  both blocks as published, in the same shell session on the machine running
+  Dokimi, with a fresh Python environment and home directory. Use only
+  trusted sources. Run specifications that execute remote snippets on a
+  disposable machine or in a container. A block is a shell block; set
+  `"language": "python"` on a block to run it as a Python file with that
+  environment's `python`. A reStructuredText source (a `.rst` or `.rst.txt`
+  name, or a `.. name::` directive in the text), an AsciiDoc source
+  (`.adoc`, `.asciidoc`), a notebook (`.ipynb`), a Markdown fence with no
+  closing fence and an HTML `<pre>` with no closing tag are recorded as
+  inconclusive and nothing is run: name the rendered HTML page or a Markdown
+  file instead.
   Set `shell` to `sh`, `bash`, `cmd` or `powershell` if the snippets use a
   specific shell. Write `cmd` snippets as commands for the Command Prompt.
   Supply input to commands through redirection within the snippet. Commands
@@ -67,26 +78,47 @@ these fields. Relative source paths are relative to the specification.
   fail the check.
   Optional `preflight` lists the arguments of a hardware probe. Set
   `workaround` if the corresponding agent install required a command change.
+  When a run fails (the preflight, the creation of the Python environment, the
+  install or the quickstart), its row keeps the end of the output in
+  `log_tail`: the last 15 lines of stdout then stderr, which are captured
+  apart, so their interleaving is lost, each line cut at 500 characters, with
+  URL credentials replaced by `***` and the run's temporary workspace path by
+  `<workspace>`. A run that printed nothing has no `log_tail`. The text output
+  prints the kept lines under the row.
 - `retirements` lists the `package`, `module`, `final_version`, `successor`,
   `readme` and `docs` for each retirement. The check uses PyPI's Simple API
   project status, the opening text on both pages and a clean import of the
   pinned final version. Set `simple_api` to read an alternate Simple API
   response. The banner check reads the title and the first five visible
-  Markdown text lines or HTML text blocks. Place the retirement banner in the
-  main page body. Use `Archived` as the page title or explicit wording such as
-  `is archived` or `replaced by`. A theme announcement in the header or sidebar
-  falls outside the check. The import warning must name the successor. The
+  Markdown text lines or HTML text blocks. On an HTML page that marks its
+  content with a `main` element or `role="main"`, the blocks are read from
+  inside it, so the theme's links, sidebars and announcement bars outside it
+  fall outside the check. Place the retirement banner in the page's main
+  content. Use `Archived` as the page title or explicit wording such as
+  `is archived` or `replaced by`. The import warning must name the successor.
+  A failed install or import of the final release keeps its `log_tail`, as
+  for the quickstart, and so does an import whose warnings do not name the
+  successor. The
   categories `DeprecationWarning` and `PendingDeprecationWarning` qualify by
   category. Other warnings must include retirement wording. An empty list
   explicitly declares no retirements.
+  Set `scope` to `module` when a module is retired from a package that goes on.
+  A module retirement checks only the `docs` page banner and the import warning,
+  in items named after the `module`, such as `dpctl.tensor docs banner`.
+  It skips the PyPI status and the README, which stay current for the package,
+  and does not read `readme` or `simple_api`. Any other `scope`, or none, is
+  read as a package retirement, and only a package retirement requires `readme`.
 - `listings` names the checked listings by `id` and `source`. Set `fields`
   to exact dotted JSON values or `contains` to the expected text on that
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and
   any other channel the release claims.
 - `pages` lists the top doc pages, with `id`, `source`, expected `title`
-  and `lead` phrases, and the `markdown` source. Set `lead_lines` to
+  and `lead` phrases, and the `markdown` source. Each page row records
+  all three checks, title, lead and Markdown copy, in `checks`, and the
+  row's status is the worst of them. Set `lead_lines` to
   change how many visible Markdown text lines or HTML text blocks are read. The
-  default is five. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
+  default is five. The blocks of an HTML page are read from inside its main
+  content, as for the banner check above. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
 
 Exit 0 means all four checks pass, 1 means a failed check, 2 means invalid
 input, and 3 means some required evidence was inconclusive and no check

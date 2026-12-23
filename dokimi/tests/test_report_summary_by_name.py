@@ -40,7 +40,7 @@ def test_claim_and_matched_show_as_written_inside_their_code_spans(tmp_path):
                                   _claim(2, claim="x`y.sh", why="e.g. ``z``.sh\nq")])
     md = render(summary, "markdown")
     assert "| `a/<name>.py` | ok_suffix | `src/a/<b>\\|c.py` |" in md
-    assert "| `` x`y.sh `` | ok_basename | ``` ``z``.sh q ``` |" in md
+    assert "| ``x`y.sh`` | ok_basename | ``` ``z``.sh q ``` |" in md
 
 
 def test_matched_is_the_whole_why_when_it_has_no_e_g(tmp_path):
@@ -84,3 +84,22 @@ def test_a_list_of_exactly_max_listed_rows_is_not_cut(tmp_path):
 
 def test_the_details_block_is_closed_after_a_blank_line(tmp_path):
     assert _listed(tmp_path, 1).endswith("\n\n</details>\n")
+
+
+def _heading(md: str) -> str:
+    return next(line for line in md.splitlines() if line.startswith("<summary>"))
+
+
+def test_without_a_baseline_the_heading_says_the_gate_cannot_see_them_moved(tmp_path):
+    """#2108 (was #2069), contract: the `ok_basename` item of `repo scan`, its heading sentence."""
+    assert _heading(_listed(tmp_path, 1)).endswith(
+        "resolve by name, not from the repository root (the gate cannot see them moved)</summary>")
+
+
+def test_with_a_baseline_the_heading_says_what_the_gate_fails(tmp_path):
+    data = {"claims": [_claim()], "counts": {"ok": 1, "unresolved": 0, "fail": 0, "total": 1},
+            "baseline": {"source": "base.json", "known": 0, "new": 0, "fixed": 0}}
+    md = render(_summary(tmp_path, None, data=data), "markdown")
+    assert _heading(md).endswith(
+        "resolve by name, not from the repository root (with the baseline, the gate fails one whose file is renamed or "
+        "deleted, or whose matched file of several is deleted; one match moved under the same name passes)</summary>")

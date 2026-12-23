@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import atomic_write, process_io
-from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
+from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, breadth_notes, profile_prompt_digests, read, retrieval_of
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.eval.arm_summary import pooled_spend_fields
@@ -143,10 +143,12 @@ def prompt_digests(run_data: dict, arm: str) -> set[str]:
 
 def replicate_key(data: dict) -> tuple:
     """Configuration identity: models, judge prompt and temperature, run_config,
-    harness, plugin set, cell and arm list.
+    harness, plugin set, cell, arm list and retrieval breadth.
 
+    A file that names no breadth (or one of the wrong type) is its own value, not recorded (#2098).
     The seed value (``seed_requested`` if the route dropped it) is the replicate index, so only whether one was pinned counts."""
     run_config = data.get("run_config") or {}
+    breadth = retrieval_of(data) or {}
     return (
         data.get("model", ""),
         data.get("provider", ""),
@@ -160,6 +162,7 @@ def replicate_key(data: dict) -> tuple:
         data.get("plugin_set_id"),
         data.get("cell"),
         tuple(data.get("arms") or ()),
+        tuple(sorted(breadth.items())),
     )
 
 
@@ -386,11 +389,8 @@ def check_run_consistency(
     # Unjudged runs carry no stamp by construction and are left out.
     _check_judge_context(runs, group_name)
 
-    # 5. duplicate configurations are replicates, not rival models. Ranking them
-    #    against each other reports sampling noise as a model difference, so this
-    #    is an error unless the caller opts into pooling. Checked per group, not
-    #    only when *every* run matches — 3 replicates plus 1 other model is the
-    #    likelier accident and previously passed silently.
+    # 5. duplicate configurations are replicates, not rival models: ranking them reports noise as a
+    #    model difference, so an error unless pooling. Checked per group, not only when every run matches.
     if not pool_replicates:
         dupes = {k: ids for k, ids in group_replicates(runs).items() if len(ids) > 1}
         if dupes:
@@ -406,7 +406,7 @@ def check_run_consistency(
                 "row per configuration, or pass one run per configuration."
             )
 
-    return warnings
+    return warnings + breadth_notes(runs, group_name)
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +563,7 @@ def _rank_key(field: str):
 def significance_test(
     with_scores: list[float], without_scores: list[float], *, rounded: bool = True
 ) -> dict | None:
-    """Sign-flip p, its inverted 95% interval and Cohen's d_z (sample SD); ``None`` below two pairs.
+    """Sign-flip p, its inverted 95% interval (Tango's on 0/1 scores) and Cohen's d_z (sample SD); ``None`` below two pairs.
 
     Delegates to :func:`dokimi.eval.stats.paired_test` so this report
     and the arms report cannot drift apart on the test, effect-size bands or

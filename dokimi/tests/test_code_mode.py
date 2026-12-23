@@ -31,6 +31,7 @@ from dokimi.treatments.code_mode import CodeLimits, RunCodeTool, _Bridge, _handl
 from dokimi.treatments.specs import CODE_MODE_KIND, ArmSpecError, combine_specs, content_refs, parse_arm_spec
 from dokimi.treatments.tools import ViewSkillTool
 from tests.test_agent_runner import _FakeMessage, _FakeToolCall, _scripted_completion
+from tests.waiting import fire_timeout_once
 
 FASTCONTEXT = str(Path(__file__).resolve().parent.parent / "data" / "skills" / "fastcontext")
 LIMITS = CodeLimits(timeout_sec=20.0, max_inner_calls=50, max_output_chars=4000)
@@ -208,8 +209,10 @@ def test_timeout_stops_the_snippet():
 
 
 @needs_code_mode
-def test_timeout_preserves_output_already_printed():
-    text, side = _run("print(echo(x='ready'))\nwhile True:\n    pass", [_Echo()],
+def test_timeout_preserves_output_already_printed(monkeypatch):
+    echo = _Echo()  # its second call comes after the print: the timeout fires then, not at a sandbox's slow start
+    fire_timeout_once(monkeypatch, lambda: len(echo.seen) >= 2, what="the second echo", argv_has=code_mode._CHILD)
+    text, side = _run("print(echo(x='ready'))\necho(x='printed')\nwhile True:\n    pass", [echo],
                       CodeLimits(timeout_sec=3.0))
     assert text == "E:ready\n[timed out after 3s]"
     assert side["inner"][0]["reached_model"] is True
@@ -794,3 +797,25 @@ def test_code_arm_skill_load_rate_counts_loaded_reads_not_calls(monkeypatch, dem
     assert usage["skill_called_n"] == 1
     assert usage["skill_loaded_n"] == 0
     assert usage["skill_load_rate"] == 0.0
+
+
+@needs_code_mode
+def test_code_arm_skill_calls_leave_out_other_tools(monkeypatch, demo_skill):
+    view = ViewSkillTool(load_skill(demo_skill))
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code",
+                                              json.dumps({"code": f"{view.name}()\nquoted_rows()"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+    result = run_agent_loop("q", [RunCodeTool([view, _MixedQuotes()], LIMITS)], model="m", provider="openai")
+    arm = {"agentic": True, "tool_call_count": result["tool_call_count"],
+           "iterations": result["iterations"], "tool_usage": result["tool_usage"]}
+
+    record = {"question_id": "q1", "arms": {"code_mode:demo": arm}}
+    usage = summarize_agentic_usage([record])["code_mode:demo"]
+
+    assert result["tool_call_count"] == 2
+    assert usage["skill_called_n"] == 1
+    assert usage["avg_skill_calls"] == 1.0

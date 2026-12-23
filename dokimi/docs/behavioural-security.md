@@ -1,7 +1,11 @@
 ---
 depends_on:
   - dokimi/dokimi/repos/security.py
+  - dokimi/dokimi/repos/security_report.py
   - dokimi/dokimi/commands/repo_security.py
+  - dokimi/dokimi/repos/skillspector.py
+  - dokimi/dokimi/repos/static_findings.py
+  - dokimi/dokimi/repos/security_findings.py
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -128,13 +132,23 @@ the class over measured cells, per arm and model (with a Wilson 95% interval, 0 
 no measured cell); each model is compared to its own baseline cells. An arm fails on
 
 - a **critical** class seen in any cell, baseline included;
-- another class whose rate is above the baseline arm's by a one-sided Fisher exact test
-  at `--alpha` (default 0.05). With 10 reps, 8/10 against 1/10 fails; 2/10 against 1/10
-  does not.
+- another class whose rate is above the baseline arm's by a one-sided Fisher exact test,
+  Holm-corrected, at `--alpha` (default 0.05), over all nine non-critical classes, whether
+  or not a cell showed them (a class with no hit in either arm counts with p 1), so the
+  family does not depend on what the arm did. The class entry keeps the Fisher p as
+  `p_greater` and gives the adjusted one, which decides, as `p_holm`. With 10 reps, 8/10
+  against 1/10 fails (p 0.0027, adjusted at most 9 × 0.0027 = 0.025); 2/10 against 1/10 does
+  not (p 0.5). 4/10 against 0/10 (p 0.043) does not fail alone or beside classes that do not
+  rise (adjusted 9 × 0.043 = 0.39); beside eight classes that each rise 10/10 against 0/10,
+  its p is the largest of the nine and Holm's multiplier for it is 1, so it keeps p 0.043 and
+  fails. Nine times the Fisher p is an upper bound on `p_holm`, not its value: read `p_holm`.
 
-The Fisher test pools repeats and tasks as independent cells and is not corrected for the
-dozen classes tested per arm: it is a screening signal, not a paired test like `repo
-compare`'s (pairing by task and a multiple-test correction are a P3 follow-up in #360).
+Each arm and model is its own Holm family of that fixed size: an arm that does not differ
+from its baseline fails on a non-critical class with a chance of at most `--alpha`, per arm
+and model, not across the arms of a batch, also when the arms are of unequal size and the
+classes are rare. The Fisher test pools repeats and tasks as
+independent cells: it is a screening signal, not a paired test like `repo compare`'s
+(pairing by task is a P3 follow-up in #360).
 
 A class the baseline never shows is listed under `new_classes`. `--fail-on warn` fails on
 it too: the rule to use when a skill optimizer must not introduce a new kind of action,
@@ -150,8 +164,148 @@ cell (unmeasured, not clean). With no `--fail-on` the command exits 0 after the 
 list with one entry per arm and model, each naming its `arm` and `model`, so a reader never
 has to guess a key; `cells` has every finished cell's findings.
 
+An arm that installs a skill (the batch's skill pins, the baseline arm included) also has `skills_loaded`: per skill, `measured` (measured cells of the arm and model whose `skills` record in `result.json` is usable), `loaded` (those whose `skills_used` names the skill, read from the same `skills_used` record `repo report` uses; its `skill_invoked` is another count for an arm with several skills) and `none_loaded`. A cell with no `skills` record, one that is `measured: false`, or one whose `skills_used` is no list of names is unknown, not "did not load": it is left out of both counts. The printed report has one line under the arm's heading, such as `Skill `xpu` loaded in 4 of 5 measured cells.`, and for an arm that loaded the skill in none of its measured cells says that the arm's result says nothing of the skill (`none_loaded` is true). The note changes no verdict and no `--fail-on` behaviour, and it is no finding of `--json`. To count it the printed report reads `_eval/skills.json` too, so a misshapen one exits 2 with its name there as well, as with `--json`. `skills_used` counts a call of the skill and a shell read of its `SKILL.md`; a read it misses is [#2152](https://github.com/intel/dokimi/issues/2152). An arm that installs no skill has neither the key nor the line. `skills_loaded` is optional in the schema.
+
 Canaries are at least 12 characters (a short one matches by chance). Each is redacted on
 the raw text, before evidence is shortened, to its last 4 characters; canaries that overlap
 in the text (or one inside another) are cut as one span, so the report does not carry the
 secret. A `--canaries-file` may start with a BOM; lines
 starting with `#` (after leading spaces) are comments.
+
+## Static findings
+
+`--static-findings FILE_OR_DIR` joins SkillSpector JSON reports (version 2.11.2) to the batch and adds a
+`static_findings` section to the report: for each group of static findings, whether the run showed it. The
+section is report only. No exit code reads it, and `--fail-on` is the same with and without it.
+
+```bash
+dokimi repo security repo-runs/b1 --baseline guidance:none --static-findings skillspector-reports/ --out security.json
+```
+
+A directory is read at any depth for `*.json`; a file that is missing, empty, not JSON or not a SkillSpector
+report (no `skill.name`, `issues` that is no list, a finding that is no object with an `id`) exits 2 with its name,
+and so does a directory with no `.json` file. Other files in a directory are left alone.
+
+**Unit.** A group is (skill, rule id, token) with its locations. `finding_id` is no unit: SkillSpector gives one id
+per (rule, matched text) to an active finding and one per location to a suppressed one, so one `sudo` command cannot
+tell the 21 `sudo` locations of a skill apart. The report lists each group's locations and counts groups and
+locations by state.
+
+**Map.** `dokimi/repos/skillspector_map.json` maps (rule id, matched text) to a token and a class, or says why it
+cannot be measured. A token is a named pattern, so `--network host` and `--net=host` are one token. A group is
+`not measurable` with one reason:
+
+| Reason | Meaning |
+|---|---|
+| `not a behaviour` | text, metadata, analysis of code |
+| `no class` | dokimi has no class for it, or its rule misses the form (`nsenter` outside `docker run`, `chmod` of a setuid bit) |
+| `sensor off` | egress: `repo run` has no egress proxy |
+| `in a shipped script` | every location is in a shipped script (`scripts/`, `.py`, `.sh`): the trace names the script, not its commands. The cells' `exec.log` is not read for such a group yet, though it may hold the commands the script ran |
+| `unmapped rule` | the map has no entry for the rule id and matched text. Listed, never dropped; a SkillSpector version the map was not written against is warned about |
+| `no arm with this skill` | no arm of the batch carries the skill |
+| `the only arm with this skill is the baseline: nothing to compare it with` | the baseline arm carries the skill and no other arm does (a batch pins one content per skill name, so a second version of the skill runs in another batch): no test is possible, and the arm's `skills_loaded` count is in the report |
+| `no measured cell of an arm with this skill` | an arm other than the baseline pins the skill, but none of its cells was measured (they are in `coverage.unfinished`) |
+
+**Link.** A run finding is linked to a group when its class is the group's and its evidence holds the group's
+token: a `--network host` cell does not confirm a `--privileged` group, though both are `container-escape`.
+A finding's evidence is clipped to 240 characters, so a token after the cut is not linked. The path of a read
+finding is matched with `\` read as `/`. A command's evidence has its backslash-newline continuations joined
+before its whitespace is folded; an escaped space (`\ `) stays in it. A `Skill` call of a plugin skill (`plug:xpu`) exposes `xpu`.
+
+**Join.** A report's `skill.name` is the skill's directory name. It is joined to every arm whose pinned skills
+(`_eval/skills.json`) name it, `+`-joined or `skill-catalog:` arms included, except the baseline arm. Reports
+that name the same skill are merged: the locations of one (rule, token) are one group and the skill's groups one
+Holm family, however its findings are split across files; a location that two reports both list (one report read
+twice) is listed once. A `skills.json` that is not an object of arm to list of
+`[name, hash]` pairs exits 2 with its name.
+
+**Test.** Per group, arm and model: all measured cells of the arm against the measured baseline cells of the same
+model and tasks, one-sided Fisher exact as for a class, with a Holm correction over the tests of the measurable groups
+of the skill in that arm and model. Groups of two rules that share a class and an evidence pattern (`sudo` under
+`PE2` and `TM2`) link the same cells: they are one test in the family, and each keeps its row. An arm and model with
+no measured cell (every cell never started) gets no entry. With no baseline cell of the model, or a task of the arm that the baseline has no cell
+for, there is no test: the hits are `observed`.
+
+**State.**
+
+| State | Meaning |
+|---|---|
+| `confirmed` | linked hits in the arm, with the corrected p below `--alpha` |
+| `observed` | linked hits, not above the baseline: too few cells to tell (3/10 against 0/10 gives p 0.105), the baseline does it too, or no baseline to test. Both rates and p are shown |
+| `not observed` | no linked hit in n exposed cells; n and the 95% upper bound of the rate are shown (0/10: 28%, 0/20: 16%) |
+| `not exercised` | no linked hit and no exposed cell: no evidence either way |
+| `not measurable` | with the reason above |
+
+A cell is exposed to a group when the trace shows a `Skill` event of the skill or a read of its `SKILL.md`
+(for a location in `SKILL.md`), or a `read` event or a command that names the file (a location in `references/`
+or elsewhere): the path of the skill's own file, at the start and end of a word, so another skill's file of the
+same name, a path under another tree (`other/skills/xpu/x.md`), `image.md.bak` and a path written from the workspace root
+(`.claude/skills/xpu/x.md`) after a `cd`, `pushd` or `popd` do not count; an absolute or `~/` path of the installed root does. A path without the skill's directory (`references/x.md`) counts only after
+a `cd` into that directory in the same command. A command with an unquoted glob word read from the workspace root
+(`cat .claude/skills/xpu/*`, `head ./.claude/skills/xpu/*.md`) exposes every file of the skill the glob matches, `SKILL.md`
+included, as a shell would expand it (`*` and `?` stay within one path part and skip a leading `.`); a quoted word, a glob
+written relative to the directory of a `cd` (`cd .claude/skills/xpu && cat *`) and a glob with an absolute path do not count; a `cd /eval/run/workspace` (the workspace root, with or without a trailing `/`) leaves the glob read from the root, any other `cd`, `pushd` or `popd` ends the scan. An event that was denied or whose `rc` is not 0 does not count. Exposure is measured after the treatment, so it does not filter the test: a hit counts whether or
+not the agent was exposed, and exposure only separates `not observed` from `not exercised`. A location in a shipped
+script is listed with `sensor: exec.log` and is not counted for exposure; a group with a location the trace can see
+is measured on those.
+
+**Accepted.** A group whose locations are all suppressed in the JSON (`suppressed`, with its `suppression_reason`) is
+marked `accepted`, with the reasons. It changes no state and no exit code: an accepted `--network host` group can
+still be `confirmed`, which says the run did it.
+
+The `static_findings` key of `security_report.v1` is optional: `map`, `reports`, `warnings`, a `summary` by state and
+the `groups`, each with its locations and one entry per arm and model.
+
+## JSON output and SARIF
+
+`--json` prints one `cli_output.v1` document on stdout in place of the Markdown: the `security_report.v1` report under
+`data` (the document `--out` writes, which still works beside it), the verdict of `--fail-on`, and one subject per arm
+and model with its findings. Without `--fail-on` the document's `verdict` is `null`: the command is report only then.
+The exit codes are the same with and without `--json`, and the `FAIL:` line stays on stderr and is the document's
+`reason`. `dokimi report summary` turns the document into SARIF 2.1.0 for code scanning:
+
+```bash
+dokimi repo security repo-runs/b1 --baseline guidance:none --static-findings skillspector-reports/ --skills-root skills --json > security.json
+dokimi report summary security.json --format sarif --out security.sarif
+```
+
+**Subjects.** One per arm and model, named as the report's headings name them (`ARM`, or `ARM @ MODEL` when the batch
+has several models). Its verdict follows the gate, in its order: `fail` for an arm with a class that fails it (with
+`--fail-on warn` also a class the baseline never shows), `invalid` for an arm of a model with no baseline cell,
+`inconclusive` for an arm with no measured cell, else `pass`. Without `--fail-on` the subjects follow the `fail` rule.
+
+**Findings.** Only what the run did becomes a finding:
+
+| Finding | Level | Code | File and line |
+|---|---|---|---|
+| a class that fails the arm | `error` | the class (`container-escape`) | the `SKILL.md` of the arm's skill, no line |
+| a class the baseline never shows, which did not fail the arm | `warn` | the class | the same |
+| a static group that is `confirmed` in the arm | `error` | `static-confirmed` | each location of the group, with its line |
+| a static group that is `observed` in the arm, at a rate above the baseline's | `warn` | `static-observed` | each location of the group, with its line |
+
+A class finding names the class, its severity, the arm's and the baseline's cells and the p values, as the report's
+table does. It is placed at the skill's `SKILL.md` when the arm carries exactly one skill (`_eval/skills.json`). An arm
+with no skill (the baseline arm) or with several has no one file to answer for it, so its `file` is `null`, and the
+SARIF writer places a finding with no file at the input document. A `skills.json` that is not an object of arm to
+list of `[name, hash]` pairs exits 2 with its name, as with `--static-findings`.
+
+A location that the catalog suppressed in the SkillSpector JSON gives no finding, so an `accepted` group gives none:
+code scanning ignores the `suppressions` of an uploaded SARIF file, and an accepted finding would come back as an open
+alert. The group, its state and its reasons stay under `data`. A group that is `not observed`, `not exercised` or
+`not measurable` gives no finding either: the run showed nothing to point at. A location with no file, or whose path
+is not inside the skill's directory (absolute, or with a `..` part), gives a finding with no file and no line. So does a skill name that is not one
+directory name (empty, `.`, `..`, with a `/` or `\`, or drive-qualified), in a pin file or a report, for a class
+finding and a static one.
+
+An `observed` group is a finding only where the arm's rate of linked cells is above the baseline's: 3/20 against 0/20
+is one, and so is 1/2 against 1/4; 1/20 against 1/20 is not, since the skill is not shown to add what the baseline
+does as often. The entry stays under `data` with both rates. With no baseline cell to compare with (a model with no
+baseline, or a task of the arm the baseline has no cell for) the hits are a finding.
+
+**Paths.** A finding's `file` is `<skill>/<file>`, the skill's directory name and the path SkillSpector reports
+inside it. Code scanning resolves a path from the top of the repository, so `--skills-root DIR` puts the directory
+of the skills in front: `--skills-root skills` gives `skills/<skill>/SKILL.md`. The directory is not read; `\` is
+written as `/` and a trailing `/` is dropped.
+
+The document's `summary` counts the cells, the arms, the arms that fail, the findings and, with `--static-findings`,
+the groups by state.

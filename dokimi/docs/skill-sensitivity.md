@@ -27,25 +27,42 @@ would set the skill's own relevance.
 results under `data` and the saved file under `artifacts.out`. Exit 0 is `complete`, exit 1
 reports `partial` or `failed`, and an exit-3 budget stop is `budget_stopped`.
 
+The saved file is a `skill_sensitivity.v1` artifact (`dokimi/schemas/skill_sensitivity.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`),
+so `runs list` finds it. Its `status` is `ok` for a measurement; `partial` and `failed` are not
+finished ones, and `dokimi.artifacts.load_artifact` refuses them. When `--out` already holds a
+finished result, a `partial` or `failed` one goes to `<out stem>.partial.json` beside it instead.
+A file saved before the schema has neither key.
+
 | Field | Meaning |
 |---|---|
 | `baseline.selection_rate` | The model picks the gold card in this share of calls, with the full description |
 | `sentences[i].baseline_rate`, `ablated_rate` | Mean per-query selection rates over queries with a reply in both arms |
 | `sentences[i].delta` | Mean paired change in selection rate. A negative value means removing sentence `i` lowers selection |
-| `sentences[i].ci_low`, `ci_high` | 95% paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0) |
-| `sentences[i].significant` | The interval excludes 0 |
+| `sentences[i].ci_low`, `ci_high` | 95% Student-t interval of the per-query deltas, clipped to [-1, 1]. Without SciPy, a paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0). The result's `ci.method` names the one the run used. Both are `null` (open) when every shared query moved by the same amount, beside a `delta` of that amount; a result saved before this change holds the zero-width pair there instead |
+| `sentences[i].significant` | The interval excludes 0, read before `ci_low` and `ci_high` are rounded to four places (an end saved as `0.0` can still be above 0), and the query floor below holds. With open ends, the sign test of every query moving the same way, on six or more queries |
 | `queries_worse`, `queries_better` | Queries whose own hit rate fell or rose: one query moving, or many |
 | `largest` | Up to three sentences with the largest non-zero `|delta|` |
 
-Each shared query carries equal weight even when some repeats fail. The bootstrap resamples
-those queries with both arms kept together. With 20 shared queries, changing one query from
+Each shared query carries equal weight even when some repeats fail. The interval is taken over
+those queries' deltas, each the ablated minus the baseline rate of one query, so both arms stay
+paired. When every query moves by the same amount, a t interval would have zero width at that
+amount, which is no 95% range of the delta: `ci_low` and `ci_high` are then `null` and the
+console prints `[open]` (eight queries that all go from always to never picking the skill give
+`delta` −1.0 with open ends, eight unchanged ones `delta` 0.0 with open ends). At five queries asked once,
+4.3% of samples move every query alike; with their ends left open, the intervals of the
+other samples hold a true delta of −0.2 in 96.1% of 2,000 simulated runs, where the zero-width pairs
+held it in 92.0% (#2114). With 20 shared queries, changing one query from
 always picking the skill to never picking it moves `delta` by −0.05. A `delta` on fewer than
-five shared queries is never marked significant. The competitors, the card order (seeded, one
+five shared queries is never marked significant. With open ends, `significant` is the sign test of
+every query moving the same way, from six queries (`MIN_QUERIES_ZERO_WIDTH` in
+`dokimi/novelty/sensitivity.py`; a spread that rounding to four places hides still counts as spread; five queries that all move alike give an exact sign-test p of 2/2^5 = 0.0625). The competitors, the card order (seeded, one
 permutation per query) and the queries are identical across arms, so only the gold card's text
 differs.
 
 The baseline and each completed ablation record `n_failed` and the failed repeats in `errors`.
-The command prints a warning for each arm with failures. A run exits with `status: failed` in
+The command prints a warning for each arm with failures, saves the result with `status: partial`, and exits 1 with
+`N of M model call(s) failed` (with `--json`, a `partial` document). A run exits with `status: failed` in
 the saved result when call failures leave the baseline without a reply (the run then stops
 before any ablation, since none could be paired) or an ablation without a shared query. Estimates with shared queries still use the replies that arrived.
 

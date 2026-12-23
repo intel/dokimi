@@ -1,0 +1,8 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# The cells of tests/test_exit_table.py that the exit-code table of docs/quickstart.md does not decide, and the known defects.
+# Each row: command | scenario | the exit code the run gives today | why the cell is here.
+# A change of the code fails the test, so it is a decision. A row leaves when the doc decides the cell or the defect is fixed.
+# A cell the doc does not decide: "the doc does not decide". A cell the doc decides and the command gets wrong, named by its issue or described: "defect: ...".
+# No row is left: every cell of the table is decided by the doc and met by its command.

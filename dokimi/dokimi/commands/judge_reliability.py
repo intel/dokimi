@@ -8,9 +8,9 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional
 
-from dokimi import cli_flags
+from dokimi import artifacts, cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.defaults import (
     DEFAULT_CONCURRENCY,
@@ -22,11 +22,15 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
-from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
+from dokimi.commands._output import check_optional_output, save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
+from dokimi.commands.lost_calls import (checklist_calls, exit_if_lost, judge_unscored_exit, pairwise_calls,
+                                        wording_calls)
+from dokimi.commands.score_rundir import CallRejected, PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
 
 if TYPE_CHECKING:
+    from dokimi.commands.score_rundir import ScoreRun
     from dokimi.eval.cross_judge import CrossJudgeReport, Measure
     from dokimi.eval.judge_context import JudgeContextStore
 
@@ -70,7 +74,7 @@ def _load_answers(path: str):
     """The parsed file and its answers records (dokimi/records.py); a RecordError (an InputError) if not."""
     from dokimi.records import read
 
-    data = _read_json(path)
+    data = artifacts.checked_if_stamped("arms", _read_json(path), path, flag="--answers")
     return data, list(read(data, source=path, section="answers").records)
 
 
@@ -81,7 +85,7 @@ def _load_points(path: str):
     try:
         return load_points_and_asks(path)
     except (OSError, ValueError) as exc:  # ValueError covers bad JSON, bad UTF-8 and a refused set
-        raise InputError(f"cannot read questions {path}: {exc}") from exc
+        raise InputError(str(exc) if path in str(exc) else f"cannot read questions {path}: {exc}") from exc  # named once
 
 
 def _require_arms(path: str, records, command: str) -> None:
@@ -126,9 +130,9 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature, *, prob
         try:
             probe_sampling(model, provider, temperature, None)
         except ProbeError as exc:
-            print(f"Error: --judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}",
-                  file=sys.stderr)
-            sys.exit(EXIT_FAILURE)
+            said = f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}"
+            print(f"Error: {said}", file=sys.stderr)
+            raise CallRejected(said) from exc  # exit 1; in a scoring run the cell says why
         except ValueError as exc:  # refused by litellm's provider table before any request
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}") from exc
 
@@ -160,17 +164,16 @@ def pairwise_judge(args: argparse.Namespace):
 def _price_pairwise(args: argparse.Namespace, records, library: str, baseline: str, arms) -> bool:
     """The `--dry-run` / `--max-usd` step of `eval score pairwise`: True when the leaf stops here. Priced before any
     judge is built. The escalation judge is priced for every pair: an upper bound, since only the undecided pairs
-    are sent to it, so a cap can refuse a run that would have cost less."""
+    are sent to it, so a cap can refuse a run that would have cost less. A --judge-temperature the provider table
+    rejects is refused first, priced or not: no call, no run directory (the sampling probe runs in the run)."""
+    judges = pairwise_judges(args)  # (model, provider): the judge, then the escalation judge when one is named
+    temperature = getattr(args, "judge_temperature", None)
+    _check_judge_temperature(judges, temperature, probe=False)
     if not (args.dry_run or args.max_usd is not None):
         return False
     from dokimi.eval.judge_plan import pairwise_prompts
 
-    judges = pairwise_judges(args)  # (model, provider): the judge, then the escalation judge when one is named
-    temperature = getattr(args, "judge_temperature", None)
-    _check_judge_temperature(judges, temperature, probe=False)  # a rejected setting refuses the plan too, no call
     prompts = pairwise_prompts(records, library=library, baseline_arm=baseline, arms=arms)
-    if not prompts:  # the run's refusal of the same input
-        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     sampling_probe = temperature is not None
     plans = [(model, provider, prompts, sampling_probe) for model, provider in judges]
     names = " → ".join(f"{provider}/{model}" for model, provider in judges)
@@ -180,51 +183,57 @@ def _price_pairwise(args: argparse.Namespace, records, library: str, baseline: s
 
 
 def cmd_eval_pairwise(args: argparse.Namespace) -> None:
-    """Every arm against the baseline, both answers shown together, both orders."""
+    """Every arm against the baseline, both answers shown together, both orders; in a run directory without --out."""
     from dokimi.eval.pairwise import pairwise_jobs, run_arm_pairwise
 
+    refuse_run_flags(args, "pairwise")
     data, records = _load_answers(args.answers)
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
-    pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
+    jobs = pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
+    if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
+        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     if _price_pairwise(args, records, library, baseline, arms):
         return
-    judge, label = pairwise_judge(args)
-    print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
-    report = run_arm_pairwise(
-        records, judge, label=label, library=library, baseline_arm=baseline, arms=arms,
-        concurrency=args.concurrency, progress=_progress(),
-    )
-    if not report.verdicts and not report.errors:
-        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
-    md = report.format_markdown()
-    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_pairwise.json"))
-    save_artifact_or_exit("pairwise", {**report.to_dict(), "judge_temperature": getattr(args, "judge_temperature", None)},
-                          out, code=EXIT_USAGE)
-    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
-    if not report.verdicts:
-        # Written first, so the reasons are not lost with the run.
-        print(f"Error: all {len(report.errors)} comparison(s) failed; see `errors` in {out}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)  # a run failure, not bad input
-    print()
-    print(md)
-    print(f"✅ Pairwise report saved to {out} (+ .md)")
+
+    def compare(path_of: PathOf, scoring: ScoreRun | None) -> None:
+        judge, label = pairwise_judge(args)  # the sampling probe, a paid call: in the run
+        print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
+        report = run_arm_pairwise(records, judge, label=label, library=library, baseline_arm=baseline, arms=arms,
+                                  concurrency=args.concurrency, progress=_progress())
+        if not report.verdicts and not report.errors:
+            raise InputError(f"no question has both a `{baseline}` answer and another arm's")
+        out = path_of("pairwise")
+        md = save_report("pairwise", {**report.to_dict(), "judge_temperature": getattr(args, "judge_temperature", None)},
+                         report.format_markdown, out, scoring, len(report.verdicts),
+                         f"{len(report.verdicts)} arms with verdicts, {len(report.errors)} comparisons failed")
+        if not report.verdicts:
+            # Written first, so the reasons are not lost with the run.
+            print(f"Error: all {len(report.errors)} comparison(s) failed; see `errors` in {out}", file=sys.stderr)
+            sys.exit(EXIT_FAILURE)  # a run failure, not bad input
+        print()
+        print(md)
+        print(f"✅ Pairwise report saved to {out} (+ .md)")
+        exit_if_lost(*pairwise_calls(report), "comparison(s) failed", out)
+
+    score_into(args, compare, leaf="pairwise", judge=f"{args.judge_provider}/{args.judge_model}",
+               task=task_of(data, args.product, args.answers), inputs=[("--answers", args.answers)], check_report=True,
+               settings=("judge_temperature", "baseline_arm", "arms", "escalate_model", "escalate_provider", "escalate_ties"))
 
 
 def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> bool:
     """The `--dry-run` / `--max-usd` step of `eval score checklist`: True when the leaf stops here. Priced before the
-    judge is built and before the sampling probe, which is a paid call too; the prompts are the run's own."""
+    judge is built and before the sampling probe, which is a paid call too; the prompts are the run's own. A
+    --judge-temperature the provider table rejects is refused first, priced or not: no call, no run directory."""
+    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
     if not (args.dry_run or args.max_usd is not None):
         return False
     from dokimi.eval.judge_plan import checklist_prompts
 
-    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
     prompts = checklist_prompts(records, points, arms=arms, asks=asks)
-    if not prompts:  # the run's refusal of the same input
-        raise InputError("no question in the answers file has expected_topics in --questions")
     label = (f"eval score checklist, {args.judge_provider}/{args.judge_model}: {len(prompts)} judge call(s), "
              "both polarities of every expected point")
     return stop_if_priced(prompts, args=args, label=label,
@@ -232,40 +241,50 @@ def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> b
 
 
 def cmd_eval_checklist(args: argparse.Namespace) -> None:
-    """Required-point coverage of every arm, against the questions' expected_topics."""
+    """Required-point coverage of every arm, against the questions' expected_topics; in a run directory without --out."""
     from dokimi.eval.checklist import checklist_jobs, run_checklist
     from dokimi.eval.judge import Judge
 
+    refuse_run_flags(args, "checklist")
     data, records = _load_answers(args.answers)
     points, asks = _load_points(args.questions)
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
+    jobs = checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
+    if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
+        raise InputError("no question in the answers file has expected_topics in --questions")
     if _price_checklist(args, records, points, arms, asks):
         return
-    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
-    llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
     label = f"{args.judge_provider}/{args.judge_model}"
     print(f"Required-point coverage: {label}, {len(records)} questions, baseline `{baseline}`")
 
-    report = run_checklist(
-        records, points,
-        lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content,
-        judge=label,
-        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(), asks=asks,
-    )
-    if not report.verdicts:
-        raise InputError("no question in the answers file has expected_topics in --questions")
-    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_checklist.json"))
-    # The JSON first: the paid calls are in it, and a rendering error must not lose them.
-    save_artifact_or_exit("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out, code=EXIT_USAGE)
-    md = report.format_markdown()
-    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
-    print()
-    print(md)
-    print(f"✅ Coverage report saved to {out} (+ .md)")
+    def check(path_of: PathOf, scoring: ScoreRun | None) -> None:
+        _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)  # paid: in the run
+        llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
+        report = run_checklist(
+            records, points,
+            lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content,
+            judge=label,
+            baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(), asks=asks,
+        )
+        if not report.verdicts:
+            raise InputError("no question in the answers file has expected_topics in --questions")
+        out = path_of("checklist")
+        # an arm answer with no point the judge scored has no coverage, so it is not in n
+        scored = sum(row["n"] for row in report.summary()["arms"].values())
+        md = save_report("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature},
+                         report.format_markdown, out, scoring, scored,
+                         f"{scored} arm answers scored over {len(report.verdicts)} questions")
+        print()
+        print(md)
+        print(f"✅ Coverage report saved to {out} (+ .md)")
+        exit_if_lost(*checklist_calls(report), "point(s) got no usable reply", out)
+
+    score_into(args, check, leaf="checklist", judge=label, task=task_of(data, None, args.answers),
+               inputs=[("--answers", args.answers), ("--questions", args.questions)],
+               settings=("judge_temperature", "baseline_arm", "arms"), check_report=True)
 
 
 def _price_wording(args: argparse.Namespace, answers: list, library: str, variants: list[str], wordings: list[str],
@@ -324,6 +343,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
           f"(original, {redraws} re-draw(s), {', '.join(wordings)})")
     if _price_wording(args, answers, library, variants, wordings, len(pairs), label):
         return
+    check_optional_output(args.output)  # exit 2 before the first judge call (docs/quickstart.md, "Exit codes")
     _check_judge_temperature(judges, args.judge_temperature)
 
     def scorer_for(template, draw):
@@ -351,6 +371,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         print(f"✗ incomplete: no pair scored under {', '.join(summary['unmeasured_conditions']) or 'any condition'} "
               f"({len(pairs)} pairs, errors per condition: {summary['n_errors']})", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
+    exit_if_lost(*wording_calls(report), "pair(s) failed", Path(args.output) if args.output else None)
     if args.strict and summary["fragile_variants"]:
         sys.exit(EXIT_FAILURE)
 
@@ -606,24 +627,9 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         raise InputError(NOTHING_TO_COMPARE)
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
     _print_agreement(report, out, args.judge_temperature)
-    _scored_nothing_exit(report.unscored())
+    judge_unscored_exit(report.unscored(), out)
     if args.strict:
         _strict_cross_judge_exit(report.summary()["arms"], report.baseline_arm)
-
-
-def _scored_nothing_exit(unscored: Sequence[Measure]) -> None:
-    """Exit 1 (a run failure) when a ``--judge`` judge scored none of its answers.
-
-    That is a judge that could not run (no key, an unknown model, a dead endpoint),
-    not a measurement, so it fails the run even without ``--strict`` and even when
-    other measures still label every arm. A judge that scored some answers only warns.
-    """
-    dead = [m for m in unscored if m.unscored == m.asked]
-    for m in dead:
-        print(f"Error: {m.name} ({m.kind}) scored none of its {m.asked} answers, first error: {m.first_error}",
-              file=sys.stderr)
-    if dead:
-        sys.exit(EXIT_FAILURE)
 
 
 def _strict_cross_judge_exit(arms: dict[str, dict[str, Any]], baseline_arm: str) -> None:
@@ -666,7 +672,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                     help="Judge calls in flight at once")
     cli_flags.add(ck, "output", "--out", dest="output", default=None,
-                    help="Output JSON (default: <answers>_checklist.json); Markdown written next to it")
+                    help="Write the checklist.v1 file here, Markdown next to it, and no run directory")
+    add_run_flags(ck, "checklist.v1.json with its .md")
     from dokimi.eval.judge_plan import add_plan_flags
 
     add_plan_flags(ck)  # --dry-run: the calls and their estimated cost, no judge built, nothing written; --max-usd
@@ -740,7 +747,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                     help="Judge calls in flight at once")
     cj.add_argument("--strict", action="store_true",
-                    help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
+                    help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was "
+                         "compared; a judge that lost a call exits 1 first")
     cli_flags.add(cj, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_crossjudge.json); Markdown written next to it")
     from dokimi.eval.judge_plan import add_plan_flags
@@ -768,14 +776,15 @@ def register(score_sub, judge_sub, positive_int) -> None:
     pw.add_argument("--escalate-model", default=None, dest="escalate_model",
                     help="Re-ask questions the judge left undecided (tie or order-inconsistent) with this model")
     pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
-                    help="Provider for --escalate-model")
+                    help="Provider for --escalate-model. Defaults to the judge provider when named. With the default provider, a bare Claude or GPT ID can select its direct API.")
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")
     pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                     help="Judge calls in flight at once")
     cli_flags.add(pw, "output", "--out", dest="output", default=None,
-                    help="Output JSON (default: <answers>_pairwise.json); Markdown written next to it")
+                    help="Write the pairwise.v1 file here, Markdown next to it, and no run directory")
+    add_run_flags(pw, "pairwise.v1.json with its .md")
     from dokimi.eval.judge_plan import add_plan_flags
 
     add_plan_flags(pw)  # --dry-run: the calls and their estimated cost, no judge built, nothing written; --max-usd

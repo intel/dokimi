@@ -18,7 +18,7 @@
 # `unparseable`, `ttest`, `ans`, deliberate misspellings).
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
+    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4  # frozen: v0.17.7
     hooks:
       # Lint only, like the CI job. Ruff reads dokimi/pyproject.toml, the closest
       # config to each file, so extend-exclude and per-file-target-version
@@ -41,8 +41,9 @@ repos:
       - id: check-added-large-files
         # Every file, not only newly added ones (500 KB limit), so CI checks too.
         args: [--enforce-all]
-        # The CLI snapshot is generated and pinned by its own test; it grows with each leaf.
-        exclude: ^dokimi/docs/reference/cli-interface\.json$
+        # The CLI snapshot is generated and pinned by its own test; it grows with each leaf. The changelog
+        # grows with each release and keeps every entry (docs/releasing.md).
+        exclude: ^dokimi/(docs/reference/cli-interface\.json|CHANGELOG\.md)$
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1

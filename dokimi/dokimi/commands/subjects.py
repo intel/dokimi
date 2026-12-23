@@ -23,6 +23,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_PROVIDER,
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
+    TOP_K_HELP,
 )
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
 from dokimi.files import InputError
@@ -130,11 +131,13 @@ def resolve_judge(args, descriptor) -> None:
 
 def cmd_subjects_run(args: argparse.Namespace) -> None:
     """Run awareness matrix cells for one subject into a run directory and write a scorecard there."""
+    from dokimi.commands._shared import resolve_top_k
     from dokimi.runs.rundir import open_run
     from dokimi.runs.scan import runs_root
     from dokimi.subjects import load_subject
     from dokimi.subjects.novelty_track import load_novelty_artifacts
 
+    args.top_k = resolve_top_k(args.top_k)  # the flag, else the config, else the default (#1969)
     try:
         descriptor = load_subject(args.subject)
     except (ValueError, FileNotFoundError) as exc:
@@ -447,8 +450,7 @@ def register(sub, positive_int) -> None:
                        help=JUDGE_MODEL_HELP)
     run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
                        choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
-    run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
-                       help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
+    run_p.add_argument("--top-k", type=positive_int, default=None, dest="top_k", help=TOP_K_HELP)
     run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
                        help="Min relevance score for a doc to be kept after reranking")
     run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
@@ -537,8 +539,11 @@ def _run_plan(descriptor, args: argparse.Namespace) -> tuple[str, list[str]]:
         _validate_unique_awareness_arm_names(awareness_arm_specs(descriptor), args)
         questions = _questions_for_products(descriptor.suite.products, descriptor.suite.questions)
         _validate_unique_product_output_dirs(descriptor.suite.products)
+        _require_readable_questions(questions)
     except ValueError as exc:
         raise InputError(str(exc)) from exc
+    except FileNotFoundError as exc:  # an arm's skill or profile path that is not there: the arm builder names it
+        raise InputError(f"cannot build the arms of {args.subject}: {exc}") from exc
     return baseline_arm, questions
 
 
@@ -550,6 +555,16 @@ def _questions_for_products(products: tuple[str, ...], questions: tuple[str, ...
     raise ValueError(
         "suite.questions must contain either one shared file or one file per suite.product"
     )
+
+
+def _require_readable_questions(questions: list[str]) -> None:
+    """#1989: each questions file of the suite is read as `arms run` reads it, before a run directory opens."""
+    from dokimi.commands.arms import _refuse_external_trigger_set
+    from dokimi.questions.artifact import load_questions
+
+    for path in dict.fromkeys(questions):
+        _refuse_external_trigger_set(path)  # the conversion hint `arms run` gives for a trigger set
+        load_questions(path, flag="--questions")
 
 
 def _run_own_names() -> set[str]:
