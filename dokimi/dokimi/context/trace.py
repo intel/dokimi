@@ -78,10 +78,23 @@ class ContextTrace:
     def main_calls(self) -> list[dict[str, Any]]:
         return [c for c in self.calls if c["agent"] is None]
 
+    def prompt_summary(self) -> dict[str, int | None]:
+        """Main-thread prompt aggregates and the observed call and compaction counts."""
+        main = self.main_calls()
+        prompts = _prompt_sizes(main)
+        complete = bool(main) and len(prompts) == len(main) and min(prompts) >= 0
+        return {
+            "main_calls": len(main),
+            "peak_prompt_tokens": max(prompts) if complete else None,
+            "total_prompt_tokens": sum(prompts) if complete else None,
+            "subagent_calls": len(self.calls) - len(main),
+            "compactions": len(self.compactions),
+        }
+
     def summary(self, window: int | None = None) -> dict[str, Any]:
         """The numbers a comparison reads; ``window`` (tokens) adds how full the peak got."""
         main = self.main_calls()
-        prompts = [c["prompt_tokens"] for c in main if c["prompt_tokens"] is not None]
+        prompts = _prompt_sizes(main)
         peak = max(prompts, default=None)
         first = main[0]["prompt_tokens"] if main else None
         last = main[-1]["prompt_tokens"] if main else None
@@ -111,6 +124,10 @@ class ContextTrace:
             "result_subtype": self.result_subtype,
             "is_error": self.is_error,
         }
+
+
+def _prompt_sizes(calls: list[dict[str, Any]]) -> list[int]:
+    return [c["prompt_tokens"] for c in calls if c["prompt_tokens"] is not None]
 
 
 def read_trace(path: Path) -> ContextTrace:

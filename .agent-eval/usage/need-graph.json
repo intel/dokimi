@@ -1,0 +1,28 @@
+{
+  "schema_version": "need_graph.v1",
+  "artifact_name": "Dokimi",
+  "description": "Three Dokimi workflows adapted from the product documentation.",
+  "nodes": [
+    {
+      "id": "create-skill-from-notes",
+      "text": "Create a new skill and draft scoreable cases grounded in expert notes.",
+      "type": "action",
+      "path_class": "core",
+      "confirmed_by": "hypothesis"
+    },
+    {
+      "id": "assess-repository-guidance",
+      "text": "Detect stale repository guidance and plan an instruction reach check.",
+      "type": "action",
+      "path_class": "core",
+      "confirmed_by": "hypothesis"
+    },
+    {
+      "id": "compare-skill-results",
+      "text": "Score saved baseline and skill answers and make a decision that accounts for regressions.",
+      "type": "action",
+      "path_class": "core",
+      "confirmed_by": "hypothesis"
+    }
+  ]
+}

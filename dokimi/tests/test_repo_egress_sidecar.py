@@ -195,20 +195,22 @@ def test_a_spec_on_a_named_private_network_needs_the_flag():
     assert argv[argv.index("--network") + 1] == "dokimi-net-cell"
 
 
-def test_the_flag_changes_the_execution_id_and_the_default_does_not(tmp_path: Path):
+def test_egress_and_canaries_independently_change_the_execution_id(tmp_path: Path):
     # A resume with the other setting is refused, as --canaries is: the flag is part of how the agent started.
     exe, profile_yaml = fake_harness(tmp_path)
     profile = load_profile(profile_yaml)
     plain = AgentOptions(profile=profile, model="m", harness_bin=exe)
     assert plain.egress_proxy is False
-    on = AgentOptions(profile=profile, model="m", harness_bin=exe, egress_proxy=True)
-    assert execution_record(plain)["id"] != execution_record(on)["id"]
-    assert (
-        execution_record(plain)["id"]
-        == execution_record(
-            AgentOptions(profile=profile, model="m", harness_bin=exe, egress_proxy=False)
-        )["id"]
-    )
+    ids = {
+        execution_record(AgentOptions(profile=profile, model="m", harness_bin=exe,
+                                      egress_proxy=egress, canaries=canaries))["id"]
+        for egress in (False, True)
+        for canaries in (False, True)
+    }
+    assert len(ids) == 4
+    assert execution_record(plain)["id"] == execution_record(
+        AgentOptions(profile=profile, model="m", harness_bin=exe, egress_proxy=False, canaries=False)
+    )["id"]
 
 
 def test_agent_network_of_a_proxied_cell_is_the_marker_and_needs_no_opt_in():

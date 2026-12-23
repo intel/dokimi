@@ -57,6 +57,7 @@ from dokimi.docker_cmd import CALL_TIMEOUT_S as DOCKER_CALL_TIMEOUT_S  # noqa: F
 
 RUN_DIR = "/eval/run"
 WORKSPACE = f"{RUN_DIR}/workspace"
+AGENT_GIT = "agent-git"  # where grading preserves the workspace's Git config and hooks
 CONTENT_DIR = "/eval/content"
 SOURCE_DIR = "/eval/source"
 HARNESS_DIR = "/eval/harness"

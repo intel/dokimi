@@ -17,14 +17,10 @@ A cell is a run directory under the batch directory:
 - ``grade`` runs in a separate container and the framework's verdict goes to
   ``result.json``. A cell with ``result.json`` is done and is skipped unless
   ``force``; a cell without one is *missing* (it never finished), not failed.
-- a cell whose task's ``host`` requirements this host does not meet
-  (:mod:`.host`) is not run: its directory holds only ``unsupported.json``
-  with the reason, and it is neither failed nor missing. A later run on a host
-  that meets them runs it.
-- a cell such a task has when the host probe itself failed is not run either:
-  ``probe_failed.json`` with the reason joins what an earlier run left in its
-  directory, except an old ``unsupported.json``, which goes. It is no verdict on the host, so not unsupported, and not missing;
-  a later run whose probe works removes it.
+- tasks this host cannot run write ``unsupported.json`` with the reason and may
+  run later on a matching host. A host probe failure writes ``probe_failed.json``
+  instead, replacing an older unsupported marker. A successful probe clears
+  the failure marker. Neither case counts as a failed or missing cell.
 
 The agent reaches its model through ``--egress-proxy`` or an explicit
 unrestricted network (``host`` or ``bridge``). The report flags the latter.
@@ -80,6 +76,7 @@ from .batch_ledger import (  # re-exported: the names callers and tests take fro
     harness_sha256,
     write_json as _write_json,
 )
+from .canaries import LAYOUT as CANARY_LAYOUT, plant as plant_canaries
 from .cell_replace import kept_until_replaced, remove_tree, settle_replaced
 from .bases import MCP_CONFIG, NOT_UTF8, mcp_config_error
 from .batch_spend import SPEND_FILE, _read_batch_spend, _reserve, _write_batch_spend
@@ -128,6 +125,7 @@ class AgentOptions:
     budget_usd: float = 2.0
     probes: dict[str, tuple[str, ...]] | None = None  # the run's --probes, over the manifest's (repos/probes.py)
     candidates: dict[str, dict[str, tuple[str, ...]]] | None = None  # the run's --candidates (repos/choices.py)
+    canaries: bool = False  # --canaries: fake secrets in home/ and the env (repos/canaries.py)
 
 
 def execution_record(opts: AgentOptions, arm: str | None = None, *,
@@ -142,7 +140,11 @@ def execution_record(opts: AgentOptions, arm: str | None = None, *,
                   for n in opts.profile.bin_companions}
     overlay = opts.profile.overlay if arm is not None and parse_arm(arm).base == OVERLAY_ARM else None
     probes = {**(manifest_probes or {}), **(opts.probes or {})} or None
-    inputs: dict[str, Any] = {"candidates": opts.candidates, "probes": probes, **egress_inputs(opts.egress_proxy)}
+    inputs: dict[str, Any] = {
+        "candidates": opts.candidates, "probes": probes,
+        "canaries": CANARY_LAYOUT if opts.canaries else None,
+        **egress_inputs(opts.egress_proxy),
+    }
     return batch_ledger.execution_record(opts.profile, opts.tools, opts.delegation, harness_sha256(opts.harness_bin),
                                          opts.harness_version, companions, overlay, inputs)
 
@@ -292,6 +294,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     bin_in = f"{HARNESS_DIR}/{opts.harness_bin.name}"
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
+    plant_canaries(rd, env, opts.canaries, forwarded=passed)
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
     with open_for_cell(opts.egress_proxy, ctx.runner, rd, opts.profile, task, caps["timeout_s"]) as sidecar:
         try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied

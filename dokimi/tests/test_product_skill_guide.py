@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,16 +46,17 @@ def _reply(request):
 def test_product_skill_walkthrough(tmp_path, monkeypatch, fake_llm, route):
     """Follow docs/start/create-skill.md §§1–6 from an empty directory to per-criterion results."""
     guide = GUIDE.read_text(encoding="utf-8")
-    init, *steps = _commands(guide)
-    _run(init, tmp_path)
+    create, init, *steps = _commands(guide)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+    _run(create if route == "human" else init, tmp_path)
     workspace = tmp_path / "parcelbridge-workspace"
     if route == "agent":
         steps = _commands((workspace / "AUTHORING.md").read_text(encoding="utf-8"))
-    check, convert, leak, compare, score = steps
+    check, convert, leak, compare = steps
     for lang, path in [("markdown", "skills/parcelbridge/SKILL.md"), ("json", "evals.json")]:
         block, = re.findall(rf"^```{lang}\n(.*?)^```", guide, re.MULTILINE | re.DOTALL)
         (workspace / path).write_text(block, encoding="utf-8")
-    for command in (check, convert, leak):
+    for command in (check, convert, leak, compare):
         _run(command, workspace)
     assert not fake_llm.requests
     questions = load_artifact("questions", workspace / "questions.json")["questions"]
@@ -65,20 +68,18 @@ def test_product_skill_walkthrough(tmp_path, monkeypatch, fake_llm, route):
     monkeypatch.setenv("OPENAI_API_KEY", "offline")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "offline")
     fake_llm.respond = _reply
-    _run(compare, workspace)
+    _run([*compare, "--execute", "--max-usd", "1.00"], workspace)
     answers = [prompt_text(r) for r in fake_llm.requests if r.provider == "openai"]
     assert len(answers) == 6
     assert all(sum(q["question"] in p for p in answers) == 2 for q in questions)
     assert all(c not in p for c in criteria for p in answers)
     assert sum("A timeout leaves the outcome of a purchase uncertain." in p for p in answers) == 3
     run_dir = workspace / compare[compare.index("--out-dir") + 1]
-    assert (run_dir / "arms.v1.md").is_file()
+    assert (run_dir / "pilot.md").is_file()
 
-    start = len(fake_llm.requests)
-    _run(score, workspace)
-    prompts = fake_llm.prompts[start:]
+    prompts = [prompt_text(r) for r in fake_llm.requests if r.provider == "anthropic"]
     assert all(sum(c in p for p in prompts) == 4 for c in criteria)
-    scored = load_artifact("arms", workspace / score[score.index("--out") + 1])
+    scored = load_artifact("arms", run_dir / "reference-scored.arms.v1.json")
     assert len(scored["evaluations"]) == 3
     for row in scored["evaluations"]:
         assert set(row["scores"]) == {"baseline", "skill:parcelbridge"}

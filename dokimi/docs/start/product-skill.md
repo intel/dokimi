@@ -98,7 +98,7 @@ Open this workspace in your agent or editor. The starter has empty cases and a d
 | Design cases | Write prompts in users’ words. Give each an observable pass condition. Keep a separate set of unseen cases with an independent reviewer. | Development prompts and checks in `evals.json`. Keep the answer key outside the skill. |
 | Draft | Explain when to use the skill, the decisions to make and when to stop. | `skills/parcelbridge/SKILL.md`. Share only the reviewed skill folder with the answering agent. |
 
-Fill the scaffold `brief.md` in place. Keep its exact headings, field names and table headers so the evidence can be checked. Under `Owner-confirmed scope and date`, record who confirmed which scope and when. For example, “ParcelBridge product owner confirmed v1 label purchase recovery on 2026-12-19.”
+Fill the scaffold `brief.md` in place. Keep its exact headings, field names and table headers so the evidence can be checked. Under `Owner-confirmed scope and date`, record who confirmed which scope and give the date as `YYYY-MM-DD`. For example, “ParcelBridge product owner confirmed v1 label purchase recovery on 2026-12-19.”
 
 Here are example rows for the fictional ParcelBridge workspace. Replace the empty rows with your own verified evidence and case mappings.
 

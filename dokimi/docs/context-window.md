@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/context/**
   - dokimi/dokimi/commands/context.py
+  - dokimi/dokimi/schemas/context_trace_summary.v1.json
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -15,6 +16,88 @@ agent *held* while producing it: how big the prompt was at every model call,
 what start-up loaded before the agent did anything, how fast the history grew,
 whether the harness compacted it, and which tool results took the room. It
 reads a trace file and calls no model.
+
+## Find the right command
+
+`dokimi trace inspect --help` maps each task to a complete command and the
+fields to read.
+
+| Task | Command | Result fields |
+|---|---|---|
+| Compare peak and total | `dokimi trace inspect A.jsonl B.jsonl --summary --json` | `data.traces[].peak_prompt_tokens`, `total_prompt_tokens`, `status` |
+| Measure window fill | `dokimi trace inspect A.jsonl --window 128000 --json` | `data[].peak_prompt_tokens`, `peak_fill` |
+| Inspect calls around compaction | `dokimi trace inspect A.jsonl --calls --json` | `data[].per_call`, `compaction_events` |
+
+Use the trace's window size in tokens. The resulting `peak_fill` is a fraction.
+For a mixed batch, read stdout even when the summary exits 1.
+
+## Compare prompt tokens across traces
+
+```bash
+dokimi trace inspect "before cache.jsonl" "after cache.jsonl" --summary --json
+```
+
+Stdout holds one `cli_output.v1` document with kind `trace inspect`. Its
+`data` holds a `context_trace_summary.v1` object, with one row per argument
+in order, including repeats and unreadable paths. A batch with one missing
+file has `status: partial` and the following `data`:
+
+```json
+{
+  "schema_version": "context_trace_summary.v1",
+  "traces": [
+    {
+      "path": "before cache.jsonl",
+      "status": "ok",
+      "main_calls": 2,
+      "peak_prompt_tokens": 5627,
+      "total_prompt_tokens": 11137,
+      "subagent_calls": 0,
+      "compactions": 0
+    },
+    {
+      "path": "missing.jsonl",
+      "status": "invalid",
+      "main_calls": null,
+      "peak_prompt_tokens": null,
+      "total_prompt_tokens": null,
+      "subagent_calls": null,
+      "compactions": null
+    }
+  ]
+}
+```
+
+`main_calls` counts one call per assistant message ID on the main thread.
+Peak and total use the reported `prompt_tokens` across compactions, including
+fresh input, cache writes and cache reads. Subagents contribute only to
+`subagent_calls`. A reported zero prompt counts as `0`. Both aggregates are
+`null` when there are zero main-thread calls or any of them has unknown prompt
+size. Negative prompt sizes are treated as unknown in the comparison. Those
+calls still count toward `main_calls`. Detailed mode reports the largest known
+prompt even when other calls have unknown sizes.
+
+| Status | Meaning |
+|---|---|
+| `ok` | The parser found no errors and has a prompt size for every call in a nonempty main thread. |
+| `no_usage` | The parser found no errors and counted zero main-thread calls. Subagent and compaction counts are still available. |
+| `partial` | The parser skipped lines or at least one main-thread call had unknown prompt size. The row retains the counts. |
+| `invalid` | The parser could not open or recognize the file. All five numeric fields are `null`. |
+
+The exit code can gate a comparison on complete input. The command exits 0 if
+every row is `ok` and 1 otherwise, with the complete
+JSON in both cases. Read errors and parser warnings go to stderr. `--summary`
+requires `--json` and conflicts with `--calls` and `--window`. Argument
+errors exit 2 with an `input` error document on stdout under `--json`, or a
+diagnostic on stderr in text mode.
+
+### Capability entry for agent integrations
+
+> Claude Code JSONL traces: compare peak and total main-thread prompt tokens,
+> including cache. Use `dokimi trace inspect FILE [FILE ...] --summary --json`.
+> For per-call evidence, use `--calls --json`. Add `--window N` for peak_fill.
+
+## Inspect individual calls and window fill
 
 To count explicit note reads and memory attachments by file, use
 [`memory usage`](memory.md#observe-memory-usage) with the original Claude
@@ -68,7 +151,10 @@ run.jsonl: prompt tokens per call: 21390 21673
 `--json` prints one `cli_output.v1` document (`kind` `trace inspect`) whose `data` is a list with one
 object per trace, also for a single trace. A trace that cannot be read is reported on stderr and left
 out; the others still print, the document has `status` `partial`, and the command exits 1. When no trace
-reads, the command refuses the input: exit 2, and with `--json` an `input` error document.
+reads, the command refuses the input with exit 2 and, with `--json`, an `input` error document.
+Both modes use kind `trace inspect`. A comparison is identified by
+`data.schema_version == "context_trace_summary.v1"`. The detailed result uses
+an array under `data`.
 A trace that reads with skipped lines (each named on stderr) is also `partial`, and the exit code stays 0.
 
 ## Comparing context layers
