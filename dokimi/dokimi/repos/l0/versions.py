@@ -73,7 +73,8 @@ _MAX_WORK = 10**6  # the comparisons of matrix values an exclude is read with
 def check(scan: Scan, file: str, pieces: Pieces) -> None:
     """A ``python_versions`` claim for each run of versions on a line that names a workflow."""
     lines: dict[int, tuple[str, list[str], list[str]]] = {}  # line -> (text, workflows, their spellings)
-    for n, s, ctx in [*pieces.spans, *pieces.notation, *pieces.links]:
+    code = [sp for i, sp in enumerate(pieces.spans) if i not in pieces.strong]  # a bold name names no workflow
+    for n, s, ctx in [*code, *pieces.notation, *pieces.links]:
         wf = workflow(scan, s)
         if wf:
             entry = lines.setdefault(n, (ctx, [], []))
