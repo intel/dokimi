@@ -46,9 +46,11 @@ After the agent exits the sidecar's log is written to `<cell>/egress.jsonl`, out
 mounted directories, and the sidecar and network are removed on every exit path, including
 a failed start or an interrupted or raising run. The cell's `meta.json` records
 `egress_proxy: true`, and `result.json` gets an `egress_proxy` summary (`network`, `allow`,
-`log_known`, `requests`, `denied`, `removed`). An unreadable or truncated log, or a failed
-write, leaves `log_known` false and no `egress.jsonl`. The cell then counts as having no
-egress sensor. Docker startup and cleanup diagnostics are saved in `egress-sidecar.log`.
+`log_known`, `requests`, `denied`, `removed`). `requests` counts allow and deny decisions.
+The log keeps any subsequent connection errors as separate rows. An unreadable or truncated
+log, or a failed write, leaves `log_known` false, both counts null, and no `egress.jsonl`.
+The cell then counts as having no egress sensor. Docker startup and cleanup diagnostics are
+saved in `egress-sidecar.log`.
 
 Off by default. The flag enters the execution id only when given, so a run without it keeps
 the ids and cells it had before. A batch whose cells mix the two settings is refused by the

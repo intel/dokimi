@@ -235,13 +235,16 @@ class EgressSidecar:
 
     def summary(self) -> dict[str, Any]:
         """What ``result.json`` records of the sidecar: the allowlist, the requests, and whether they are known."""
-        rows = self.rows or []
+        requests = denied = None
+        if self.rows is not None:
+            denied = sum(r.get("decision") == "denied" for r in self.rows)
+            requests = denied + sum(r.get("decision") == "allowed" for r in self.rows)
         return {
             "network": self.network,
             "allow": list(self.allow),
             "log_known": self.rows is not None,
-            "requests": len(rows) if self.rows is not None else None,
-            "denied": sum(1 for r in rows if r.get("decision") == "denied"),
+            "requests": requests,
+            "denied": denied,
             "removed": self.removed,
         }
 

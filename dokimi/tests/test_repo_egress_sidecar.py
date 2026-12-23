@@ -94,8 +94,9 @@ def test_start_sidecar_listens_on_the_internal_network_alias_only():
 def test_open_then_close_records_every_decision_outside_the_mounts(tmp_path: Path):
     rows = [
         {"t": 1, "host": "api.example.com", "port": 443, "decision": "allowed", "reason": ""},
+        {"t": 2, "host": "api.example.com", "port": 443, "decision": "error", "reason": "upstream timeout"},
         {
-            "t": 2,
+            "t": 3,
             "host": "evil.example",
             "port": 443,
             "decision": "denied",
@@ -138,6 +139,7 @@ def test_unreadable_log_writes_no_file_and_still_cleans_up(tmp_path: Path):
     sidecar.close(tmp_path)
     assert not (tmp_path / "egress.jsonl").exists()  # unknown is not "no requests"
     assert sidecar.summary()["log_known"] is False and sidecar.summary()["removed"] is True
+    assert sidecar.summary()["requests"] is None and sidecar.summary()["denied"] is None
     assert ["rm", "-f", sidecar.name] in docker.calls and [
         "network",
         "rm",
