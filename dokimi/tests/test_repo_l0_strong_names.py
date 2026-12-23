@@ -1,0 +1,671 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#2074: a file name in bold at the head of a list item (``- **build.sh** - ...``) is a path claim, as a code span is.
+
+Contract: repo-evaluation-contract.md, section 8, "A bold name at the head of a list item".
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi.cli import build_parser
+from dokimi.repos.l0 import braces
+from dokimi.repos.l0.core import ROOT_FILES
+from dokimi.repos.l0.markdown import split
+
+MANIFEST = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance:\n  instructions: all\n"
+BASE = {".github/dokimi/repo.yaml": MANIFEST, "recipe/build.sh": "echo build\n", "recipe/meta.yaml": "name: toy\n"}
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def _scan(capsys, root: Path, *argv: str) -> tuple[int, dict]:
+    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", ".github/dokimi/repo.yaml", *argv, "--json"])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+def _rows(data: dict, file: str = "AGENTS.md") -> dict[str, tuple[str, str, int, str]]:
+    """The claims of ``file`` by name: ``(kind, status, line, match)``."""
+    return {c["claim"]: (c["kind"], c["status"], c["line"], c.get("match", "")) for c in data["claims"] if c["file"] == file}
+
+
+def _why(data: dict, name: str, file: str = "AGENTS.md") -> str | None:
+    return next((c["why"] for c in data["claims"] if c["file"] == file and c["claim"] == name), None)
+
+
+def _strong(text: str) -> list[str]:
+    pieces = split(text, ROOT_FILES)
+    return [pieces.spans[i][1] for i in sorted(pieces.strong)]
+
+
+@pytest.mark.parametrize("name", ["meta.yaml", "build.sh", "bld.bat", "coverity.yml", "actions/conda-python-matrix/", "test_mkl_service.py", "Node.js"])
+def test_pathlike_accepts_the_names_of_a_list_of_files(name):
+    assert braces.pathlike(name)
+
+
+@pytest.mark.parametrize("label", ["Linux:", "Windows:", "Thread safety:", "Python 3.14 ABI selection:", "README", "e.g.", "v1.2", "ASP.NET"])
+def test_pathlike_refuses_a_bold_label(label):
+    assert not braces.pathlike(label)
+
+
+@pytest.mark.parametrize("text, names", [
+    ("- **build.sh** - the build\n", ["build.sh"]),
+    ("* **build.sh** - the build\n", ["build.sh"]),
+    ("+ **build.sh** - the build\n", ["build.sh"]),
+    ("1. **build.sh** - the build\n", ["build.sh"]),
+    ("2) **build.sh** - the build\n", ["build.sh"]),
+    ("- `recipe/`\n  - **build.sh** - the build\n", ["build.sh"]),
+    ("- **actions/conda-python-matrix/** - the matrix\n", ["actions/conda-python-matrix/"]),
+    ("- **Makefile** - the targets\n", ["Makefile"]),
+    ("- **a.py** and **b.py**\n", ["a.py"]),
+    ("- `recipe/`\n\t- **build.sh** - the build\n", ["build.sh"]),
+])
+def test_a_bold_name_at_the_head_of_a_list_item_is_collected(text, names):
+    assert _strong(text) == names
+
+
+@pytest.mark.parametrize("text", [
+    "- **Linux:** the build.sh script\n",
+    "- **Python 3.14 ABI selection:** `x.py`\n",
+    "- **README** - the readme\n",
+    "- **e.g.** a name\n",
+    "- **v1.2** - a release\n",
+    "- **ASP.NET** - a framework\n",
+    "- **my build.sh** - a name with a space\n",
+    "- The **build.sh** script builds it\n",
+    "- Run `make`, then **build.sh**\n",
+    "- *build.sh* - emphasis\n",
+    "- __build.sh__ - strong by underscores\n",
+    "**build.sh** - a paragraph, no item\n",
+    "Text with **build.sh** in a sentence.\n",
+    "-**build.sh** - no space after the marker\n",
+    "```\n- **build.sh** - in a fence\n```\n",
+    "- `a **build.sh** b`\n",
+    "- **a*b.sh**\n",
+])
+def test_a_bold_span_that_is_no_name_at_the_head_of_an_item_is_not_collected(text):
+    assert _strong(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Example: `literal\n2. **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n  2. **recipe/missing.sh**\nend`\n",
+    "- Example: `literal\n2) **recipe/missing.sh**\nend`\n",
+    "Example: ``a ` b\n2. **recipe/missing.sh**\nend``\n",
+    "Example: `a\nb\n3. **recipe/missing.sh**\nend`\n",
+    "1. Example: `literal\n   2. **recipe/missing.sh**\n   end`\n",
+    "1. a\n\n# H\n\nExample: `literal\n2. **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n    - **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n\t- **recipe/missing.sh**\nend`\n",
+    "- a `literal\n      - **recipe/missing.sh**\n  end`\n",
+    "Example: `unmatched ``literal\n2. **recipe/missing.sh**\nend``\n",
+    "Example: ```a `` b\n2. **recipe/missing.sh**\nend```\n",
+    "Example: \\``literal\n2. **recipe/missing.sh**\nend`\n",
+    "- a `literal\n--\n3. **recipe/missing.sh**\nend`\n",
+    "- a `literal\n===\n3. **recipe/missing.sh**\nend`\n",
+    "Title `literal\n    ---\n2. **recipe/missing.sh**\nend`\n",
+    "Title `literal\n*-*\n2. **recipe/missing.sh**\nend`\n",
+    "Example: `literal\n2. **recipe/missing.sh** end`\n",
+    "Example: `literal\n2. **recipe/missing.sh**\nend`\n```\ncode\n```\n",
+])
+def test_a_bold_name_inside_a_code_span_of_an_earlier_line_is_not_collected(text):
+    assert _strong(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Example:\n\n    - **recipe/missing.sh**\n",
+    "Example:\n    - **recipe/missing.sh**\n",
+    "Example:\n\n\t- **recipe/missing.sh**\n",
+    "- a\n\n      - **recipe/missing.sh**\n",
+    "1. a\n\n       1. **recipe/missing.sh**\n",
+    "Example:\n2. **recipe/missing.sh**\n",
+])
+def test_a_bold_name_on_a_line_that_opens_no_item_is_not_collected(text):
+    assert _strong(text) == []
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Example: `literal`\n1. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Example: `literal\n\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Example: `literal\n1. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
+    ("Example: `literal\n- **recipe/build.sh** end`\n", ["recipe/build.sh"]),
+    ("Example: `literal\n# Heading\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `literal\n1. **recipe/missing.sh**\nend``\n", ["recipe/missing.sh"]),
+    ("Use a ` here\n1. **recipe/build.sh**\n\nExample: `lit\n2. **recipe/missing.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a\n1. **recipe/build.sh**\n```\ncode\n```\nb `c\nd`\n", ["recipe/build.sh"]),
+    ("Example: `literal\n```\ncode\n```\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("intro\n\n2. **recipe/build.sh** `y\n3. **recipe/meta.yaml**\nend`\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("- **recipe/build.sh** - runs `a\nb` more\n", ["recipe/build.sh"]),
+    ("1. a\n# H\nExample: `literal\n2. **recipe/build.sh**\nend`\n", []),
+    ("1. a\n\nText\n\nExample: `literal\n2. **recipe/build.sh**\nend`\n", []),
+    ("Example: ``literal`\n1. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Example: \\`literal\n1. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a \\` b\n1. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Use a ` here\n1. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Use a ` here\n1. **recipe/build.sh**\n2. **recipe/meta.yaml**\n```\n`\n```\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("Example: `literal\n2. **recipe/missing.sh**\nend`\n\n- **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Example: `literal\n```\ncode\n```\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("1. a `literal\n2. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
+    ("1. a\n   1. b `literal\n   2. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
+    ("1. a\n2. b\n\nText\n\n# H\n\n1. c `literal\n2. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
+    ("1. a `x\n\n# H\n\nExample: `literal\n2. **recipe/build.sh**\nend`\n", []),
+    ("1. a\n   1. b\n2. c\n   2. d `literal\n   3. **recipe/build.sh**\n   end`\n", []),
+    ("Title `literal\n---\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n===\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n  --\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n***\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Title `literal\n_ _ _\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a `literal\n---\n3. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a `literal\n   ===\n3. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a `literal\n  - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("- a `literal\n     - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("- a `literal\n\t- **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("1. a `literal\n      - **recipe/build.sh**\n   end`\n", ["recipe/build.sh"]),
+    ("-   a `literal\n    - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("-    a `literal\n      - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("-      a `literal\n    - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
+    ("Example: `a ``b` c\n1. **recipe/build.sh**\nend `\n", ["recipe/build.sh"]),
+    ("Example: ``a ` b ``\n1. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a`` b\n- **recipe/build.sh**\n- **recipe/meta.yaml**\nc``\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("Example: `a ``b` c\n1. **recipe/build.sh**\n`d` e``\n", ["recipe/build.sh"]),
+    ("Example: ``a ` b ``\n1. **recipe/build.sh**\nend`\n\n- **recipe/meta.yaml**\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("# Head `literal\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("2. **recipe/build.sh** `x\n3. **recipe/meta.yaml** y`\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("1. a `x\n\n   para `lit\n2. **recipe/build.sh**\n   end`\n", ["recipe/build.sh"]),
+    ("1. a\nlazy `x\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("- a\n\t1. b `literal\n    2. **recipe/build.sh**\n    end`\n", ["recipe/build.sh"]),
+    ("- outer\n  - Example: `literal\n    # Files\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    ---\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    ***\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    ===\n    2. **recipe/missing.sh**\n    end`\n", ["recipe/missing.sh"]),
+    ("- outer\n  - Example: `literal\n    # Files\n    - **recipe/a.sh** `x\n    - **recipe/b.sh**\n    end`\n", ["recipe/a.sh", "recipe/b.sh"]),
+    ("# Files\n2. **recipe/build.sh** - `literal\n3. **recipe/missing.sh**\nend`\n", ["recipe/build.sh", "recipe/missing.sh"]),
+    ("Example: `literal\n***\n2. **recipe/build.sh** `x\n3. **recipe/missing.sh**\nend`\n", ["recipe/build.sh", "recipe/missing.sh"]),
+    ("- a\n\n  - **recipe/build.sh**\n", ["recipe/build.sh"]),
+])
+def test_a_bold_name_is_collected_where_no_code_span_is_open_across_the_lines(text, names):
+    assert _strong(text) == names
+
+
+def test_a_bold_name_in_a_multiline_code_span_gives_no_claim_where_one_after_it_does(tmp_path, capsys):
+    agents = "Example: `literal\n2. **recipe/missing.sh**\nend`\n\n2. **recipe/gone.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (1, {"recipe/gone.sh": ("path", "fail", 5, "")})
+    code, data = _scan(capsys, _write(tmp_path / "s", {**BASE, "AGENTS.md": agents.replace("\n\n2. **recipe/gone.sh**", "")}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+
+
+@pytest.mark.parametrize("agents, failing", [
+    ("Title `literal\n---\n2. **recipe/missing.sh**\nend`\n", True),
+    ("Example: `literal\n    - **recipe/missing.sh**\nend`\n", False),
+    ("Example: `unmatched ``literal\n2. **recipe/missing.sh**\nend``\n", False),
+])
+def test_a_bold_name_fails_the_scan_where_a_block_boundary_or_unpaired_backticks_leave_it_outside_a_code_span(tmp_path, capsys, agents, failing):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == ((1, {"recipe/missing.sh": ("path", "fail", 3, "")}) if failing else (0, {}))
+
+
+@pytest.mark.parametrize("agents, line", [
+    ("- outer\n  - Example: `literal\n    # Files\n    2. **recipe/missing.sh**\n    end`\n", 4),
+    ("# Files\n2. **recipe/build.sh** - `literal\n3. **recipe/missing.sh**\nend`\n", 3),
+])
+def test_a_missing_bold_name_after_a_nested_or_a_leading_heading_fails_the_scan(tmp_path, capsys, agents, line):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"]) == (1, ("path", "fail", line, ""))
+
+
+def test_an_ordered_line_that_continues_a_paragraph_gives_no_claim_on_the_scan(tmp_path, capsys):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": "Example:\n2. **recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+    code, data = _scan(capsys, _write(tmp_path / "s", {**BASE, "AGENTS.md": "Example:\n1. **recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+
+
+@pytest.mark.parametrize("agents, line", [
+    ("> # Note `\n2. **recipe/missing.sh**\nend`\n", 2),
+    (">> # Note `\n2. **recipe/missing.sh**\nend`\n", 2),
+    ("> # Note `\n\n- **recipe/missing.sh**\nend`\n", 3),
+])
+def test_a_backtick_in_a_quoted_heading_opens_no_code_span_over_a_later_bold_name(tmp_path, capsys, agents, line):
+    assert _strong(agents) == ["recipe/missing.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", line))
+
+
+def test_a_quoted_paragraph_and_its_lazy_continuation_still_pair_their_backticks():
+    assert _strong("> Example: `literal\n- **recipe/build.sh** end`\n") == ["recipe/build.sh"]
+    assert _strong("> Example: `literal\nlazy `\n- **recipe/build.sh**\n") == ["recipe/build.sh"]
+    assert _strong("> Example: `literal\n> more\nlazy `\n\n- **recipe/build.sh**\n") == ["recipe/build.sh"]
+
+
+def test_a_bold_name_in_indented_code_after_a_blank_line_gives_no_claim(tmp_path, capsys):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": "Example:\n\n    - **recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+
+
+def test_a_collected_name_comes_before_the_code_spans_of_its_line_and_takes_the_line_text():
+    pieces = split("- **build.sh** - runs `make`\n", ROOT_FILES)
+    assert pieces.spans == [(1, "build.sh", "- **build.sh** - runs `make`"), (1, "make", "- **build.sh** - runs `make`")]
+    assert pieces.strong == {0}
+
+
+def test_a_dropped_repeat_renumbers_the_bold_names_after_it():
+    pieces = split("- **a/b.sh** `a/b.sh`\n- **c/d.sh**\n", ROOT_FILES)
+    assert [pieces.spans[i][1] for i in sorted(pieces.strong)] == ["a/b.sh", "c/d.sh"]
+
+
+def test_the_issue_repro_deleting_the_bold_name_fails_the_scan(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- **recipe/build.sh** - the Linux build script\n- `recipe/meta.yaml` - the package metadata\n"
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": agents})
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0
+    assert _rows(data) == {"recipe/build.sh": ("path", "ok", 3, "recipe/build.sh"), "recipe/meta.yaml": ("path", "ok", 4, "recipe/meta.yaml")}
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1
+    assert _rows(data)["recipe/build.sh"] == ("path", "fail", 3, "")
+    assert _why(data, "recipe/build.sh") == "recipe/ exists but recipe/build.sh does not"
+
+
+def test_a_baseline_fails_the_deletion_of_a_bold_name(tmp_path, capsys):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": "- **recipe/build.sh** - the build\n"})
+    base = tmp_path / "base.json"
+    _scan(capsys, root, "--out", str(base))
+    assert _rows(json.loads(base.read_text(encoding="utf-8"))) == {"recipe/build.sh": ("path", "ok", 1, "recipe/build.sh")}
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 1 and data["baseline"]["new"] == 1
+    assert [c["baselined"] for c in data["claims"] if c["claim"] == "recipe/build.sh"] == [False]
+
+
+def test_a_bare_bold_name_is_read_in_the_directory_a_parent_item_names(tmp_path, capsys):
+    files = {**BASE, "AGENTS.md": "- `recipe/`\n  - **build.sh** - the build\n  - **meta.yaml** - the metadata\n", "other/build.sh": ""}
+    root = _write(tmp_path / "r", files)
+    rows = _rows(_scan(capsys, root)[1])
+    assert (rows["build.sh"], rows["meta.yaml"]) == (("path", "ok", 2, "recipe/build.sh"), ("path", "ok", 3, "recipe/meta.yaml"))
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _rows(data)["build.sh"][1] == "fail"
+    assert _why(data, "build.sh").startswith("recipe/ exists but recipe/build.sh does not")
+
+
+def test_a_bare_bold_name_is_read_at_the_guidance_files_own_directory_first(tmp_path, capsys):
+    files = {**BASE, "recipe/AGENTS.md": "- **build.sh** - the build\n", "aaa/build.sh": ""}
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", files))[1], "recipe/AGENTS.md")
+    assert rows == {"build.sh": ("path", "ok", 1, "recipe/build.sh")}
+
+
+def test_a_bold_name_next_to_a_code_span_of_a_directory_is_read_there(tmp_path, capsys):
+    files = {**BASE, "AGENTS.md": "- **meta.yaml** in `recipe/`\n", "aaa/meta.yaml": ""}
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", files))[1])
+    assert rows["meta.yaml"] == ("path", "ok_basename", 1, "recipe/meta.yaml")
+
+
+def test_a_bold_name_the_tree_lacks_as_a_bare_name_is_unresolved_not_fail(tmp_path, capsys):
+    files = {**BASE, "AGENTS.md": "- **Node.js** - the runtime\n- **gone.sh** - a script\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    assert code == 0
+    assert _rows(data) == {"Node.js": ("path", "unresolved", 1, ""), "gone.sh": ("path", "unresolved", 2, "")}
+
+
+def test_bold_labels_and_bold_spans_elsewhere_give_no_claim(tmp_path, capsys):
+    agents = ("- **Linux:** build with it\n- **Windows:** the same\n- **Thread safety:** none\n- **Python 3.14 ABI selection:** see below\n"
+              "- **README** - the readme\n- **e.g.** a name\n- **v1.2** - a release\n- **ASP.NET** - a framework\n"
+              "Run **build.sh** in a paragraph, or - **meta.yaml** in a sentence.\n- Run **build.sh** first\n"
+              "```\n- **build.sh** - in a fence\n```\n- `x **build.sh** y`\n")
+    data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}))[1]
+    assert _rows(data) == {}
+
+
+def test_a_match_is_kept_only_for_a_resolved_name_without_braces(tmp_path, capsys):
+    agents = ("- **recipe/build.sh** - resolved\n- **recipe/gone.sh** - missing, after a resolved name\n- **recipe/build.{sh,bat}** - braces\n"
+              "- **recipe/meta.yaml/** - a file the text calls a directory\n")
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "recipe/build.bat": "", "AGENTS.md": agents}))[1])
+    assert rows["recipe/build.sh"] == ("path", "ok", 1, "recipe/build.sh")
+    assert rows["recipe/gone.sh"][1:] == ("fail", 2, "")
+    assert rows["recipe/build.{sh,bat}"][1:] == ("ok", 3, "")
+    assert rows["recipe/meta.yaml/"][1:] == ("fail", 4, "")
+
+
+def test_a_bold_name_is_a_path_never_an_identifier_or_a_command(tmp_path, capsys):
+    agents = "- **make.sh** - a script\n- **MKL_THREADS** - a variable\n- **pytest** - a runner\n- **NPY_INT32/64** - the integers\n"
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}))[1])
+    assert sorted(rows) == ["make.sh"]
+    assert {kind for kind, *_ in rows.values()} == {"path"}
+
+
+@pytest.mark.parametrize("name", ["CI/CD", "I/O", "TCP/IP", "3.11/3.12", "NPY_INT32/64"])
+def test_a_bold_slash_pair_without_a_file_suffix_at_the_head_of_an_item_is_not_collected(name):
+    assert _strong(f"- **{name}** - how we release\n") == []
+
+
+def test_a_bold_slash_pair_gives_no_claim_where_a_directory_of_its_first_part_exists(tmp_path, capsys):
+    files = {**BASE, "CI/run.sh": "", "AGENTS.md": "- **CI/CD** - how we release\n- **I/O** - streams\n- **3.11/3.12** - versions\n- **CI/** - the directory\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {"CI/": ("path", "ok", 4, "CI")})
+
+
+def test_a_bold_name_and_a_code_span_of_the_same_text_on_one_line_give_one_claim(tmp_path, capsys):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": "- **recipe/build.sh** - also `recipe/build.sh`\n- **recipe/meta.yaml** - also `recipe/build.sh`\n"})
+    data = _scan(capsys, root)[1]
+    assert [(c["claim"], c["line"]) for c in data["claims"]] == [("recipe/build.sh", 1), ("recipe/meta.yaml", 2), ("recipe/build.sh", 2)]
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and [c["status"] for c in data["claims"] if c["line"] == 1] == ["fail"]
+
+
+def test_a_bold_name_repeated_by_a_later_code_span_keeps_the_directory_of_its_parent_item(tmp_path, capsys):
+    files = {**BASE, "other/build.sh": "", "AGENTS.md": "- `recipe/`\n  - **build.sh** reads `gone.yaml`; see `build.sh`\n"}
+    root = _write(tmp_path / "r", files)
+    rows = _rows(_scan(capsys, root)[1])
+    assert rows["build.sh"] == ("path", "ok", 2, "recipe/build.sh")
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _rows(data)["build.sh"][1] == "fail" and _why(data, "build.sh").startswith("recipe/ exists but recipe/build.sh does not")
+    assert [c["claim"] for c in data["claims"] if c["line"] == 2] == ["build.sh", "gone.yaml"]
+
+
+def test_a_code_span_after_a_bold_name_in_a_nested_item_is_read_in_the_parent_directory(tmp_path, capsys):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": "- `recipe/`\n  - **build.sh** reads `gone.yaml` and `meta.yaml`\n"})
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    rows = _rows(data)
+    assert code == 1
+    assert rows["build.sh"] == ("path", "ok", 2, "recipe/build.sh")
+    assert rows["gone.yaml"][1] == "fail" and _why(data, "gone.yaml").startswith("recipe/ exists but recipe/gone.yaml does not")
+    assert rows["meta.yaml"] == ("path", "ok_basename", 2, "recipe/meta.yaml")  # a later code span is read outside the list
+
+
+def test_a_bold_workflow_name_gives_no_python_version_claim(tmp_path, capsys):
+    flow = "on: push\njobs:\n  t:\n    strategy: {matrix: {python: ['3.11', '3.12']}}\n    runs-on: ubuntu-latest\n    steps: []\n"
+    files = {**BASE, ".github/workflows/ci.yml": flow, ".github/AGENTS.md": "- **ci.yml** - runs py3.9-3.10\n- `ci.yml` - runs py3.9-3.10\n"}
+    rows = [(c["kind"], c["claim"], c["status"], c["line"]) for c in _scan(capsys, _write(tmp_path / "r", files))[1]["claims"] if c["file"] == ".github/AGENTS.md"]
+    assert sorted(rows) == [("path", "ci.yml", "ok", 1), ("path", "ci.yml", "ok", 2), ("python_versions", "py3.9-3.10", "fail", 2)]
+
+
+def test_a_code_span_that_a_bold_name_replaces_still_anchors_the_workflow_of_a_version_claim(tmp_path, capsys):
+    flow = "on: push\njobs:\n  t:\n    strategy: {matrix: {python: ['3.11', '3.12']}}\n    runs-on: ubuntu-latest\n    steps: []\n"
+    files = {**BASE, ".github/workflows/ci.yml": flow, ".github/AGENTS.md": "- **ci.yml** - also `ci.yml`, runs py3.9-3.10\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    rows = [(c["kind"], c["claim"], c["status"]) for c in data["claims"] if c["file"] == ".github/AGENTS.md"]
+    assert (code, sorted(rows)) == (1, [("path", "ci.yml", "ok"), ("python_versions", "py3.9-3.10", "fail")])
+
+
+def test_a_code_span_that_repeats_a_dropped_bold_name_is_kept_as_a_claim(tmp_path, capsys):
+    agents = "Example: ``literal\n2. **recipe/missing.sh** end``; see `recipe/missing.sh`\n"
+    assert split(agents, ROOT_FILES).spans == [(2, "recipe/missing.sh", agents.splitlines()[1])]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (1, {"recipe/missing.sh": ("path", "fail", 2, "")})
+
+
+def test_a_repeat_of_a_bold_name_is_the_first_code_span_of_its_item_and_a_later_span_is_read_outside_the_list(tmp_path, capsys):
+    files = {**BASE, "other/gone.yaml": "", "AGENTS.md": "- `recipe/`\n  - **build.sh** - also `build.sh`; see `gone.yaml`\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    rows = _rows(data)
+    assert (code, rows["build.sh"], rows["gone.yaml"]) == (0, ("path", "ok", 2, "recipe/build.sh"), ("path", "ok_basename", 2, "other/gone.yaml"))
+    files["AGENTS.md"] = "- `recipe/`\n  - **build.sh** - also `meta.yaml`, `build.sh`; see `gone.yaml`\n  - `gone.yaml`\n"
+    code, data = _scan(capsys, _write(tmp_path / "s", files), "--fail-on", "fail")
+    assert _rows(data)["meta.yaml"] == ("path", "ok", 2, "recipe/meta.yaml")  # a span before the repeat is the first one
+    assert [(c["claim"], c["line"], c["status"]) for c in data["claims"] if c["claim"] == "gone.yaml"] == [("gone.yaml", 2, "ok_basename"), ("gone.yaml", 3, "fail")]
+
+
+def test_a_closed_nested_item_does_not_make_an_over_indented_bold_name_a_claim(tmp_path, capsys):
+    agents = "- outer\n  - inner\n\n  paragraph\n\n      - **recipe/missing.sh**\n"
+    assert _strong(agents) == []
+    assert _strong("- outer\n  - inner\n\n    paragraph\n\n        - **recipe/missing.sh**\n") == []
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+    assert _strong("- outer\n  - inner\n\n    paragraph\n\n      - **recipe/missing.sh**\n") == ["recipe/missing.sh"]
+
+
+def test_a_backtick_in_indented_code_opens_no_code_span_over_a_later_bold_name(tmp_path, capsys):
+    agents = "    literal `\n2. **recipe/missing.sh**\nend`\n"
+    assert _strong(agents) == ["recipe/missing.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+    assert _strong("- item\n\n      literal `\n  2. **recipe/missing.sh**\n  end`\n") == ["recipe/missing.sh"]
+    assert _strong("text\n    literal `\n2. **recipe/missing.sh**\nend`\n") == []
+    assert _strong("    literal `\nplain\n1. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
+    assert _strong("- outer\n     - deep\n\n      literal `\n2. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
+
+
+def test_a_fence_in_a_nested_item_leaves_the_enclosing_items_open_for_a_later_bold_name(tmp_path, capsys):
+    agents = "- outer\n  - `recipe/`\n\n    ```text\n    example\n    ```\n\n    - **missing.sh**\n"
+    assert _strong(agents) == ["missing.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["missing.sh"][:3]) == (1, ("path", "fail", 8))
+    assert _strong("- outer\n  - `recipe/`\n\n    ```text\n    example\n    ```\n\n- **missing.sh**\n") == ["missing.sh"]
+    assert _strong("- outer\n  - x\n```text\nexample\n```\n\n    - **missing.sh**\n") == []
+
+
+@pytest.mark.parametrize("text", [
+    "1. Files\n 2. **recipe/missing.sh**\n",
+    "1. Files\n  2. **recipe/missing.sh**\n",
+    "- outer\n  1. Files\n   2. **recipe/missing.sh**\n",
+    "1. Files\n 2. x\n2. **recipe/missing.sh**\n",
+    "1. Files\n 1) x\n  2) **recipe/missing.sh**\n",
+])
+def test_an_ordered_sibling_indented_less_than_the_content_of_its_item_opens_an_item(text):
+    assert _strong(text) == ["recipe/missing.sh"]
+
+
+@pytest.mark.parametrize("text", [
+    "1. Files\n 2) **recipe/missing.sh**\n",
+    "Files\n 2. **recipe/missing.sh**\n",
+    "1. Files\n    2. **recipe/missing.sh**\n",
+])
+def test_an_ordered_line_that_is_no_sibling_of_an_open_item_continues_its_paragraph(text):
+    assert _strong(text) == []
+
+
+@pytest.mark.parametrize("text, names", [
+    ("- # Files\n  2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("1. ## Files\n   2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("- #\n  2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("- #Files\n  2. **recipe/missing.sh**\n", []),
+    ("- Files\n  2. **recipe/missing.sh**\n", []),
+])
+def test_a_heading_that_opens_a_list_item_leaves_no_paragraph_open_for_an_ordered_name(text, names):
+    assert _strong(text) == names
+
+
+def test_a_missing_bold_name_after_a_heading_that_opens_an_item_fails_the_scan(tmp_path, capsys):
+    agents = "- # Files\n  2. **recipe/missing.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+
+
+def test_a_missing_bold_name_in_an_ordered_sibling_indented_differently_fails_the_scan(tmp_path, capsys):
+    agents = "1. Files\n 2. **recipe/missing.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+
+
+@pytest.mark.parametrize("text, names", [
+    ("-     **recipe/missing.sh**\n", []),
+    ("1.     **recipe/missing.sh**\n", []),
+    ("-\t\t**recipe/missing.sh**\n", []),
+    ("-    **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("-\t**recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("- a\n  -     **recipe/missing.sh**\n", []),
+    ("-\ta\n    - **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+])
+def test_a_bold_name_after_five_columns_of_padding_is_indented_code_and_no_name(text, names):
+    assert _strong(text) == names
+
+
+def test_a_bold_name_in_indented_code_after_a_marker_gives_no_claim_on_the_scan(tmp_path, capsys):
+    agents = "-     **recipe/missing.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+    code, data = _scan(capsys, _write(tmp_path / "t", {**BASE, "AGENTS.md": "-\t\t**recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+
+
+NAME = "**recipe/missing.sh**"
+NO_PARAGRAPH = ["{m}", "{m} ***", "{m} - - -", "{m}     example", "{m} # H", "{m} >", "{m} >***", "{m} > # H", "{m} >     code", "{m} - ", "{m} - ***", "{m} > > "]
+PARAGRAPH = ["{m} x", "{m} - x", "{m} ``` x ```"]  # the last is inline code; a fence opener holds the next line or ends with its item (OPENS, NO_ITEM)
+QUOTED = ["{m} > x", "{m} - > x"]  # the quote on the opening line ends at the item, as markdown-it reads it, and no paragraph is open outside it
+
+
+def _after(head: str, first: str, nxt: str, nested: bool) -> str:
+    return head.format(m=first) + "\n" + (" " * (len(first) + 1) if nested else "") + f"{nxt} {NAME}\n"
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("nxt", ["2.", "3)"])
+@pytest.mark.parametrize("first", ["-", "2.", "2)"])
+@pytest.mark.parametrize("head", NO_PARAGRAPH + QUOTED)
+def test_an_item_line_with_no_paragraph_leaves_an_ordered_name_after_it_a_name(head, first, nxt, nested):
+    assert _strong(_after(head, first, nxt, nested)) == ["recipe/missing.sh"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("nxt", ["2.", "3)"])
+@pytest.mark.parametrize("head", PARAGRAPH)
+def test_an_item_line_that_opens_a_paragraph_makes_an_ordered_name_after_it_text(head, nxt, nested):
+    assert _strong(_after(head, "-", nxt, nested)) == []
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Files\n1.\n2. **recipe/missing.sh**\n", []),
+    ("Files\n-\n- **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("1. Files\n2.\n3. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("1. Files\n2.\n   3. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("-\n  -\n  2. **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+])
+def test_an_empty_item_opens_no_paragraph_and_interrupts_one_only_as_a_sibling(text, names):
+    assert _strong(text) == names
+
+
+@pytest.mark.parametrize("text, parents", [
+    ("-\n - x\n", {}),
+    ("-\n  - x\n", {2: [1]}),
+    ("2.\n  3. x\n", {}),
+    ("2.\n   3. x\n", {2: [1]}),
+])
+def test_an_item_with_an_empty_opening_line_holds_the_items_at_its_content_column(text, parents):
+    assert split(text).parents == parents
+
+
+@pytest.mark.parametrize("agents, line", [
+    ("2.\n3. **recipe/missing.sh**\n", 2),
+    ("2)\n3) **recipe/missing.sh**\n", 2),
+    ("- ***\n  2. **recipe/missing.sh**\n", 2),
+    ("- ***\n  2) **recipe/missing.sh**\n", 2),
+    ("-     example\n2. **recipe/missing.sh**\n", 2),
+    ("-     example\n2) **recipe/missing.sh**\n", 2),
+    ("- - -\n  2. **recipe/missing.sh**\n", 2),
+    ("- >\n  2. **recipe/missing.sh**\n", 2),
+])
+def test_a_missing_bold_name_after_an_item_line_with_no_paragraph_fails_the_scan(tmp_path, capsys, agents, line):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", line))
+
+
+# Each agrees with markdown-it-py: a name is read where the item is a list item there, none where the line is text or indented code.
+OPENS = [
+    "-\n    - **recipe/missing.sh**\n",  # an empty item holds a nested item at its content column
+    "===\n- **recipe/missing.sh**\n",
+    "- 1. Files\n  2. **recipe/missing.sh**\n",  # the ordered item opened on the line of its bullet has a sibling
+    "- 2) Files\n  3) **recipe/missing.sh**\n",
+    "- - 1. Files\n    2. **recipe/missing.sh**\n",
+    "> 1. quoted\n2. **recipe/missing.sh**\n",  # an item ends the quote, as markdown-it reads it, and 2. starts a list outside it
+    "> a\n2. **recipe/missing.sh**\n",
+    "> 1. quoted\ncontinued\n3. **recipe/missing.sh**\n",  # the lazy line stays in the quote, and the item ends it
+    "> - quoted\n- **recipe/missing.sh**\n",
+    "> -\n    foo\n2. **recipe/missing.sh**\n",  # an empty item holds no paragraph for the next line to continue: the quote ends, and foo is indented code
+    "para\n> quote\n2. **recipe/missing.sh**\n",  # a quote after text: the next line leaves it, with no paragraph of the text open
+    "- a\n  > b\n\n    - **recipe/missing.sh**\n",  # a quote inside an item leaves the item open
+    "- > 1. a\n  2. **recipe/missing.sh**\n",  # the quote on the item's opening line ends at the next line, which is no paragraph text
+    "- > - a\n  > b\n\n    - **recipe/missing.sh**\n",
+    "Title\n--\n2. **recipe/missing.sh**\n",  # a setext underline is one character repeated
+    "Title\n==\n2. **recipe/missing.sh**\n",
+    "- ```text\n  x\n  ```\n- **recipe/missing.sh**\n",  # the closing run ends a fence an item opened
+    "- ```text\n  x\n  ```\n  - **recipe/missing.sh**\n",
+    "- ```\n  x\n- **recipe/missing.sh**\n",  # a sibling item ends the unclosed fence with its item
+    "- ```\n3) **recipe/missing.sh**\n",  # so does an ordered line at the margin: a fence is no paragraph for it to interrupt
+    "- ```x``` y\n  - **recipe/missing.sh**\n",  # a backtick in the info string: inline code, no fence
+    "- Files\n  =\n  2. **recipe/missing.sh**\n",  # an underline at the item's content column ends the paragraph
+    "- ```text\n     ```\n  - **recipe/missing.sh**\n",  # a closing run three columns past the item's content still closes
+    "- ```text\n  \t ```\n  - **recipe/missing.sh**\n",  # a tab counts to the next stop of four: the same three columns
+    "- - **recipe/missing.sh**\n",  # a name after the markers of nested items opened on one line
+    "1. - **recipe/missing.sh**\n",
+    "- 1) **recipe/missing.sh**\n",
+]
+NO_ITEM = [
+    "===\n2. **recipe/missing.sh**\n",  # no paragraph for the underline: it is text, and 2. cannot interrupt it
+    "-\n===\n2. **recipe/missing.sh**\n",
+    "text\n-\n    - **recipe/missing.sh**\n",  # an underline: the heading ends the paragraph, and the line is indented code
+    "> - quoted item\n\n    - **recipe/missing.sh**\n",  # the quote ended at the blank line, and its item with it
+    "> - a\n> - b\n\n    - **recipe/missing.sh**\n",
+    "> - a\ncontinued\n\n    - **recipe/missing.sh**\n",
+    "> - a\n  ```\n  x\n  ```\n    - **recipe/missing.sh**\n",  # a fence outside the quote ends it
+    "> - a\n  # H\n    - **recipe/missing.sh**\n",  # a heading is no lazy line: it ends the quote
+    "> - a\n  ***\n    - **recipe/missing.sh**\n",
+    "> -\nfoo\n2. **recipe/missing.sh**\n",  # no paragraph of the quote is open, so foo is no lazy line: it opens a paragraph outside it
+    "- > - a\n\n      - **recipe/missing.sh**\n",  # an item opened in a quote on the opening line ends with the quote
+    "Title\n-=\n2. **recipe/missing.sh**\n",  # `-=` and `=-` are text, no underline, so 2. continues the paragraph
+    "Title\n=-\n2. **recipe/missing.sh**\n",
+    "- ```text\n  - **recipe/missing.sh**\n  ```\n",  # a fence opened on an item's own line holds its lines
+    "1. ~~~\n   - **recipe/missing.sh**\n   ~~~\n",
+    "- ```\n\n  - **recipe/missing.sh**\n  ```\n",
+    "- - ```\n    - **recipe/missing.sh**\n    ```\n",
+    "- ````\n  ```\n  - **recipe/missing.sh**\n  ````\n",  # a shorter run does not close it
+    "- ```\n  3) **recipe/missing.sh**\n",
+    "- Files\n =\n  2. **recipe/missing.sh**\n",  # an underline short of the item's content column is a lazy line, and 2. cannot interrupt it
+    "- a\n  - b\n   =\n    2. **recipe/missing.sh**\n",  # short of the innermost item's column, though past the outer one's
+    "- ```text\n      ```\n  - **recipe/missing.sh**\n  ```\n",  # a closing run four columns past the item's content is fence content
+    "-\n x\n    - **recipe/missing.sh**\n",  # text short of an empty item's content ends it, and the next line continues that text
+    "-\n===\n    - **recipe/missing.sh**\n",
+    "- #\n x\n    - **recipe/missing.sh**\n",
+    "- -     **recipe/missing.sh**\n",  # five columns after the nested marker: indented code
+]
+
+
+@pytest.mark.parametrize("text", OPENS)
+def test_a_name_is_read_where_an_item_opens_after_an_empty_item_a_nested_marker_a_quote_or_a_text_line(text):
+    assert _strong(text) == ["recipe/missing.sh"]
+
+
+@pytest.mark.parametrize("text", NO_ITEM)
+def test_a_name_is_no_claim_where_a_line_is_text_or_indented_code_after_an_underline_or_a_quote(text):
+    assert _strong(text) == []
+
+
+@pytest.mark.parametrize("agents, code", [(text, 1) for text in OPENS] + [(text, 0) for text in NO_ITEM])
+def test_a_missing_bold_name_fails_the_scan_only_where_markdown_it_reads_an_item(tmp_path, capsys, agents, code):
+    got, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (got, "recipe/missing.sh" in _rows(data)) == (code, bool(code))
+
+
+@pytest.mark.parametrize("text, lang, lines", [
+    ("- ```Bash\n  make x\n\n  make y\n  ```\n- after\n", "bash", [(2, "  make x"), (3, ""), (4, "  make y")]),  # to its closing run
+    ("1. ~~~\n   make x\nafter\n", "", [(2, "   make x")]),  # to the first line that leaves the item
+])
+def test_a_fence_opened_on_an_items_own_line_is_a_fence_with_its_lines(text, lang, lines):
+    fences = split(text).fences
+    assert [(f.line, f.lang, f.lines) for f in fences] == [(1, lang, lines)]
+
+
+def test_a_fence_opened_in_a_block_quote_on_an_items_own_line_is_not_read_as_the_items_fence():
+    assert split("- > ```\n  > x\n").fences == []
+
+
+def test_a_tab_after_a_marker_that_is_indented_stops_at_the_next_tab_stop_of_four():
+    assert _strong("- x\n    -\t**recipe/missing.sh**\n") == ["recipe/missing.sh"]

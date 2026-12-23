@@ -100,6 +100,7 @@ CI also holds a PR to:
 `dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
 Use `dokimi scan choice --help` for training-only and web-search visibility scans.
 Use `dokimi scorecard build --help` to combine saved AI-Ready evidence into the release and component cards.
+Use `dokimi scorecard import-sandbox --help` to import a saved Sandbox v0.4 scan one delivery profile at a time.
 Use `dokimi scorecard findings --help` to combine release, Choice and agent evidence into grouped findings. Use `--findings` to link the report to a card and `dokimi recheck --help` to verify a selected check.
 For a live agent retest, pass `--tasks` and `--out-dir` to `dokimi recheck` with the original mode and model route. The independent checker and its controls decide the outcome.
 
