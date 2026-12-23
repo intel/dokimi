@@ -10,8 +10,8 @@ is left out: its file name depends on the platform; #2113), the output of a Meso
 for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
 list built elsewhere is skipped; a call belongs to the generator assigned last before it; ``preserve_path_from:
 meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), and the ``out`` and ``outs`` names of a Bazel
-BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), the ``<basename>.c`` (``.cpp`` with
-``override_options: ['cython_language=cpp']``) Cython writes for each literal ``.pyx`` source of a Meson ``extension_module`` (#1735), and the files the root
+BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), the ``<file name>.c`` (``_impl.pyx.c``; ``.cpp`` with
+``override_options: ['cython_language=cpp']``) Meson's Cython step writes for each literal ``.pyx`` source of a Meson ``extension_module`` (#1735), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
 root, whatever ``build-backend`` names. A table or value of the wrong shape adds nothing. A leading
@@ -261,17 +261,17 @@ def _meson_executable(file: str, args: list[Token]) -> list[Output | None]:
 
 
 def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
-    """``extension_module('m', 'src/m.pyx', ...)`` has Cython write ``m.c`` for each literal ``.pyx`` source (#1735).
+    """``extension_module('m', 'src/m.pyx', ...)`` has Meson write ``m.pyx.c`` for each literal ``.pyx`` source (#1735).
 
-    The name is the source's file name without ``.pyx``; ``override_options: ['cython_language=cpp']`` makes it ``.cpp``,
-    else ``.c``. A source that is a variable, a call or a concatenation (``['a.pyx'] + x``) is skipped, and so is any other suffix.
+    The name is the source's file name with ``.c`` added: Meson's Cython step keeps the ``.pyx``. ``override_options:
+    ['cython_language=cpp']`` makes it ``.cpp``. A source that is a variable, a call or a concatenation (``['a.pyx'] + x``) is skipped, and so is any other suffix.
     """
     pieces = _pieces(args)
     options = next((p[2:] for p in pieces if len(p) > 2 and p[0][0] == "override_options" and p[1][0] == ":"), [])
     suffix = ".cpp" if any(_str(s) == "cython_language=cpp" for s in _strings(options)) else ".c"
     name = _str(args[0]) if args and (len(args) == 1 or args[1][0] == ",") else None
-    sources = [(posixpath.splitext(posixpath.basename(str(_str(s)))), s[1]) for p in pieces[1:] for s in _strings(p)]
-    return [_output(file, base + suffix, line, "extension_module", name or "") for (base, ext), line in sources if ext == ".pyx"]
+    sources = [(posixpath.basename(str(_str(s))), s[1]) for p in pieces[1:] for s in _strings(p)]
+    return [_output(file, base + suffix, line, "extension_module", name or "") for base, line in sources if base.endswith(".pyx") and base != ".pyx"]
 
 
 def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
@@ -541,18 +541,17 @@ BUILD_DIRS = ("build", "_build", "builddir", "out")  # the build directory of a 
 def _below_build_dir(scan: Any, base: str, path: str) -> str:
     """``path``, which starts with the directory ``base``, without the build directory right below ``base``, or ``""`` when it has none (#2121).
 
-    The directory is the shortest leading one a tracked ``.gitignore`` ignores (not the path itself) that no directory
-    of the tree starts, else a first segment below ``base`` of :data:`BUILD_DIRS` that the tree does not hold, a link
-    to a directory included. What is left stays below ``base``, where the build file of that directory declares its outputs.
+    The directory is the first segment below ``base`` when a tracked ``.gitignore`` ignores it (not the path itself) and the
+    tree holds no such directory, else when it is one of :data:`BUILD_DIRS` and the tree does not hold it, a link
+    to a directory included. An ignored directory deeper down (``gen/`` ignores ``build/gen``) is no build directory. What is left stays below ``base``, where the build file of that directory declares its outputs.
     A path that is only that directory has nothing left to name an output.
     """
     if base and not path.startswith(base + "/"):
         return ""
     under = path[len(base) + 1:] if base else path
     found, first = scan.gitignore().ignored_at(path, False), under.split("/")[0]  # mutation-ok[flip-bool]: the flag reads only the last segment, and a match there is dropped by `found[1] != path`
-    head = found[1] if found and found[1] != path and found[1].startswith(f"{base}/" if base else "") else ""
-    parts = head[len(base) + 1:].split("/") if head and base else head.split("/")
-    if head and any(scan._is_dir(posixpath.join(base, *parts[:i])) for i in range(1, len(parts) + 1)):  # mutation-ok[drop-clause]: an empty head is "" again after the reset, so `head and` only skips the lookups
+    head = found[1] if found and found[1] != path and found[1] == posixpath.join(base, first) else ""
+    if head and scan._is_dir(head):  # mutation-ok[drop-clause]: an empty head is "" again after the reset, so `head and` only skips the lookup
         head = ""
     head = head or (posixpath.join(base, first) if first in BUILD_DIRS and not scan._is_dir(posixpath.join(base, first)) else "")
     rest = path[len(head) + 1:] if head and path.startswith(head + "/") else ""

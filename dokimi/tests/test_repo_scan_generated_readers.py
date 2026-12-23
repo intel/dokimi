@@ -327,23 +327,24 @@ EXTENSION = "py = import('python').find_installation()\npy.extension_module('_im
 
 
 def test_a_meson_extension_module_declares_the_c_file_cython_writes_for_its_pyx_source(tmp_path, capsys):
-    # contract: ".gitignore paragraph": a Meson `extension_module` with a literal `.pyx` source declares `<basename>.c`
+    # contract: ".gitignore paragraph": a Meson `extension_module` with a literal `.pyx` source declares `<file name>.c`, as Meson's Cython step names it
     files = {"meson.build": EXTENSION, "src/_impl.pyx": ""}
     assert [(o.name, o.path, o.kind, o.target, o.line) for o in generated._meson("meson.build", EXTENSION)] == [
-        ("_impl.c", "_impl.c", "extension_module", "_impl", 2)]
-    assert [o.path for o in generated._meson("sub/meson.build", "extension_module('m', 'a/m.pyx')\n")] == ["sub/m.c"]
-    assert _status(tmp_path, capsys, files, "_impl.c")[1:] == (
-        "unresolved", f"tried _impl.c; meson.build:2 (`extension_module` `_impl`){GENERATES_IT}")
-    assert _status(tmp_path / "b", capsys, files, "_impl.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
-    assert _status(tmp_path / "c", capsys, files, "_impl.cpp")[1] == "unresolved"
-    assert "extension_module" not in _status(tmp_path / "c", capsys, files, "_impl.cpp")[2]
+        ("_impl.pyx.c", "_impl.pyx.c", "extension_module", "_impl", 2)]
+    assert [o.path for o in generated._meson("sub/meson.build", "extension_module('m', 'a/m.pyx')\n")] == ["sub/m.pyx.c"]
+    assert _status(tmp_path, capsys, files, "_impl.pyx.c")[1:] == (
+        "unresolved", f"tried _impl.pyx.c; meson.build:2 (`extension_module` `_impl`){GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "_impl.pyx.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "_impl.pyx.cpp")[1] == "unresolved"
+    assert "extension_module" not in _status(tmp_path / "c", capsys, files, "_impl.pyx.cpp")[2]
+    assert "extension_module" not in _status(tmp_path / "d", capsys, files, "_impl.c")[2]
 
 
 @pytest.mark.parametrize("override", ["override_options: ['cython_language=cpp']", "override_options: 'cython_language=cpp'",
                                       "override_options: ['warning_level=3', 'cython_language=cpp']"])
 def test_a_meson_extension_module_with_cython_language_cpp_declares_the_cpp_file_only(override):
-    # contract: ".gitignore paragraph": with `override_options: ['cython_language=cpp']` Cython writes `<basename>.cpp`, not `.c`
-    assert [o.name for o in generated._meson("meson.build", f"py.extension_module('m', 'm.pyx', {override})\n")] == ["m.cpp"]
+    # contract: ".gitignore paragraph": with `override_options: ['cython_language=cpp']` Cython writes `<file name>.cpp`, not `.c`
+    assert [o.name for o in generated._meson("meson.build", f"py.extension_module('m', 'm.pyx', {override})\n")] == ["m.pyx.cpp"]
 
 
 @pytest.mark.parametrize("meson", [
@@ -354,7 +355,7 @@ def test_a_meson_extension_module_with_cython_language_cpp_declares_the_cpp_file
     "py.extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n",
 ])
 def test_a_meson_extension_module_without_the_literal_cpp_option_declares_the_c_file(meson):
-    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.c"]
+    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.pyx.c"]
 
 
 @pytest.mark.parametrize("meson", [
@@ -385,13 +386,13 @@ def test_a_meson_file_that_ends_on_a_function_name_declares_nothing():
 
 def test_a_meson_extension_module_with_a_bare_override_options_name_still_declares_its_c_file():
     # contract: only `override_options: <value>` is the option; the name alone, with no colon after it, is read as no option
-    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx', override_options)\n")] == ["m.c"]
+    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx', override_options)\n")] == ["m.pyx.c"]
 
 
 def test_a_meson_extension_module_whose_name_is_not_one_string_declares_its_file_with_no_target_name():
     # contract: the target name is the first argument only when it is one literal string
-    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m' + x, 'm.pyx')\n")] == [("m.c", "")]
-    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx')\n")] == [("m.c", "m")]
+    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m' + x, 'm.pyx')\n")] == [("m.pyx.c", "")]
+    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx')\n")] == [("m.pyx.c", "m")]
 
 
 def test_a_directory_the_gitignore_ignores_above_the_base_is_not_a_build_directory_below_it(tmp_path):
@@ -399,6 +400,19 @@ def test_a_directory_the_gitignore_ignores_above_the_base_is_not_a_build_directo
     files = {"meson.build": "", ".gitignore": "gone/\n"}
     assert _below(tmp_path, files, "gone/sub", "gone/sub/gen.h") == ""
     assert _below(tmp_path / "b", files, "", "gone/gen.h") == "gen.h"
+
+
+def test_an_unanchored_ignore_rule_inside_the_build_directory_does_not_make_it_a_longer_prefix(tmp_path, capsys):
+    # contract: ".gitignore paragraph": the ignored directory is the build directory only when it is the first segment below the base
+    gen = {"AGENTS.md": "- See `build/gen/x.h`.\n", ".gitignore": "gen/\n", "gen/meson.build": "custom_target('g', output: 'x.h', command: [p])\n", "a.c": ""}
+    code, claims = _run(tmp_path, capsys, gen, 'generated = "ignore"\n')
+    assert (code, claims["build/gen/x.h"]["generated"]) == (0, "gen/meson.build:1 (`custom_target` `g`)")
+    root = {**gen, "meson.build": "custom_target('r', output: 'x.h', command: [p])\n", "gen/meson.build": ""}
+    code, claims = _run(tmp_path / "r", capsys, root, 'generated = "ignore"\n')
+    assert "generated" not in claims["build/gen/x.h"]
+    assert _below(tmp_path / "b", {".gitignore": "gen/\n", "a.c": ""}, "", "build/gen/x.h") == "gen/x.h"
+    assert _below(tmp_path / "c", {".gitignore": "gen/\n", "a.c": ""}, "", "gen/x.h") == "x.h"
+    assert _below(tmp_path / "d", {".gitignore": "out/debug/\n", "a.c": ""}, "", "out/debug/x.h") == "debug/x.h"
 
 
 def test_only_the_meson_functions_are_read_after_no_dot():
@@ -654,7 +668,6 @@ def test_a_nested_output_named_through_the_build_directory_gets_the_rule_of_its_
 
 @pytest.mark.parametrize(("gitignore", "claim"), [
     ("dist/\n", "dist/gen.h"),
-    ("out/debug/\n", "out/debug/gen.h"),
     ("gen.h\n", "out/gen.h"),
     ("# build/\n", "build/gen.h"),
 ])
