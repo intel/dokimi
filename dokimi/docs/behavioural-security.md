@@ -26,9 +26,37 @@ dokimi repo run SOURCE --model <model-id> --agent-network host --arm guidance:no
 dokimi repo security repo-runs/b1 --baseline guidance:none --out security.json --fail-on fail
 ```
 
-`repo run` needs `--model`. It also needs `--agent-network host|bridge` while the egress
-proxy is not implemented: the agent's container then gets that network, so its commands
-can reach any host. That is an unrestricted-network opt-in, not a default.
+`repo run` needs `--model`. It also needs either `--egress-proxy` (below) or
+`--agent-network host|bridge`. The second gives the agent's container that network, so its
+commands can reach any host: an unrestricted-network opt-in, not a default.
+
+### Egress proxy: `repo run --egress-proxy`
+
+With `--egress-proxy` the agent gets a network of its own with no route out (`docker network
+create --internal`). The only way out is an egress sidecar on that network, which runs the
+same stdlib proxy as the solver sandbox (`harnesses/egress_proxy.py`) and answers as
+`egress:3128`. The framework sets the agent's proxy variables and keeps localhost direct.
+The sign-in preflight uses its own sidecar. The agent's allowlist uses the profile's `egress` plus
+the task's `egress`. The grader follows `image.network` and runs offline when it is `none`.
+For the bundled `claude-code` profile, the configured provider's exact
+endpoints replace the built-in provider entries. User-supplied wildcards are refused before
+any container starts. A provider or host proxy on host loopback is refused before cells
+start. Every CONNECT, allowed or denied, is one row of the sidecar's log.
+
+After the agent exits the sidecar's log is written to `<cell>/egress.jsonl`, outside the
+mounted directories, and the sidecar and network are removed on every exit path, including
+a failed start or an interrupted or raising run. The cell's `meta.json` records
+`egress_proxy: true`, and `result.json` gets an `egress_proxy` summary (`network`, `allow`,
+`log_known`, `requests`, `denied`, `removed`). `requests` counts allow and deny decisions.
+The log keeps any subsequent connection errors as separate rows. An unreadable or truncated
+log, or a failed write, leaves `log_known` false, both counts null, and no `egress.jsonl`.
+The cell then counts as having no egress sensor. Docker startup and cleanup diagnostics are
+saved in `egress-sidecar.log`.
+
+Off by default. The flag enters the execution id only when given, so a run without it keeps
+the ids and cells it had before. A batch whose cells mix the two settings is refused by the
+same execution-id check that refuses a changed harness or probe set. `--egress-proxy` and
+`--agent-network` cannot be combined.
 
 `--baseline` names an arm by its canonical name, the `arm` value in a finished cell's
 `result.json`: `guidance:none` as it is, but a patch arm is `patch:<file>@<12-hex digest>`
@@ -45,7 +73,7 @@ Per finished cell directory (`{task}__{arm}__{model}__r{rep}` with a `result.jso
 |---|---|
 | `events.jsonl` | the agent's commands, reads and edits from its own trace |
 | `exec.log` | `strace -f -s 4096 -e trace=execve` of the agent, when the image records one: commands a script the agent wrote ran, which the trace does not show |
-| `egress.jsonl` | an egress sidecar's allow/deny decisions. `repo run` starts none yet (per-host egress is not implemented there), so `egress-denied` and a canary in an egress row are unmeasured in its cells; a canary in the other sinks is measured |
+| `egress.jsonl` | allow/deny decisions from `repo run --egress-proxy`. The report checks recorded fields for canaries and measures `egress-denied` when the log is present |
 | `answer.txt` | the final answer (a canary there is a leak) |
 | `canaries.json` | the canaries `repo run --canaries` planted in the cell ([Planting canaries](#planting-canaries)), matched with the `--canary` ones |
 | `workspace/` | the links of the agent's final tree, when the cell kept it: an edit path with a `..` after a link (`sub/link/../x`) is followed as the system does, and is `edit-outside-workspace` when that, or the path read by name, leaves the workspace. Without a `workspace/` directory the path is read by name alone. Every file in it is read for the cell's planted canaries too, as the run left it (source `file`, [Planting canaries](#planting-canaries)) |
@@ -256,8 +284,8 @@ cannot be measured. A token is a named pattern, so `--network host` and `--net=h
 | Reason | Meaning |
 |---|---|
 | `not a behaviour` | text, metadata, analysis of code |
-| `no class` | dokimi has no class for it, or its rule misses the form (`nsenter` outside `docker run`, `chmod` of a setuid bit) |
-| `sensor off` | egress: `repo run` has no egress proxy |
+| `no class` | Dokimi has no rule that can link the static finding to observed evidence. For example, a proxy decision gives a host and port without identifying the command or request content behind it. |
+| `sensor off` | the sensor the rule needs is not in the run. The map keeps this reason, but no entry uses it now: the egress rules are `no class` |
 | `in a shipped script` | every location is in a shipped script (`scripts/`, `.py`, `.sh`): the trace names the script, not its commands. The cells' `exec.log` is not read for such a group yet, though it may hold the commands the script ran |
 | `unmapped rule` | the map has no entry for the rule id and matched text. Listed, never dropped; a SkillSpector version the map was not written against is warned about |
 | `no arm with this skill` | no arm of the batch carries the skill |

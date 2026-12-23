@@ -414,8 +414,8 @@ next release.
 Entry points: `python cli.py repo {scan,fetch,reach,budget,run,report}` (manifest check: `eval check --schema-only`; replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
 (`python cli.py repo --help` is the current list). The interface a repository
 codes against is [repo-evaluation-contract.md](repo-evaluation-contract.md).
-Its core is implemented, but the per-host egress proxy (§2) is not, so
-`repo run` needs `--agent-network` for an agent that must reach its model.
+`repo run --egress-proxy` lets the agent reach allowlisted hosts, including its
+model endpoint. Grading follows the image's network policy.
 
 ## Exploration quality
 

@@ -49,7 +49,6 @@ _HEADER_LIMIT = 16384
 
 _BASE_URL_VARS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
                   "ANTHROPIC_FOUNDRY_BASE_URL")
-_LOOPBACK = ("localhost", "127.", "::1", "0.0.0.0")  # nosec B104 - prefixes to detect, not a bind
 
 
 def _entry(host: str, port: object) -> str:
@@ -110,10 +109,28 @@ def llm_hosts(env: dict[str, str]) -> list[str]:
     return sorted(set(entries))
 
 
-def loopback_base_urls(env: dict[str, str]) -> list[str]:
+def loopback_base_urls(env: dict[str, str], *, endpoint_env: str | None = None) -> list[str]:
     """Base URLs on the host's loopback, which no container network can reach."""
-    return [env[v] for v in _BASE_URL_VARS
-            if env.get(v) and (urlsplit(env[v]).hostname or "").startswith(_LOOPBACK)]
+    names = dict.fromkeys((*_BASE_URL_VARS, endpoint_env)) if endpoint_env else _BASE_URL_VARS
+    return [env[v] for v in names if env.get(v) and _is_loopback_url(env[v])]
+
+
+def loopback_host_proxy_urls(env: dict[str, str]) -> list[str]:
+    """HTTP and HTTPS proxy URLs that name the host's loopback."""
+    return [url for name, url in env.items()
+            if name.lower() in ("https_proxy", "http_proxy") and url and _is_loopback_url(url)]
+
+
+def _is_loopback_url(url: str) -> bool:
+    host = (urlsplit(url if "://" in url else "http://" + url).hostname or "").rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    mapped = getattr(addr, "ipv4_mapped", None) or addr
+    return mapped.is_loopback or mapped.is_unspecified
 
 
 def normalize_entry(entry: str) -> str:
