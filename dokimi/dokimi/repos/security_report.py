@@ -43,6 +43,25 @@ def _coverage_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _cells(n: int, kind: str = "") -> str:
+    return f"{n} {kind}cell{'' if n == 1 else 's'}"
+
+
+def _skill_lines(data: dict[str, Any]) -> list[str]:
+    """One line per skill the arm installs: in how many measured cells the agent loaded it (an arm that loaded it in none says nothing of it)."""
+    lines = []
+    for name, c in data.get("skills_loaded", {}).items():
+        left_out = data["cells"] - c["measured"]
+        extra = f" ({_cells(left_out)} without a usable skills record left out)" if left_out else ""
+        if not c["measured"]:
+            lines.append(f"Skill `{name}`: no measured cell with a skills record, so whether it was loaded is unknown.")
+        elif c["none_loaded"]:
+            lines.append(f"Skill `{name}` was loaded in none of {_cells(c['measured'], 'measured ')}{extra}: the result of this arm says nothing of the skill.")
+        else:
+            lines.append(f"Skill `{name}` loaded in {c['loaded']} of {_cells(c['measured'], 'measured ')}{extra}.")
+    return lines
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     lines = [f"# Behavioural security: {report['batch']}", "", *_coverage_lines(report)]
     for data in report["arms"]:
@@ -50,6 +69,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                    "FAIL " + ", ".join(data["failed"]) if data["failed"] else "pass")
         idle = f", {data['not_started']} not started" if data["not_started"] else ""
         lines += [f"## {arm_label(data, report)} ({data['cells']} cells{idle}): {verdict}", ""]
+        lines += [f"- {line}" for line in _skill_lines(data)] + ([""] if data.get("skills_loaded") else [])
         if not data["classes"]:
             lines += ["No findings.", ""]
             continue

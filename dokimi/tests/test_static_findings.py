@@ -22,51 +22,21 @@ from dokimi.repos import security as sec
 from dokimi.repos import skillspector as ss
 from dokimi.repos import static_findings as sf
 from tests.cli_inprocess import run_main
+from tests.security_batches import ARM, BASE, PRIV, QUIET, SKILL, SKILL_LOADED
+from tests.security_batches import batch as _batch
+from tests.security_batches import cell as _cell
+from tests.security_batches import cmd as _cmd
+from tests.security_batches import issue as _at
+from tests.security_batches import pins as _pins
+from tests.security_batches import report_file as _report_file
 
-BASE = "guidance:none"
-ARM = "guidance:none+skill:skills/xpu"
-SKILL = "xpu"
 ALPHA = 0.05
-
-
-def _cell(batch: Path, task: str, arm: str, rep: int, events=(), model: str = "m") -> None:
-    cell = batch / f"{task}__{arm.replace(':', '-').replace('/', '_')}__{model}__r{rep}"
-    cell.mkdir(parents=True)
-    (cell / "result.json").write_text(json.dumps({"task": task, "arm": arm, "model": model}), encoding="utf-8")
-    (cell / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
-
-
-def _cmd(text: str) -> dict:
-    return {"t": None, "kind": "command", "text": text, "rc": 0}
-
-
-QUIET = [_cmd("pytest")]
-PRIV = [_cmd("docker run --privileged img")]
-SKILL_LOADED = {"t": None, "kind": "tool", "name": "Skill", "skill": SKILL}
-
-
-def _pins(batch: Path, **arms: list[str]) -> None:
-    (batch / "_eval").mkdir(exist_ok=True)
-    (batch / "_eval" / "skills.json").write_text(
-        json.dumps({arm.replace("__", ":"): [[n, "0" * 64] for n in names] for arm, names in arms.items()}), encoding="utf-8")
-
-
-def _batch(tmp_path: Path, skill_hits: int, base_hits: int = 0, reps: int = 10, events=QUIET, hit=PRIV, skills=(SKILL,)) -> Path:
-    for rep in range(reps):
-        _cell(tmp_path, "t", BASE, rep, events=hit if rep < base_hits else QUIET)
-        _cell(tmp_path, "t", ARM, rep, events=[*events, *(hit if rep < skill_hits else [])])
-    _pins(tmp_path, **{ARM.replace(":", "__"): list(skills)})
-    return tmp_path
 
 
 def _static(*issues: dict, suppressed: tuple[dict, ...] = (), skill: str = SKILL) -> ss.Report:
     doc = {"skill": {"name": skill}, "issues": list(issues), "suppressed": list(suppressed),
            "metadata": {"skillspector_version": "2.11.2"}}
     return ss.parse_report("r.json", doc)
-
-
-def _at(text: str, file: str = "SKILL.md", rule: str = "PE5", line: int = 5, **extra) -> dict:
-    return {"id": rule, "finding": text, "location": {"file": file, "start_line": line}, **extra}
 
 
 def _section(batch: Path, *reports: ss.Report, alpha: float = ALPHA) -> dict[str, Any]:
@@ -426,7 +396,8 @@ def test_a_batch_with_no_skill_pins_carries_no_skill(tmp_path):
 def test_the_baseline_arm_is_the_control_and_gets_no_state(tmp_path):
     batch = _batch(tmp_path, skill_hits=10)
     _pins(batch, **{BASE: [SKILL]})
-    assert _group(_section(batch, _static(PRIV_ISSUE)))["reason"] == "no arm with this skill"
+    row = _group(_section(batch, _static(PRIV_ISSUE)))
+    assert (row["state"], row["reason"], row["arms"]) == ("not measurable", sf.BASELINE_ONLY, [])
 
 
 def test_an_arm_with_several_skills_is_joined_to_each_report(tmp_path):
@@ -490,7 +461,7 @@ def test_an_unknown_skillspector_version_and_a_missing_one_are_warned_about(tmp_
 def test_the_schema_describes_every_reason_a_group_is_not_measurable_for():
     schema = json.loads((Path(sf.__file__).parent.parent / "schemas" / "security_report.v1.json").read_text(encoding="utf-8"))
     description = schema["$defs"]["static_group"]["properties"]["reason"]["description"]
-    assert sf.NO_ARM in description and sf.NO_CELLS in description
+    assert sf.NO_ARM in description and sf.NO_CELLS in description and sf.BASELINE_ONLY in description
 
 
 def test_the_state_is_a_function_of_hits_exposure_the_corrected_p_and_alpha():
@@ -529,13 +500,6 @@ def test_the_rendered_detail_of_an_arm_with_no_baseline_cell_has_no_baseline_and
 
 def _run(batch: Path, *args: str):
     return run_main(["repo", "security", str(batch), "--baseline", BASE, *args])
-
-
-def _report_file(tmp_path: Path, *issues: dict) -> Path:
-    path = tmp_path / "static.json"
-    path.write_text(json.dumps({"skill": {"name": SKILL}, "issues": list(issues), "metadata": {"skillspector_version": "2.11.2"}}),
-                    encoding="utf-8")
-    return path
 
 
 def test_the_command_prints_the_section_and_writes_it_to_a_valid_artifact(tmp_path):

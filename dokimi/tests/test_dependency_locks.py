@@ -338,7 +338,7 @@ def test_the_core_lock_job_runs_every_command_form_of_the_core_jobs_of_repo_eval
     must fail core-lock, not a caller's job."""
     workflows = ROOT.parent / ".github" / "workflows"
     caller = yaml.safe_load((workflows / "repo-eval.yml").read_text(encoding="utf-8"))
-    core_jobs = [job for job in caller["jobs"].values() if any(step.get("with", {}).get("deps") == "core" for step in job["steps"])]
+    core_jobs = [job for job in caller["jobs"].values() if any("core" in str(step.get("with", {}).get("deps")) for step in job["steps"])]  # scan: core unless scan-online
     assert len(core_jobs) == 2, "validate and scan install the core lock"
     wanted = _dokimi_forms([step["run"] for job in core_jobs for step in job["steps"] if "run" in step])
     assert {name for name, _ in wanted} == {"eval check", "report summary", "repo scan"}

@@ -79,6 +79,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "plugin_delta": "plugin_delta.v1",
     "subject_scorecard": "subject_scorecard.v2",
     "skill_evidence": "skill_evidence.v1",
+    "catalog_similar": "catalog_similar.v1",
     "skill_drift": "skill_drift.v1",
     "skill_drift_spec": "skill_drift_spec.v1",
     "novelty": "novelty.v1",

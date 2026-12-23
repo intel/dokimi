@@ -26,6 +26,7 @@ from .adapters import ADAPTERS, detect
 from .adapters_off import adapters_off
 from .config import apply_config, load_config
 from .core import Claim, Scan
+from .external_links import Probe, external_links
 from .fragments import fragment_dirs, is_fragment
 from .typecheck import Check, check_fences
 from .unscanned import SETTINGS_KEY, acknowledged_block, acknowledging, described
@@ -113,8 +114,12 @@ def _link_target(tree: RepoTree, path: str) -> tuple[str, ...]:
 
 def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | None = None,
               typecheck: Check | None = None, also: tuple[str, ...] = (),
-              not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] | None = None) -> dict[str, Any]:
+              not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] | None = None,
+              probe: Probe | None = None) -> dict[str, Any]:
     """The ``repo_readiness.v1`` payload (without ``schema_version``) for ``tree``.
+
+    ``probe`` checks the ``http(s)`` links of the scanned files (``--online``): it gets their ``(file, line, target)``
+    and returns the payload's ``online`` block. It adds no claim and changes no count. None makes no request.
 
     ``also`` names more files to scan as guidance, by path rather than glob: a file named so that matches nothing
     is no coverage warning.
@@ -146,6 +151,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     checked = [f for f in files if f not in skipped and f not in aliases]
     for f in checked:
         scan.check_file(f)
+    online = None if probe is None else probe(external_links(scan, checked))
     off = adapters_off(scan, detected)  # the scanned files' commands only: a listed doc is checked later, on a copy
     typecheck_block = None if typecheck is None else check_fences(scan, checked, typecheck)
     framework = [dict(c.to_dict(), source="framework") for c in scan.claims]  # a rule's frontmatter is blanked (Scan)
@@ -216,6 +222,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     scan_config["unscanned"] = acknowledged_block(config.unscanned, [*docs, *instructions])
     if off:
         payload["adapters_off"] = off  # absent when no adapter that is off has a command in the guidance (#1750)
+    if online is not None:
+        payload["online"] = online  # only a scan that probed its links (#2109)
     return payload
 
 
