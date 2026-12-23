@@ -49,7 +49,6 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
-    ("scorecard import-sandbox", "--profile"): ["wheel"],
     ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
@@ -191,10 +190,6 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
-    ("scorecard import-sandbox", "scan"):
-        '{"scanner_version":"0.4.1","product":"Fixture","date":"2026-12-14",'
-        '"profiles":["wheel"],"profile_meta":{},"checks":[]}',
-    ("scorecard import-sandbox", "manifest"): '{"product":"Fixture","profiles":[{"id":"wheel"}]}',
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
@@ -284,11 +279,6 @@ _VISIBILITY_REQUESTS = "\n".join(
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
-    ("tools inspect", "--mcp"): '{"tools":[]}',
-    ("tools optimize", "--baseline"): _artifact("tool_study.v1.json"),
-    ("tools optimize", "--candidate"): _artifact("tool_study.v1.json").replace('"stock"', '"candidate"'),
-    ("tools compare", "--baseline"): _artifact("tool_study.v1.json"),
-    ("tools compare", "--candidate"): _artifact("tool_study.v1.json").replace('"stock"', '"candidate"'),
     ("skill drift", "spec"): _artifact("skill_drift_spec.v1.json").replace('"install-1.txt"', '"skill/install-1.txt"'),
     ("arms matrix-run", "--questions"): _QUESTIONS,
     ("arms matrix-run", "--matrix-cells"): _CELLS,
@@ -460,7 +450,7 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("visibility generate", "repo"),
 }
 
-# The entries added for #2021 live in tests/cli_fault_fixtures.py, so that this file stays under its length cap.
+# Additional entries live in tests/cli_fault_fixtures.py to keep this file within its length cap.
 cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
