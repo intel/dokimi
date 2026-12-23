@@ -80,7 +80,7 @@ def egress_hosts(profile: HarnessProfile, task: Task) -> tuple[str, ...]:
     """Validate proxy endpoints and resolve the bundled Claude profile's provider hosts."""
     provider_env = profile.env(Path(RUN_DIR) / "config").resolve()
     try:
-        if loopback_base_urls(provider_env) or loopback_host_proxy_urls(host_env()):
+        if loopback_base_urls(provider_env, endpoint_env=profile.endpoint_env) or loopback_host_proxy_urls(host_env()):
             raise ContainerError("--egress-proxy cannot reach a provider or host proxy on host loopback")
     except ValueError as exc:
         raise ContainerError("--egress-proxy: invalid provider or host proxy endpoint") from exc

@@ -213,7 +213,8 @@ def test_the_flag_changes_the_execution_id_and_the_default_does_not(tmp_path: Pa
 
 def test_agent_network_of_a_proxied_cell_is_the_marker_and_needs_no_opt_in():
     opts = AgentOptions(
-        profile=SimpleNamespace(egress=("api.example.com",), name="p", env=lambda _: process.Env.only(())),
+        profile=SimpleNamespace(egress=("api.example.com",), name="p", endpoint_env=None,
+                                env=lambda _: process.Env.only(())),
         model="m",
         harness_bin=Path("/x"),
         egress_proxy=True,
@@ -342,15 +343,16 @@ def test_a_custom_claude_profile_cannot_use_wildcard_hosts(tmp_path):
         repo_egress.proxied_network(load_profile(path), SimpleNamespace(egress=()))
 
 
-@pytest.mark.parametrize(("name", "value"), [
-    ("ANTHROPIC_BASE_URL", "http://localhost:4000"),
-    ("HTTPS_PROXY", "http://127.0.0.1:3128"),
+@pytest.mark.parametrize(("harness", "name", "value"), [
+    ("claude-code", "ANTHROPIC_BASE_URL", "http://localhost:4000"),
+    ("codex", "OPENAI_BASE_URL", "http://localhost:4000"),
+    ("claude-code", "HTTPS_PROXY", "http://127.0.0.1:3128"),
 ])
-def test_loopback_endpoints_are_refused_before_starting_cells(tmp_path, monkeypatch, capsys, name, value):
+def test_loopback_endpoints_are_refused_before_starting_cells(tmp_path, monkeypatch, capsys, harness, name, value):
     from dokimi.repos.harness_profile import PROFILE_DIR
 
     runner, args, _ = _repo_run(tmp_path, monkeypatch, "--egress-proxy")
-    args.harness = str(PROFILE_DIR / "claude-code.yaml")
+    args.harness = str(PROFILE_DIR / f"{harness}.yaml")
     monkeypatch.setenv(name, value)
     with pytest.raises(SystemExit) as exc:
         args.func(args)

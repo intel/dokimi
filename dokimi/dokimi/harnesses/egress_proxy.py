@@ -109,9 +109,10 @@ def llm_hosts(env: dict[str, str]) -> list[str]:
     return sorted(set(entries))
 
 
-def loopback_base_urls(env: dict[str, str]) -> list[str]:
+def loopback_base_urls(env: dict[str, str], *, endpoint_env: str | None = None) -> list[str]:
     """Base URLs on the host's loopback, which no container network can reach."""
-    return [env[v] for v in _BASE_URL_VARS if env.get(v) and _is_loopback_url(env[v])]
+    names = dict.fromkeys((*_BASE_URL_VARS, endpoint_env)) if endpoint_env else _BASE_URL_VARS
+    return [env[v] for v in names if env.get(v) and _is_loopback_url(env[v])]
 
 
 def loopback_host_proxy_urls(env: dict[str, str]) -> list[str]:
