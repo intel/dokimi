@@ -157,12 +157,25 @@ def _save_report(report: dict, out: str) -> dict:
     return {}
 
 
+def _failed_stop(exc: Exception) -> str:
+    """The message of a failed coverage run: the skill's own error, or a permanent provider error (nothing was
+    written). Any other exception is re-raised."""
+    from dokimi.novelty.routing_stop import is_run_wide, permanent_stop
+    from dokimi.skill_coverage import SkillCoverageError
+
+    if isinstance(exc, SkillCoverageError):
+        return str(exc)
+    if not is_run_wide(exc):
+        raise exc
+    return f"{permanent_stop(exc)}; nothing was written"
+
+
 def _coverage(args: argparse.Namespace) -> dict:
     """The run: prices first, then the two calls, then the table and ``--out``. Returns what happened; the human
     lines are printed here. ``stop`` is the message of a run that failed (exit 1), ``cap_stop`` says it was the cap."""
     from dokimi.novelty.client import SpendCapReached
     from dokimi.skill_coverage import (
-        SkillCoverageError, check_budget, coverage_report, extract_requirements, load_checks, map_requirements,
+        check_budget, coverage_report, extract_requirements, load_checks, map_requirements,
         read_skill, render_markdown,
     )
     from dokimi import cli_output
@@ -199,9 +212,9 @@ def _coverage(args: argparse.Namespace) -> dict:
         flag = "--" + limit.replace("_", "-")
         return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
                 "stop": f"the {flag} cap was reached: {exc}", "limit": limit}
-    except SkillCoverageError as exc:
+    except Exception as exc:  # noqa: BLE001 - a failed run is exit 1; _failed_stop re-raises any other error
         return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
-                "stop": str(exc), "limit": None}
+                "stop": _failed_stop(exc), "limit": None}
     provider, model = args.model
     report = coverage_report(skill, requirements, checks, links, evals_root=str(evals), model=model,
                              provider=provider, cost=client.cost_summary(),

@@ -109,7 +109,7 @@ def _count(value: object) -> int | None:
     num = as_float(value)
     if num is None or num < 0:
         return None
-    return int(num)
+    return int(num)  # count-ok: num is a finite float of 0 or more (as_float, checked above)
 
 
 def reported_counts(obj: dict) -> frozenset[str]:

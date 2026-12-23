@@ -209,17 +209,20 @@ def _accumulate(stats: dict[str, Any], row: dict[str, Any]) -> None:
     if reward is not None and not errored:
         stats["_rewards"].append(reward)
     stats["elapsed_sec"] += _elapsed_seconds(row.get("elapsed_sec"))
-    metrics = row.get("metrics", {})
+    metrics = _metrics(row)
     stats["operation_count"] += _count(metrics.get("operation_count")) or 0
-    for op_type, count in metrics.get("operations_by_type", {}).items():
-        stats["operations_by_type"][op_type] = stats["operations_by_type"].get(op_type, 0) + count
+    by_type = metrics.get("operations_by_type")
+    for op_type, count in (by_type.items() if isinstance(by_type, dict) else ()):
+        counted = _count(count)
+        if counted is not None:
+            stats["operations_by_type"][op_type] = stats["operations_by_type"].get(op_type, 0) + counted
     # Cost/token telemetry (present when an LLM harness emitted a UsageRecord).
     # bool is an int subclass: cost_usd=True is not a price.
     _accumulate_cost(stats, metrics)
     for key in stats["_tokens"]:
-        val = as_float(metrics.get(key))
-        if val is not None:
-            stats["_tokens"][key] += int(val)
+        tokens = _count(metrics.get(key))
+        if tokens is not None:
+            stats["_tokens"][key] += tokens
             stats["_tokens_known"][key] += 1
     # Skill use, for harnesses that write metrics.n_skill_invocations;
     # rows that do not are left out of the rate, as are errored rows.
@@ -445,7 +448,7 @@ def _outcomes_by_cell(
         key = (row.get("task"), row.get("repeat", 1))
         attempted.setdefault(row["harness"], set()).add(key)
         # A dry-run cell ran nothing: it has no verdict to pair (#1306).
-        if is_errored(row) or row.get("metrics", {}).get("dry_run"):
+        if is_errored(row) or _metrics(row).get("dry_run"):
             continue
         out.setdefault(row["harness"], {})[key] = bool(row.get("passed"))
     return out, attempted
@@ -460,8 +463,14 @@ def _errored_cells(
 def is_errored(row: dict[str, Any]) -> bool:
     """No verdict, not a 0: the harness raised (``metrics.error``), or the solver
     CLI made no attempt at all (``metrics.solver_error``, e.g. rejected credentials)."""
-    metrics = row.get("metrics", {})
+    metrics = _metrics(row)
     return bool(metrics.get("error") or metrics.get("solver_error"))
+
+
+def _metrics(row: dict[str, Any]) -> dict[str, Any]:
+    """The row's ``metrics`` when it is an object, else ``{}`` (a ``null`` or a list reports nothing)."""
+    metrics = row.get("metrics")
+    return metrics if isinstance(metrics, dict) else {}
 
 
 _BENCHFLOW_PREFIXES = ("benchflow", "benchflow-skill", "benchflow-selfgen")
@@ -485,7 +494,7 @@ def _count(value: Any) -> int | None:
         return value if value >= 0 else None
     if value < 0 or not float(value).is_integer():  # also rejects nan / inf
         return None
-    return int(value)
+    return int(value)  # count-ok: value is a finite whole float of 0 or more (checked above)
 
 
 def _rate(passed: int, scored: int) -> float | None:

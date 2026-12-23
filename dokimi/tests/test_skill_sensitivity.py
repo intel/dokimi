@@ -582,7 +582,10 @@ def test_the_command_reports_ablation_transport_failures(tmp_path, monkeypatch, 
         with pytest.raises(SystemExit, match="no shared queries"):
             args.func(args)
     else:
-        args.func(args)
+        # docs/quickstart.md exit codes, row 1: a model call that failed and the run went on exits 1 once the result is saved (#2064)
+        with pytest.raises(SystemExit, match="1 of 4 model call.s. failed") as stop:
+            args.func(args)
+        assert stop.value.code == 1
 
     saved = json.loads(out.read_text(encoding="utf-8"))
     (sentence,) = saved["sensitivity"]["sentences"]
@@ -597,8 +600,64 @@ def test_the_command_reports_ablation_transport_failures(tmp_path, monkeypatch, 
         assert "OK Saved" not in printed.out
         assert sentence["delta"] is None
     else:
-        assert saved["status"] == "ok"
+        assert saved["status"] == "partial"  # the delta leaves the failed repeat out
         assert sentence["delta"] == 0.0
+
+
+def test_the_json_document_of_a_run_with_a_failed_call_is_partial_and_the_exit_is_1(tmp_path, monkeypatch, capsys):
+    artifact = _skill(tmp_path, "gold-skill", "Fix failing builds.")
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    replies = iter([False, False, True, False])
+
+    def provider(prompt, model, **kwargs):
+        if next(replies):
+            raise TimeoutError("selector timed out")
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival, "--queries", str(queries),
+                  "--model", "selector-m", "--out", str(tmp_path / "sensitivity.json"), "--reps", "2", "--json")
+    with pytest.raises(SystemExit) as stop:
+        args.func(args)
+    assert stop.value.code == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document["status"] == "partial"
+    assert document["data"]["sensitivity"]["sentences"][0]["n_failed"] == 1
+    saved = json.loads((tmp_path / "sensitivity.json").read_text(encoding="utf-8"))
+    assert saved["status"] == "partial"  # the file says so too: the rates leave the failed call out
+
+
+def test_a_failed_call_before_a_budget_stop_exits_1_not_3(tmp_path, monkeypatch):
+    artifact = _skill(tmp_path, "gold-skill", "Fix failing builds. Read the CI log.")
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    calls = []
+
+    def provider(prompt, model, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise TimeoutError("selector timed out")
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        if len(calls) == 2:
+            return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+        return '{"pick": 0}', None
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival, "--queries", str(queries),
+                  "--model", "selector-m", "--out", str(out), "--reps", "2", "--max-usd", "1")
+    # docs/quickstart.md exit codes: a failed model call exits 1 even when the cap stopped the run too
+    with pytest.raises(SystemExit, match="1 of .* model call.s. failed, so this exits 1") as stop:
+        args.func(args)
+    assert stop.value.code == 1
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["partial"]["reason"] == "no_price"
+    assert saved["sensitivity"]["baseline"]["n_failed"] == 1
 
 
 def test_a_baseline_with_no_reply_runs_no_ablation(tmp_path, monkeypatch, capsys):

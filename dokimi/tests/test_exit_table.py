@@ -7,9 +7,8 @@ The "Exit codes" section of docs/quickstart.md decides one outcome (0, 1, 3, 5) 
 budget, an unpriced call or a provider error. Each command implements that decision on its own, and each fix so
 far changed one command. Here one fault-injecting model (``tests/exit_table_model.py``) drives each command
 through one scenario, and the exit code of ``dokimi.cli.main`` is compared with the code the doc gives for that
-cell. A cell the doc does not decide, and a cell that fails a decided one (#2035, #1852, ``eval triggers generate``
-and ``skill sensitivity``), are rows of ``tests/exit_table_undecided.txt``: the count is pinned, and a row leaves the
-file when the doc decides the cell. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
+cell. A cell the doc does not decide, and a cell that fails a decided one, are rows of ``tests/exit_table_undecided.txt``: the
+count is pinned, and a row leaves the file when the doc decides the cell or the defect is fixed. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
 them in the doc's "Exit codes" section, so a doc edit fails the table until its rows are updated.
 """
 
@@ -27,19 +26,19 @@ from tests.exit_table_model import SCENARIOS, FaultModel, Scenario
 from tests.exit_table_rows import COMMANDS as BASE_ROWS
 from tests.exit_table_rows import LEAF_OF as BASE_LEAVES
 from tests.exit_table_rows import Command, Quote
+from tests.exit_table_rows_judges import JUDGES, LEAF_OF_JUDGES
 from tests.exit_table_rows_more import LEAF_OF_MORE, MORE
 
-COMMANDS = [*BASE_ROWS, *MORE]
-LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE}
+COMMANDS = [*BASE_ROWS, *MORE, *JUDGES]
+LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE, **LEAF_OF_JUDGES}
 BY_NAME = {c.name: c for c in COMMANDS}
 
 BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
-#: The rows of the baseline file: 10 cells the doc does not decide and 4 cells that fail a decided one. It only shrinks.
-BASELINE_ROWS = 14
+#: The rows of the baseline file: cells the doc does not decide and cells that fail a decided one. It only shrinks.
+BASELINE_ROWS = 16
 UNDECIDED_REASON = "the doc does not decide"
 DEFECT_REASONS = ("#", "defect: ")
 
-_ANSWERS = "needs an arms answers file with judge material and replies in the judge's shape: no row built yet"
 #: A capped paid leaf with no row, and why.
 NO_ROW: dict[str, str] = {
     "agent run": "runs agents as subprocesses: cap outcomes use simulated sessions in tests/test_agent_run_spend_caps.py",
@@ -47,15 +46,7 @@ NO_ROW: dict[str, str] = {
     "memory dream": "needs snapshot and event fixtures; cap refusal is covered in tests/test_memory_dream_cli.py",
     "memory recall": "needs matched full and scoped plans; cap refusal is covered in tests/test_memory_dream_cli.py",
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
-    "eval skill-coverage": "needs an evals file and the replies of its two coverage prompts: no row built yet",
     "eval coverage": "maps evals with one call each: its cap stop is covered in tests/test_eval_coverage.py",
-    "eval questions refine": "calls a model only with --fill-gaps, for a difficulty level the set lacks: no row built yet",
-    "eval score pointwise": _ANSWERS,
-    "eval score pairwise": _ANSWERS,
-    "eval score checklist": _ANSWERS,
-    "eval judge validate": _ANSWERS,
-    "eval judge wording": _ANSWERS,
-    "eval judge agreement": _ANSWERS,
     "skill pilot": "uses a preflight estimate: budget and unpriced route refusals are covered in tests/test_skill_pilot.py",
 }
 

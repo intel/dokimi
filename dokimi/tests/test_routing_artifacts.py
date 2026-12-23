@@ -231,3 +231,29 @@ def test_a_sensitivity_rerun_whose_every_call_failed_keeps_the_finished_result_a
 
     assert out.read_bytes() == finished
     assert json.loads((tmp_path / "sensitivity.partial.json").read_text(encoding="utf-8"))["status"] == "failed"
+
+
+def test_a_sensitivity_rerun_with_a_failed_call_is_saved_partial_beside_the_finished_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "llm_call_with_usage", lambda *_a, **_k: ('{"pick": 1}', UsageRecord(cost_usd=0.001)))
+    out = tmp_path / "sensitivity.json"
+    (tmp_path / "earlier").mkdir()
+    _sensitivity(tmp_path / "earlier", out, "--reps", "2")
+    finished = out.read_bytes()
+    calls = iter([None, RuntimeError("upstream said no")])
+
+    def reply(*_a, **_k):
+        if isinstance(error := next(calls, None), Exception):
+            raise error
+        return '{"pick": 1}', UsageRecord(cost_usd=0.001)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", reply)
+    with pytest.raises(SystemExit, match="1 of 6 model call.s. failed"):
+        _sensitivity(tmp_path, out, "--reps", "2")
+
+    assert out.read_bytes() == finished
+    side = tmp_path / "sensitivity.partial.json"
+    saved = json.loads(side.read_text(encoding="utf-8"))
+    assert (saved["status"], saved["sensitivity"]["baseline"]["n_failed"]) == ("partial", 1)
+    assert "partial" not in saved  # no cap stopped it
+    with pytest.raises(InputError, match="status partial"):
+        load_artifact("skill_sensitivity", side)

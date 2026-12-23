@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimi.commands._output import save_artifact_or_exit
+from dokimi.commands.repo_online import online_lines
 from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
@@ -125,6 +126,12 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
+def _print_online(payload: dict) -> None:
+    """The lines of a ``--online`` scan: its summary line, then each dead link (none for an offline scan)."""
+    for line in online_lines(payload.get("online")):
+        print(line)
+
+
 SHOWN_CHANGED = 20  # the changed claims the text report lines and the summary's findings give; the report has them all
 
 
@@ -175,6 +182,7 @@ def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
         print(f"  warning: {warning}")
     if payload["incomplete"]:
         print(f"  incomplete: {'; '.join(payload['incomplete_reasons'])} (repo scan --fail-on fail exits 1)")
+    _print_online(payload)
     tc = payload["typecheck"]
     if tc is not None:
         where = tc["python"] or "no --python-env: unknown"

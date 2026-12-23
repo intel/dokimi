@@ -334,7 +334,7 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         name="online",
-        help="network checks of a catalog's skills, opt in",
+        help="network checks of the packages and links a catalog's skills or a repository's guidance name, opt in",
         canonical=(Flag("--online", kind="flag", meaning="also check packages and links over the network"),),
         banned=(),
     ),

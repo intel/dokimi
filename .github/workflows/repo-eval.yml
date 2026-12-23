@@ -61,6 +61,17 @@ on:
         required: false
         type: string
         default: ''
+      scan-online:
+        description: >-
+          Empty keeps `repo scan` offline. `true` passes `--online` to the `repo scan` of the head, so an
+          `http(s)` link of a scanned file that answers 404 or 410 (or whose host does not resolve while
+          another link answered) is a `link-dead` warning in the job summary and the annotations, at its
+          file and line. Requests carry no credentials: pages of the repository `source.url` names are skipped,
+          a link to another private repository is reported. It is a warning only, whatever `scan-fail-on` says, and the scan of the base
+          commit for `scan-baseline` stays offline. Any other value is refused.
+        required: false
+        type: string
+        default: ''
       tasks:
         description: "`changed`, `all`, or task ids separated by spaces or commas (empty: `changed`)"
         required: false
@@ -416,7 +427,7 @@ jobs:
           dokimi-ref: ${{ needs.validate.outputs.dokimi-sha }}
           dokimi-repository: ${{ needs.validate.outputs.package-repository }}
           python-version: '3.13'
-          deps: core
+          deps: ${{ inputs.scan-online == 'true' && 'full' || 'core' }}  # --online imports httpx, which the core lock lacks
       # Report only by default; `scan-fail-on: fail` makes a failed claim fail the job
       # (an unreadable manifest fails it either way).
       - name: repo scan
@@ -424,6 +435,7 @@ jobs:
           MANIFEST: ${{ inputs.manifest }}
           SCAN_FAIL_ON: ${{ inputs.scan-fail-on }}
           SCAN_BASELINE: ${{ inputs.scan-baseline }}
+          SCAN_ONLINE: ${{ inputs.scan-online }}
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
@@ -435,8 +447,14 @@ jobs:
             echo "::error title=scan-baseline::scan-baseline is neither empty nor base"
             exit 1
           fi
+          if [ -n "$SCAN_ONLINE" ] && [ "$SCAN_ONLINE" != true ]; then
+            echo "::error title=scan-online::scan-online is neither empty nor true"
+            exit 1
+          fi
           flags=()
           if [ "$SCAN_FAIL_ON" = fail ]; then flags+=(--fail-on fail); fi
+          # The head scans only: the scan of the base stays offline, so the baseline is the one it was.
+          if [ "$SCAN_ONLINE" = true ]; then flags+=(--online); fi
           base=
           if [ "$SCAN_BASELINE" = base ] && [ "$EVENT" = pull_request ]; then
             # HEAD is the test merge commit: its first parent is the base, scanned without the gate for the baseline.

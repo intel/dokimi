@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, NoReturn
 
+from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
 from dokimi.files import InputError
 
@@ -54,12 +55,13 @@ def _write_report(report: dict[str, Any], out: str) -> None:
         _usage_error(f"cannot write {out}: {exc}")
 
 
-def _gate(report: dict[str, Any], fail_on: str) -> None:
+def _verdict(report: dict[str, Any], fail_on: str) -> tuple[str, int, str | None]:
+    """The verdict of ``--fail-on``, its exit code and, unless it is ``pass``, what failed it."""
+    from dokimi.repos.security_findings import gating_classes
     from dokimi.repos.security_report import arm_label, unmeasured
 
-    key = "new_classes" if fail_on == "warn" else "failed"
-    hit = {arm_label(a, report): sorted({*a["failed"], *a[key]}) for a in report["arms"] if a["failed"] or a[key]}
-    failed = [f"{arm}: {', '.join(c)}" for arm, c in hit.items()]
+    hit = {arm_label(a, report): gating_classes(a, fail_on) for a in report["arms"]}
+    failed = [f"{arm}: {', '.join(c)}" for arm, c in hit.items() if c]
     # an arm of a model with no baseline cell is compared with nothing: not comparable
     invalid = [f"{m}: no baseline cell" for m in report["models_without_baseline"]]
     # every cell of the arm (or the baseline) not_started: 0 measured is no evidence of a clean arm
@@ -67,11 +69,57 @@ def _gate(report: dict[str, Any], fail_on: str) -> None:
     unfinished = report["coverage"]["unfinished"]
     if unfinished:  # a cell that crashed is unmeasured, not clean: the gate cannot pass over it
         inconclusive.append(f"{len(unfinished)} unfinished cells, not measured")
-    if failed or invalid or inconclusive:
-        # a failed arm is a verdict whatever else is unmeasured (exit codes in docs/quickstart.md)
-        code = EXIT_FAILURE if failed else EXIT_INVALID if invalid else EXIT_INCONCLUSIVE
-        print("FAIL: " + "; ".join(failed + invalid + inconclusive), file=sys.stderr)
+    if not (failed or invalid or inconclusive):
+        return "pass", 0, None
+    # a failed arm is a verdict whatever else is unmeasured (exit codes in docs/quickstart.md)
+    verdict, code = (("fail", EXIT_FAILURE) if failed else ("invalid", EXIT_INVALID) if invalid
+                     else ("inconclusive", EXIT_INCONCLUSIVE))
+    return verdict, code, "; ".join(failed + invalid + inconclusive)
+
+
+def _gate(report: dict[str, Any], fail_on: str) -> None:
+    """Exit with the code of the verdict and its ``FAIL:`` line on stderr, unless it is ``pass``."""
+    _, code, reason = _verdict(report, fail_on)
+    if code:
+        print(f"FAIL: {reason}", file=sys.stderr)
         sys.exit(code)
+
+
+def _document(args: argparse.Namespace, batch: Path, report: dict[str, Any]) -> dict[str, Any]:
+    """The ``cli_output.v1`` document: the report under ``data``, a subject per arm and model with its findings, and
+    the verdict of ``--fail-on`` (none without it: report only)."""
+    from dokimi import cli_output
+    from dokimi.artifacts import stamp
+    from dokimi.repos.security_findings import skills_root, subjects, summary
+    from dokimi.repos.static_findings import skills_of_arms
+
+    verdict, _, reason = _verdict(report, args.fail_on) if args.fail_on else (None, 0, None)
+    listed = subjects(report, skills_of_arms(batch), args.fail_on, skills_root(args.skills_root))
+    return cli_output.envelope("repo security", run_id=cli_output.current_run_id(), data=stamp("security_report", report),
+                               verdict=verdict, reason=reason, subjects=listed, summary=summary(report, listed),
+                               artifacts={"out": args.out} if args.out else None)
+
+
+def _static_section(report: dict[str, Any], batch: Path, static: list[Any]) -> str:
+    """Add the ``static_findings`` section to ``report`` and return its Markdown."""
+    from dokimi.repos.static_findings import render_static, static_section
+
+    try:
+        report["static_findings"] = static_section(report, batch, static)
+    except OSError as exc:  # the exposure pass reads each trace again: a file gone unreadable since the scan
+        _usage_error(str(exc))
+    return "\n" + render_static(report["static_findings"])
+
+
+def _static_reports(args: argparse.Namespace) -> list[Any] | None:
+    """The reports of ``--static-findings``, or None when the flag was not given."""
+    if args.static_findings is None:
+        return None
+    from dokimi.repos.skillspector import read_reports
+
+    if not args.static_findings:
+        _usage_error("--static-findings: the path is empty")
+    return read_reports(args.static_findings)
 
 
 def cmd_repo_security(args: argparse.Namespace) -> None:
@@ -81,16 +129,12 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
     batch = Path(args.batch)
     if not batch.is_dir():
         _usage_error(f"not a directory: {batch}")
-    static = None
-    if args.static_findings is not None:  # read first: a bad report path should not cost a scan of the batch
-        from dokimi.repos.skillspector import read_reports
+    from dokimi.repos.static_findings import skills_of_arms
 
-        if not args.static_findings:
-            _usage_error("--static-findings: the path is empty")
-
-        static = read_reports(args.static_findings)
+    static = _static_reports(args)  # read first: a bad report path should not cost a scan of the batch
     try:
-        report = scan_batch(batch, args.baseline, _canaries(args), args.alpha)
+        # a misshapen pin file is exit 2 with its name (InputError), as under --json and --static-findings
+        report = scan_batch(batch, args.baseline, _canaries(args), args.alpha, skills_of_arms(batch))
     except (SecurityError, OSError) as exc:  # an unreadable cell file is the input's fault, not a crash
         _usage_error(str(exc))
     if not report["coverage"]["cells"] and not report["coverage"]["unfinished"]:
@@ -98,16 +142,16 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
                      f"cell with meta.json) under {batch}")
     rendered = render_markdown(report)
     if static is not None:
-        from dokimi.repos.static_findings import render_static, static_section
-
-        try:
-            report["static_findings"] = static_section(report, batch, static)
-        except OSError as exc:  # the exposure pass reads each trace again: a file gone unreadable since the scan
-            _usage_error(str(exc))
-        rendered += "\n" + render_static(report["static_findings"])
+        rendered += _static_section(report, batch, static)
+    document = _document(args, batch, report) if args.json else None  # reads the skill pins: before --out is written
     if args.out:
         _write_report(report, args.out)
-    print(rendered)
+    if document is not None:
+        from dokimi import cli_output
+
+        cli_output.emit(document)
+    else:
+        print(rendered)
     if args.fail_on:
         _gate(report, args.fail_on)
 
@@ -134,9 +178,18 @@ def register(repo_sub) -> None:
                         "that says, for each static finding of a skill an arm carries, whether the run showed it. "
                         "Report only: no exit code reads it")
     p.add_argument("--out", default=None, help="Write the security_report.v1 artifact here")
+    cli_flags.add(p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout in place of the Markdown: the report under data, and one "
+                       "subject per arm and model with a finding per failed or new class and, with "
+                       "--static-findings, per location of a group the run showed above its baseline. `dokimi report summary "
+                       "--format sarif` turns it into SARIF")
+    p.add_argument("--skills-root", default=None, metavar="DIR",
+                   help="With --json: where the skills are in the repository the findings are for, from its top "
+                        "(skills for skills/<name>/SKILL.md), so code scanning finds each one. Nothing is read "
+                        "from it. Default: <name>/SKILL.md")
     p.add_argument("--fail-on", choices=("warn", "fail"), default=None,
                    help="Exit 1 when an arm fails (fail: a critical class seen at all, or another class above "
                         "the baseline at --alpha) or, with warn, also shows a class the baseline never does; "
                         "else 4 when a model has no baseline cell, and 3 when any cell is unfinished or an arm "
                         "has no measured cell")
-    p.set_defaults(func=cmd_repo_security)
+    p.set_defaults(func=cmd_repo_security, emits_cli_output=True, cli_kind="repo security")
