@@ -8,9 +8,10 @@
 
 from __future__ import annotations
 
-import html
 import re
 from html.entities import html5
+
+from markdown_it.common.utils import isValidEntityCode
 
 # A backslash escape of ASCII punctuation or a character reference, in one pass so that "\&amp;" is the text "&amp;".
 DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
@@ -18,12 +19,15 @@ DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}
 
 def _decode(match: re.Match[str]) -> str:
     """The character of a backslash escape, or the text of a character reference (``&amp;`` is ``&``); an unknown
-    name stays as written."""
+    name stays as written, and a number CommonMark takes for no character is U+FFFD."""
     if match.group(1):
         return match.group(1)
     text = match.group()
-    # html.unescape also takes legacy names without a ";" ("&not" in "&notanentity;"): only a name with one counts
-    return html.unescape(text) if text[1] == "#" or text[1:] in html5 else text
+    if text[1] != "#":
+        return html5.get(text[1:], text)
+    code = int(text[3:-1], 16) if text[2] in "xX" else int(text[2:-1])
+    # html.unescape drops such a number (`a&#1;b` would name the file `ab`) or reads it as Windows-1252 (`&#128;`)
+    return chr(code) if isValidEntityCode(code) else "\ufffd"
 
 
 def decoded(destination: str) -> str:

@@ -22,7 +22,7 @@ MANIFEST = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.inv
 KEPT = "\n\nKept: [g](docs/guide.md) and `docs/guide.md`.\n"
 
 
-def _scan(capsys, tmp_path: Path, agents: str) -> tuple[list[tuple], int]:
+def _scan(capsys, tmp_path: Path, agents: str, files: tuple[str, ...] = ()) -> tuple[list[tuple], int]:
     """The `link` and `path` claims of `repo scan --json --fail-on fail` on a repository with ``agents`` as its AGENTS.md."""
     root = tmp_path / "repo"
     (root / ".github/dokimi").mkdir(parents=True)
@@ -30,6 +30,8 @@ def _scan(capsys, tmp_path: Path, agents: str) -> tuple[list[tuple], int]:
     (root / "docs").mkdir()
     (root / "docs/guide.md").write_text("# Guide\n", encoding="utf-8")
     (root / "AGENTS.md").write_text(agents, encoding="utf-8")
+    for name in files:
+        (root / name).write_text("x\n", encoding="utf-8")
     argv = ["repo", "scan", str(root), "--json", "--manifest", ".github/dokimi/repo.yaml", "--fail-on", "fail"]
     args = build_parser().parse_args(argv)
     code = 0
@@ -252,12 +254,25 @@ def test_the_skill_checks_decode_a_destination_with_the_same_decoder(colon):
     assert link_pieces([line])[1] == ["scripts/b.py"]
 
 
+@pytest.mark.parametrize("reference, other", [
+    ("&#1;", "gude.md"), ("&#x1F;", "gude.md"), ("&#xFFFF;", "gude.md"), ("&#128;", "gu\u20acde.md"),
+], ids=["control", "hex-control", "noncharacter", "windows-1252"])
+def test_a_numeric_reference_to_no_character_names_no_other_file(capsys, tmp_path, reference, other):
+    """#2278: such a number is U+FFFD (docs/repo-evaluation-contract.md), so the link does not reach ``other``, the file
+    that dropping it, or reading it as Windows-1252, would name."""
+    claims, code = _scan(capsys, tmp_path, f"[x](docs/gu{reference}de.md)\n", files=(f"docs/{other}",))
+    assert claims == [(1, "link", f"docs/gu{reference}de.md", "fail")]
+    assert code == 1
+
+
 @pytest.mark.parametrize("written, read", [
     ("a\\&amp;b", "a&amp;b"),  # one pass: an escaped `&` starts no reference
+    ("&#0;&#8;&#11;&#14;&#127;&#159;&#xD800;&#xFDD0;&#x110000;", "\ufffd" * 9),  # no character, as markdown-it reads it
+    ("&#9;&#10;&#12;&#13;&#32;&#160;&#x10FFFD;", "\t\n\x0c\r \xa0\U0010fffd"),
     ("a&amp;b&#x41;&#66;", "a&bAB"),
     ("a&nosuch;b&notit;c&notit", "a&nosuch;b&notit;c&notit"),  # an unknown name, also one a legacy name starts, stays
     ("a\\b\\_c", "a\\b_c"),  # only ASCII punctuation is escaped
-], ids=["escaped-reference", "references", "unknown-names", "letter-after-backslash"])
+], ids=["escaped-reference", "no-character", "kept-numbers", "references", "unknown-names", "letter-after-backslash"])
 def test_the_decoder_reads_escapes_and_references_as_commonmark_does(written, read):
     """#2278: the one decoder of `repo scan`, `--online` and the skill checks (CommonMark: backslash escapes, entity and
     numeric character references)."""
