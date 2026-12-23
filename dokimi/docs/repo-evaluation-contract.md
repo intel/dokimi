@@ -218,12 +218,12 @@ Rules:
   tree: a file deleted upstream after a base still exists at that base and
   the `guidance:none` arm must remove it there. A glob warns only if it
   matches nothing at every base.
-- `image.network` applies to entry points and to every command the agent
-  runs. With `none`, those have no network at all. A task that needs a
-  package index adds the hosts to its `egress` key (§3), which opens them
-  through the proxy below for that task only. There is no per-task `public`:
-  full network would let the agent fetch the upstream fix. Baking the
-  dependency into the image is better when it can be done.
+- `image.network` sets the default network for entry points and the agent.
+  With `none`, entry points run offline. A task whose agent needs a package
+  index adds the hosts to its `egress` key (§3) and uses `repo run --egress-proxy`
+  to allow those hosts for that task. There is no per-task `public` setting
+  because unrestricted access would let the agent fetch the upstream fix.
+  Bake dependencies the grader needs into the image for offline grading.
 - **Caches** are mounted read-write in every run, because Bazel's disk cache
   writes. A run may depend on them for speed, never for correctness. With
   `network: none` they are filled by `eval check --warm` (§4.3): one base is
@@ -238,9 +238,9 @@ Rules:
   shared across runs (a Bazel install base is about 1 GB per version) goes to
   a declared cache, set through `image.env` or the repository's wrapper.
 - The harness process itself must reach its model. The framework gives the
-  agent container one egress route: a proxy it runs, which allows only the
-  hosts in the harness profile's `egress` list (§6) and refuses everything
-  else. A command the agent runs can reach those hosts too, so give the
+  agent container one route with `--egress-proxy`. The proxy allows the
+  harness profile's `egress` hosts (§6) and the task's `egress` hosts.
+  A command the agent runs can reach those hosts too, so give the
   harness short-lived credentials scoped to the model endpoint. Every
   connection through the proxy is logged with the run.
 
@@ -320,7 +320,7 @@ Unresolved in-tree links are left to the selection-aware loader: a selected brok
 | `score` | for score-only tasks | framework | `{"metric": <name>, "max": <number>}`: the metric that is the result when `pass` is `null`, and the value the oracle must reach (§4.3) |
 | `timeout_s`, `max_turns`, `budget_usd` | no | framework | per-task caps, overriding run defaults; each a finite number > 0 |
 | `host` | no | framework | `{"min_cpus": <int>, "cpu_vendors": [<str>], "cpu_flags": [<str>]}`, every key optional: what the hidden test needs to show the bug (a thread race that needs 3+ CPUs, an ISA path). Vendor and flag names are `/proc/cpuinfo`'s (`GenuineIntel`, `avx512f`); both match in any case, and a vendor other than `GenuineIntel`, `AuthenticAMD`, `HygonGenuine`, `CentaurHauls`, `Shanghai` is refused (`eval check --schema-only` too). A probe that read neither vendor nor flags from `/proc/cpuinfo` is a probe failure, not a miss They are checked against a probe container started like the grading one: CPUs are its affinity mask capped by its cgroup CPU quota (`docker --cpus`). On a host that misses them the task is unsupported (§4.3), unless the manifest's `label_host` or `repo run --label-host` runs it and records the miss, and the probed facts go to `meta.json` `host` of a cell that runs, or to its `unsupported.json` `host` when it does not |
-| `egress` | no | framework | extra hosts (DNS names, optional `:port`; `*` stands for one whole label and the last two labels are literal, so `*.pythonhosted.org` passes and `*` or `*.org` does not) this task's agent and entry points reach through the proxy (§2), for example `["pypi.org", "files.pythonhosted.org"]` |
+| `egress` | no | framework | extra hosts the agent can reach with `repo run --egress-proxy` (§2), for example `["pypi.org", "files.pythonhosted.org"]`. Use exact DNS names with optional `:port`. The manifest permits a whole-label wildcard before the last two labels, but the proxy requires exact hosts. |
 | `expected_skill` | no | framework | the name (directory name) of the skill the agent should use; a `skill-catalog:` arm must install it, or the arm is refused before anything runs. On a `guidance:as-skill` catalog arm the generated `<repo>-guidance` skill is refused too (its usage is `guidance_skill_loaded`). `result.json` `skills` records whether the agent used it and whether it used it first |
 | `useful` | no | framework | the definition of the run's first useful result, reported as `first_useful` in `result.json` (§4.1): `{"command": "<regex>"}` for a task whose grade runs the target tests, or `{"edit": "<glob>"}` (or a list of globs) for one that grades an edit to a target file. Omit it when no event is the useful result. A malformed value is refused by `eval check --schema-only`, `eval check` and `repo run` |
 | `version` | no | framework (reporting) | the task's revision, a non-empty string or an integer; absent is unknown. `dokimi:typecheck` reads `mypy_version` for the mypy pin and uses `version` as a deprecated fallback when `mypy_version` is absent (§4.5) |
@@ -739,8 +739,9 @@ For every task, before any paid run:
   second runs as `null_again` and `oracle_again`
 
 A task whose `host` requirements (§3) the probe container does not meet is
-`unsupported` with the reason, like a task whose `egress` needs the missing
-proxy, and `eval check` exits 1 for it. When only CPUs are short its oracle still runs (the null step is skipped):
+`unsupported` with the reason, and `eval check` exits 1 for it. On an offline
+image, `eval check` also reports tasks with an `egress` allowlist as unsupported.
+When only CPUs are short its oracle still runs (the null step is skipped):
 an oracle seen to fail or to differ between its two runs makes the task `broken` or `flaky`, not `unsupported`, as
 on any host. With `--allow-unsupported` it is
 still printed with its reason but does not make the exit code 1 unless no task
@@ -798,7 +799,8 @@ passed the self-check (every one unsupported, even with `--allow-unsupported`),
 `repo run` summary line counts unsupported cells beside ran, done, crashed and
 not started.
 
-Each task runs with its own network (`image.network` plus its `egress`).
+Task checks follow `image.network`. A task can give its agent an allowlist when
+it runs with `repo run --egress-proxy`.
 `eval check --warm` runs the same null and oracle steps with network and
 writable caches, to fill the caches before offline runs (§2); it judges task
 `host` requirements as an offline check does.
@@ -3044,7 +3046,8 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 - Use `--egress-proxy` to give the agent and its sign-in preflight allowlisted
   access through an internal Docker network. `--agent-network host|bridge` opts
   into unrestricted access, which `meta.json` records and the report flags.
-  Graders and task checks do not use the agent's proxy.
+  The agent can reach the profile and task hosts through the proxy. The
+  grader follows `image.network` and runs offline when it is `none`.
 - The report gives, per (task, arm, model), passes over finished cells with a
   Wilson 95% interval (score-only tasks: the mean of `score.metric`), grader
   failures (counted as failures too), missing cells, and mean cost and turns.
@@ -3633,12 +3636,11 @@ For the workspace and container requirements, see §3 and §1.1. The grader emit
 ```bash
 python cli.py eval check <source> --manifest <path> [--task <id>] [--warm] [--allow-unsupported]
 python cli.py repo run <source> --manifest <path> --arm guidance:raw --model <id> --reps N --name NAME \
-    --agent-network host
+    --egress-proxy
 python cli.py repo report <out>/<batch>
 python cli.py repo compare <out>/<batch> --baseline guidance:none
 ```
 
-Not implemented yet: the egress proxy (§2), so a task with `egress` is refused
-and an agent reaches its model only through an explicit `--agent-network`;
-running the `static` entry point; the regrade sample of §4.2; and the split
-by base date against a model's cutoff. See [Running](#9-running) for current execution limits.
+See [Running](#9-running) for the supported network policies. Running the
+`static` entry point, the regrade sample of §4.2 and splitting by base date
+against a model's cutoff are pending.

@@ -436,6 +436,7 @@ def test_run_refuses_an_egress_task_before_any_cell(tmp_path, monkeypatch, capsy
     assert not list((s["out"] / "b1").glob("*/meta.json"))
 
 
+@pytest.mark.outcome("cjm-repo-run-egress")
 def test_proxied_task_egress_uses_the_image_network_for_grading(tmp_path, monkeypatch):
     root, _ = make_repo(tmp_path, {
         "fix_pip": {"family": "fix", "grader": "calc", "egress": ["pypi.org"], "prompt": "x"},
