@@ -531,7 +531,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
 
 def _refuse_before_any_cell(ctx, tasks, option) -> None:
     """Refuse before anything runs, not cell by cell; a suite gap is unsupported, not run."""
-    from dokimi.repos.container import docker_network
+    from dokimi.repos.egress import grader_network
     from dokimi.repos.runner import agent_network, task_caps
 
     gaps = ctx.base_gaps()
@@ -540,7 +540,7 @@ def _refuse_before_any_cell(ctx, tasks, option) -> None:
             continue
         task_caps(task, option)
         agent_network(option, ctx, task)
-        docker_network(ctx.manifest.image.network, task.egress)  # grade has no egress route either
+        grader_network(ctx.manifest.image.network, task, option.egress_proxy)
 
 
 def _exit_of_batch(summary: dict) -> None:
@@ -728,8 +728,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                        "so its commands can reach any host. Recorded in meta.json")
     run_p.add_argument("--egress-proxy", action="store_true", dest="egress_proxy",
                        help="Route the agent's requests through an egress sidecar on a per-cell internal network: "
-                       "only the profile's and the task's egress hosts are reached, and every request, allowed or "
-                       "refused, is kept as the cell's egress.jsonl. Off by default; changes the execution id")
+                       "only the profile's and the task's egress hosts are reached. Requests are kept as the cell's "
+                       "egress.jsonl. Grading follows image.network. Off by default; changes the execution id")
     run_p.add_argument("--tools", default="all", help="Profile tool mode (default: all)")
     run_p.add_argument("--delegation", choices=DELEGATION_MODES, default="native",
                        help="native: the agent may start subagents (default); none: the profile's tool "

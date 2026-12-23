@@ -436,6 +436,23 @@ def test_run_refuses_an_egress_task_before_any_cell(tmp_path, monkeypatch, capsy
     assert not list((s["out"] / "b1").glob("*/meta.json"))
 
 
+def test_proxied_task_egress_uses_the_image_network_for_grading(tmp_path, monkeypatch):
+    root, _ = make_repo(tmp_path, {
+        "fix_pip": {"family": "fix", "grader": "calc", "egress": ["pypi.org"], "prompt": "x"},
+    })
+    exe, profile = fake_harness(tmp_path)
+    runner = FakeRunner()
+    monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
+    s = {"root": root, "exe": exe, "profile": profile, "out": tmp_path / "runs"}
+
+    _run(s, "--arm", "guidance:raw", "--task", "fix_pip", "--egress-proxy", network=False)
+
+    (result,) = (s["out"] / "b1").glob("*/result.json")
+    assert json.loads(result.read_text())["grade"]["status"] == "graded"
+    (grader,) = [spec for spec in runner.specs if any(arg.endswith("/grade.py") for arg in spec.argv)]
+    assert grader.network == "none"
+
+
 @pytest.mark.outcome("cjm-repo-run-egress")
 def test_an_egress_task_refuses_a_batch_that_also_holds_ordinary_tasks(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path, {"fix_pip": {"family": "fix", "grader": "calc", "egress": ["pypi.org"],

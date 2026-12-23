@@ -91,7 +91,7 @@ from .probes import effective_patterns, probes_for, with_probes
 from .uptake import arm_uptake
 from .useful import first_useful
 from .grading import EvalContext, failed_outcome, outcome, run_entry
-from .egress import egress_inputs, open_for_cell, proxied_network
+from .egress import egress_inputs, grader_network, open_for_cell, proxied_network
 from .harness_profile import HarnessProfile
 from .login_carry import drop_login
 from .held_guidance import HeldGuidance, held_guidance
@@ -270,7 +270,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     if done is not None:
         return {**done, "skipped": True}
     network = agent_network(opts, ctx, task)
-    grade_network = docker_network(ctx.manifest.image.network if ctx.manifest.image else "none", task.egress)
+    grade_network = grader_network(ctx.manifest.image.network if ctx.manifest.image else "none", task, opts.egress_proxy)
     caps = task_caps(task, opts)
     cpus = getattr(ctx.runner, "cpus", None)
     if rd.exists():

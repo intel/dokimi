@@ -36,8 +36,9 @@ With `--egress-proxy` the agent gets a network of its own with no route out (`do
 create --internal`). The only way out is an egress sidecar on that network, which runs the
 same stdlib proxy as the solver sandbox (`harnesses/egress_proxy.py`) and answers as
 `egress:3128`. The framework sets the agent's proxy variables and keeps localhost direct.
-The sign-in preflight uses its own sidecar. The allowlist uses the profile's `egress` plus
-the task's `egress`. For the bundled `claude-code` profile, the configured provider's exact
+The sign-in preflight uses its own sidecar. The agent's allowlist uses the profile's `egress` plus
+the task's `egress`. The grader follows `image.network`; for `none` it runs offline.
+For the bundled `claude-code` profile, the configured provider's exact
 endpoints replace the built-in provider entries. User-supplied wildcards are refused before
 any container starts. Every CONNECT, allowed or denied, is one row of the sidecar's log.
 

@@ -34,7 +34,7 @@ from dokimi.harnesses.egress_sidecar import (
     start_sidecar,
 )
 
-from .container import RUN_DIR, ContainerError, ContainerRunner, ContainerSpec, DockerError
+from .container import RUN_DIR, ContainerError, ContainerRunner, ContainerSpec, DockerError, docker_network
 from .harness_profile import PROFILE_DIR
 
 if TYPE_CHECKING:
@@ -91,6 +91,11 @@ def proxied_network(profile: HarnessProfile, task: Task) -> str:
     """The agent network of a cell with a sidecar: its allowlist is checked before any container starts."""
     allowed_hosts(egress_hosts(profile, task))
     return PROXIED_NETWORK
+
+
+def grader_network(network: str, task: Task, proxy_agent: bool) -> str:
+    """Grade under the image policy when the task's allowlist is handled by the agent's sidecar."""
+    return docker_network(network, () if proxy_agent else task.egress)
 
 
 class NoSidecar:
