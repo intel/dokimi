@@ -9,6 +9,8 @@ import argparse
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import date
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +61,19 @@ def _need(stage: str, code: str, message: str, action: str, *commands: list[str]
     return Progress(stage, action, [{"code": code, "message": message}], list(commands))
 
 
+def _confirmed(decision: str) -> bool:
+    if re.match(r"(?:pending|unconfirmed|unknown|declined|not (?:approved|confirmed|yet)|tbd|tbc|todo|"
+                r"awaiting|to be confirmed|n/a)\b|(?:no|none|[-?]+)\W*$", decision, re.I):
+        return False
+    for value in re.findall(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b", decision):
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
 def _interview(path: Path, name: str, root: Path) -> Progress | None:
     try:
         if not _regular(path, root):
@@ -75,12 +90,16 @@ def _interview(path: Path, name: str, root: Path) -> Progress | None:
             [["dokimi", "skill", "create", name, "--resume-from", str(path), "--json"]],
             next(iter(missing)),
         )
-    confirmations = [line.removeprefix(_CONFIRMATION).strip() for line in lines if line.startswith(_CONFIRMATION)]
-    decision = confirmations[0] if len(confirmations) == 1 else ""
-    if not decision or re.match(r"(pending|unconfirmed|unknown|declined|not (approved|confirmed|yet)|tbd|todo|n/a)\b"
-                                r"|(no|none|[-?]+)\W*$", decision, re.I):
+    positions = [index for index, line in enumerate(lines) if line.startswith(_CONFIRMATION)]
+    decision = ""
+    if len(positions) == 1:
+        index = positions[0]
+        continuation = takewhile(lambda line: line.startswith(("  ", "\t")) and line.strip(), lines[index + 1:])
+        decision = " ".join([lines[index].removeprefix(_CONFIRMATION).strip(),
+                             *(line.strip() for line in continuation)]).strip()
+    if not _confirmed(decision):
         return _need("confirm_scope", "confirmation_missing", "brief.md needs one completed owner confirmation field.",
-                     "Verify the evidence, ask the product owner to confirm the scope and record the date.")
+                     "Verify the evidence, ask the product owner to confirm the scope and record the date as YYYY-MM-DD.")
     return None
 
 

@@ -85,6 +85,8 @@ def test_status_resumes_the_next_unanswered_field_without_echoing_answers(worksp
 
 @pytest.mark.parametrize("decision", [
     "Pending owner approval", "Not confirmed", "TBD", "Declined", "TODO", "no", "None.", "-", "?", "Not yet",
+    "To be confirmed", "TBC", "awaiting Dana", "Approved sometime in June", "2026-02-30",
+    "Awaiting Dana on 2026-12-18",
 ])
 def test_status_stays_at_confirmation_for_a_pending_or_declined_decision(workspace, decision):
     _finish_interview(workspace, confirmed=False)
