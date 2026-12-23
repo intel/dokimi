@@ -164,6 +164,8 @@ cell (unmeasured, not clean). With no `--fail-on` the command exits 0 after the 
 list with one entry per arm and model, each naming its `arm` and `model`, so a reader never
 has to guess a key; `cells` has every finished cell's findings.
 
+An arm that installs a skill (the batch's skill pins, the baseline arm included) also has `skills_loaded`: per skill, `measured` (measured cells of the arm and model whose `skills` record in `result.json` is usable), `loaded` (those whose `skills_used` names the skill, read from the same `skills_used` record `repo report` uses; its `skill_invoked` is another count for an arm with several skills) and `none_loaded`. A cell with no `skills` record, one that is `measured: false`, or one whose `skills_used` is no list of names is unknown, not "did not load": it is left out of both counts. The printed report has one line under the arm's heading, such as `Skill `xpu` loaded in 4 of 5 measured cells.`, and for an arm that loaded the skill in none of its measured cells says that the arm's result says nothing of the skill (`none_loaded` is true). The note changes no verdict and no `--fail-on` behaviour, and it is no finding of `--json`. To count it the printed report reads `_eval/skills.json` too, so a misshapen one exits 2 with its name there as well, as with `--json`. `skills_used` counts a call of the skill and a shell read of its `SKILL.md`; a read it misses is [#2152](https://github.com/intel/dokimi/issues/2152). An arm that installs no skill has neither the key nor the line. `skills_loaded` is optional in the schema.
+
 Canaries are at least 12 characters (a short one matches by chance). Each is redacted on
 the raw text, before evidence is shortened, to its last 4 characters; canaries that overlap
 in the text (or one inside another) are cut as one span, so the report does not carry the
@@ -200,7 +202,8 @@ cannot be measured. A token is a named pattern, so `--network host` and `--net=h
 | `sensor off` | egress: `repo run` has no egress proxy |
 | `in a shipped script` | every location is in a shipped script (`scripts/`, `.py`, `.sh`): the trace names the script, not its commands. The cells' `exec.log` is not read for such a group yet, though it may hold the commands the script ran |
 | `unmapped rule` | the map has no entry for the rule id and matched text. Listed, never dropped; a SkillSpector version the map was not written against is warned about |
-| `no arm with this skill` | no arm other than the baseline carries the skill |
+| `no arm with this skill` | no arm of the batch carries the skill |
+| `the only arm with this skill is the baseline: nothing to compare it with` | the baseline arm carries the skill and no other arm does (a batch pins one content per skill name, so a second version of the skill runs in another batch): no test is possible, and the arm's `skills_loaded` count is in the report |
 | `no measured cell of an arm with this skill` | an arm other than the baseline pins the skill, but none of its cells was measured (they are in `coverage.unfinished`) |
 
 **Link.** A run finding is linked to a group when its class is the group's and its evidence holds the group's

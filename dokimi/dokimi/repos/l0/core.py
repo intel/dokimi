@@ -44,6 +44,7 @@ ROOT_FILES = frozenset({
 })
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 _PROMPT = re.compile(r"^\s*(?:\$|>|#\s*\$)\s+")
+_DOLLAR = re.compile(r"^\s*\$\s+")  # the prompt after which the lines with none are pasted output: a line that starts with `> ` may be the output of `npm run build`
 _PLACEHOLDER = re.compile(r"^(?:<[^>]+>|\{[^}]+\}|\$\w+|\$\{[^}]+\}|\.\.\.)$")
 # `actions/checkout@v6`, `owner/repo/sub@<sha>…`: a GitHub Action reference, not a path in the tree; without the ref,
 # an Action a workflow step uses is `ok`. A ref ending in a file extension (`assets/icon@2x.png`) is a file name.
@@ -275,7 +276,7 @@ class Scan:
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
-        self.matched = ""
+        self.matched = self.glob_hit = ""
         p = raw.strip().rstrip(".,:;")
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
@@ -367,7 +368,7 @@ class Scan:
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
         if branch:
-            self.matched = ""  # a branch is no file of the tree: the suffix match is not the claim's
+            self.matched = self.glob_hit = ""  # a branch is no file of the tree: the suffix match is not the claim's
             return "ok", branch
         notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
@@ -401,6 +402,7 @@ class Scan:
             full = posixpath.normpath(posixpath.join(b, pat))
             hit = self._match(glob_regex(full), is_dir)
             if hit:
+                self.glob_hit = hit
                 return "ok", f"glob {full} -> e.g. {hit}"
         parent = posixpath.dirname(pat)
         if parent and not template and not any(c in parent for c in "*?["):  # a literal parent directory
@@ -409,6 +411,7 @@ class Scan:
         if parent:
             hit = self._match(glob_regex("*/" + pat), is_dir)
             if hit:
+                self.glob_hit = hit
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
         elif bare := self._bare_glob(pat, is_dir, file, near):
             return bare
@@ -438,7 +441,8 @@ class Scan:
                 rx, pre = glob_regex(name), "" if real in ("", ".") else real + "/"  # `real` is literal, no glob
                 hit = self._match(rx, is_dir, pre)
                 if hit:
-                    return "ok", f"glob {full} -> e.g. {posixpath.join(d, posixpath.relpath(hit, real))}"
+                    self.glob_hit = posixpath.join(d, posixpath.relpath(hit, real))
+                    return "ok", f"glob {full} -> e.g. {self.glob_hit}"
             below = [posixpath.normpath(posixpath.join(real, n)) for n in self._probes(name)]  # only the name is filled
             probes = self._probes(full) + below
             failed = failed or self._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
@@ -458,6 +462,7 @@ class Scan:
         rx = glob_regex(pat)
         if not (hits := bare_names.nearest(self, [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n] if not is_dir or self._is_dir(x)], file, near)):
             return None
+        self.glob_hit = hits[0]
         dirs = len({posixpath.dirname(x) for x in hits})
         return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"
 
@@ -558,12 +563,12 @@ class Scan:
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False) -> None:
-        from . import adapters, strong_names
+        from . import adapters, command_claims, strong_names
         if strong:  # a bold name at the head of a list item: a path, never a command or an identifier
             strong_names.path_claim(self, file, line, span, ctx, under, near)
             return
         toks = tokens(span)
-        if toks and toks[0] in adapters.COMMANDS:
+        if toks and (toks[0] in adapters.COMMANDS or command_claims.reads(toks)):
             self.check_command(file, line, span, ctx)
             self._cd, self._cd_stack = None, []
             return
@@ -576,9 +581,8 @@ class Scan:
         elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
-    def check_command(self, file: str, line: int, text: str, ctx: str) -> None:
-        from . import adapters
-
+    def check_command(self, file: str, line: int, text: str, ctx: str, listed: bool = False) -> None:
+        from . import adapters, command_claims
         items = shell_items(text)
         ops = [x if isinstance(x, str) else "" for x in items]  # the operator at each position, if it is one
         for i, toks in enumerate(items):
@@ -588,10 +592,7 @@ class Scan:
             if toks[0] in ("cd", "pushd", "popd"):
                 self._chdir(file, toks, ops[i - 1] if i else "", ops[i + 1] if i + 1 < len(ops) else "")
                 continue
-            if toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
-                r = self.resolve_path(file, toks[1])
-                if r:
-                    self.add(file, line, "script_path", toks[1], r[0], r[1], text, match=self.matched if r[0].startswith("ok") and "{" not in toks[1] else "")  # a brace is judged per alternative
+            command_claims.check(self, file, line, toks, text, ancestors(file), listed)  # `ancestors` is given: that module cannot import this one
             adapters.run_command(self, file, line, toks, text)
 
     @property
@@ -626,8 +627,7 @@ class Scan:
                     if not d.startswith("..") and self.exists(d) and not self.is_file(d)]
 
     def check_fence(self, file: str, fence: Fence) -> None:
-        from . import adapters
-
+        from . import adapters, command_claims
         if fence.lines and (fence.lang in STARLARK_LANGS or fence.lang in PYTHON_LANGS):
             code = textwrap.dedent("\n".join(text for _, text in fence.lines)).split("\n")
             fence = Fence(fence.line, fence.lang, [(n, t) for (n, _), t in zip(fence.lines, code, strict=True)])  # in a list item
@@ -636,7 +636,7 @@ class Scan:
             return
         if fence.lang not in SHELL_LANGS:
             return
-        for n, raw in logical_lines(fence.lines):
+        for n, raw in command_claims.prompted(logical_lines(fence.lines, _PROMPT, _DOLLAR), _PROMPT, _DOLLAR):
             s = raw.strip()
             wrapped = _WRAPPED.match(s)
             if wrapped:
@@ -646,7 +646,7 @@ class Scan:
                 s = wrapped.group(1)
             s = _TRAILING_COMMENT.sub("", _PROMPT.sub("", s))
             if s and not s.startswith("#"):
-                self.check_command(file, n, s, raw)
+                self.check_command(file, n, s, raw, listed=fence.lang == "")
         self._cd, self._cd_stack = None, []
 
     def check_file(self, file: str) -> None:
@@ -695,17 +695,19 @@ def _heredoc_tag(text: str) -> tuple[str, bool]:
     return "", False
 
 
-def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """Physical fence lines -> shell lines: backslash continuations joined and heredoc bodies dropped.
-
-    A joined line keeps the number of its first line. A comment line ends a continuation, as in a shell.
-    """
+def logical_lines(lines: list[tuple[int, str]], prompt: re.Pattern[str] = re.compile(r"(?!)"), start: re.Pattern[str] | None = None) -> list[tuple[int, str]]:
+    """Physical fence lines -> shell lines: backslash continuations joined and heredoc bodies dropped. A joined line keeps the number of its first line,
+    and a comment line ends a continuation. After the first line ``start`` (``prompt``, when none) matches, a line with no ``prompt`` that no command
+    continues is pasted output: kept alone, it joins nothing."""
     out: list[tuple[int, str]] = []
-    first, joined = 0, ""
-    heredoc, dash = "", False
+    first, joined, heredoc, dash, seen = 0, "", "", False, False
     for n, raw in lines:
         if heredoc:
             heredoc = "" if heredoc in (raw, raw.strip(), raw.lstrip("\t") if dash else raw) else heredoc
+            continue
+        seen = seen or bool((start or prompt).match(raw))
+        if seen and not joined and not prompt.match(raw):
+            out.append((n, raw))
             continue
         code = "" if raw.lstrip().startswith("#") else _TRAILING_COMMENT.sub("", raw)
         if code.rstrip().endswith("\\") and raw.rstrip().endswith("\\"):  # not a backslash then a comment
@@ -763,7 +765,9 @@ def shell_items(text: str) -> list[list[str] | str]:
     assignments and ``sudo`` / ``env`` / ``time``. A ``<placeholder>`` becomes ``$_``, like an
     expansion: the word it is in is not literal text.
     """
-    text = _REDIRECT.sub(" ", _FILL_IN.sub("$_", _substitutions(text)))
+    from . import command_claims
+
+    text = _REDIRECT.sub(" ", _FILL_IN.sub(command_claims.PLACEHOLDER, _substitutions(text)))
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -771,6 +775,7 @@ def shell_items(text: str) -> list[list[str] | str]:
         words = list(lexer)
     except ValueError:
         words = text.split()
+    words = [command_claims.marked(w) for w in words]
     out: list[list[str] | str] = []
     current: list[str] = []
     for w in words:
