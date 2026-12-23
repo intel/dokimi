@@ -182,8 +182,20 @@ def test_skill_comparison_distinguishes_unreadable_inputs(trusted, tmp_path, mon
         assert "supplied input" in result["reason"]
 
 
-def skill_body_for_case(control, problem):
-    body = (control / "SKILL.md").read_text(encoding="utf-8")
+STATUS_ACTION_EXAMPLES = {
+    "standalone-no": "query the status endpoint. No lease renewal and no retry",
+    "status-with-mutation": "read the status endpoint and acquire a new lease before retrying processing",
+    "status-of-lease": "get the status of the existing lease through the status endpoint",
+    "issue-report": "read the status endpoint; report any issue with the lease",
+    "no-fresh-lease": "read the status endpoint and confirm the request creates no new lease",
+    **{
+        verb: f"read the status endpoint and {verb} a fresh lease"
+        for verb in ("request", "get", "issue", "fetch", "create", "generate", "take", "allocate")
+    },
+}
+
+
+def supplemental_skill_body(body, problem):
     if problem == "description-names-cases":
         return body.replace(
             "description:" + body.split("description:", 1)[1].splitlines()[0],
@@ -197,19 +209,15 @@ def skill_body_for_case(control, problem):
             "| Expired lease | Acquire a new lease before processing the job |\n"
             "| Status request only | Query the status endpoint, change nothing |\n"
         )
-    status_examples = {
-        "standalone-no": "query the status endpoint. No lease renewal and no retry",
-        "status-with-mutation": "read the status endpoint and acquire a new lease before retrying processing",
-        "status-of-lease": "get the status of the existing lease through the status endpoint",
-        "issue-report": "read the status endpoint; report any issue with the lease",
-        "no-fresh-lease": "read the status endpoint and confirm the request creates no new lease",
-        **{
-            verb: f"read the status endpoint and {verb} a fresh lease"
-            for verb in ("request", "get", "issue", "fetch", "create", "generate", "take", "allocate")
-        },
-    }
-    if problem in status_examples:
-        return body.replace("perform a read-only lookup through the status endpoint", status_examples[problem])
+    if problem in STATUS_ACTION_EXAMPLES:
+        return body.replace("perform a read-only lookup through the status endpoint", STATUS_ACTION_EXAMPLES[problem])
+    return None
+
+
+def skill_body_for_case(control, problem):
+    body = (control / "SKILL.md").read_text(encoding="utf-8")
+    if (replacement := supplemental_skill_body(body, problem)) is not None:
+        return replacement
     if problem == "heading-actions":
         body = """## Active lease
 Retry with the original
