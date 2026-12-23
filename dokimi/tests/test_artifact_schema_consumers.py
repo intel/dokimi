@@ -249,8 +249,9 @@ def test_content_novelty_ground_reads_a_stamped_atoms_pipe_once(tmp_path):
 
 
 @pytest.mark.parametrize("command", ["eval score ragas", "eval judge validate"])
-def test_the_other_answers_readers_refuse_a_stamped_file_without_arms(command):
+def test_the_other_answers_readers_refuse_a_stamped_file_without_arms(command, monkeypatch):
     """`_load_answers` serves these two too; their intact run needs the RAGAS extra or a real judge, so only the refusal is pinned."""
+    monkeypatch.setattr("dokimi.commands.evaluate.require_ragas", lambda: None)  # the refusal is the file's, not the missing extra's: CI's test job has no `[ragas]`
     doc = json.loads(faults._long_answers(json.dumps(BINARY_RUN)))  # `eval judge validate` skips short answers
     result = run_with(command, "--answers", without(doc, "arms"))
     assert_refused_clean(result)
