@@ -664,6 +664,19 @@ def test_a_path_that_is_only_the_build_directory_is_not_taken_off_to_an_empty_pa
     assert code == 0
 
 
+def test_rule_for_reads_a_path_below_the_build_directory_from_the_root_of_a_scan_that_has_tried_no_path(tmp_path):
+    from dokimi.repos.l0.adapters import _build_names
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for rel, text in GEN_H.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert not hasattr(scan, "bases")
+    assert generated.rule_for(scan, _build_names, ["build/gen.h"], "") == GEN_H_RULE
+
+
 def test_a_build_directory_name_the_tree_holds_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys):
     # contract: "any other path under a directory the tree holds is a rename": a tracked `build/` is no build directory
     code, status, why = _status(tmp_path, capsys, {**GEN_H, "build/tool.sh": ""}, "build/gen.h", 'generated = "ignore"\n')
