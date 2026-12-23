@@ -219,9 +219,9 @@ criteria:
     evidence:
       - id: cjm-repo-run-egress
         kind: cli_scenario
-        invokes: ["repo run --task --arm"]
+        invokes: ["repo run --task --arm", "repo run --task --arm --egress-proxy"]
         stubs: [Docker (FakeRunner), agent (fake harness executable)]
-    gaps: ["egress tasks cannot run at all until the egress proxy exists"]
+    gaps: ["graders and task checks do not receive the agent's egress proxy"]
   AC-J03-006:
     delivery: available
     enforce: true

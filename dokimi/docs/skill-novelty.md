@@ -840,7 +840,9 @@ python cli.py skill routing skill:path/to/skill \
 
 A bare path, as `SKILL` or as a `--competitors` value, is a skill: its directory or `SKILL.md`.
 As `SKILL`, a file that is not a `SKILL.md` is refused; as a competitor it is skipped with a
-warning. Pass `text:PATH` to use a file's text as a candidate.
+warning. Pass `text:PATH` to use a file's text as a candidate. A same-name skill at a different
+path can compete when its description makes its visible card distinct. Every candidate
+must have a unique name and description combination.
 
 `--against <dir>` takes the competitors from a skill directory instead: every skill the catalog
 lists except the artifact itself. A `skills.yaml` at the root decides what the catalog lists;
@@ -932,7 +934,12 @@ Two numbers, reported side by side and never merged:
   fresh sample, so under `DOKIMI_RESPONSE_CACHE` a repeat is not a
   replay. Repeats need `--model`, and cost N times the calls. With repeats, `n_calls` is
   queries x repeats, `n_abstained` and `n_failed` count calls, and each `per_query` row
-  carries its `repeat` index. In a `catalog routing` run each `noise` row also names its `gold`
+  carries its `repeat` index. With `skill routing`, a pick also records the canonical
+  skill file in `picked_path`. Rows without a file pick report a null path. Repeat
+  agreement counts different files separately, even when their skill names match. Each
+  noise row records `picked_paths` alongside `picks` and `modal_pick_path` alongside
+  `modal_pick`.
+  In a `catalog routing` run each `noise` row also names its `gold`
   skill, since two skills can list the same request. `noise` is always an object: `n_repeats` is the
   repeat count, and with `--reps 1` it is 1 with `mean_agreement`, `half_range`, `unstable_queries`
   and each row's `agreement` null (nothing to agree with), so a reader tests those fields, not `noise`, for null.

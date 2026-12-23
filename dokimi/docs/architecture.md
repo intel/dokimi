@@ -73,7 +73,7 @@ points up:
 | tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `agent_run`, `context`, `repos`, `explore`, `tool_preference`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
 | evaluation | `eval`, `personas`, `questions`, `treatments`, `plugins` |
 | components | `ingest`, `metrics`, `gate`, `mcp`, `skills`, `agent_profiles` |
-| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `markdown_blocks` (the code, heading and comment blocks of a Markdown document, from markdown-it-py), `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
+| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `markdown_blocks` (the code, heading and comment blocks of a Markdown document, from markdown-it-py), `markdown_escapes` (a link destination's escapes and character references, decoded as CommonMark decodes them), `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
 
 So `report` (a track) can call `gate` (a component), and `gate` cannot import
 `report`. The sections below follow the tracks, not the layers.
@@ -414,8 +414,8 @@ next release.
 Entry points: `python cli.py repo {scan,fetch,reach,budget,run,report}` (manifest check: `eval check --schema-only`; replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
 (`python cli.py repo --help` is the current list). The interface a repository
 codes against is [repo-evaluation-contract.md](repo-evaluation-contract.md).
-Its core is implemented, but the per-host egress proxy (§2) is not, so
-`repo run` needs `--agent-network` for an agent that must reach its model.
+`repo run --egress-proxy` lets the agent reach allowlisted hosts, including its
+model endpoint. Grading follows the image's network policy.
 
 ## Exploration quality
 

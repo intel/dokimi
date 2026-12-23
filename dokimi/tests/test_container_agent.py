@@ -952,7 +952,7 @@ def test_preflight_follows_the_cli_providers():
                                       ("http://localhost-gw.corp.example:3128", False),
                                       ("http://127.0.0.2:1", True), ("http://LOCALHOST.:1", True)])
 def test_loopback_proxy_urls_are_parsed_as_addresses(url, loop):
-    from dokimi.harnesses.container_agent import _is_loopback_url
+    from dokimi.harnesses.egress_proxy import _is_loopback_url
 
     assert _is_loopback_url(url) is loop
 

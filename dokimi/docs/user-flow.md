@@ -183,8 +183,12 @@ affects the usage draft count. Failed judge calls remain visible in partial
 results.
 
 Intent coverage is the fraction of supported reference intents matched by at least
-one realistic, evidenced question with a valid counterexample. Unsupported
-matches, unmatched questions and reviewer errors are recorded separately.
+one realistic, evidenced question with a valid counterexample. Grounded intent
+match coverage (`intent_match_coverage`) shows how many supported intents
+have a realistic, evidenced question regardless of the control verdict.
+A partial review retains confirmed matches and leaves both coverage rates unavailable.
+Unsupported matches, unmatched questions and reviewer errors are recorded
+separately.
 Usage draft quality measures whether the outcome is testable. The denominator
 describes the reference inventory, so include real queries, onboarding,
 routine use, and unsupported neighboring problems before drawing conclusions.
@@ -223,7 +227,14 @@ request order has no effect and all observations for one intent stay together.
 You need at least two supported intents, with at least one in each split.
 When there are unsupported examples, the holdout includes at least one.
 The percentage applies to intent groups and is rounded down before enforcing
-these minima. Both artifacts record the source and a digest of the export.
+these minima. Add `--split-by-family` to apply that policy within each
+family. A family with at least two supported intents keeps at least one in
+each split. A supported singleton stays in development, and each family
+with unsupported observations contributes at least one to the holdout.
+This can put the actual share above the requested percentage. Both
+artifacts record `actual_holdout_percent` across distinct input intents.
+This mode requires at least one family with two supported intents. Both
+artifacts record the source, export digest, and flag when used.
 
 The generation plan contains only supported development family names and their
 request counts. Generation takes the most frequent families up to the scenario
@@ -339,6 +350,23 @@ its trial output directory. The accepted values are `install`, `import`,
 `verify`, and `complete`. Stage names supplement the verifier score.
 
 Use `visibility report` with the discovery artifact and one `--usage` per run.
-It joins the independent measurements using scenario IDs. To measure a full
-discovery-to-use journey, run an agent that chooses and applies its tool in
-one trial.
+It joins the measurements using scenario IDs.
+
+For a same-trial measurement, add `--journey` to `visibility usage` with a
+command harness. The task gives the agent a user request and access to a
+tool search surface. Have the harness observe whether the target appeared
+in search results and whether the agent called it. Write those two booleans
+as `retrieved` and `used` in a `visibility_journey.v1` record named
+`visibility-journey.json` in the trial output directory. Derive the fields
+from the actual search and tool calls.
+The task verifier checks the outcome independently. A missing or invalid
+record is a trial error when the verifier passed. Scored failures, including
+timeouts, still count as failed trials, and the report shows when retrieval
+and use could not be observed. The command harness clears each trial’s
+output directory before it runs.
+
+Both the usage Markdown report and the joined report show target retrieval,
+target use, success among trials that used the target, and the share of
+scored trials that retrieved the target, used it, and passed.
+An agent can use a tool it already knows without retrieving it. A trial
+can also pass by choosing an alternative tool.

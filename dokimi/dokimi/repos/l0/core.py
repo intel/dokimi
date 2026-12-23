@@ -3,8 +3,7 @@
 
 """The generic L0 claim checks: links, paths, identifiers and pasted shell (contract §8).
 
-A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`.
-"""
+A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`."""
 
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...markdown_escapes import decoded
 from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
@@ -529,7 +529,7 @@ class Scan:
         return "unresolved", f"{head} stands for a directory outside the tree; nothing to check {pat} against"
 
     def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str]) -> None:
-        tgt = target.strip("<>")
+        tgt = decoded(target.strip("<>"))  # as CommonMark reads it: `https\://x` is a URL (#2278)
         if tgt.startswith(("#", "mailto:")):
             return
         own = self.own_link(tgt)
