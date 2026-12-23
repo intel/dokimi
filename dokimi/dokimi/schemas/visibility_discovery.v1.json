@@ -80,6 +80,28 @@
         "type": "string",
         "pattern": "^https?://"
       }
+    },
+    "scenarios_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "fit_judge": {
+      "type": "object",
+      "required": [
+        "model",
+        "provider"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   },
   "$defs": {
@@ -218,6 +240,33 @@
             "type": "string",
             "pattern": "^https?://"
           }
+        },
+        "recommendation_fit": {
+          "type": "object",
+          "required": [
+            "status",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "absent",
+                "full",
+                "partial",
+                "incompatible",
+                "unknown"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "fit_error": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "oneOf": [

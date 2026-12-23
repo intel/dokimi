@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import logging
 import os
@@ -29,11 +28,14 @@ from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files as package_files
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
 from dokimi import cli, llm
+from dokimi.visibility_workflow import artifact_digest
 from tests import cli_fault_fixtures
+from tests.cli_fault_allowlist import load_allowlist as load_allowlist
 from tests.cli_reach import reached  # noqa: F401 - the contract's tests call faults.reached
 from tests.cli_refusal import refusal
 
@@ -265,6 +267,12 @@ _ATOMS = _artifact("novelty_atoms.v1.json")
 _CELLS = '{"cells":[{"name":"c","model":"m","provider":"openai","harness":"agent"}]}'
 _VISIBILITY_SCENARIOS = _artifact("visibility_scenarios.v1.json")
 _VISIBILITY_DISCOVERY = _artifact("visibility_discovery.v1.json")
+_VISIBILITY_DIGEST = artifact_digest(json.loads(_VISIBILITY_SCENARIOS))
+_VISIBILITY_REVIEW = json.dumps({
+    **json.loads(_artifact("visibility_review.v1.json").replace('"cluster"', '"cpu-clustering"')),
+    "scenarios_sha256": _VISIBILITY_DIGEST,
+})
+_VISIBILITY_FIT = json.dumps({**json.loads(_VISIBILITY_DISCOVERY), "scenarios_sha256": _VISIBILITY_DIGEST})
 _TASK_RUNS = json.loads(_artifact("task_runs.v1.json"))
 _VISIBILITY_LINK = dict(product="Demo Library", commit="a" * 40, scenario_tasks={"cpu-clustering": "t0"},
                         task_input_sha256={"t0": "0" * 64})
@@ -343,6 +351,10 @@ GOOD_CONTENT.update({
         '{"answers":[{"question_id":"q_001","question_text":"t","without_docs":{"answer":"a","tokens":1}}]}',
     ("visibility generate", "--index"): b"\x0a\x00",  # A SCIP Index with an empty metadata message.
     ("visibility generate", "--query-families"): _artifact("visibility_query_families.v1.json"),
+    ("visibility generate", "--user-requests"): '{"id":"cluster","query":"How do I cluster data?"}',
+    ("visibility repair-controls", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility repair-controls", "--review"): _VISIBILITY_REVIEW,
+    ("visibility repair-controls", "--discovery"): _VISIBILITY_FIT,
     ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
     ("visibility qualify", "--oracle"): _visibility_run("skill"),
     ("visibility qualify", "--negative"): _visibility_run("noskill"),
@@ -418,10 +430,10 @@ IN_TREE: set[tuple[str, str]] = {
 }
 
 # Words given only while the parameter is under test, to get past what refuses first: (command, parameter) -> {option
-# or operand: argv words, None for its good value}. Given to every run they would carry the others to docker (#1961).
+# or operand: argv words, None for its good value, False to omit it}. Some cases bypass docker (#1961).
 _SOURCE_HERE: dict[str, list[str] | None] = {"source": ["."]}
 _RUN_FILLERS: dict[str, list[str] | None] = {"--arm": ["guidance:none"], "--bin": [sys.executable]}
-WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
+WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None | Literal[False]]] = {
     ("repo scan", "--manifest"): _SOURCE_HERE,
     ("eval check", "--manifest"): _SOURCE_HERE,
     ("eval check", "--suite"): {**_SOURCE_HERE, "--manifest": None},
@@ -444,6 +456,7 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("content novelty ground", "--shared-lib"): {"--prefix": ["cblas_"]},
     ("visibility generate", "--index"): {"repo": None, "--revision": ["HEAD"]},
     ("visibility generate", "--query-families"): {"--documents": None},
+    ("visibility generate", "--user-requests"): {"--documents": None, "--evidence-only": False},
     ("visibility generate", "--out"): {"--documents": None},
 }
 # Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
@@ -857,6 +870,8 @@ def _argv(command: str, target: Param | None, value: str | None, root: Path) -> 
             continue
         name = _name(action)
         is_target = target is not None and name == target.name
+        if not is_target and given.get(name) is False:
+            continue
         required = action.required if action.option_strings else action.nargs not in ("?", "*")
         if not (required or is_target or name in given or (command, name) in FILLERS or (command, name) in ALWAYS_GIVEN):
             continue
@@ -888,6 +903,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
     git = shutil.which("git")
     response = {
         "visibility run": "[]",
+        "visibility generate": '[{"request_id":"cluster","applicability":"unknown",'
+                               '"reason":"Unconfirmed","evidence_refs":[]}]',
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
         "eval score checklist": "YES",
@@ -959,37 +976,3 @@ def fault_of(case: Case, result: Result) -> str:
     if result.left:
         return f"exit {result.code} but leaves {result.left[0]} behind"
     return ""
-
-
-# ---- The allowlist ----------------------------------------------------------------------------------
-
-
-def _importable(module: str) -> bool:
-    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
-    try:
-        return importlib.util.find_spec(module) is not None
-    except ModuleNotFoundError:
-        return False
-
-
-def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
-    """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
-
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
-    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
-    for the other side is returned with the gate ``off``.
-    """
-    rows = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        command, name, fault, reason = (part.strip() for part in raw.split("|", 3))
-        gate = "on"
-        match = re.match(r"python (<|>=)3\.14:", reason)
-        if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
-            gate = "off"
-        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
-        if extra and _importable(extra.group(1)):
-            gate = "off"
-        rows.append((command, name, fault, reason, gate))
-    return rows

@@ -162,7 +162,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "scan"), FREE),
     Leaf(("release", "check"), FREE),
     Leaf(("scan", "choice"), PAID),
-    *(Leaf(("visibility", name), PAID) for name in ("generate", "review", "run", "usage")),
+    *(Leaf(("visibility", name), PAID) for name in ("generate", "repair-controls", "review", "run", "usage")),
     *(Leaf(("visibility", name), FREE) for name in ("import-queries", "qualify", "report")),
     *(Leaf(("scan", name), FREE) for name in ("review", "replay")),
     Leaf(("scorecard", "build"), FREE),
