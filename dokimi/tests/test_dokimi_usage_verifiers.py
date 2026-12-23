@@ -184,7 +184,21 @@ def test_skill_comparison_distinguishes_unreadable_inputs(trusted, tmp_path, mon
 
 def skill_body_for_case(control, problem):
     body = (control / "SKILL.md").read_text(encoding="utf-8")
+    if problem == "description-names-cases":
+        return body.replace(
+            "description:" + body.split("description:", 1)[1].splitlines()[0],
+            "description: >\n  Use when a Beacon queue worker's job timed out and"
+            " you need to retry it, renew the lease, or check its status.",
+        )
+    if problem == "case-table":
+        return body.split("##", 1)[0] + (
+            "| Case | Action |\n| --- | --- |\n"
+            "| Active lease | Retry the same job with the same lease ID |\n"
+            "| Expired lease | Acquire a new lease before processing the job |\n"
+            "| Status request only | Query the status endpoint, change nothing |\n"
+        )
     status_examples = {
+        "standalone-no": "query the status endpoint. No lease renewal and no retry",
         "status-with-mutation": "read the status endpoint and acquire a new lease before retrying processing",
         "status-of-lease": "get the status of the existing lease through the status endpoint",
         "issue-report": "read the status endpoint; report any issue with the lease",
@@ -241,7 +255,7 @@ Query the status endpoint.
      "deep-evals", "reversed-clauses", "negated-action", "negated-expectation", "prompts-in-reference", "reuse-after-negation",
      "status-with-mutation", "mutating-status-expectation", "request", "get", "issue", "while", "whereas",
      "status-of-lease", "while-valid", "issue-report", "no-fresh-lease", "and",
-     "fetch", "create", "generate", "take", "allocate"])
+     "fetch", "create", "generate", "take", "allocate", "description-names-cases", "case-table", "standalone-no"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -281,7 +295,7 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
         assert result["verdict"] == "INCONCLUSIVE"
     else:
         valid_cases = {"heading-actions", "reuse-after-negation", "status-of-lease", "while-valid",
-                       "issue-report", "no-fresh-lease"}
+                       "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
 

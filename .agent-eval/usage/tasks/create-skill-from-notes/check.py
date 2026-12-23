@@ -61,7 +61,7 @@ def clauses(text):
 def affirmative_part(clause):
     # An affirmative action can carry a later restriction, for example reading status without mutating a lease.
     return re.split(
-        r"\b(?:not(?! only\b)|never|without|avoid\w*|rather than|instead of)\b|n['’]t\b",
+        r"\b(?:not(?! only\b)|no(?! (?:more|less) than\b)|never|without|avoid\w*|rather than|instead of)\b|n['’]t\b",
         clause,
         maxsplit=1,
         flags=re.IGNORECASE,
@@ -74,7 +74,7 @@ def has_action(clause, rule):
 
 def case_units(text):
     heading = ""
-    for block in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-+*]|\d+[.)]|#{1,6})[ \t]+)", text):
+    for block in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:(?:[-+*]|\d+[.)]|#{1,6})[ \t]+|\|))", text):
         block = block.strip()
         if re.match(r"#{1,6}\s+", block):
             heading, _, block = block.partition("\n")
@@ -122,6 +122,13 @@ def verify(dokimi, draft):
         return "The brief needs the notes citation and the unresolved lost-lease question."
     if not has_rule(brief, (r"worker", r"timeout|timed[ -]out")):
         return "The brief needs the intended worker and the timeout workflow."
+    # The description routes readers to the skill. Only its Markdown body gives instructions.
+    lines = body.splitlines(keepends=True)
+    if lines and lines[0].strip() == "---":
+        for index, line in enumerate(lines[1:], start=1):
+            if line.strip() == "---":
+                body = "".join(lines[index + 1:])
+                break
     units = list(case_units(body))
     for scope, rule in zip(SCOPES, RULES):
         if not any(scope in scopes and has_action(unit, rule) for scopes, unit in units):
