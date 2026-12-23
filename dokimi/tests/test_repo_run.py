@@ -451,7 +451,7 @@ def test_proxied_task_egress_uses_the_image_network_for_grading(tmp_path, monkey
     (result,) = (s["out"] / "b1").glob("*/result.json")
     cell = json.loads(result.read_text())
     assert cell["grade"]["status"] == "graded"
-    assert "pypi.org:443" in cell["agent"]["egress_proxy"]["allow"]
+    assert cell["agent"]["egress_proxy"]["allow"] == ["api.example.com:443", "pypi.org:443"]
     (grader,) = [spec for spec in runner.specs if any(arg.endswith("/grade.py") for arg in spec.argv)]
     assert grader.network == "none"
 
