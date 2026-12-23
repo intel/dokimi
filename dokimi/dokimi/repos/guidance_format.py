@@ -16,6 +16,7 @@ finds it.
 
 from __future__ import annotations
 
+import bisect
 import re
 
 from dokimi import markdown_blocks
@@ -68,7 +69,8 @@ def _heading_lines(body: list[str]) -> set[int]:
     text = "\n".join(body)
     # mutation-ok[bump-int]: a heading on line 0 means no LF at offset 0, so counting from 0 or 1 gives the same line
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
-    return {text.count("\n", 0, starts[h.start]) for h in markdown_blocks.read(text).headings}
+    feeds = [m.start() for m in re.finditer("\n", text)]
+    return {bisect.bisect_left(feeds, starts[h.start]) for h in markdown_blocks.read(text).headings}
 
 
 def _front_matter_end(lines: list[str]) -> int:

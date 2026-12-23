@@ -15,6 +15,7 @@ import re
 
 import pytest
 
+from dokimi.repos import guidance_format
 from dokimi.repos.guidance_format import restore, to_format
 from tests import markdown_reference as ref
 
@@ -105,3 +106,21 @@ def test_an_open_tag_line_under_prose_opens_no_html_block(text: str, sections: l
     assert _sections(text) == sections
     assert ref.discrepancies(GUIDANCE, text) == []
     assert restore(to_format(text, "xml")) == text
+
+
+def test_the_line_of_each_heading_is_found_by_a_search_of_the_line_ends_not_a_count_from_the_top(monkeypatch) -> None:
+    """A count of the line feeds before each heading rescans the file once per heading, so a file of many headings costs
+    its size times their number; the line ends are listed once and each heading's line is a bisect in that list."""
+    calls: list[int] = []
+    real = guidance_format.bisect.bisect_left
+
+    def spy(feeds, offset):
+        calls.append(len(feeds))
+        return real(feeds, offset)
+
+    monkeypatch.setattr(guidance_format.bisect, "bisect_left", spy)
+    text = "".join(f"# H{k}\nbody {k}\n" for k in range(50))
+    rendered = to_format(text, "xml")
+    assert rendered.count("<section ") == 50
+    assert restore(rendered) == text
+    assert calls == [100] * 50
