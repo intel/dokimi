@@ -145,6 +145,8 @@ def test_the_note_names_two_places_and_counts_the_rest(tmp_path, capsys):
     ("pre-commit run ruff", "pre-commit"),  # a hook id is the word the adapter checks (#2227)
     ("pre-commit run --all-files", None),  # options only: names no hook
     ("pre-commit install", None),
+    ('pre-commit run "$HOOK"', None),  # a computed hook id is no hook the scan can name
+    ("pre-commit run ${HOOK}", None),
     ("make -j4 && git diff src/x.py", None),  # a command no adapter reads
 ])
 def test_which_commands_count(tmp_path, capsys, command, adapter):

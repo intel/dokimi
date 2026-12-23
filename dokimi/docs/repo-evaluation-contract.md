@@ -2173,7 +2173,7 @@ whose guidance names none sees no change.
 
 A command of an adapter that is off gives no claim, so the path or target in it goes unchecked; the report says so once per
 adapter (#1750, #2227). When a scanned file names a `pytest` (`py.test`, `python -m pytest`), `make` (`gmake`), `cmake`, `bazel`
-(`bazelisk`) or `pre-commit` command with a word that is not an option (`make -j4` alone names nothing; `pre-commit` needs a hook id, as in `pre-commit run <hook>`, so `pre-commit run --all-files` and `pre-commit install` name nothing), a Bazel label, or a fence of BUILD code
+(`bazelisk`) or `pre-commit` command with a word that is not an option (`make -j4` alone names nothing; `pre-commit` needs a hook id, as in `pre-commit run <hook>`, so `pre-commit run --all-files`, `pre-commit install` and `pre-commit run "$HOOK"`, whose hook id is computed, name nothing), a Bazel label, or a fence of BUILD code
 (a Starlark fence, or a `python` fence that reads as BUILD code, at the fence's line), and that adapter is off, the report's `adapters_off` holds `{"adapter": "pytest", "places": ["AGENTS.md:36", "CONTRIBUTING.md:39"], "count": 2,
 "reason": "no pytest.ini, tox.ini, conftest.py, test file, [tool.pytest] or [tool:pytest]"}` (the places sorted by file and
 line; with `build_systems` set, the reason is `the manifest's build_systems does not list it`), the text output prints after
