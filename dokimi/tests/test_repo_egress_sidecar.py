@@ -199,7 +199,7 @@ def test_the_flag_changes_the_execution_id_and_the_default_does_not(tmp_path: Pa
 
 def test_agent_network_of_a_proxied_cell_is_the_marker_and_needs_no_opt_in():
     opts = AgentOptions(
-        profile=SimpleNamespace(egress=("api.example.com",), name="p"),
+        profile=SimpleNamespace(egress=("api.example.com",), name="p", env=lambda _: process.Env.only(())),
         model="m",
         harness_bin=Path("/x"),
         egress_proxy=True,
@@ -326,6 +326,23 @@ def test_a_custom_claude_profile_cannot_use_wildcard_hosts(tmp_path):
     path.write_bytes((PROFILE_DIR / "claude-code.yaml").read_bytes())
     with pytest.raises(ContainerError, match="no wildcards"):
         repo_egress.proxied_network(load_profile(path), SimpleNamespace(egress=()))
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("ANTHROPIC_BASE_URL", "http://localhost:4000"),
+    ("HTTPS_PROXY", "http://127.0.0.1:3128"),
+])
+def test_loopback_endpoints_are_refused_before_starting_cells(tmp_path, monkeypatch, capsys, name, value):
+    from dokimi.repos.harness_profile import PROFILE_DIR
+
+    runner, args, _ = _repo_run(tmp_path, monkeypatch, "--egress-proxy")
+    args.harness = str(PROFILE_DIR / "claude-code.yaml")
+    monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    assert exc.value.code == 1
+    assert "host loopback" in capsys.readouterr().err
+    assert not runner.specs and not runner.docker_calls
 
 
 def test_sign_in_preflight_runs_on_its_own_sidecar(tmp_path, monkeypatch):

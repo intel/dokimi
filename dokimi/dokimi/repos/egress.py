@@ -24,7 +24,14 @@ from typing import TYPE_CHECKING, Any, Iterable, Optional
 
 from dokimi.atomic_write import write_text_atomic
 from dokimi.docker_cmd import STOP_GRACE_S
-from dokimi.harnesses.egress_proxy import llm_hosts, normalize_entry, parse_log
+from dokimi.harnesses.egress_proxy import (
+    host_env,
+    llm_hosts,
+    loopback_base_urls,
+    loopback_host_proxy_urls,
+    normalize_entry,
+    parse_log,
+)
 from dokimi.harnesses.egress_sidecar import (
     AGENT_NO_PROXY,
     PROXY_ENV_NAMES,
@@ -70,11 +77,17 @@ def _slug(cell: str) -> str:
 
 
 def egress_hosts(profile: HarnessProfile, task: Task) -> tuple[str, ...]:
-    """Resolve the bundled Claude profile's provider endpoints before validating exact hosts."""
+    """Validate proxy endpoints and resolve the bundled Claude profile's provider hosts."""
+    provider_env = profile.env(Path(RUN_DIR) / "config").resolve()
+    try:
+        if loopback_base_urls(provider_env) or loopback_host_proxy_urls(host_env()):
+            raise ContainerError("--egress-proxy cannot reach a provider or host proxy on host loopback")
+    except ValueError as exc:
+        raise ContainerError("--egress-proxy: invalid provider or host proxy endpoint") from exc
     hosts = tuple(profile.egress)
     if profile.name == "claude-code" and Path(profile.path).resolve() == PROFILE_DIR / "claude-code.yaml":
         try:
-            provider_hosts = llm_hosts(profile.env(Path(RUN_DIR) / "config").resolve())
+            provider_hosts = llm_hosts(provider_env)
         except ValueError as exc:
             raise ContainerError("--egress-proxy: invalid Claude provider endpoint") from exc
         hosts = tuple(host for host in hosts if host not in _BUNDLED_PROVIDER_ENTRIES)

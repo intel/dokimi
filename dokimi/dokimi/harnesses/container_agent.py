@@ -36,7 +36,6 @@ host.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import shlex
@@ -69,6 +68,7 @@ from .egress_proxy import (
     env_true,
     llm_hosts,
     loopback_base_urls,
+    loopback_host_proxy_urls,
     normalize_entry,
     parse_log,
     provider,
@@ -387,7 +387,7 @@ class ContainerSandbox:
 
 def preflight(env: dict[str, str]) -> None:
     """Fail before the agent starts when the provider setup cannot work in a container."""
-    loopback = loopback_base_urls(env) + [u for u in (host_proxy_urls(env)) if _is_loopback_url(u)]
+    loopback = loopback_base_urls(env) + loopback_host_proxy_urls(env)
     if loopback:
         raise ValueError(f"{', '.join(loopback)} is on the host's loopback, which the task "
                          "container and the egress sidecar cannot reach; use docker-claude-host, "
@@ -406,24 +406,6 @@ def preflight(env: dict[str, str]) -> None:
         raise ValueError("Bedrock needs credentials the container can carry: AWS_BEARER_TOKEN_BEDROCK, "
                          "AWS_ACCESS_KEY_ID/SECRET, or AWS_SHARED_CREDENTIALS_FILE; an AWS_PROFILE "
                          "from ~/.aws or an SSO login does not reach the container")
-
-
-def host_proxy_urls(env: dict[str, str]) -> list[str]:
-    return [v for k, v in env.items() if k.lower() in ("https_proxy", "http_proxy") and v]
-
-
-def _is_loopback_url(url: str) -> bool:
-    from urllib.parse import urlsplit
-
-    host = (urlsplit(url if "://" in url else "http://" + url).hostname or "").rstrip(".")
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    mapped = getattr(addr, "ipv4_mapped", None) or addr
-    return mapped.is_loopback or mapped.is_unspecified
 
 
 # Providers the CLI supports whose hosts llm_hosts() does not know.
