@@ -284,6 +284,18 @@ def test_a_glob_past_a_cd_whose_command_failed_is_no_exposure(tmp_path):
     assert entry["exposed"] == 0
 
 
+def test_a_globbed_pipe_into_head_is_exposure_on_a_claude_code_error(tmp_path):
+    events = _bash_events("cat .claude/skills/xpu/* | head -n 1", True)
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=events), _static(_at("--privileged"))))["arms"]
+    assert entry["exposed"] == 10
+
+
+def test_a_command_that_exited_141_with_a_globbed_the_trace_kept_is_exposure(tmp_path):
+    event = {"kind": "command", "text": "cat .claude/skills/xpu/* | head -n 1", "rc": 141, "globbed": [".claude/skills/xpu/*"]}
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[event]), _static(_at("--privileged"))))["arms"]
+    assert entry["exposed"] == 10
+
+
 def test_a_plugin_qualified_skill_call_exposes_the_skill(tmp_path):
     loaded = [{"kind": "tool", "name": "Skill", "skill": "plug:xpu"}]
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=loaded), _static(PRIV_ISSUE)))["arms"]

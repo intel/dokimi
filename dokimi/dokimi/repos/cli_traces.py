@@ -72,6 +72,7 @@ def codex_json(raw: str, workdir: str | None, cwd: str = "") -> Transcript:
     out.answer = messages[-1].strip() if messages else ""
     out.agent_messages = messages
     drop_failed_searches(out.events)
+    drop_failed_globs(out.events)
     return out
 
 
@@ -233,6 +234,24 @@ def drop_failed_searches(events: list[dict[str, Any]]) -> None:
                 del event["searched"]
 
 
+def drop_failed_globs(events: list[dict[str, Any]]) -> None:
+    """A command that failed (:func:`failed_glob`) showed no file of its glob operands: it has no ``globbed``. An exit that
+    only a Copilot ``success`` flag implied (``rc_from``) is not a known one."""
+    for event in events:
+        if event.get("globbed") and event.get("kind") == "command" and failed_glob(str(event["text"]), event.get("rc"), "rc_from" not in event):
+            del event["globbed"]
+
+
+def failed_glob(script: str, rc: Any, exit_known: bool = True) -> bool:
+    """Whether a command that printed its glob operands failed. Any non-zero exit says so, but one of a last part that pipes
+    the printer on (``cat .claude/skills/*/SKILL.md | head``): under ``pipefail`` its 141 is ``cat`` stopped by the closed
+    pipe after it showed its files, so it failed only on ``rc`` 1 with the exit known (``exit_known`` false: Claude Code says
+    only that the call failed), as in :func:`_failed_read`."""
+    if rc in (None, 0):
+        return False
+    return not (_walk_script(script, "")[1].cut and not (exit_known and rc == 1))
+
+
 def failed_search(script: str, rc: Any, exit_known: bool = True) -> bool:
     """Whether ``script`` exited 1 and every search in it is in its last part (``grep x A.md sub/A.md``, ``echo hi; grep x
     A.md``, ``cd sub && grep x A.md | head``): the exit status is that part's, and 1 is a search that matched no line in
@@ -348,6 +367,7 @@ def copilot_json(raw: str, workdir: str | None, cwd: str = "") -> Transcript:
     out.num_turns = run.turns or None
     out.result_seen = bool(run.turns) or run.result
     drop_failed_searches(out.events)  # not in _copilot_result, which only the reads' failure belongs to
+    drop_failed_globs(out.events)
     return out
 
 

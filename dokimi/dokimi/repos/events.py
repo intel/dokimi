@@ -56,7 +56,7 @@ from dokimi.context.trace import parse_trace
 from dokimi.digest import digest_text
 from dokimi.measure import is_finite
 
-from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
+from .cli_traces import _failed_read, codex_json, copilot_json, failed_glob, failed_search, shell_walked
 from .turn_events import claude_events, usage_remainder
 from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path
 
@@ -302,8 +302,10 @@ def _note_searched(call: _BashCall, moved: bool) -> None:
 
 
 def _note_globbed(call: _BashCall, moved: bool) -> None:
-    """Put the glob operands of the call's printers on its command event, as reads are kept: not a relative one after the shell moved."""
-    kept = [rel for raw, rel in call.globbed if not (moved and not raw.startswith("/"))]
+    """Put the glob operands of the call's printers on its command event, as reads are kept: not a relative one after the shell moved,
+    and none for a call that failed (:func:`~dokimi.repos.cli_traces.failed_glob`; any error is rc 1 of an unknown exit here)."""
+    failed = call.result == "error" and failed_glob(call.text, 1, exit_known=False)
+    kept = [] if failed else [rel for raw, rel in call.globbed if not (moved and not raw.startswith("/"))]
     if kept:
         call.event["globbed"] = kept
 

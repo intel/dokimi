@@ -158,7 +158,11 @@ def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool
     that was refused or failed loaded nothing, as in :func:`dokimi.repos.arms.skill_usage`."""
     installed = f"{SKILLS_DIR}/{skill}/{file}"
     for ev in events:
-        if ev.get("denied") or ev.get("rc") not in (0, None):
+        if ev.get("denied"):
+            continue
+        if ev.get("rc") not in (0, None):  # failed: only a ``globbed`` kept on it (cli_traces.failed_glob) shows the file
+            if ev.get("kind") == "command" and _globbed(installed, ev):
+                return True
             continue
         path = str(ev.get("path") or "").replace("\\", "/")
         if file == "SKILL.md" and ev.get("kind") == "tool" and str(ev.get("skill") or "").split(":")[-1] == skill:

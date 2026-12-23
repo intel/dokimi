@@ -94,7 +94,7 @@ shell moved leave it out.
 workspace-relative with the `cd` before the part applied, unquoted: a quoted `*`,
 `?`, `[`, `{` or `}` (and a brace that is no comma brace) is written in brackets (`[*]`), as a literal one. A relative operand
 after the shell moved, or at a directory the walker cannot follow, is left out, as
-a relative read is; a `Bash` call Claude Code refused has none. The `read` events of a command that names a glob operand are put around its `command` event, to keep the order the command names them in: those of the files it names before its first glob operand come before it, the others after it. `skills_used` matches it against each
+a relative read is; a `Bash` call Claude Code refused has none, and so has one that failed (a command whose last part pipes the printer into `head` or `tail` has it unless its `rc` is 1: its 141 is `cat` stopped by the closed pipe after it showed its files; an error of Claude Code, which gives no exit code, does not drop it). The `read` events of a command that names a glob operand are put around its `command` event, to keep the order the command names them in: those of the files it names before its first glob operand come before it, the others after it. `skills_used` matches it against each
 installed skill's `SKILL.md` ([contract §4.1](repo-evaluation-contract.md#41-eventsjsonl)),
 and `repo security --static-findings` against each file of a finding.
 

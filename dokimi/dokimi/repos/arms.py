@@ -333,7 +333,9 @@ def skill_usage(events: list[dict[str, Any]], installed: list[str], expected: st
     """
     used: list[str] = []
     for e in events:
-        if e.get("denied") or e.get("rc") not in (0, None):  # a refused or failed call ran or showed no skill
+        # a refused or failed call ran or showed no skill; a command's ``globbed`` is already left off one that failed
+        # (cli_traces.failed_glob), and stays on a pipeline whose exit is ``head``'s closing the pipe (141)
+        if e.get("denied") or (e.get("rc") not in (0, None) and e.get("kind") != "command"):
             continue
         for name in _event_skills(e, installed, resolve):
             if name not in used:

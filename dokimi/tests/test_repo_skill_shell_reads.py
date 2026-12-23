@@ -150,6 +150,12 @@ def test_a_piped_read_stays_on_a_claude_code_error_whose_exit_is_not_known():
     assert _used(events)["skills_used"] == ["x"]
 
 
+def test_a_globbed_pipe_into_head_stays_on_a_claude_code_error_whose_exit_is_not_known():
+    events = _claude((f"cat {G} | head -80", "error"))
+    assert [e.get("globbed") for e in events if e["kind"] == "command"] == [[G]]
+    assert _used(events)["skills_used"] == ["x"]
+
+
 def _codex_trace(command: str, rc: int) -> Transcript:
     started = {"type": "item.started", "item": {"id": "1", "type": "command_execution", "command": command}}
     done = {"type": "item.completed", "item": {"id": "1", "type": "command_execution", "command": command,
@@ -171,6 +177,20 @@ def test_a_piped_read_fails_only_on_a_known_exit_of_1(command, rc, reads):
     assert [e["path"] for e in _codex(command, rc) if e["kind"] == "read"] == reads
 
 
+@pytest.mark.parametrize(("command", "rc", "used"), [
+    (f"cat {G} | head -80", 0, ["x"]),
+    (f"cat {G} | head -80", 141, ["x"]),  # pipefail: cat stopped by the closed pipe after it showed the skill
+    (f"cat {G} | head -80", 1, []),  # pipefail: cat failed
+    (f"cat {G} | head -80", 2, ["x"]),  # an exit other than 1 does not say cat failed
+    (f"cat {G}", 141, []),
+    (f"cat {G}", 1, []),
+])
+def test_a_globbed_pipe_into_head_counts_on_exit_141_not_on_a_known_failure(command, rc, used):
+    events = _codex(command, rc)
+    assert [e.get("globbed") for e in events if e["kind"] == "command"] == [[G] if used else None]
+    assert _used(events)["skills_used"] == used
+
+
 @pytest.mark.parametrize("command", ["", "}"])
 def test_a_failed_command_with_no_part_is_read_whole(command):
     # no part sets the pipeline flag the failed-read rule reads: the walk starts with it unset
@@ -190,6 +210,20 @@ def test_a_copilot_bash_call_carries_its_glob_operands_and_a_piped_read_survives
     events = convert("copilot-json", "\n".join(map(_line, lines)), WS).events
     assert [(e["kind"], e.get("path"), e.get("globbed")) for e in events] == [
         ("read", F, None), ("command", None, None), ("command", None, [G])]
+
+
+@pytest.mark.parametrize(("command", "success", "code", "globbed"), [
+    (f"cat {G} | head", False, None, [G]),  # only the success flag: the exit is not known, so 141 is possible
+    (f"cat {G} | head", False, 1, None),  # a known exit of 1
+    (f"cat {G} | head", False, 141, [G]),
+    (f"cat {G}", False, None, None),
+])
+def test_a_copilot_globbed_pipe_into_head_counts_on_an_inferred_failure(command, success, code, globbed):
+    lines = [{"type": "tool.execution_start", "data": {"toolName": "bash", "toolCallId": "a", "arguments": {"command": command}}},
+             {"type": "tool.execution_complete", "data": {"toolCallId": "a", "success": success,
+                                                          **({"shellExecution": {"exitCode": code}} if code else {})}}]
+    events = convert("copilot-json", "\n".join(map(_line, lines)), WS).events
+    assert [e.get("globbed") for e in events if e["kind"] == "command"] == [globbed]
 
 
 def test_a_relative_glob_after_an_earlier_call_moved_the_shell_is_dropped_and_an_absolute_one_kept():
