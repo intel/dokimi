@@ -22,6 +22,7 @@ from typing import Any
 from dokimi import __version__, cli_output, llm, records
 from dokimi.artifacts import run_id
 from dokimi.atomic_write import write_text_atomic
+from dokimi.commands.skill_create import render_command
 from dokimi.digest import digest_text
 from dokimi.eval.arm_runner import (
     ANSWER_PROMPT_PLAIN,
@@ -34,7 +35,7 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.question_text import require_question_text
 from dokimi.eval.reference_checks import JUDGED, check_values, judge_point
 from dokimi.eval.reference_run import grading_by_id
-from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.llm import ANSWER_PROVIDERS, ATTEMPTS
 from dokimi.llm_cli import backend
@@ -178,6 +179,10 @@ def _check_status(score: records.Score | None, index: int) -> str:
     if check.get("score") == 0.5:
         return "Disputed"
     return "Fail" if check.get("passed") is False else "Unmeasured"
+
+
+def _has_successful_grade(run: records.Run) -> bool:
+    return any(score.error is None for record in run for score in record.scores.values())
 
 
 def _arm_result(rec: records.Record, arm: str) -> tuple[str, records.Score | None]:
@@ -465,6 +470,17 @@ def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: 
             judge.func(judge)
         report = _report(args.out_dir, scored, questions, candidate, plan, scores=True)
         print(f"Wrote {report}", file=output)
+        has_grades = _has_successful_grade(records.load(scored))
+    if not has_grades:
+        reason = "No pilot grades succeeded."
+        print(f"{reason} Re-score the saved answers with: " + render_command([
+            "dokimi", "eval", "score", "reference", "--answers", str(answers),
+            "--questions", str(snapshot), "--judge", args.judge, "--out", str(scored),
+        ]), file=sys.stderr)
+        if args.json:
+            cli_output.emit_leaf(args.cli_kind, data, status="partial", reason=reason,
+                                 artifacts=_published(paths), cost=cli_output.cost_from_spend(spend))
+        raise SystemExit(EXIT_FAILURE)
     if args.json:
         cli_output.emit_leaf(args.cli_kind, data, artifacts=_published(paths), cost=cli_output.cost_from_spend(spend))
 

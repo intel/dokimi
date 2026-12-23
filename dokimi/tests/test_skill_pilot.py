@@ -343,6 +343,35 @@ def test_errored_grade_does_not_yield_comparisons_from_partial_checks(pilot, fak
     assert "**Recover missing evidence** for `loss`, `empty`" in report
 
 
+@pytest.mark.parametrize("json_output", [False, True])
+def test_pilot_with_no_successful_grades_exits_one_and_keeps_paid_evidence(
+    pilot, fake_llm, capsys, monkeypatch, json_output,
+):
+    argv, dest = pilot
+
+    def respond(request):
+        if request.provider == "anthropic":
+            return CliCallError("test judge failed", retryable=False)
+        return _reply(request)
+
+    fake_llm.respond = respond
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, *EXECUTE,
+                                     *(["--json"] if json_output else [])])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 1
+    output = capsys.readouterr()
+    assert "eval score reference" in output.err
+    assert (dest / "arms/arms.v1.json").is_file()
+    assert (dest / "reference-scored.arms.v1.json").is_file()
+    assert (dest / "pilot.md").is_file()
+    if json_output:
+        doc = json.loads(output.out)
+        assert doc["status"] == "partial"
+        assert doc["artifacts"]["report"] == str(dest / "pilot.md")
+        assert "No pilot grades succeeded" in doc["reason"]
+
+
 def test_stopped_answering_saves_report_without_starting_the_judge(pilot, fake_llm):
     argv, dest = pilot
     fake_llm.respond = lambda _: CliCallError("test run stopped", retryable=False, run_wide=True)
