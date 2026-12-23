@@ -20,7 +20,7 @@ from .config_paths import config_fail
 if TYPE_CHECKING:
     from .core import Scan
 
-_HEAD = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)]) {1,4}\*\*([^*]+)\*\*")  # five spaces or more after the marker put the content in indented code
+_HEAD = re.compile(r"^ *(?:(?:[-*+]|\d{1,9}[.)]) {1,4})+\*\*([^*]+)\*\*")  # a marker per item the line opens; five spaces or more after one put the content in indented code
 _SUFFIX = re.compile(r"\.[A-Za-z{]")  # a dot and a letter: `build.sh`, `build.{sh,bat}`, not the `.12` of `3.11/3.12`
 
 

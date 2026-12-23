@@ -604,6 +604,9 @@ OPENS = [
     "- Files\n  =\n  2. **recipe/missing.sh**\n",  # an underline at the item's content column ends the paragraph
     "- ```text\n     ```\n  - **recipe/missing.sh**\n",  # a closing run three columns past the item's content still closes
     "- ```text\n  \t ```\n  - **recipe/missing.sh**\n",  # a tab counts to the next stop of four: the same three columns
+    "- - **recipe/missing.sh**\n",  # a name after the markers of nested items opened on one line
+    "1. - **recipe/missing.sh**\n",
+    "- 1) **recipe/missing.sh**\n",
 ]
 NO_ITEM = [
     "===\n2. **recipe/missing.sh**\n",  # no paragraph for the underline: it is text, and 2. cannot interrupt it
@@ -631,6 +634,7 @@ NO_ITEM = [
     "-\n x\n    - **recipe/missing.sh**\n",  # text short of an empty item's content ends it, and the next line continues that text
     "-\n===\n    - **recipe/missing.sh**\n",
     "- #\n x\n    - **recipe/missing.sh**\n",
+    "- -     **recipe/missing.sh**\n",  # five columns after the nested marker: indented code
 ]
 
 
