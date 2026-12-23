@@ -746,14 +746,23 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, monkeypat
         assert (result.returncode, result.reward, result.passed) == (0, 1.0, True)
 
 
-# A `harbor` that on SIGTERM takes a moment to remove its trial container (a marker file); `up` fires the
-# timeout once its trap, line and trial exist (a SIGTERM before `sleep` misses it, which holds the 60 s grace).
-_HARBOR_THAT_CLEANS_UP = """for a; do last=$a; done
-trap 'sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
-echo "trial running"
-sleep 60 &
-echo u > "$last/up"
-wait $!
+# Use one process so a background job cannot retain the output pipes through the full Harbor grace.
+_HARBOR_THAT_CLEANS_UP = """import signal
+import sys
+import time
+from pathlib import Path
+
+trial = Path(sys.argv[-1])
+
+def clean_up(*_):
+    time.sleep(0.2)
+    (trial / "removed").write_text("yes")
+    raise SystemExit(143)
+
+signal.signal(signal.SIGTERM, clean_up)
+print("trial running", flush=True)
+(trial / "up").write_text("u")
+signal.pause()
 """
 
 
@@ -764,7 +773,8 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     harbor = bin_dir / "harbor"
-    harbor.write_text(f"#!/bin/sh\n{_HARBOR_THAT_CLEANS_UP}", encoding="utf-8")
+    command = f"exec {shlex.quote(sys.executable)} -c {shlex.quote(_HARBOR_THAT_CLEANS_UP)}"
+    harbor.write_text(f'#!/bin/sh\n{command} "$@"\n', encoding="utf-8")
     harbor.chmod(harbor.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     task = load_task(_fixture_task(tmp_path / "tasks"))
