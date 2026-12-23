@@ -79,6 +79,15 @@ def test_a_fence_opened_after_a_quote_marker_on_a_list_items_line_is_code() -> N
     assert link_pieces(outside_fences(text))[0] == []
 
 
+@pytest.mark.parametrize("text", [
+    ">" * 25 + " ```\n" + ">" * 25 + " [x](m.md)\n" + ">" * 25 + " ```\n",
+    "".join("  " * k + "- item\n" for k in range(30)) + "  " * 30 + "```\n" + "  " * 30 + "[x](m.md)\n" + "  " * 30 + "```\n",
+], ids=["25-quotes", "30-list-items"])
+def test_a_fence_nested_deeper_than_markdown_its_default_limit_still_drops_its_link(text: str) -> None:
+    """A quote or list nested past markdown-it's default 20 levels is still a block, so the link in its fence is code."""
+    assert not any("[x](m.md)" in line for line in outside_fences(text))
+
+
 @pytest.mark.parametrize(("text", "fence_lines"), [
     ("- > ```\n  > [a](b.md)\n  > ```\n", {0, 1, 2}),
     ("1. > ~~~\n   > [a](b.md)\n   > ~~~\n", {0, 1, 2}),
