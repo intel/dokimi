@@ -11,7 +11,7 @@ from pathlib import Path
 trial = Path(sys.argv[-1])
 
 def clean_up(*_):
-    time.sleep(0.2)
+    time.sleep(0.2)  # timing-ok: stand in for Harbor removing the trial container
     (trial / "removed").write_text("yes")
     raise SystemExit(143)
 
