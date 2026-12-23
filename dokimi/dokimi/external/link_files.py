@@ -12,8 +12,9 @@ from __future__ import annotations
 from typing import Optional
 from urllib.parse import unquote
 
+from dokimi.markdown_escapes import decoded
+
 from .bundle_paths import LOCATION_SUFFIX_RE, SKILL_DIR_VAR
-from .skill_markdown import ESCAPE_RE as _ESCAPE_RE
 from .skill_markdown import is_uri, link_pieces, outside_fences
 
 
@@ -39,7 +40,7 @@ def _is_skill_dir_root(raw: str) -> bool:
     text = raw.strip()
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
-    text = unquote(_ESCAPE_RE.sub(r"\1", text)).split("#", 1)[0].split("?", 1)[0].strip()
+    text = unquote(decoded(text)).split("#", 1)[0].split("?", 1)[0].strip()
     return text in (SKILL_DIR_VAR, SKILL_DIR_VAR.rstrip("/"))
 
 
@@ -48,7 +49,7 @@ def _through_skill_dir(raw: str) -> bool:
     text = raw.strip()
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
-    return unquote(_ESCAPE_RE.sub(r"\1", text)).startswith(SKILL_DIR_VAR)
+    return unquote(decoded(text)).startswith(SKILL_DIR_VAR)
 
 
 def _file_ref(raw: str, link: bool = False) -> Optional[str]:
@@ -58,7 +59,8 @@ def _file_ref(raw: str, link: bool = False) -> Optional[str]:
     absolute path, a placeholder (``URL``, ``TBD``, ``...``), or a template variable (not ``${CLAUDE_SKILL_DIR}``). A
     ``<...>`` destination (CommonMark) is read as the path inside the brackets. A link
     destination (``link``) is a URL: its ``#fragment`` and ``?query`` are not part of the path,
-    its backslash escapes of ASCII punctuation (``guide\\_notes.md``) are decoded, and its
+    its backslash escapes and character references (``guide\\_notes.md``, ``https&#58;//x``) are
+    decoded as CommonMark decodes them (:func:`~dokimi.markdown_escapes.decoded`), and its
     percent-encoded bytes name the file (``guide%20notes.md``). A code span is literal: a ``#``
     or a ``%`` in it is in the file's name.
     """
@@ -66,7 +68,7 @@ def _file_ref(raw: str, link: bool = False) -> Optional[str]:
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
     if link:
-        text = _ESCAPE_RE.sub(r"\1", text)
+        text = decoded(text)
         text = text.split("#", 1)[0].split("?", 1)[0].strip()
         text = unquote(text)
     if not text or text.startswith("/") or is_uri(text):

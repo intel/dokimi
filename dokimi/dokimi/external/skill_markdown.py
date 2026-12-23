@@ -38,8 +38,6 @@ BRACKET_RE = re.compile(r"\\\\|\\[\[\]]|[\[\]]")
 _TITLE = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))"""
 _TARGET_TITLE = rf"(?:\s+{_TITLE})?"
 _LINK_OPEN_RE = re.compile(r"\]\(\s*")
-# A backslash before ASCII punctuation is an escape in a link destination (``guide\_notes.md``).
-ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 # RFC 3986 scheme, dots included; a dotted one with a line or symbol after it is a file (:func:`is_uri`).
 _URI_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+\-.]*:")
 # After a file, a line or a symbol (``run.py:42``, ``run.py:10-20``, ``run.py:main``): read as the file's name.
