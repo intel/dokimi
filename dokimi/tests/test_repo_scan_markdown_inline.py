@@ -89,11 +89,26 @@ def test_a_code_span_of_any_length_holds_no_link_and_no_path(capsys, tmp_path, t
 
 
 def test_a_code_span_in_the_alt_text_of_an_image_blanks_nothing_else(capsys, tmp_path):
-    """#2245: markdown-it reads an image's alt text as a string of its own; a span there is left as written (a shape the
-    fix leaves out), and its place in that string blanks nothing of the line."""
+    """#2245: markdown-it reads an image's alt text as a string of its own; a span there is blanked at its place in the
+    line, and nothing else of the line is."""
     claims, code = _scan(capsys, tmp_path, "[y](docs/missing.md) and ![``b``](docs/guide.md)\n")
     assert claims == [(1, "link", "docs/missing.md", "fail"), (1, "link", "docs/guide.md", "ok")]
     assert code == 1
+
+
+@pytest.mark.parametrize("text", [
+    "![a `` `docs/missing.md` `` b](docs/guide.md)",
+    "[![a `` `docs/missing.md` `` b](docs/guide.md)](docs/guide.md)",
+    "![x ![a `` `docs/missing.md` `` b](docs/guide.md) y](docs/guide.md)",
+], ids=["in-the-alt-text", "in-an-image-in-a-link", "in-an-image-in-the-alt-text"])
+def test_a_code_span_of_two_backticks_in_the_alt_text_of_an_image_holds_no_path(capsys, tmp_path, text):
+    """#2245: a code span of any backtick run is code, also in the alt text of an image (parsed as a string of its own)."""
+    span = "`` `docs/missing.md` ``"
+    assert masked(text + "\n") == text.replace(span, ("(<" * len(span))[:len(span)]) + "\n"  # blanked in its own place
+    assert split(text + "\n").spans == []
+    claims, code = _scan(capsys, tmp_path, text + "\n")
+    assert {c[3] for c in claims} == {"ok"} and all(c[1] == "link" for c in claims)
+    assert code == 0
 
 
 def test_masked_keeps_the_length_and_every_line_end():

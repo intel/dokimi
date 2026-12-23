@@ -20,6 +20,7 @@ from markdown_it.rules_inline import StateInline
 from markdown_it.rules_inline.autolink import autolink
 from markdown_it.rules_inline.backticks import backtick
 from markdown_it.rules_inline.html_inline import html_inline
+from markdown_it.rules_inline.image import image
 from markdown_it.token import Token
 
 from dokimi import markdown_blocks
@@ -42,17 +43,34 @@ def _code(pushed: list[Token], read: str) -> bool:
 
 
 def _recorded(rule: Rule, blanks: Blanks) -> Rule:
-    """``rule``, recording the source range of what it read when ``blanks`` says that piece is blanked.
+    """``rule``, recording the source range of what it read, in the inline token's content, when ``blanks`` says that piece is blanked.
 
     A rule that reads nothing, or runs silent, pushes no token, so ``blanks`` sees none. The alt text of an image is parsed
-    as a string of its own (``state.src`` is not the token's content): nothing is recorded there."""
+    as a string of its own (``state.src`` is not the token's content): its range is moved by the alt text's place (:func:`_image`)."""
     def run(state: StateInline, silent: bool) -> bool:
         start, count = state.pos, len(state.tokens)
         found = rule(state, silent)
-        if state.src is state.env["dokimi_content"] and blanks(state.tokens[count:], state.src[start:state.pos]):
-            state.env["dokimi_blanks"].append((start, state.pos))
+        if blanks(state.tokens[count:], state.src[start:state.pos]):
+            base = _base(state)
+            state.env["dokimi_blanks"].append((base + start, base + state.pos))
         return found
     return run
+
+
+def _base(state: StateInline) -> int:
+    """Where ``state.src`` starts in the inline token's content: 0 for that content, else it is the alt text an image rule
+    parses, at the place :func:`_image` keeps."""
+    return 0 if state.src is state.env["dokimi_content"] else state.env["dokimi_alts"][-1]
+
+
+def _image(state: StateInline, silent: bool) -> bool:
+    """The image rule, with the place of its alt text (after ``![``) in the inline token's content kept while it parses it."""
+    alts = state.env["dokimi_alts"]
+    alts.append(_base(state) + state.pos + 2)
+    try:
+        return image(state, silent)
+    finally:
+        alts.pop()
 
 
 def _read(pushed: list[Token], read: str) -> bool:
@@ -63,6 +81,7 @@ def _read(pushed: list[Token], read: str) -> bool:
 _PARSER.inline.ruler.at("backticks", _recorded(backtick, _code))
 _PARSER.inline.ruler.at("autolink", _recorded(autolink, _read))
 _PARSER.inline.ruler.at("html_inline", _recorded(html_inline, _read))
+_PARSER.inline.ruler.at("image", _image)
 
 
 def _offsets(content: str, first: int, lines: list[str], starts: list[int]) -> list[int | None]:
@@ -108,7 +127,7 @@ def masked(text: str) -> str:
             for k in range(*tok.map):
                 _blank(chars, range(starts[k], starts[k] + len(lines[k])))
         elif tok.type == "inline":
-            env["dokimi_content"], env["dokimi_blanks"] = tok.content, []
+            env["dokimi_content"], env["dokimi_blanks"], env["dokimi_alts"] = tok.content, [], []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
             at = _offsets(tok.content, tok.map[0], lines, starts)
             for start, end in env["dokimi_blanks"]:
