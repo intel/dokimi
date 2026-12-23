@@ -273,6 +273,23 @@ def test_a_block_marker_in_a_multi_line_string_of_java_kotlin_or_swift_opens_no_
     assert split(path, text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
 
 
+@pytest.mark.parametrize(("path", "text"), [
+    ("a.kt", 'val s = "${"/*"}"\nval x = 1 /* sibling_pkg */\n'),
+    ("a.kt", 'val s = "${map["/*"]} ${f({ g({"/*"}) })} $a"\nval x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 'let s = "\\("/*")"\nlet x = 1 /* sibling_pkg */\n'),
+    ("a.swift", 'let s = "\\(f(g("/*"))) \\"/*"\nlet x = 1 /* sibling_pkg */\n'),
+], ids=["kotlin-template", "kotlin-template-with-braces", "swift-interpolation", "swift-interpolation-with-parens"])
+def test_a_string_in_a_kotlin_template_or_a_swift_interpolation_does_not_end_the_outer_string(path, text):
+    assert split(path, text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+@pytest.mark.parametrize(("suffix", "shape"), [(".kt", lambda k: '"${{"a" ' * k), (".swift", lambda k: '"\\(("a" ' * k)],
+                         ids=["kotlin-templates", "swift-interpolations"])
+def test_the_comment_split_is_linear_on_templates_never_closed(suffix, shape):
+    ratio, _ = growth(lambda k: partial(split, "a" + suffix, shape(k)), 375)
+    assert ratio < GROWTH_LIMIT
+
+
 @pytest.mark.parametrize(("suffix", "shape"), [(".go", lambda k: "`a" * k), (".rs", lambda k: ' r#"a' * k),
                                                (".swift", lambda k: '#"a' * k), (".swift", lambda k: '#"""' * k),
                                                (".java", lambda k: '"""\\' * k), (".kt", lambda k: '"""a' * k)],

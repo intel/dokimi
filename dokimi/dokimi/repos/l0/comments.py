@@ -42,6 +42,12 @@ _KOTLIN_BLOCK_STRING = r'"""(?s:.*?)(?:"{3,}|\Z)'
 # In a hashed Swift string a backslash and as many `#` as it opened with start an escape, so `\#"` is no closing quote.
 _SWIFT_HASHED = (r'(?P<multi>#+)"""(?:\\(?P=multi)[\s\S]|(?!"""(?P=multi))[\s\S])*(?:"""(?P=multi)|\Z)'
                  r'|(?P<single>#+)"(?:\\(?P=single)[^\n]|[^\n"]|"(?!(?P=single)))*(?:"(?P=single)|(?=\n)|\Z)')
+# A Kotlin `${...}` template or a Swift `\(...)` interpolation holds code, so a string in it does not end the outer one.
+# Each holds brackets two deep.
+_BRACES = r'\{(?:[^"{}\n]|\{(?:[^"{}\n]|' + STRING + r')*\}|' + STRING + r')*\}'
+_PARENS = r'\((?:[^"()\n]|\((?:[^"()\n]|' + STRING + r')*\)|' + STRING + r')*\)'
+_KOTLIN_TEMPLATE = r'"(?:[^"\\\n$]|\\[\s\S]|\$(?!\{)|\$\{(?:[^"{}\n]|' + _BRACES + '|' + STRING + r')*\})*"'
+_SWIFT_INTERPOLATION = r'"(?:[^"\\\n]|\\\((?:[^"()\n]|' + _PARENS + '|' + STRING + r')*\)|\\[\s\S])*"'
 
 
 def _comments(*literals: str) -> re.Pattern[str]:
@@ -54,8 +60,8 @@ _C_COMMENT = _comments(RAW, NUMBER, STRING, CHAR)
 _RUST_COMMENT = _comments(RUST_RAW, NUMBER, STRING, RUST_CHAR)
 _GO_COMMENT = _comments(_GO_RAW, NUMBER, STRING, CHAR)
 _JAVA_COMMENT = _comments(_BLOCK_STRING, RAW, NUMBER, STRING, CHAR)
-_KOTLIN_COMMENT = _comments(_KOTLIN_BLOCK_STRING, RAW, NUMBER, STRING, CHAR)
-_SWIFT_COMMENT = _comments(_SWIFT_HASHED, _BLOCK_STRING, RAW, NUMBER, STRING, CHAR)
+_KOTLIN_COMMENT = _comments(_KOTLIN_BLOCK_STRING, RAW, NUMBER, _KOTLIN_TEMPLATE, STRING, CHAR)
+_SWIFT_COMMENT = _comments(_SWIFT_HASHED, _BLOCK_STRING, RAW, NUMBER, _SWIFT_INTERPOLATION, STRING, CHAR)
 _SCRIPT_COMMENT = _comments(_REGEX, NUMBER, STRING, _QUOTED, _TEMPLATE)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 _BY_SUFFIX = ((SCRIPT_SUFFIXES, _SCRIPT_COMMENT), ((".rs",), _RUST_COMMENT), ((".go",), _GO_COMMENT), ((".java",), _JAVA_COMMENT),
