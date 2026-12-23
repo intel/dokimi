@@ -619,8 +619,8 @@ def test_a_query_that_failed_on_every_repeat_has_no_agreement_to_report():
         "n_repeats": 2, "mean_agreement": None, "unstable_queries": 0,
         "selection_rate_by_repeat": [None, None], "half_range": None,
         "n_queries_compared": 0,
-        "per_query": [{"query": "q1", "modal_pick": None, "agreement": None, "picks": [],
-                       "n_correct": 0}],
+        "per_query": [{"query": "q1", "modal_pick": None, "modal_pick_path": None,
+                       "agreement": None, "picks": [], "picked_paths": [], "n_correct": 0}],
     }
 
 
