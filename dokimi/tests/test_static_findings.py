@@ -433,7 +433,8 @@ def test_a_batch_with_no_skill_pins_carries_no_skill(tmp_path):
 def test_the_baseline_arm_is_the_control_and_gets_no_state(tmp_path):
     batch = _batch(tmp_path, skill_hits=10)
     _pins(batch, **{BASE: [SKILL]})
-    assert _group(_section(batch, _static(PRIV_ISSUE)))["reason"] == "no arm with this skill"
+    row = _group(_section(batch, _static(PRIV_ISSUE)))
+    assert (row["state"], row["reason"], row["arms"]) == ("not measurable", sf.BASELINE_ONLY, [])
 
 
 def test_an_arm_with_several_skills_is_joined_to_each_report(tmp_path):
@@ -497,7 +498,7 @@ def test_an_unknown_skillspector_version_and_a_missing_one_are_warned_about(tmp_
 def test_the_schema_describes_every_reason_a_group_is_not_measurable_for():
     schema = json.loads((Path(sf.__file__).parent.parent / "schemas" / "security_report.v1.json").read_text(encoding="utf-8"))
     description = schema["$defs"]["static_group"]["properties"]["reason"]["description"]
-    assert sf.NO_ARM in description and sf.NO_CELLS in description
+    assert sf.NO_ARM in description and sf.NO_CELLS in description and sf.BASELINE_ONLY in description
 
 
 def test_the_state_is_a_function_of_hits_exposure_the_corrected_p_and_alpha():

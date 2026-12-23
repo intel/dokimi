@@ -26,7 +26,8 @@ inputs:
     description: >-
       Dependency lock to install: `full` (default, `requirements.lock.txt`, every dependency and
       the test tools) or `core` (`requirements-core.lock.txt`, the 9 packages the guidance-only
-      path imports: `eval check --schema-only`, `repo scan`, `report summary`). Anything else is refused.
+      path imports: `eval check --schema-only`, `repo scan`, `report summary`; `repo scan --online` imports
+      httpx, which only `full` has). Anything else is refused.
     required: false
     default: full
   out-dir:

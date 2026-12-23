@@ -61,7 +61,7 @@ def codex_config(env=None) -> tuple[str | None, str]:
     home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
     try:
         config = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError, RecursionError):  # ValueError: TOMLDecodeError, UnicodeDecodeError or an integer past the digit limit
         return None, "its config.toml sets no `model`"
     model = config.get("model")
     if not (isinstance(model, str) and model.strip()):

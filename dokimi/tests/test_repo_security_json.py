@@ -366,4 +366,5 @@ def test_a_misshapen_pin_file_is_refused_with_its_name_when_the_document_needs_i
     out = tmp_path / "sec.json"
     assert "skills.json" in _refused(_run(tree, "--json", "--out", str(out)))["error"]["message"]
     assert not out.exists()  # refused before --out is written
-    assert _run(tree).returncode == 0  # the Markdown report reads no pin
+    plain = _run(tree)  # the Markdown report reads the pins too, for the count of loaded skills (#2263)
+    assert plain.returncode == 2 and "skills.json" in plain.stderr

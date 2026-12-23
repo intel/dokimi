@@ -31,6 +31,7 @@ from dokimi.repos.skillspector import Entry, Group, Report, load_map
 
 NO_ARM = "no arm with this skill"
 NO_CELLS = "no measured cell of an arm with this skill"
+BASELINE_ONLY = "the only arm with this skill is the baseline: nothing to compare it with"
 #: Strongest first: the state a group is summarised by when its arms differ.
 STATES = ("confirmed", "observed", "not observed", "not exercised", "not measurable")
 
@@ -248,6 +249,7 @@ def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Seque
                   alpha: float) -> list[dict[str, Any]]:
     measurable = [g for g in groups if g.reason is None]
     pinned = any(skill in names for arm, names in arms.items() if arm != report["baseline_arm"])
+    baseline_only = skill in arms.get(report["baseline_arm"], ())  # read after `pinned`: it is the baseline's skill when no other arm has it
     per_group = _arm_entries(batch, report, skill, measurable, arms)
     position = iter(range(len(measurable)))
     rows = []
@@ -261,7 +263,7 @@ def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Seque
         entries = per_group[next(position)] if g.reason is None else []
         for e in entries:
             e["state"] = group_state(e["linked"], e["exposed"], e["p_holm"], alpha)
-        reason = g.reason or (None if entries else NO_CELLS if pinned else NO_ARM)
+        reason = g.reason or (None if entries else NO_CELLS if pinned else BASELINE_ONLY if baseline_only else NO_ARM)
         row.update(state="not measurable" if reason else min((e["state"] for e in entries), key=STATES.index),
                    reason=reason, arms=entries)
         rows.append(row)
