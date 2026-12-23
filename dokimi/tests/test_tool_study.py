@@ -381,11 +381,11 @@ def test_compare_with_unchanged_repeat_and_improvement_check(capsys, tmp_path):
 
 
 def _native(batch, harness, events, *, arm="raw", status="graded", cell_name=None,
-            task="first", model_resolved=None, **agent):
+            task="first", model="test", model_resolved=None, **agent):
     cell = batch / (cell_name or arm)
     cell.mkdir()
     run = dict(timed_out=False, over_budget=False, is_error=False, cost_usd=0, num_turns=2)
-    record = dict(arm=arm, harness=harness, task=task, family="shared", rep=1, model="test", score_task=False,
+    record = dict(arm=arm, harness=harness, task=task, family="shared", rep=1, model=model, score_task=False,
                   model_resolved=model_resolved,
                   grade=dict(success=False, status=status, score=None), agent={**run, **agent})
     (cell / "result.json").write_text(json.dumps(record))
@@ -579,6 +579,33 @@ def test_collect_leaves_an_agent_outage_in_an_otherwise_comparable_arm(tmp_path,
     assert outage["invalid_reason"] == "agent outage" and outage["passed"] is None
     data = invoke(capsys, "compare", "--baseline", paths[0], "--candidate", paths[1], "--check", code=3)["data"]
     assert data["pairs"] == 1 and data["ungraded"] == [["first", "test", 1]]
+
+
+@pytest.mark.parametrize("candidate_resolution", [None, ["observed-model"]])
+def test_total_agent_outage_keeps_an_otherwise_matching_comparison_inconclusive(tmp_path, capsys, candidate_resolution):
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    _native(batch, "claude-code", [dict(kind="turn")], arm="base", model_resolved=["observed-model"])
+    _native(batch, "claude-code", [], arm="edit", num_turns=0, is_error=True, model_resolved=candidate_resolution)
+    paths = [tmp_path / f"{arm}.json" for arm in ("base", "edit")]
+    for path in paths:
+        invoke(capsys, "collect", batch, "--arm", path.stem, "--operation", "lookup", "--out", path)
+    data = invoke(capsys, "compare", "--baseline", paths[0], "--candidate", paths[1], "--check", code=3)["data"]
+    assert data["pairs"] == 0 and data["ungraded"] == [["first", "test", 1]]
+    with pytest.raises(InputError, match="protocol differs"):
+        compare(load(str(paths[0])), collect(batch, "edit", "other", [0]))
+
+
+def test_outage_does_not_hide_a_different_observed_model(tmp_path):
+    for arm in ("base", "edit"):
+        outage = arm == "edit"
+        events = [] if outage else [dict(kind="turn")]
+        _native(tmp_path, "claude-code", events, arm=arm, is_error=outage, num_turns=0 if outage else 1)
+        _native(tmp_path, "claude-code", [dict(kind="turn")], arm=arm, cell_name=f"{arm}-2",
+                model="second", model_resolved=[f"resolved-{arm}"])
+    base, candidate = (collect(tmp_path, arm, "lookup", [0]) for arm in ("base", "edit"))
+    with pytest.raises(InputError, match="protocol differs"):
+        compare(base, candidate)
 
 
 @pytest.mark.parametrize("notice", ["error: stream disconnected; retrying", "turn.failed: interrupted",

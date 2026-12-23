@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from statistics import median
 
@@ -110,10 +111,47 @@ def _compare_rows(rows: list[dict], others: list[dict]) -> dict:
     }
 
 
+def _outage_only_models(rows: list[dict]) -> set[str]:
+    observed = {row["model"] for row in rows if row.get("invalid_reason") != "agent outage"}
+    return {row["model"] for row in rows} - observed
+
+
+def _protocol_for_observed_models(protocol: str, unavailable: set[str]) -> tuple | None:
+    """Limit a collector protocol to models with execution evidence in both arms."""
+    try:
+        data = json.loads(protocol)
+        if not isinstance(data, list):
+            return None
+        operation, codes, executions, converter = data
+        if not isinstance(operation, str) or not isinstance(codes, list) or not isinstance(executions, list):
+            return None
+        observed = []
+        for execution in executions:
+            fields = json.loads(execution)
+            if not isinstance(fields, list) or len(fields) != 4 or not isinstance(fields[0], str):
+                return None
+            if fields[0] not in unavailable:
+                observed.append(execution)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    return operation, codes, observed, converter
+
+
+def _same_protocol(base: dict, candidate: dict) -> bool:
+    if base["protocol"] == candidate["protocol"]:
+        return True
+    unavailable = _outage_only_models(base["rows"]) | _outage_only_models(candidate["rows"])
+    if not unavailable:
+        return False
+    left = _protocol_for_observed_models(base["protocol"], unavailable)
+    return left is not None and left == _protocol_for_observed_models(candidate["protocol"], unavailable)
+
+
 def compare(base: dict, candidate: dict) -> dict:
-    for key in ("protocol", "interface"):
-        if base[key] != candidate[key]:
-            raise InputError(f"{key} differs between studies")
+    if not _same_protocol(base, candidate):
+        raise InputError("protocol differs between studies")
+    if base["interface"] != candidate["interface"]:
+        raise InputError("interface differs between studies")
     if base["variant"] == candidate["variant"]:
         raise InputError("use distinct variant names")
     tasks = {r["task"]: labels(r) for r in base["rows"]}
