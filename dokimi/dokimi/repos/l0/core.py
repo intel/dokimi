@@ -130,7 +130,6 @@ class Scan:
         self._own_slug, self._own_link = own_repo.patterns(self.repo_url)
         self._cd: list[str] | None = None  # directories a shell fence has `cd`-ed to; [] when not in the tree
         self._cd_stack: list[list[str] | None] = []  # saved at `(`
-        self.bases: list[str] = [""]  # the directories the path claim being judged is tried from
 
     # ---------- reading ----------
     def preload(self, paths: list[str], skipped: dict[str, str] | None = None) -> None:
@@ -284,17 +283,16 @@ class Scan:
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
             return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near), self.exists),
                                 self.explanation)
-        bases = ancestors(file)
+        self.bases = bases = ancestors(file)  # the directories this path claim is tried from, read by generated.rule_for
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
             return self._under_placeholder(head, rest)
         if p.startswith("/"):  # root-relative, as GitHub renders it
-            bases = [""]
+            self.bases = bases = [""]
         elif self._cd is not None:  # in a shell fence after `cd`: relative to that directory only
             if not self._cd:
                 return "unresolved", "after a `cd` to a directory this tree does not hold (or not a literal one)"
-            bases = self._cd
-        self.bases = bases
+            self.bases = bases = self._cd
         rel = re.sub(r"(^|/)\.\.\.(?=/|$)", r"\1**", p.lstrip("/"))  # `a/.../b` elides directories
         cands = list(dict.fromkeys(posixpath.normpath(posixpath.join(b, rel)) for b in bases))
         if _ACTION_REF.match(p) and not any(self.exists(c) for c in cands):

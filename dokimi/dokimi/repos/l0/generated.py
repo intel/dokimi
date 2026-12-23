@@ -568,7 +568,7 @@ def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) ->
     by_name, by_path = outputs(scan, build_names)
     if bare and bare in by_name:
         return by_name[bare].rule()
-    below = [b for p in paths for base in scan.bases if (b := _below_build_dir(scan, base, p))]
+    below = [b for p in paths for base in getattr(scan, "bases", [""]) if (b := _below_build_dir(scan, base, p))]
     return next((by_path[p].rule() for p in [*paths, *below] if p in by_path), "") or _template_rule(scan, paths)
 
 
