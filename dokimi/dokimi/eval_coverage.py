@@ -20,7 +20,7 @@ import json
 import os
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dokimi.artifacts import load_artifact
@@ -283,6 +283,23 @@ def _source_identity(path: Path, graph_path: Path | None) -> dict[str, Any]:
 def _manifest_path(path: Path) -> Path:
     base = path.parent.parent if path.parent.name == "evals" else path.parent
     return base.resolve() / path.relative_to(base)
+
+
+def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: set[MapKey]) -> frozenset[MapKey]:
+    """Rows deleted from this input and graph. Other inputs and unassigned legacy records stay in the map."""
+    graph_path = graph_path.resolve()
+    source_root = graph_path.parent
+    graph_key = graph_path.as_posix()
+    is_directory = root.is_dir()
+    task_root = _source_path(root.resolve(), source_root) if is_directory else None
+    manifests = [root / "evals.json", root / "evals" / "evals.json"] if is_directory else [root]
+    manifest_paths = {_source_path(_manifest_path(path), source_root) for path in manifests}
+    observed = {row.map_key for row in rows}
+    return frozenset(
+        key for key in saved - observed if len(key) == 4 and key[3] == graph_key and (
+            PurePosixPath(key[2]).parent.as_posix() == task_root if key[0] == "task" else key[2] in manifest_paths
+        )
+    )
 
 
 def read_eval_rows(root: Path, *, graph_path: Path | None = None) -> list[EvalRow]:

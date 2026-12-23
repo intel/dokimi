@@ -468,6 +468,32 @@ def test_controlled_coverage_only_maps_verified_tasks_and_prints_source_mix(
     assert "Partial:" not in output and "| unverified |" not in output
 
 
+def test_controlled_coverage_prunes_deleted_tasks_but_keeps_unverified_mappings(task, tmp_path, monkeypatch, capsys):
+    from shutil import copytree
+
+    from dokimi import cli
+    from dokimi.eval_coverage_map import read_map
+    from dokimi.llm import FakeAdapter, use_adapter
+
+    task_root = task.path.parent
+    copytree(task.path, task_root / "unverified")
+    retired = copytree(task.path, task_root / "retired")
+    argv = _coverage_argv(task, tmp_path)
+    monkeypatch.setattr("sys.argv", [*argv[:-2], "--set", "unverified=n1", "--set", "retired=n1"])
+    with use_adapter(FakeAdapter('{"nodes": ["n1"]}')):
+        cli.main()
+    capsys.readouterr()
+    retired.rename(tmp_path / "retired")
+
+    monkeypatch.setattr("sys.argv", [*argv, "--json"])
+    with use_adapter(FakeAdapter()) as mapper:
+        cli.main()
+
+    assert mapper.requests == []
+    assert json.loads(capsys.readouterr().out)["data"]["mapper"]["removed_entries"] == 1
+    assert {e["id"] for e in read_map(tmp_path / "coverage-map.json").values()} == {task.name, "unverified"}
+
+
 @pytest.mark.parametrize("sibling", [False, True])
 def test_coverage_output_cannot_modify_task_digest(task, tmp_path, monkeypatch, capsys, sibling):
     from dokimi import cli

@@ -281,7 +281,8 @@ class _Run:
 
 def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, client: Any,
           model: str, draws: int, corrections: dict[MapKey, list[str]],
-          pending: dict[MapKey, dict] | None = None) -> Built:
+          pending: dict[MapKey, dict] | None = None,
+          removed: frozenset[MapKey] = frozenset()) -> Built:
     """Entries for this run, plus paid mappings and draws for rows outside this run.
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
@@ -294,8 +295,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
     keys = {row.map_key for row in rows}
     pending = pending or {}
     run = _Run(gd, order, model, draws,
-               kept=[entry for key, entry in previous.items() if key not in keys],
-               pending=[entry for key, entry in pending.items() if key not in keys])
+               kept=[entry for key, entry in previous.items() if key not in keys and key not in removed],
+               pending=[entry for key, entry in pending.items() if key not in keys and key not in removed])
     for row in rows:
         key = row.map_key
         candidate = _lookup(previous, row)
@@ -317,7 +318,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
     mapper = {"model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
               "mapped": run.mapped, "reused": run.reused,
               "user_confirmed": sum(e["confirmed_by"] == "user" for e in current),
-              "stale_confirmations": run.stale, "removed_entries": 0, "unknown_nodes": run.unknown,
+              "stale_confirmations": run.stale, "removed_entries": len(removed.intersection(previous)),
+              "unknown_nodes": run.unknown,
               "mean_agreement": (round(sum(e["agreement"] for e in model_entries) / len(model_entries), 4)
                                  if model_entries else None),
               "split_evals": split,

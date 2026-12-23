@@ -234,9 +234,9 @@ def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLM
         raise
 
 
-def _map(args: argparse.Namespace, graph, rows, map_path: Path):
+def _map(args: argparse.Namespace, graph, rows, map_path: Path, *, available_rows: list[EvalRow]):
     """Map the rows that need it (one model call each) and write the map; returns the built run and the client."""
-    from dokimi.eval_coverage import graph_digest
+    from dokimi.eval_coverage import graph_digest, removed_map_keys
     from dokimi.eval_coverage_map import build, read_for_graph
     from dokimi.llm import PROVIDER_ALIASES
     from dokimi.novelty.client import LLMClient
@@ -245,6 +245,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     try:
         graph_path = Path(args.graph).resolve()
         previous, pending = read_for_graph(map_path, graph_path.as_posix(), graph_digest(graph))
+        removed = removed_map_keys(Path(args.evals), graph_path, available_rows, previous.keys() | pending.keys())
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     corrections = _resolve_corrections(args.set or [], rows, graph)
@@ -253,7 +254,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
-                  corrections=corrections, pending=pending)
+                  corrections=corrections, pending=pending, removed=removed)
     if built.unassigned_corrections:
         print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path or graph identity. "
               "Reapply them to their intended suite with --set.", file=sys.stderr)
@@ -272,11 +273,12 @@ def _measure(args: argparse.Namespace):
 
     root, graph, graph_path, rows, map_path = _inputs(args)
     _check_outputs(args, root, rows, map_path, graph_path)
+    available_rows = rows
     controls = None
     if args.controls_report:  # before any paid call: a bad controls file must not cost a mapping run
         selected, controls = _controlled(rows, root, args.controls_report)
         rows = [row for row in rows if (row.source, row.id) in selected]
-    built, client = _map(args, graph, rows, map_path)
+    built, client = _map(args, graph, rows, map_path, available_rows=available_rows)
     report = coverage_report(
         graph, mappings(built.entries), str(root),
         map_info={"file": map_path.name, "entries": len(built.entries), "graph_digest": graph_digest(graph)},

@@ -127,6 +127,27 @@ def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(t
         assert len(mapper.requests) == 9
 
 
+def test_shared_map_prunes_deleted_rows_and_draws_only_from_the_suite_read(tmp_path, graph, monkeypatch, capsys):
+    first = _suite(tmp_path / "first" / "evals.json", "keep", "deleted", "pending")
+    second = _suite(tmp_path / "second" / "evals.json", "keep", "deleted", "pending")
+    map_path = default_map_path(graph)
+    options = ("--draws", "3", "--set", "keep=", "--set", "deleted=", "--max-calls", "1")
+    with use_adapter(FakeAdapter(_REPLY, _REPLY)):
+        assert _run(monkeypatch, graph, first, *options) == 3
+        assert _run(monkeypatch, graph, second, *options) == 3
+    capsys.readouterr()
+
+    _suite(first, "keep")
+    with use_adapter(FakeAdapter()) as mapper:
+        assert _run(monkeypatch, graph, first, "--draws", "3", "--json") == 0
+    assert mapper.requests == []
+    assert json.loads(capsys.readouterr().out)["data"]["mapper"]["removed_entries"] == 1
+    assert {(e["source_path"], e["id"]) for e in read_map(map_path).values()} == {
+        ("first/evals.json", "keep"), ("second/evals.json", "keep"), ("second/evals.json", "deleted"),
+    }
+    assert {(e["source_path"], e["id"]) for e in read_pending(map_path).values()} == {("second/evals.json", "pending")}
+
+
 @pytest.mark.parametrize("external_map", [False, True], ids=["default-map", "external-map"])
 def test_moving_suite_with_graph_keeps_map_reusable(tmp_path, graph, monkeypatch, external_map):
     project = tmp_path / "project"
