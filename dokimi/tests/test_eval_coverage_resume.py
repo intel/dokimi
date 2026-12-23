@@ -127,6 +127,23 @@ def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(t
         assert len(mapper.requests) == 9
 
 
+def test_a_copied_graph_cannot_claim_a_correction_from_a_deleted_graph(tmp_path, graph, monkeypatch):
+    first = _suite(tmp_path / "first" / "evals.json", "1")
+    second = _suite(tmp_path / "second" / "evals.json", "1")
+    first_graph, second_graph = first.parent / graph.name, second.parent / graph.name
+    first_graph.write_bytes(graph.read_bytes())
+    second_graph.write_bytes(graph.read_bytes())
+    shared = tmp_path / "shared.json"
+    with use_adapter(FakeAdapter()):
+        assert _run(monkeypatch, first_graph, first, "--map", str(shared), "--set", "1=") == 0
+    first_graph.unlink()
+
+    with use_adapter(FakeAdapter(_REPLY)) as mapper:
+        assert _run(monkeypatch, second_graph, second, "--map", str(shared)) == 0
+    assert len(mapper.requests) == 1
+    assert {e["confirmed_by"] for e in read_map(shared).values()} == {"user", "model"}
+
+
 def test_shared_map_prunes_deleted_rows_and_draws_only_from_the_suite_read(tmp_path, graph, monkeypatch, capsys):
     first = _suite(tmp_path / "first" / "evals.json", "keep", "deleted", "pending")
     second = _suite(tmp_path / "second" / "evals.json", "keep", "deleted", "pending")

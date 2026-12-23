@@ -244,7 +244,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path, *, available_row
 
     try:
         graph_path = Path(args.graph).resolve()
-        previous, pending = read_for_graph(map_path, graph_path.as_posix(), graph_digest(graph))
+        previous, pending = read_for_graph(map_path, available_rows[0], graph_digest(graph))
         removed = removed_map_keys(Path(args.evals), graph_path, available_rows, previous.keys() | pending.keys())
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc

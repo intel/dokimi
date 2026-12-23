@@ -114,24 +114,28 @@ def _records(path: Path, name: str) -> dict[MapKey, dict]:
     return {_entry_key(record): record for record in data.get(name, [])}
 
 
-def _former_graph_path(records: tuple[dict[MapKey, dict], ...], graph_path: str, digest: str) -> str | None:
-    graph_digests = {(key[3], entry["graph_digest"]) for group in records for key, entry in group.items() if len(key) == 4}
-    if any(old == graph_path for old, _ in graph_digests):
+def _former_graph_path(records: tuple[dict[MapKey, dict], ...], row: EvalRow, digest: str) -> str | None:
+    locations = {(key[3], entry["graph_digest"], entry.get("graph_file_id"))
+                 for group in records for key, entry in group.items() if len(key) == 4}
+    if row.graph_file_id is None or any(path == row.graph_path for path, _, _ in locations):
         return None
-    candidates = {old for old, saved_digest in graph_digests if saved_digest == digest}
-    missing = {old for old in candidates if Path(old).name == Path(graph_path).name and not Path(old).exists()}
+    candidates = {path for path, saved_digest, identity in locations
+                  if saved_digest == digest and identity == row.graph_file_id}
+    missing = {old for old in candidates if not Path(old).exists()}
     return missing.pop() if len(missing) == 1 else None
 
 
-def read_for_graph(path: Path, graph_path: str | None, digest: str) -> tuple[dict[MapKey, dict], dict[MapKey, dict]]:
+def read_for_graph(path: Path, row: EvalRow | None, digest: str) -> tuple[dict[MapKey, dict], dict[MapKey, dict]]:
     """Reuse a relocated graph's namespace when its old location is gone and the move is unambiguous."""
     entries, pending = read_map(path), read_pending(path)
-    old_path = _former_graph_path((entries, pending), graph_path, digest) if graph_path is not None else None
+    if row is None or row.graph_path is None:
+        return entries, pending
+    old_path = _former_graph_path((entries, pending), row, digest)
     if old_path is None:
         return entries, pending
     for group in (entries, pending):
         for key in [key for key in group if len(key) == 4 and key[3] == old_path]:
-            entry = {**group.pop(key), "graph_path": graph_path}
+            entry = {**group.pop(key), "graph_path": row.graph_path}
             group[_entry_key(entry)] = entry
     return entries, pending
 
@@ -150,6 +154,8 @@ def _identity(row: EvalRow) -> dict[str, str]:
         identity["source_path"] = row.source_path
     if row.graph_path is not None:
         identity["graph_path"] = row.graph_path
+    if row.graph_file_id is not None:
+        identity["graph_file_id"] = row.graph_file_id
     return identity
 
 
@@ -363,7 +369,7 @@ def fresh_entries(graph: dict, rows: list[EvalRow], path: Path, *, model: str | 
     ``dokimi eval coverage``.
     """
     gd = graph_digest(graph)
-    entries, _ = read_for_graph(path, rows[0].graph_path if rows else None, gd)
+    entries, _ = read_for_graph(path, rows[0] if rows else None, gd)
     found: list[dict] = []
     missing = []
     for row in rows:
