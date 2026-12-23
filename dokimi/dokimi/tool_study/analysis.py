@@ -8,7 +8,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from statistics import mean
 
-from dokimi.eval.paired_proportion import METHOD, paired_delta_ends, pass_fail_counts
+from dokimi.eval.paired_proportion import paired_delta_ends
+from dokimi.eval.pass_rate_interval import score_counts
 from dokimi.eval.sign_flip import sign_flip_row
 from dokimi.files import InputError
 
@@ -57,11 +58,12 @@ def _estimate(left: list[dict], right: list[dict], field: str) -> dict | None:
               for group in values.values()] for i in (0, 1)]
     base, candidate = sides
     deltas = [b - a for a, b in zip(base, candidate, strict=True)]
-    counts = pass_fail_counts(candidate, base) if field == "passed" else None
-    result = sign_flip_row(deltas, exact=False, pass_fail=counts)
-    if counts == (0, 0) and len(deltas) > 1:
-        result["lo"], result["hi"] = paired_delta_ends(0, 0, len(deltas))
-        result["method"] = METHOD
+    counts = score_counts(candidate, base) if field == "passed" else None
+    result = sign_flip_row(deltas, exact=False, counts=counts)
+    if counts is not None and counts[:2] == (0, 0) and len(deltas) > 1:
+        gained, lost, pairs, method = counts
+        result["lo"], result["hi"] = paired_delta_ends(gained, lost, pairs)
+        result["method"] = method
     return {"families": len(values), "delta": mean(deltas), "ci95": [result["lo"], result["hi"]],
             "method": result["method"], "p": result["p"]}
 
