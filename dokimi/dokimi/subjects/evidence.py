@@ -20,7 +20,8 @@ from typing import Any
 
 from dokimi import __version__
 from dokimi.eval.comparison_verdict import decide
-from dokimi.eval.sign_flip import ALPHA, METHOD, TANGO_METHOD
+from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
+from dokimi.eval.sign_flip import ALPHA, METHOD
 from dokimi.subjects.evidence_check import build_protocol, comparability, is_alias
 
 #: The arm metric the awareness summary carries per arm (``summary.per_arm[arm]``).

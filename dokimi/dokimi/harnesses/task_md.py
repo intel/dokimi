@@ -98,7 +98,7 @@ def _split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
         if exc.too_deep:
             raise ValueError(f"task.md frontmatter is nested too deeply: {path}") from exc
         raise ValueError(f"task.md frontmatter uses a YAML alias, which is refused: {path}: {exc}") from exc
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: an integer past the digit limit
         raise ValueError(f"task.md frontmatter is not valid YAML: {path}: {exc}") from exc
     if data is None:  # empty or comment-only frontmatter
         data = {}

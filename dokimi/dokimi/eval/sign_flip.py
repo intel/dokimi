@@ -25,7 +25,8 @@ every one does: then both are open at every n (:func:`sign_flip_interval`, #2045
 
 Whether 0 is inside is the caller's own p's call (the caller passes it): 0 is inside exactly when that p is at least
 ALPHA, so the interval excludes 0 exactly when p < ALPHA. A row whose every value is 0 or 1 takes Tango's score
-interval instead, which does not invert p (:func:`sign_flip_row`, #2045). Exact up to :data:`EXACT_MAX` non-zero shifted deltas,
+interval instead, which does not invert p (:func:`sign_flip_row`, #2045), and so does a gate row of pass rates over
+runs (:mod:`dokimi.eval.pass_rate_interval`, #2118). Exact up to :data:`EXACT_MAX` non-zero shifted deltas,
 with one cached ``2**k x k`` sign matrix per k and one matrix-vector product per theta; Monte Carlo above, with one
 :data:`N_RESAMPLES` x n sign matrix drawn once from the seed and reused at every theta (common random numbers), so the
 ends are the same from run to run. Its columns of the changed deltas are the draws :func:`sign_flip_p`
@@ -49,7 +50,6 @@ from collections.abc import Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
 from dokimi.eval.paired_proportion import paired_delta_ends
 
 if TYPE_CHECKING:
@@ -385,8 +385,9 @@ def _rounded(end: float | None) -> float | None:
     return None if end is None else round_off_zero(end, 4)
 
 
-def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool,
-                  magnitudes: Sequence[float] | None = None, pass_fail: tuple[int, int] | None = None) -> dict:
+# mutation-ok[bump-int]: both callers (eval/stats.py, repos/compare.py) pass seed, so its default is never read
+def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool, magnitudes: Sequence[float] | None = None,
+                  counts: tuple[float, float, float, str] | None = None) -> dict:
     """The test of one row, as both row builders print it: :func:`eval.stats.describe_deltas` (arms) and
     :func:`repos.compare.sign_flip_summary` (repo compare). They shape their own keys around this.
 
@@ -396,18 +397,21 @@ def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool,
     ``magnitudes`` is :func:`pair_magnitudes` of the pairs the deltas come from; without it a tie is within
     :data:`EPS` of 0.
 
-    ``pass_fail`` is :func:`~dokimi.eval.paired_proportion.pass_fail_counts` of a row whose every value is 0 or 1.
-    When a pair of it changed, from 2 pairs on, the interval is Tango's score interval instead
-    (:func:`~dokimi.eval.paired_proportion.paired_delta_ends`, ``method`` ``tango_score``, unrounded in ``lo`` and
-    ``hi`` as the inversion's are, so an end between 0 and 5e-5 keeps its side of 0): the inversion covers 88.5% of such rows at 8 tasks near a pass rate of 0.9, Tango's at least
-    97% from 2 to 30 tasks (#2045). It no longer inverts ``p``, so it can exclude 0 where p is 0.05 or more (five
-    gained, none lost: p 0.0625); it includes 0 at no p below 0.05 from 2 to 60 pairs. ``p`` stays the sign-flip
-    test's. ``method`` names the interval.
+    ``counts`` is :func:`~dokimi.eval.pass_rate_interval.score_counts` of the row's values: ``(gained, lost, n,
+    method)`` of a row whose every value is 0 or 1 (``tango_score``) or of a ``repo compare`` gate row of pass rates
+    over 2 or more runs a task (``tango_score_clustered``, #2118). When a pair of it changed, from 2 pairs on, the interval is Tango's score
+    interval instead (:func:`~dokimi.eval.paired_proportion.paired_delta_ends` of the counts, ``method`` theirs,
+    unrounded in ``lo`` and ``hi`` as the inversion's are, so an end between 0 and 5e-5 keeps its side of 0): the
+    inversion covers 88.5% of pass/fail rows at 8 tasks near a pass rate of 0.9, Tango's at least 97% from 2 to 30
+    tasks (#2045); on rates over 3 runs it covers 90.1% at 12 tasks near 0.9, the clustered counts at least 96.0%
+    (#2118). It no longer inverts ``p``, so it can exclude 0 where p is 0.05 or more (five gained, none lost: p
+    0.0625); on 0/1 values it includes 0 at no p below 0.05 from 2 to 60 pairs. ``p`` stays the sign-flip test's.
+    ``method`` names the interval.
     """
     p = sign_flip_p(deltas, seed=seed, exact=exact, magnitudes=magnitudes)
     ends: tuple[float | None, float | None]
-    if pass_fail is not None and pass_fail != (0, 0) and len(deltas) > 1:
-        ends, method = paired_delta_ends(*pass_fail, len(deltas)), TANGO_METHOD
+    if counts is not None and counts[0] + counts[1] > 0 and len(deltas) > 1:
+        ends, method = paired_delta_ends(*counts[:3]), counts[3]
     else:
         ends, method = sign_flip_interval(deltas, p, seed=seed, rounded=False, magnitudes=magnitudes), METHOD
     lo, hi = ends

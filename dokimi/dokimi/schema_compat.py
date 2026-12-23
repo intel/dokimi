@@ -428,7 +428,7 @@ def _base_has_schemas(base: str) -> bool:
 def _base_fixture(base: str, name: str, fixture_dir: str = f"./{FIXTURE_DIR}/") -> Any:
     """The artifact fixture for schema ``name`` as of ``base``, if it had one."""
     try:
-        return json.loads(_git("show", f"{base}:{fixture_dir}{name}"))
+        return json.loads(_git("show", f"{base}:{fixture_dir}{name}"))  # digits-ok: dokimi's own schema fixtures
     except (GitPathMissing, json.JSONDecodeError):
         return _NO_FIXTURE
 

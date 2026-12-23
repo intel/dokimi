@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import records
-from dokimi.artifacts import ENVELOPE_KEYS
+from dokimi.artifacts import ENVELOPE_KEYS, checked_if_stamped
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.eval.judge_context import PROTOCOL_MIXED
 from dokimi.exit_codes import EXIT_FAILURE
@@ -296,6 +296,7 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
             digest = _content_digest(_unstamped(data))
         except (records.RecordError, OSError, RecursionError) as e:  # RecursionError: nesting too deep for json
             raise InputError(str(e)) from e
+        checked_if_stamped("arms", data, path)  # a stamped file is the artifact it names
         _exit_unless_metadata_shaped(run, path)
         _exit_unless_pinnable(data, run, path)
         kept = _repeated_run(first_seen.get(digest), run, runs)

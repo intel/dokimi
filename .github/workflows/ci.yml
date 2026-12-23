@@ -119,7 +119,8 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_suppression_reasons.py
-      # No new JSON/YAML parse whose try does not catch RecursionError, past scripts/deep_parse_baseline.json.
+      # No new JSON/YAML/TOML parse whose try does not catch RecursionError, past scripts/deep_parse_baseline.json,
+      # and none whose try names only the decode error and not ValueError, past scripts/digit_limit_baseline.json.
       - name: Deep parse ratchet
         if: ${{ !cancelled() }}
         env:
@@ -137,7 +138,7 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_count_reads.py
-      # The six checks above in one short report, for the step summary and the sticky PR comment
+      # The seven checks above in one short report, for the step summary and the sticky PR comment
       # (cli-interface-comment.yml); never fails, each check's own step is the gate.
       - name: Gardening checks report
         if: ${{ !cancelled() }}
