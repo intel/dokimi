@@ -426,7 +426,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.commands.novelty_atoms_file import (measured_atoms, sampling_record,
                                                     warn_answer_key, warn_unread)
     from dokimi.novelty.answer_key import parse_answer_key
-    from dokimi.novelty.atoms import load_atoms_record
+    from dokimi.commands.novelty_view_inputs import load_checked_atoms
     from dokimi.novelty.answer_key_check import check_answer_key
     from dokimi.novelty.measure import SelfJudgeError, check_self_judge
     from dokimi.novelty.report import build_probe_record
@@ -435,7 +435,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty import cli_preset
 
     preset = cli_preset.apply(args, report=False)  # roles and refusals now; the warnings once the key is known
-    atoms, saved_spans, saved = load_atoms_record(args.atoms)
+    atoms, saved_spans, saved = load_checked_atoms(args.atoms)
     if preset:
         saved_extractor = saved.get("extractor")
         cli_preset.print_report(preset, args.cli_preset, key_saved=True,
@@ -569,13 +569,13 @@ def _novelty_shorten(args: argparse.Namespace, state: dict) -> None:
         measured_atoms, no_candidate_line, score_candidates, warn_unread)
     from dokimi.novelty.artifact import load_artifact_ref
     from dokimi.novelty.answer_key import parse_answer_key
-    from dokimi.novelty.atoms import load_atoms_record
+    from dokimi.commands.novelty_view_inputs import load_checked_atoms
     from dokimi.novelty.bundle import entry_point_only
     from dokimi.novelty.retention import error_warning
     from dokimi.novelty.shorten import pick_best
     from dokimi.commands.novelty_budget import exit_if_calls_failed, failed_calls_note
 
-    atoms, spans, saved = load_atoms_record(args.atoms)
+    atoms, spans, saved = load_checked_atoms(args.atoms)
     key = parse_answer_key(saved.get("bundle"))  # parsed once at load; the scorer takes the record
     _kind, _name, _description, frontmatter, _body = load_artifact_ref(args.artifact)
     try:

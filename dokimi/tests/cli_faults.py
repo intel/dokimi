@@ -239,6 +239,8 @@ def _plugin_run(plugin_set: str) -> str:
         "evaluations": [{"question_id": "q1", "scores": scores["q1"]}], "cost_summary": {}})
 
 
+_SCORES_REPLY = json.dumps({"reasoning": "r", **dict.fromkeys(
+    ("correctness", "completeness", "specificity", "code_quality", "actionability", "aggregate"), 80)})
 _QUESTIONS = _artifact("questions.v1.json")
 _ANSWERS = _artifact("answers.v1.json")
 _GUIDANCE_MANIFEST = '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}'
@@ -874,6 +876,10 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "visibility run": "[]",
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
+        "eval score checklist": "YES",
+        "eval judge wording": _SCORES_REPLY,
+        "eval score panel": _SCORES_REPLY,
+        "eval score pointwise": _SCORES_REPLY,
     }.get(command, "{}")
     adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:

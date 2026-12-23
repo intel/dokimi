@@ -5,7 +5,9 @@
 
 The cap of these leaves is checked once, on a list-price estimate, before the first call: a cap scenario or an
 unpriced reply decides nothing for them, so a row runs the scenarios with no cap (S0, S3 to S5, S7), as the rows
-of ``exit_table_rows_more.py`` do.
+of ``exit_table_rows_more.py`` do. ``eval skill-coverage`` also checks its cap before each call, so its row runs S1
+too, with a cap its estimate passes and its first reply reaches (``caps``). It cannot run S6 (a failing call that
+ends in a crash, not a cap) or S2 and S8, which the doc does not decide for it.
 """
 
 from __future__ import annotations
@@ -17,8 +19,7 @@ from typing import Any, Callable
 
 from dokimi import llm
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-from tests.exit_table_rows import (KIND_SCENARIOS, Q0, Q_ROW1, Q_ROW1_CRASH, UNDECIDED, Argv, Codes, Command, Quote,
-                                   _cap)
+from tests.exit_table_rows import KIND_SCENARIOS, Q0, Q_ROW1, Q_ROW1_CRASH, Argv, Codes, Command, Quote, _cap
 
 LIBRARY = "oneTBB"
 JUDGE = f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
@@ -150,17 +151,29 @@ Q_EVERY_CALL = Quote("`eval judge agreement` with a repeated `--judge` and `eval
                      "every judge call fails")
 
 
-def _cells(*, s3: tuple[Codes, Quote] = UNDECIDED, s4: tuple[Codes, Quote] = (1, Q_ROW1),
-           s7: tuple[Codes, Quote] = UNDECIDED) -> dict[str, tuple[Codes, Quote]]:
-    """S0 and S5 are rows 0 of the table. A failed call that the run went on past (S3) or an error of a type nobody
-    expects that the command absorbs (S7) is the command's own design: the doc names these leaves for neither, so
-    they are cells the doc does not decide unless given. Every call failing (S4) is a failed model call: exit 1."""
+Q_LOST = Quote("`eval score pointwise`, ... and `eval questions refine` exit 1 once they have saved their report and "
+               "printed its \"saved\" line when a model call was lost and the run went on",
+               "`eval score pointwise`, `eval score pairwise`, `eval score checklist`, `eval judge wording`, "
+               "`eval judge agreement` and `eval questions refine` exit 1 once they have saved their report and printed "
+               "its \"saved\" line when a model call was lost and the run went on")
+
+
+def _cells(*, s3: tuple[Codes, Quote] = (1, Q_LOST), s4: tuple[Codes, Quote] = (1, Q_ROW1),
+           s7: tuple[Codes, Quote] = (1, Q_LOST)) -> dict[str, tuple[Codes, Quote]]:
+    """S0 and S5 are rows 0 of the table. A call lost while the run went on (S3: a permanent provider error, S7: an
+    error of a type nobody expects that the command absorbs) is exit 1 once the report is saved: the sentence of the
+    doc that names the leaves. Every call failing (S4) is a failed model call: exit 1."""
     return {"S0": (0, Q0), "S3": s3, "S4": s4, "S5": (0, Q0), "S7": s7}
 
 
+Q_COVERAGE_CAP = Quote("`eval skill-coverage` exits 1 too, ... when `--max-usd` stops it mid-run, after its first call",
+                       "`eval skill-coverage` exits 1 too, with the stop reason on stderr and no map written, when "
+                       "`--max-usd` stops it mid-run, after its first call")
+
+
 def _row(name: str, argv: Argv, base: Callable[[llm.Request], Any], cells: dict[str, tuple[Codes, Quote]],
-         target: int = 2) -> Command:
-    return Command(name, argv, base, cells, only=KIND_SCENARIOS, target=target, group="judges")
+         target: int = 2, only: tuple[str, ...] = KIND_SCENARIOS, caps: dict[str, float] | None = None) -> Command:
+    return Command(name, argv, base, cells, only=only, target=target, group="judges", caps=caps or {})
 
 
 JUDGES = [
@@ -173,7 +186,8 @@ JUDGES = [
     _row("eval judge agreement", _agreement_argv, _scores_base, _cells(s4=(1, Q_EVERY_CALL))),
     _row("eval questions refine", _refine_argv, _refine_base, _cells()),
     _row("eval skill-coverage", _coverage_argv, _coverage_base,
-         _cells(s3=(1, Q_ROW1), s7=((1, 5), Q_ROW1_CRASH)), target=1),
+         {**_cells(s3=(1, Q_ROW1), s7=((1, 5), Q_ROW1_CRASH)), "S1": (1, Q_COVERAGE_CAP)}, target=1,
+         only=("S1", *KIND_SCENARIOS), caps={"S1": 1.0}),
 ]
 #: These rows are named for the leaf they drive.
 LEAF_OF_JUDGES = {c.name: c.name for c in JUDGES}

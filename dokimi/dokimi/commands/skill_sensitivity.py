@@ -154,7 +154,9 @@ def _print_estimate(args: argparse.Namespace, plan: list, queries: list[str]) ->
 
 
 def _print_summary(result: dict, cost: dict) -> None:
-    """One line per sentence: its delta with the interval, then the sentence itself."""
+    """One line per sentence: its delta with the interval (``[open]`` when every query moved alike), then the sentence."""
+    from dokimi.novelty.sensitivity import MIN_QUERIES_SIGNIFICANT, MIN_QUERIES_ZERO_WIDTH
+
     base = result["baseline"]
     rate = base["selection_rate"] if base["selection_rate"] is not None else "not measured"
     print(f"baseline selection rate {rate} over {result['n_queries']} queries "
@@ -165,12 +167,13 @@ def _print_summary(result: dict, cost: dict) -> None:
         if row["delta"] is None:
             flag = "no shared queries"
         else:
-            flag = (f"{row['delta']:+.3f} [{row['ci_low']:+.3f}, {row['ci_high']:+.3f}]"
-                    + ("  *" if row["significant"] else ""))
+            ends = "[open]" if row["ci_low"] is None else f"[{row['ci_low']:+.3f}, {row['ci_high']:+.3f}]"
+            flag = f"{row['delta']:+.3f} {ends}" + ("  *" if row["significant"] else "")
         print(f"  {row['index']:>2}  {flag:<34} {row['sentence'][:80]}")
     if result["largest"]:
         print(f"largest effects (by |delta|): sentences {', '.join(str(i) for i in result['largest'])}; "
-              "* = interval excludes 0")
+              f"* = significant: the interval excludes 0 on {MIN_QUERIES_SIGNIFICANT}+ queries, or, with [open] "
+              f"ends, all {MIN_QUERIES_ZERO_WIDTH}+ queries moved the same way")
     print(result["note"], file=sys.stderr)
     print_cost(cost)
 
