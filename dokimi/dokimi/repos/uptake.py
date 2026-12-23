@@ -46,7 +46,7 @@ def base_servers(text: str) -> set[str]:
     """The server names a ``.mcp.json`` text declares; none when it does not parse."""
     try:
         servers = json.loads(text).get("mcpServers")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):  # RecursionError: a text nested past the interpreter's limit
         return set()
     return {str(k) for k in servers} if isinstance(servers, dict) else set()
 

@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""One short report for the six gardening checks, written for someone who has never seen them.
+"""One short report for the seven gardening checks, written for someone who has never seen them.
 
 Each check (``scripts/check_tree_walks.py`` and the others that use ``scripts/ratchet_common.py``) writes
 ``<check>.json`` into the directory named by ``RATCHET_RESULTS`` and still fails its own step on a new problem.
@@ -40,6 +40,15 @@ CHECKS = {
         "\"too deeply nested\" error), which reaches the user as a crash instead of a clear message.",
         "Read a JSON file with `dokimi.files.read_json_input(path)`; otherwise catch `RecursionError` next to the "
         "parse and turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."),
+    "digit_limit": (
+        "File read can crash on a number of thousands of digits",
+        "a file read can crash on a number of thousands of digits",
+        "A JSON, YAML or TOML file holding an integer of more than 4300 digits makes the parser fail with a plain "
+        "`ValueError` (Python's \"Exceeds the limit for integer string conversion\"), not with the parser's own error, "
+        "so a handler that names only the parser's error lets it reach the user as a crash.",
+        "Add `ValueError` next to the parser's own error and keep that handler (`JSONDecodeError` and `TOMLDecodeError` are "
+        "subclasses of `ValueError`, `YAMLError` and `YamlRefused` are not), and turn it into a clear "
+        "refusal. If the file is not untrusted, end the line with `# digits-ok: <reason>`."),
     "test_only_code": (
         "Function that only tests use",
         "a function is used only by tests",

@@ -128,6 +128,23 @@ def test_report_renders_interaction_section():
     assert "[-10.0, -6.0]" in md
 
 
+def test_the_interaction_table_says_its_ci_falls_short_near_a_ceiling_and_sig_decides():
+    # docs/benchmarking-and-comparison.md: no interval tried holds every cell near a pass rate of 0 or 1, so the
+    # table discloses the worst cells and names the column that decides (#2119)
+    data = {"library_name": "dpnp", "model": "m", "provider": "bedrock",
+            "arms": ["baseline", "docs", "skill:x", "docs+skill:x"], "baseline_arm": "baseline",
+            "total_questions": 8, "answers": [],
+            "summary": {"per_arm": {"baseline": {"avg_aggregate": 0.9, "n": 8}},
+                        "interactions": [{"arm_a": "docs", "arm_b": "skill:x", "combined_arm": "docs+skill:x",
+                                          "baseline_arm": "baseline", "interaction": 0.0, "n": 8}]}}
+    lines = render_arms_report(data).splitlines()
+    note = ("_On pass/fail scores near a pass rate of 0 or 1 the 95% CI is not a 95% interval at few questions: it "
+            "covered the true contrast in 82.0% of simulated runs at 8 questions and 85.7% at 12 near a pass rate of "
+            "0.9 (#2119). Sig., from the sign-flip p, decides the contrast, not the CI._")
+    assert note in lines
+    assert lines.index(note) < next(i for i, line in enumerate(lines) if line.startswith("| A | B |"))
+
+
 def _sig_data(**significance):
     """One-arm artifact whose significance block is fully caller-controlled."""
     block = {
