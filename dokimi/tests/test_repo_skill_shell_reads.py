@@ -94,6 +94,11 @@ SHAPES = [
     ("cat .claude/skills/{x,{y,z}/SKILL.md", [], [".claude/skills/[{]x,{y,z}/SKILL.md"], False),  # the outer brace is unclosed: literal
     (f"echo {G}", [], [], False),
     (f"grep -l x {G}", [], [], False),
+    ('cat .claude/skills/x/[S"?"]KILL.md', [], [".claude/skills/x/[S?]KILL.md"], True),  # a quoted ? is a member of the class
+    ('cat .claude/skills/x/[R"?"]KILL.md', [], [".claude/skills/x/[R?]KILL.md"], False),
+    (f"cat {F} .claude/skills/y/* | cat", [F], [".claude/skills/y/*"], True),  # a literal operand beside a glob is a read
+    (f"cat .claude/skills/y/* {F} | cat", [F], [".claude/skills/y/*"], True),
+    (f"cat {F} .claude/skills/y/*", [F], [".claude/skills/y/*"], True),
 ]
 
 
@@ -287,7 +292,9 @@ def test_a_brace_with_a_space_is_no_comma_brace():
 
 Y_GLOB, X_READ = ".claude/skills/y/*", ".claude/skills/x/SKILL.md"
 MIXED = [(f"cat {Y_GLOB}; cat {X_READ}", ["y", "x"]), (f"cat {X_READ}; cat {Y_GLOB}", ["x", "y"]),
-         (f"cat {X_READ} && cat {Y_GLOB}", ["x", "y"]), (f"cat {Y_GLOB} && cat {X_READ}", ["y", "x"])]
+         (f"cat {X_READ} && cat {Y_GLOB}", ["x", "y"]), (f"cat {Y_GLOB} && cat {X_READ}", ["y", "x"]),
+         (f"cat {X_READ} {Y_GLOB} | cat", ["x", "y"]), (f"cat {Y_GLOB} {X_READ} | cat", ["y", "x"]),
+         (f"cat {X_READ} {Y_GLOB}", ["x", "y"]), (f"cat {Y_GLOB} {X_READ}", ["y", "x"])]
 
 
 def _kinds(events: list[dict]) -> list[str]:

@@ -24,6 +24,7 @@ from .transcript import relative_path
 
 MAX_BRACE_ALTERNATIVES = 256  # a comma brace spells more than the 16 of dokimi.brace_alternatives: ``{a,b,...}`` of 17 skills
 _CLASS = re.compile(r"\[[!^]?\]?[^\]]*\]")  # a bracket class, whole: a ``[^`` inside one is no negation
+_MARKED_CLASS = re.compile(r"[!^]?\]?[^\]]*\]")  # the rest of a class that an unquoted ``[`` of :func:`glob_words` opens
 _WILD = re.compile(r"[*?\[{]")
 _OPEN, _CLOSE = "\ue006", "\ue007"  # a literal brace, out of the way of the brace expansion
 _MAGIC = {"*": "\ue000", "?": "\ue001", "[": "\ue002", "{": "\ue003", ",": "\ue004", "}": "\ue005"}
@@ -106,8 +107,18 @@ def is_glob(word: str) -> bool:
 
 def pattern(word: str) -> str:
     """A word of :func:`glob_words` as a pattern of :func:`shell_glob_matches`: its quoted ``*``, ``?``, ``[``, ``{`` and
-    ``}`` are literal, as is a brace that is no comma brace."""
-    return "".join(_UNMARK[c] if c in _UNMARK else f"[{c}]" if c in "*?[{}" else c for c in word)
+    ``}`` are literal, as is a brace that is no comma brace; inside a bracket class (``[S"?"]KILL.md``) a quoted one is
+    a member of it as it stands, not a nested class."""
+    out, at = [], 0
+    while at < len(word):
+        c = word[at]
+        if c == "\ue002" and (closed := _MARKED_CLASS.match(word, at + 1)):
+            out.append("[" + "".join(_UNMARK.get(m, m) for m in closed.group()))
+            at = closed.end()
+            continue
+        out.append(_UNMARK[c] if c in _UNMARK else f"[{c}]" if c in "*?[{}" else c)
+        at += 1
+    return "".join(out)
 
 
 def glob_matches(pattern: str, path: str) -> bool:

@@ -476,8 +476,9 @@ class _Walk:
 
     def globbing(self, part: str, timed: bool) -> list[str]:
         """The glob operands of a printing command whose words have a glob (:func:`~dokimi.repos.shell_glob.glob_words`), as
-        :class:`~dokimi.repos.shell_glob.Globbed` paths, resolved as :meth:`named` resolves a file; its other operands are
-        no reads here, and one at a directory not known is dropped, and not counted in ``unknown``."""
+        :class:`~dokimi.repos.shell_glob.Globbed` paths, resolved as :meth:`named` resolves a file, among its other operands
+        as reads (``cat x/SKILL.md y/*``), in the order the command names them; a glob at a directory not known is dropped,
+        and not counted in ``unknown``, which counts the reads."""
         words = glob_words(without_stderr(part)) or []
         while words[:1] == ["{"]:
             words = words[1:]
@@ -485,8 +486,13 @@ class _Walk:
         if run is None or run[0] not in _PRINTERS:
             return []
         name, args, chdir, posix = run
-        globs = [pattern(f) for f in _printed_files(name, args, posix) if is_glob(f)]
-        return [Globbed(self.resolve(g)) for g in globs if g.startswith("/") or (self.here is not None and not chdir)]
+        out: list[str] = []
+        for f in _printed_files(name, args, posix):
+            if f.startswith("/") or (self.here is not None and not chdir):
+                out.append(Globbed(self.resolve(pattern(f))) if is_glob(f) else self.resolve(f))
+            elif not is_glob(f):
+                self.unknown += 1
+        return out
 
     def printed(self, name: str, args: list[str], chdir: bool, posix: frozenset[bool] = frozenset({False})) -> list[str]:
         """The files a printing command reads; ``unknown`` counts those it names at a directory not known. ``posix``: whether
