@@ -554,7 +554,7 @@ def _below_build_dir(scan: Any, base: str, path: str) -> str:
     if head and scan._is_dir(head):  # mutation-ok[drop-clause]: an empty head is "" again after the reset, so `head and` only skips the lookup
         head = ""
     head = head or (posixpath.join(base, first) if first in BUILD_DIRS and not scan._is_dir(posixpath.join(base, first)) else "")
-    rest = path[len(head) + 1:] if head and path.startswith(head + "/") else ""
+    rest = path[len(head) + 1:] if head and path.startswith(head + "/") else ""  # mutation-ok[drop-clause]: `head` is `path` or a directory prefix of it, so without the `startswith` test `rest` is "" for `head == path` too
     return posixpath.join(base, rest) if rest else ""
 
 
