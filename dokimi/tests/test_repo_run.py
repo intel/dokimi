@@ -695,7 +695,7 @@ def test_the_agent_container_never_mounts_a_host_directory_for_a_hostile_env_val
 def test_every_entry_a_cell_leaves_in_its_run_dir_is_reserved_or_mounted(setup):
     from dokimi.repos.manifest import RESERVED_RUN_ENTRIES
 
-    _run(setup, "--arm", "guidance:raw", "--task", "fix_add")
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--canaries")  # canaries.json too
     rd = setup["out"] / "b1/fix_add__guidance-raw__m-1__r1"
     mounted = {"workspace", "home", "config", "state"}  # state: the fixture's image.env scratch dir
     assert {p.name for p in rd.iterdir()} <= RESERVED_RUN_ENTRIES | mounted
