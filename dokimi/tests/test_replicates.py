@@ -286,6 +286,7 @@ def _arms_v1(plugin_set="none", harness="arms-runner", arms=("baseline", "skill:
         "judge_provider": "amazon-bedrock",
         "judge_temperature": None,
         "judge_prompt_sha256": "sha256:p",
+        "answers": [],
         "evaluations": [
             {"question_id": f"q{i}", "scores": {"baseline": {"aggregate": 50.0 + i},
                                                  "skill:s": {"aggregate": 60.0 + 2 * i}}}

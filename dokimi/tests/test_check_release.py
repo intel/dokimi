@@ -157,7 +157,7 @@ def test_a_code_span_with_backticks_does_not_open_a_comment():
     """#1290: a longer delimiter lets a span hold backticks and a `<!--`."""
     text = "## [0.2.0]\n\n- Write ``a ` <!-- b`` here.\n\n## [0.1.0]\n\n- Old entry.\n"
     assert cr.release_notes(text, "0.2.0") == "- Write ``a ` <!-- b`` here."
-    assert not cr._has_entry("A lone ` then <!-- open\n- hidden\n-->")   # no closer: literal tick
+    assert cr._has_entry("A lone ` then <!-- open\n- shown\n-->")   # a bullet ends the paragraph: the comment never closes
 
 
 def test_a_multiline_code_span_does_not_open_a_comment():
@@ -177,12 +177,12 @@ def test_an_escaped_comment_opener_opens_nothing():
     assert cr._has_entry("Write \\<!-- literally.\n\n- Real entry.")
 
 
-def test_a_comment_opened_on_the_heading_hides_the_section_body(tmp_path):
-    """#1290: the release check keeps the comment state of the heading line."""
-    text = "## [0.2.0] <!-- draft\n- Hidden entry\n-->\n\n## [0.1.0]\n- Old entry\n"
-    assert not cr._section_has_entry(text, "0.2.0")
+def test_a_comment_opened_on_the_heading_hides_nothing(tmp_path):
+    """A heading is one line: CommonMark reads ``<!--`` on it as text, so the bullet after it is an entry."""
+    text = "## [0.2.0] <!-- draft\n- Real entry\n-->\n\n## [0.1.0]\n- Old entry\n"
+    assert cr._section_has_entry(text, "0.2.0")
     found, _ = cr.problems("v0.2.0", _project(tmp_path, changelog=text))
-    assert any("no entries under '## [0.2.0]'" in p for p in found)
+    assert found == []
 
 
 @pytest.mark.parametrize("empty", ["<!-->", "<!--->"])
@@ -246,15 +246,15 @@ def test_indented_code_right_after_a_heading_is_literal(tmp_path):
     text = "## [0.2.0]\n    <!-- literal example\n\n- Real entry.\n\n## [0.1.0]\n- Old entry.\n"
     assert cr.release_notes(text, "0.2.0") == "    <!-- literal example\n\n- Real entry."
     assert cr._section_has_entry(text, "0.2.0")
-    text = "## [0.2.0]\nText\n    <!-- comment\n\n- Hidden.\n\n## [0.1.0]\n- Old entry.\n"
-    assert not cr._section_has_entry(text, "0.2.0")
+    text = "## [0.2.0]\nText\n    <!-- comment\n\n- Real.\n\n## [0.1.0]\n- Old entry.\n"
+    assert cr._section_has_entry(text, "0.2.0")   # a paragraph line: its comment never closes
 
 
 def test_an_indented_comment_line_keeps_the_paragraph_open():
-    """#1290: ``    <!-- closed -->`` continues the paragraph, so the next indented opener is a comment, not code."""
-    text = ("## [0.2.0]\nText\n    <!-- closed -->\n    <!-- comment\n\n- Hidden.\n-->\n\n"
+    """``    <!-- closed -->`` continues the paragraph, so the next indented opener is text that closes nowhere."""
+    text = ("## [0.2.0]\nText\n    <!-- closed -->\n    <!-- comment\n\n- Real.\n-->\n\n"
             "## [0.1.0]\n- Old.\n")
-    assert not cr._section_has_entry(text, "0.2.0")
+    assert cr._section_has_entry(text, "0.2.0")
 
 
 def test_an_indented_nested_bullet_still_counts(tmp_path):
@@ -364,6 +364,107 @@ def test_an_unclosed_fence_runs_to_the_end():
     """#1290: an unclosed fence hides the rest of the file, as Markdown renders it."""
     text = "## [0.3.0]\n\n- a\n```\n## [0.2.0]\n- b\n"
     assert cr.release_notes(text, "0.3.0") == "- a\n```\n## [0.2.0]\n- b"
+
+
+def _release(body: str) -> str:
+    """A 0.4.0 section whose ``### Changed`` holds ``body`` and then a real entry, above the 0.3.0 section."""
+    return ("# Changelog\n\n<a id='changelog-0.4.0'></a>\n## [0.4.0] - 2026-12-21\n\n### Changed\n\n"
+            f"{body}\n\n- **An entry** — the change.\n\n"
+            "<a id='changelog-0.3.0'></a>\n## [0.3.0] - 2026-12-01\n\n- Old entry.\n")
+
+
+_QUOTED_FENCE = "> ```html\n> <!-- a comment the docs show -->\n> <!-- an open one\n> ```"
+_CONTAINED = {
+    "quote": _QUOTED_FENCE,
+    "quote tilde": "> ~~~html\n> <!-- an open one\n> ~~~",
+    "item": "- ```html\n  <!-- an open one\n  ```",
+    "numbered item": "1. ```html\n   <!-- an open one\n   ```",
+    "quote in an item": "- Item.\n\n  > ```html\n  > <!-- an open one\n  > ```",
+    "item in a quote": "> - ```html\n>   <!-- an open one\n>   ```",
+    "quoted fence and a comment": "> ```html\n> <!-- an open one\n> ```\n\n<!-- a closed one -->\n\n> <!-- quoted -->",
+    "an unclosed comment in a quote": "> <!-- an open one\n> more",
+    "an unclosed comment in an item": "- <!-- an open one\n  more",
+    "an unclosed comment in a quote in an item": "- Item.\n\n  > <!-- an open one",
+}
+
+
+@pytest.mark.parametrize("body", _CONTAINED.values(), ids=_CONTAINED)
+def test_a_fence_or_comment_in_a_container_hides_nothing_after_it(tmp_path, body):
+    """#2230: a quoted or listed fence is a fence, and a comment in a container ends with it, so the entry after counts."""
+    text = _release(body)
+    assert cr._section_has_entry(text, "0.4.0")
+    assert cr.release_notes(text, "0.4.0") == f"### Changed\n\n{body}\n\n- **An entry** — the change."
+    found, _ = cr.problems("v0.4.0", _project(tmp_path, version="0.4.0", changelog=text))
+    assert found == []
+
+
+@pytest.mark.parametrize("body", [
+    "> ```md\n> <!-- a comment the docs show -->\n> ```\n\n1. ```md\n   - **Example** — x\n   ```",
+    "- ```md\n  - **Example** — x\n  ```",
+    "> - ```md\n>   - **Example** — x\n>   ```\n\n- ~~~md\n  * **Example** — y\n  ~~~",
+    "- <!--\n  - **Draft** — x\n  -->",
+])
+def test_a_bullet_in_a_container_fence_or_comment_is_no_entry(tmp_path, body):
+    """#2230: the entry check reads fences and comments in a container as a fence and a comment."""
+    text = f"# Changelog\n\n## [0.4.0] - 2026-12-21\n\n### Changed\n\n{body}\n\n## [0.3.0] - 2026-12-01\n\n- Old entry.\n"
+    assert not cr._section_has_entry(text, "0.4.0")
+    found, _ = cr.problems("v0.4.0", _project(tmp_path, version="0.4.0", changelog=text))
+    assert any("no entries under '## [0.4.0]'" in p for p in found)
+
+
+def test_a_quoted_fence_does_not_hide_a_comment_that_follows_the_entry():
+    """#2230: a comment left open at the top level still runs to the end of the file, after the entry."""
+    text = _release(_QUOTED_FENCE).replace("<a id='changelog-0.3.0'></a>", "<!-- an open one\n<a id='changelog-0.3.0'></a>")
+    assert cr._section_has_entry(text, "0.4.0")
+    assert "Old entry" in cr.release_notes(text, "0.4.0")
+
+
+def test_text_after_a_comment_on_a_bullet_line_is_an_entry():
+    """The comment is removed from a comment block's line, not the whole line: ``- <!-- note -->Actual change.`` is an entry."""
+    assert cr._has_entry("- <!-- editorial note -->Actual change.")
+    assert not cr._has_entry("- <!-- editorial note -->")
+    text = "# Changelog\n\n## [0.2.0]\n\n- <!-- note -->Actual change.\n\n## [0.1.0]\n\n- Old entry.\n"
+    assert cr._section_has_entry(text, "0.2.0")
+
+
+def test_a_closed_comment_over_several_lines_in_a_paragraph_hides_its_bullet():
+    """``Draft <!--`` opens an inline comment, not a block: its indented bullet is still inside it."""
+    text = "# Changelog\n\n## [0.2.0]\n\nDraft <!--\n    - Hidden entry\n-->\n\n## [0.1.0]\n\n- Old entry.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+    assert cr._section_has_entry(text.replace("-->\n", "-->\n\n- Real entry.\n"), "0.2.0")
+    assert cr._has_entry("Draft <!--\n    - Hidden entry\n--> trailing\n- Real entry")
+
+
+def test_a_bullet_inside_a_multiline_code_span_is_no_entry():
+    """A four-space continuation stays in the paragraph, so the bullet is the code span's text."""
+    text = "# Changelog\n\n## [0.2.0]\n\nExample `first\n    - Example only\nlast`\n\n## [0.1.0]\n\n- Old entry.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+    assert not cr._has_entry("Example `first\n    - Example only\nlast`")
+    assert cr._has_entry("Example `first\nlast`\n- Real entry")
+
+
+@pytest.mark.parametrize("html", [
+    "<div>\n<!--\n- Draft entry\n-->\n</div>",
+    "<div>\n<!-- note -->\n- Draft entry\n</div>",
+])
+def test_a_bullet_in_a_raw_html_block_is_no_entry(html):
+    """A bullet in a ``<div>`` block is raw HTML, and a browser hides a comment in it; a bullet after the block counts."""
+    assert not cr._has_entry(f"### Fixed\n\n{html}")
+    assert cr._has_entry(f"### Fixed\n\n{html}\n\n- Real entry")
+
+
+@pytest.mark.parametrize("html", ["<!-- a --> <!-- b", "<details>\n<!-- start"])
+def test_a_comment_an_html_block_leaves_open_hides_the_bullets_up_to_its_end(html):
+    """The block ends at its first ``-->`` or a blank line, but its open ``<!--`` goes on in the page up to the next ``-->``."""
+    text = f"## [1.0.0]\n\n### Added\n\n{html}\n\n- hidden\n\n-->\n"
+    assert not cr._section_has_entry(text, "1.0.0")
+    assert cr._section_has_entry(f"{text}\n- Real entry\n", "1.0.0")
+
+
+def test_a_carriage_return_inside_a_line_does_not_shift_the_lines_read():
+    """The text is split at ``\\n``: markdown-it would split a lone ``\\r`` too and number the lines after it one later."""
+    assert cr._visible(["a\rb", "```", "x", "```", "y"]) == [True, False, False, False, True]
+    assert cr._visible(["a\r", "> ```\r", "> x\r", "> ```\r", "y\r"]) == [True, False, False, False, True]
 
 
 def test_version_needs_a_changelog_section(tmp_path):

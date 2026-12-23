@@ -413,9 +413,10 @@ def read_task_config(path: Path) -> dict[str, Any]:
 def _read_task_toml(path: Path) -> dict[str, Any]:
     """The ``task.toml`` of task directory *path*; ``ValueError`` if unparsable."""
 
+    text = (path / "task.toml").read_text(encoding="utf-8")
     try:
-        data = tomllib.loads((path / "task.toml").read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as exc:
+        data = tomllib.loads(text)
+    except ValueError as exc:  # TOMLDecodeError, or an integer past Python's digit limit
         raise ValueError(f"task.toml is not valid TOML: {path}: {exc}") from exc
     except RecursionError as exc:
         raise ValueError(f"task.toml is nested too deeply: {path}") from exc

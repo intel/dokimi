@@ -19,7 +19,6 @@
  "dokimi/harnesses/skill_treatment.py": 1,
  "dokimi/harnesses/trigger_probe.py": 1,
  "dokimi/llm_cli.py": 3,
- "dokimi/novelty/cli_preset.py": 1,
  "dokimi/novelty/retention.py": 1,
  "dokimi/questions/ragas_seed.py": 1,
  "dokimi/report/summary.py": 1,
@@ -37,7 +36,6 @@
  "dokimi/repos/mutation_workspace.py": 1,
  "dokimi/repos/reach_held.py": 1,
  "dokimi/repos/replay/authoring.py": 1,
- "dokimi/repos/uptake.py": 1,
  "dokimi/schema_compat.py": 1,
  "dokimi/scorecard/release.py": 1
 }
