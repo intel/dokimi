@@ -436,26 +436,6 @@ def test_run_refuses_an_egress_task_before_any_cell(tmp_path, monkeypatch, capsy
     assert not list((s["out"] / "b1").glob("*/meta.json"))
 
 
-@pytest.mark.outcome("cjm-repo-run-egress")
-def test_proxied_task_egress_uses_the_image_network_for_grading(tmp_path, monkeypatch):
-    root, _ = make_repo(tmp_path, {
-        "fix_pip": {"family": "fix", "grader": "calc", "egress": ["pypi.org"], "prompt": "x"},
-    })
-    exe, profile = fake_harness(tmp_path)
-    runner = FakeRunner()
-    monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
-    s = {"root": root, "exe": exe, "profile": profile, "out": tmp_path / "runs"}
-
-    _run(s, "--arm", "guidance:raw", "--task", "fix_pip", "--egress-proxy", network=False)
-
-    (result,) = (s["out"] / "b1").glob("*/result.json")
-    cell = json.loads(result.read_text())
-    assert cell["grade"]["status"] == "graded"
-    assert cell["agent"]["egress_proxy"]["allow"] == ["api.example.com:443", "pypi.org:443"]
-    (grader,) = [spec for spec in runner.specs if any(arg.endswith("/grade.py") for arg in spec.argv)]
-    assert grader.network == "none"
-
-
 def test_report_does_not_warn_about_proxied_egress(setup):
     _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--egress-proxy", network=False)
 

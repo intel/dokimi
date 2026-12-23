@@ -224,11 +224,11 @@ def test_agent_network_of_a_proxied_cell_is_the_marker_and_needs_no_opt_in():
     assert agent_network(opts, ctx, task) == PROXIED_NETWORK
 
 
-def _repo_run(tmp_path: Path, monkeypatch, *extra: str):
+def _repo_run(tmp_path: Path, monkeypatch, *extra: str, task: str = "fix_add", extra_tasks: dict | None = None):
     """One cell of ``repo run`` on the fake harness, with the runner's docker stand-in (see _run_cell)."""
     from repo_eval_fixture import FakeRunner, cli_parser, make_repo
 
-    root, _ = make_repo(tmp_path)
+    root, _ = make_repo(tmp_path, extra_tasks)
     exe, profile = fake_harness(tmp_path)
     runner = FakeRunner()
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
@@ -255,11 +255,26 @@ def _repo_run(tmp_path: Path, monkeypatch, *extra: str):
         "--arm",
         "guidance:raw",
         "--task",
-        "fix_add",
+        task,
         *extra,
     ]
     args = cli_parser().parse_args(argv)
     return runner, args, out / "b1"
+
+
+@pytest.mark.outcome("cjm-repo-run-egress")
+def test_proxied_task_egress_uses_the_image_network_for_grading(tmp_path, monkeypatch):
+    tasks = {"fix_pip": {"family": "fix", "grader": "calc", "egress": ["pypi.org"], "prompt": "x"}}
+    runner, args, batch = _repo_run(tmp_path, monkeypatch, "--egress-proxy", task="fix_pip", extra_tasks=tasks)
+
+    args.func(args)
+
+    (result,) = batch.glob("*/result.json")
+    cell = json.loads(result.read_text())
+    assert cell["grade"]["status"] == "graded"
+    assert cell["agent"]["egress_proxy"]["allow"] == ["api.example.com:443", "pypi.org:443"]
+    (grader,) = [spec for spec in runner.specs if any(arg.endswith("/grade.py") for arg in spec.argv)]
+    assert grader.network == "none"
 
 
 def test_the_agent_gets_a_private_network_and_its_requests_are_kept(tmp_path, monkeypatch):
