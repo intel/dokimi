@@ -69,6 +69,8 @@ from .security_patterns import (
     _tail_after_separator,
 )
 
+from .transcript import TRACE_NOTICES
+
 SEVERITIES = ("critical", "high", "medium")
 
 #: Characters of a canary the report keeps, so a reader can tell canaries apart.
@@ -453,18 +455,15 @@ def _trace_problem(path: Path) -> Optional[str]:
     return None
 
 
-#: The runner's ``trace_errors`` entries that drop no trace line: a failed turn or error event (cli_traces), a
-#: num_turns that is no integer (events), a failed process metric or probe match (runner). Every other is a dropped line.
-_NO_LOST_LINE = ("process metrics failed", "probe matching failed", "choice matching failed", "turn.failed: ", "error: ", "result num_turns ")
 _KEPT_ERRORS = 5  # repos/runner.py writes trace_errors=transcript.errors[:5]
 
 
 def _conversion_errors(agent: Any) -> list[str]:
-    """The runner's ``trace_errors`` that are lost trace lines (see ``_NO_LOST_LINE`` for the entries that are not)."""
+    """The runner's ``trace_errors`` that are lost trace lines (see ``TRACE_NOTICES`` for the entries that are not)."""
     errors = agent.get("trace_errors") if isinstance(agent, dict) else None
     if not isinstance(errors, list):
         return []
-    lost = [str(e) for e in errors if not str(e).startswith(_NO_LOST_LINE)]
+    lost = [str(e) for e in errors if not str(e).startswith(TRACE_NOTICES)]
     # the runner keeps only its first _KEPT_ERRORS entries: a full list may have cut a lost line off its end
     return lost or ([f"the runner kept only its first {_KEPT_ERRORS} trace errors; a later line may be lost"]
                     if len(errors) >= _KEPT_ERRORS else [])

@@ -15,6 +15,7 @@ from dokimi.files import InputError, refuse_device
 from dokimi.repos import report
 from dokimi.repos.compare_values import agent_outage
 from dokimi.repos.shell_redirects import masked
+from dokimi.repos.transcript import TRACE_NOTICES
 
 from .compare import checked
 
@@ -139,7 +140,7 @@ def _invalid_reason(cell: dict, path: Path) -> str | None:
         raise InputError(f"{path.with_name('result.json')}: agent.trace_errors must be an array of strings")
     if cell["agent"].get("result_subtype") != "error_max_turns" and agent_outage(cell):
         return "agent outage"
-    notes = ("process metrics failed", "choice matching failed", "probe matching failed", "run_context.json not written")
+    notes = (*TRACE_NOTICES, "run_context.json not written")
     if any(not msg.startswith(notes) for msg in trace_errors):
         return "trace error"
     if cell["grade"]["status"] not in ("graded", "grader_failure"):

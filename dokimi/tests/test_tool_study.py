@@ -566,6 +566,15 @@ def test_collect_leaves_an_agent_outage_in_an_otherwise_comparable_arm(tmp_path,
     assert data["pairs"] == 1 and data["ungraded"] == [["first", "test", 1]]
 
 
+@pytest.mark.parametrize("notice", ["error: stream disconnected; retrying", "turn.failed: interrupted",
+                                    "result num_turns 2 differs from parsed turns"])
+def test_collect_keeps_a_completed_attempt_with_a_converter_notice(tmp_path, notice):
+    _native(tmp_path, "codex", [dict(kind="command", text="lookup fetch", rc=0)], trace_errors=[notice])
+    study = collect(tmp_path, "raw", "lookup fetch", [0])
+    assert "invalid_reason" not in study["rows"][0]
+    assert compare(study, {**study, "variant": "repeat"})["status"] == "no_observed_regression"
+
+
 def test_no_substitution_needs_no_error_type_and_shared_violation_fails():
     a = annotated()
     r = a["rows"][0]
