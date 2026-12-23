@@ -230,7 +230,7 @@ cannot be measured. A token is a named pattern, so `--network host` and `--net=h
 |---|---|
 | `not a behaviour` | text, metadata, analysis of code |
 | `no class` | Dokimi has no rule that can link the static finding to observed evidence. For example, a proxy decision gives a host and port without identifying the command or request content behind it. |
-| `sensor off` | egress: `repo run` cells without `--egress-proxy` have no egress proxy |
+| `sensor off` | the sensor the rule needs is not in the run. The map keeps this reason, but no entry uses it now: the egress rules are `no class` |
 | `in a shipped script` | every location is in a shipped script (`scripts/`, `.py`, `.sh`): the trace names the script, not its commands. The cells' `exec.log` is not read for such a group yet, though it may hold the commands the script ran |
 | `unmapped rule` | the map has no entry for the rule id and matched text. Listed, never dropped; a SkillSpector version the map was not written against is warned about |
 | `no arm with this skill` | no arm of the batch carries the skill |
