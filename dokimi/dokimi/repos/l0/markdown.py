@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from dokimi.quote_marks import code_indented, strip_quote_marks
 
 from . import strong_names
+from .markdown_masks import blanked, read
 
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
@@ -218,27 +219,31 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, body: str, depth: int, root_files: Container[str]) -> str | None:
+def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, seen: str, body: str, depth: int, root_files: Container[str]) -> str | None:
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
-    A line that opens no item (indented code, a paragraph's continuation) has no name.
+    A line that opens no item (indented code, a paragraph's continuation) has no name, and neither has one of an HTML
+    block: the name is read in ``seen``, the masked line.
     A code span of the line that repeats the name is left out of ``spans``, so the line gives one claim, the
     name, which keeps the directory its parent item names; it goes to ``notation``, since it still anchors a workflow.
     """
     para.feed(body, depth)
-    name = strong_names.head(line, root_files) if para.opens else None
+    name = strong_names.head(seen, root_files) if para.opens else None
     if name is not None:
         pieces.strong.add(len(pieces.spans))
         pieces.spans.append((n, name, line))
     return name
 
 
-def _item_fence(para: _Paragraph, n: int, state: tuple[Fence | None, str, int | None]) -> tuple[Fence | None, str, int | None]:
-    """``state`` (the open fence, its run and the column it holds its lines to), or the fence the item that opens on line ``n`` opened on its own line, which holds the lines indented to the item's content."""
+def _item_fence(para: _Paragraph, n: int, seen: str, state: tuple[Fence | None, str, int | None]) -> tuple[Fence | None, str, int | None]:
+    """``state`` (the open fence, its run and the column it holds its lines to), or the fence the item that opens on line ``n`` opened on its own line, which holds the lines indented to the item's content.
+
+    A line blanked whole in ``seen`` (one of an HTML block) opens none.
+    """
     if para.fence is None:
         return state
     (marker, lang, hold), para.fence = para.fence, None
-    return Fence(n, lang), marker, hold
+    return state if blanked(seen) else (Fence(n, lang), marker, hold)
 
 
 def _leaves(body: str, quote_ended: bool, hold: int | None) -> bool:
@@ -268,7 +273,7 @@ def _drop(pieces: Pieces, repeats: set[int]) -> None:
 
 
 def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
-    """Links and spans outside fences, and every fenced block with its language.
+    """Links and spans outside fences and the code of :func:`~dokimi.repos.l0.markdown_masks.masked`, and every fenced block with its language.
 
     A bold name at the head of a list item is a span too (``strong``) when it has the shape of a path or is one of ``root_files``.
 
@@ -284,10 +289,15 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     para = _Paragraph()
     repeats: list[int] = []  # the indexes in ``spans`` of the code spans that repeat the bold name of their line
     next_line = 1
-    for chunk in text.splitlines(keepends=True):
+    mask, paragraphs = read(text)
+    starts = True  # the piece starts a line of the file: after a Unicode separator it does not, and markdown-it reads no fence there
+    # mutation-ok[flip-bool]: masked keeps every line end in place, so the two splits have as many pieces
+    for chunk, shown in zip(text.splitlines(keepends=True), mask.splitlines(keepends=True), strict=True):
         n = next_line
-        next_line += chunk.endswith(("\r", "\n"))
+        first, starts = starts, chunk.endswith(("\r", "\n"))
+        next_line += starts
         line = chunk.splitlines()[0]
+        seen = shown.splitlines()[0]  # code that CommonMark reads and the span pattern does not is blanked
         body = line
         if fence is not None:
             body, got = strip_quote_marks(line, depth)
@@ -297,7 +307,8 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         if fence is None:
             body, depth = strip_quote_marks(line)
         quoted_code = bool(depth) and code_indented(line, depth)  # four columns after the markers: indented code
-        m = None if quoted_code else _FENCE_RE.match(body)
+        # a line markdown-it reads whole as indented code or HTML, or as paragraph text (a ``` four columns in), opens no fence
+        m = None if blanked(seen) or (first and n - 1 in paragraphs) else _FENCE_RE.match(body)
         # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
         if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code
@@ -315,13 +326,13 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
                 fence.lines.append((n, body))
             continue
         _nest(items, line, n, out)
-        prose = _SPAN_RE.sub("", line)  # not in code
+        prose = _SPAN_RE.sub("", seen)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        name = _add_strong(out, para, n, line, body, depth, root_files)
-        _add_spans(out, repeats, n, line, name)
+        name = _add_strong(out, para, n, line, seen, body, depth, root_files)
+        _add_spans(out, repeats, n, line, seen, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
-        fence, marker, hold = _item_fence(para, n, (fence, marker, hold))
+        fence, marker, hold = _item_fence(para, n, seen, (fence, marker, hold))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
     out.notation.extend(out.spans[i] for i in repeats)  # the name stands for them, but each still anchors the workflow a version claim names
@@ -329,9 +340,9 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     return out
 
 
-def _add_spans(pieces: Pieces, repeats: list[int], n: int, line: str, name: str | None) -> None:
-    """Add the code spans of line ``n`` to ``spans``, and note in ``repeats`` the indexes of those that repeat its bold ``name``."""
-    for s in _SPAN_RE.findall(_PATH_NOTATION.sub("", line)):
+def _add_spans(pieces: Pieces, repeats: list[int], n: int, line: str, seen: str, name: str | None) -> None:
+    """Add the code spans of line ``n``, as the masked line ``seen`` holds them, to ``spans``, and note in ``repeats`` the indexes of those that repeat its bold ``name``."""
+    for s in _SPAN_RE.findall(_PATH_NOTATION.sub("", seen)):
         if s.strip():
             if s.strip() == name:
                 repeats.append(len(pieces.spans))

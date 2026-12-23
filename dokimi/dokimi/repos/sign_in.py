@@ -127,6 +127,7 @@ def check_container_signed_in(ctx, opts, task, work) -> float:
     no price or reported none, as a cell is counted."""
     from dokimi.repos.container import HARNESS_DIR, ContainerSpec
     from dokimi.repos.agent_env import add_harness_env
+    from dokimi.repos.egress import open_for_cell
     from dokimi.repos.runner import (CONFIG_DIR, SUPPORT_DIR, SUPPORT_HOST, WORKSPACE, Mount,
                                      agent_layout, agent_network, container_name, harness_mounts)
 
@@ -143,9 +144,11 @@ def check_container_signed_in(ctx, opts, task, work) -> float:
     spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
                          network=agent_network(opts, ctx, task), name=container_name("sign-in", "agent"))
     out, err = run_dir / "agent.stdout", run_dir / "agent.stderr"
+    timeout = min(TIMEOUT_SEC, opts.timeout_s)
     try:  # `_eval` stays in the batch: the carried login must not
         opts.profile.write_config(run_dir / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
-        result = ctx.runner.run(spec, stdout=out, stderr=err, timeout_s=min(TIMEOUT_SEC, opts.timeout_s))
+        with open_for_cell(opts.egress_proxy, ctx.runner, run_dir, opts.profile, task, timeout) as sidecar:
+            result = ctx.runner.run(sidecar.configure(spec), stdout=out, stderr=err, timeout_s=timeout)
     finally:  # a failed write-back must not cost the finished call its charge: it is reported, not raised
         try:
             drop_login(opts.profile, run_dir / "config")

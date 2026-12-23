@@ -24,6 +24,41 @@ def _rank(row: dict[str, Any], field: str) -> str:
     return '—'
 
 
+def _journey_cells(rows: list[dict[str, Any]]) -> list[str]:
+    recorded = [(row, row['metrics'].get('visibility_journey')) for row in rows
+                if not is_errored(row) and row.get('reward') is not None]
+    observed = [(row, trace) for row, trace in recorded
+                if isinstance(trace, dict) and isinstance(trace.get('retrieved'), bool)
+                and isinstance(trace.get('used'), bool)]
+    if not recorded:
+        return []
+    if not observed:
+        return [f'journey unobserved {len(recorded)}', f'discover, use and pass 0/{len(recorded)}']
+    retrieved = sum(trace['retrieved'] for _, trace in observed)
+    used = sum(trace['used'] for _, trace in observed)
+    used_and_passed = sum(trace['used'] and row['passed'] for row, trace in observed)
+    end_to_end = sum(trace['retrieved'] and trace['used'] and row['passed'] for row, trace in observed)
+    unknown = len(recorded) - len(observed)
+    return [f'target retrieved {retrieved}/{len(observed)}',
+            f'target used {used}/{len(observed)}',
+            f'pass after target use {used_and_passed}/{used}' if used else 'pass after target use —',
+            *([f'journey unobserved {unknown}'] if unknown else []),
+            f'discover, use and pass {end_to_end}/{len(recorded)}']
+
+
+def render_usage_journey(usage: dict[str, Any]) -> str:
+    if not usage['visibility'].get('journey'):
+        return ''
+    by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in usage['results']:
+        by_task[row['task']].append(row)
+    lines = ['## Discovery and use in the same trial', '']
+    for task, rows in by_task.items():
+        cells = _journey_cells(rows)
+        lines.append(f'- **{_cell(task)}** — {", ".join(cells) or "No scored trials"}')
+    return '\n\n' + '\n'.join(lines) + '\n'
+
+
 def _usage_cells(usage: dict[str, Any], task: str) -> list[str]:
     by_harness: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in usage['results']:
@@ -42,6 +77,8 @@ def _usage_cells(usage: dict[str, Any], task: str) -> list[str]:
             status.append(f'{errors} error')
         if planned:
             status.append(f'{planned} planned')
+        if usage['visibility'].get('journey'):
+            status.extend(_journey_cells(rows))
         stages = Counter(row['metrics']['visibility_stage'] for row in rows
                          if 'visibility_stage' in row['metrics'])
         if stages:

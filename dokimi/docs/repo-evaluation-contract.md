@@ -218,12 +218,12 @@ Rules:
   tree: a file deleted upstream after a base still exists at that base and
   the `guidance:none` arm must remove it there. A glob warns only if it
   matches nothing at every base.
-- `image.network` applies to entry points and to every command the agent
-  runs. With `none`, those have no network at all. A task that needs a
-  package index adds the hosts to its `egress` key (§3), which opens them
-  through the proxy below for that task only. There is no per-task `public`:
-  full network would let the agent fetch the upstream fix. Baking the
-  dependency into the image is better when it can be done.
+- `image.network` sets the default network for entry points and the agent.
+  With `none`, entry points run offline. A task whose agent needs a package
+  index adds the hosts to its `egress` key (§3) and uses `repo run --egress-proxy`
+  to allow those hosts for that task. There is no per-task `public` setting
+  because unrestricted access would let the agent fetch the upstream fix.
+  Bake dependencies the grader needs into the image for offline grading.
 - **Caches** are mounted read-write in every run, because Bazel's disk cache
   writes. A run may depend on them for speed, never for correctness. With
   `network: none` they are filled by `eval check --warm` (§4.3): one base is
@@ -238,9 +238,9 @@ Rules:
   shared across runs (a Bazel install base is about 1 GB per version) goes to
   a declared cache, set through `image.env` or the repository's wrapper.
 - The harness process itself must reach its model. The framework gives the
-  agent container one egress route: a proxy it runs, which allows only the
-  hosts in the harness profile's `egress` list (§6) and refuses everything
-  else. A command the agent runs can reach those hosts too, so give the
+  agent container one route with `--egress-proxy`. The proxy allows the
+  harness profile's `egress` hosts (§6) and the task's `egress` hosts.
+  A command the agent runs can reach those hosts too, so give the
   harness short-lived credentials scoped to the model endpoint. Every
   connection through the proxy is logged with the run.
 
@@ -320,7 +320,7 @@ Unresolved in-tree links are left to the selection-aware loader: a selected brok
 | `score` | for score-only tasks | framework | `{"metric": <name>, "max": <number>}`: the metric that is the result when `pass` is `null`, and the value the oracle must reach (§4.3) |
 | `timeout_s`, `max_turns`, `budget_usd` | no | framework | per-task caps, overriding run defaults; each a finite number > 0 |
 | `host` | no | framework | `{"min_cpus": <int>, "cpu_vendors": [<str>], "cpu_flags": [<str>]}`, every key optional: what the hidden test needs to show the bug (a thread race that needs 3+ CPUs, an ISA path). Vendor and flag names are `/proc/cpuinfo`'s (`GenuineIntel`, `avx512f`); both match in any case, and a vendor other than `GenuineIntel`, `AuthenticAMD`, `HygonGenuine`, `CentaurHauls`, `Shanghai` is refused (`eval check --schema-only` too). A probe that read neither vendor nor flags from `/proc/cpuinfo` is a probe failure, not a miss They are checked against a probe container started like the grading one: CPUs are its affinity mask capped by its cgroup CPU quota (`docker --cpus`). On a host that misses them the task is unsupported (§4.3), unless the manifest's `label_host` or `repo run --label-host` runs it and records the miss, and the probed facts go to `meta.json` `host` of a cell that runs, or to its `unsupported.json` `host` when it does not |
-| `egress` | no | framework | extra hosts (DNS names, optional `:port`; `*` stands for one whole label and the last two labels are literal, so `*.pythonhosted.org` passes and `*` or `*.org` does not) this task's agent and entry points reach through the proxy (§2), for example `["pypi.org", "files.pythonhosted.org"]` |
+| `egress` | no | framework | extra hosts the agent can reach with `repo run --egress-proxy` (§2), for example `["pypi.org", "files.pythonhosted.org"]`. Use exact DNS names with optional `:port`. The manifest permits a whole-label wildcard before the last two labels, but the proxy requires exact hosts. |
 | `expected_skill` | no | framework | the name (directory name) of the skill the agent should use; a `skill-catalog:` arm must install it, or the arm is refused before anything runs. On a `guidance:as-skill` catalog arm the generated `<repo>-guidance` skill is refused too (its usage is `guidance_skill_loaded`). `result.json` `skills` records whether the agent used it and whether it used it first |
 | `useful` | no | framework | the definition of the run's first useful result, reported as `first_useful` in `result.json` (§4.1): `{"command": "<regex>"}` for a task whose grade runs the target tests, or `{"edit": "<glob>"}` (or a list of globs) for one that grades an edit to a target file. Omit it when no event is the useful result. A malformed value is refused by `eval check --schema-only`, `eval check` and `repo run` |
 | `version` | no | framework (reporting) | the task's revision, a non-empty string or an integer; absent is unknown. `dokimi:typecheck` reads `mypy_version` for the mypy pin and uses `version` as a deprecated fallback when `mypy_version` is absent (§4.5) |
@@ -739,8 +739,9 @@ For every task, before any paid run:
   second runs as `null_again` and `oracle_again`
 
 A task whose `host` requirements (§3) the probe container does not meet is
-`unsupported` with the reason, like a task whose `egress` needs the missing
-proxy, and `eval check` exits 1 for it. When only CPUs are short its oracle still runs (the null step is skipped):
+`unsupported` with the reason, and `eval check` exits 1 for it. On an offline
+image, `eval check` also reports tasks with an `egress` allowlist as unsupported.
+When only CPUs are short its oracle still runs (the null step is skipped):
 an oracle seen to fail or to differ between its two runs makes the task `broken` or `flaky`, not `unsupported`, as
 on any host. With `--allow-unsupported` it is
 still printed with its reason but does not make the exit code 1 unless no task
@@ -798,7 +799,8 @@ passed the self-check (every one unsupported, even with `--allow-unsupported`),
 `repo run` summary line counts unsupported cells beside ran, done, crashed and
 not started.
 
-Each task runs with its own network (`image.network` plus its `egress`).
+Task checks follow `image.network`. A task can give its agent an allowlist when
+it runs with `repo run --egress-proxy`.
 `eval check --warm` runs the same null and oracle steps with network and
 writable caches, to fill the caches before offline runs (§2); it judges task
 `host` requirements as an offline check does.
@@ -1553,7 +1555,7 @@ config_dir_env: CLAUDE_CONFIG_DIR    # a fresh directory per run
 env_allow: [PATH, HOME, AWS_REGION, AWS_BEARER_TOKEN_BEDROCK, ANTHROPIC_API_KEY,
             CLAUDE_CODE_USE_BEDROCK, https_proxy, no_proxy, ...]
 env_set: {CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", DISABLE_AUTOUPDATER: "1"}
-egress: ["bedrock-runtime.*.amazonaws.com", "api.anthropic.com"]   # the only hosts the agent container reaches (§2)
+egress: ["bedrock-runtime.*.amazonaws.com", "api.anthropic.com"]   # bundled provider entries resolved to exact hosts
 endpoint_env: ANTHROPIC_BASE_URL     # used by payload capture, if set
 trace: claude-stream-json            # converter to events.jsonl; or: codex-json, copilot-json, text
 guidance:                            # DECLARED; verified by the reach probe, never trusted
@@ -2484,6 +2486,8 @@ way (a `run:` step, a container image) is not read.
 
 A reference link outside code is a `link` claim against the labels its own file defines (`[label]: target`, also in a block quote or a list item): a full reference `[text][label]` and a collapsed one `[label][]` are `ok` (`[label] is defined in <file>`) when the file defines the label, else `unresolved` (`no reference definition [label] in <file>`; one file does not show whether the author meant a reference, as in `[UI][console]` or `weights[i][j]`, and §4.4 gives `unresolved` to what needs a human look, so a mistyped label fails no `--fail-on fail` gate; under `--baseline` a reference that was `ok` at the baseline is `fail_regressed` once its definition is gone). Labels match case folded, with inner white space collapsed and the ends stripped; a label defined twice counts as defined, and the target of a definition written on one line (`[label]: target`) is its own claim; a definition whose destination is on the next line or whose label spans lines defines its label but gives no claim for its target. Definitions and uses are read as CommonMark reads them: a definition needs a valid destination on its line or the next (`[guide]:` followed by `# Heading` defines nothing), the text of a use may hold balanced brackets, and a label or a use may span lines. Parentheses right after a reference whose label the file defines (`[guide][ok](appendix)`) are text and give no link claim, but an inline link inside them (`[guide][ok]([details](missing.md))`) is checked. A shortcut reference (`[label]`, `[x]`, `[WIP]`), an image reference (`![alt][label]`) and a footnote (`[^1]`, also as the label of a reference, `[optional][^1]`) give no claim, nor does a definition (its destination and title included), a code span of any backtick length, indented code, a fence, an autolink or raw HTML. An inline link whose target is missing and is a label of the same file (`[guide](guide)` next to `[guide]: docs/guide.md`) is `fail` as before, and its reason ends `; [guide] is a reference definition of this file: [guide][guide]?`.
 
+An inline link, a reference definition and a path in a code span are read outside code as CommonMark reads it, by markdown-it-py: indented code (four columns or a tab after a paragraph, also in a list item or a block quote) and a code span of any backtick length hold no `link` and no `path` claim. Only a code span of one backtick, on one line and with no backtick inside, is read as a path: `docs/x.md` is one, and the same text between two backticks, or in a span of two backticks that holds it between backticks, is none (#2245). Nor does an autolink (`<https://host/[x](docs/x.md)>` is one URI), raw HTML in a line (a tag with its attributes, `<a title="[x](docs/x.md)">`, and a comment, `<!-- [x](docs/x.md) -->`) or an HTML block, to its end as CommonMark reads it (#2246). These are found inside as many as 99 nested block quotes or 49 nested lists (markdown-it's default stops at 20 levels), the limit the skill checks read fences to; deeper than that they can be read as plain text. A bold name at the head of a list item on a line of an HTML block, or with a tag in it (`**docs/<name>/x.md**`), is no `path` claim either, and a list item's line inside an HTML block opens no code fence. A link target is read as CommonMark decodes it, its backslash escapes and character references decoded: `https\://x`, `https&#58;//x`, `https&#x3A;//x` and `https&colon;//x` are `https://x`, a link to another site with no claim (`mailto\:` is a `mailto:` link, skipped as one), and `docs/guide\.md` is `docs/guide.md`; the claim keeps the target as written. A numeric reference to NUL, to a control character other than tab, line feed, form feed and carriage return, to a surrogate, to a noncharacter or past U+10FFFF is U+FFFD, as markdown-it-py reads it in text, so `docs/a&#1;b.md` is not `docs/ab.md`. A percent escape is no Markdown escape, so `https%3A//x` is a relative path, which fails as `https:/x does not exist` when the tree lacks it (#2278).
+
 Not checked by L0 (a follow-up): the `#fragment` of a link (`docs/x.md#setup`
 is checked as `docs/x.md`; a bare `#anchor` is skipped), and HTML in Markdown
 (`<a href>`, `<img src>`).
@@ -2877,7 +2881,7 @@ the `dokimi:typecheck` grader above.
 A scan makes no request, so an `http(s)` link to another site gives no claim and a dead documentation link passes.
 `--online` is an opt-in that probes them, with the code of `catalog check --online` (`dokimi/external/online_checks.py`):
 
-- The targets are the inline links and the reference definitions of the scanned files (the guidance files and the `guidance.also_scan` docs), outside code fences and code spans, as `link` claims read them. A link into the repository itself keeps its claim and is not requested, and neither is any other page of the GitHub repository that `source.url` names (an issue, a pull request, the wiki), since a private one answers 404 to a request with no credentials; a page of another private repository gets the same answer and is reported, and a manifest without a GitHub `source.url` skips nothing. A link to a placeholder, a template (`https://x.org/{id}`), a name with no dot or a private, loopback or link-local address is not requested either, and neither is a redirect into one.
+- The targets are the inline links and the reference definitions of the scanned files (the guidance files and the `guidance.also_scan` docs), outside code fences, indented code, code spans, autolinks and raw HTML, as `link` claims read them. A link into the repository itself keeps its claim and is not requested, and neither is any other page of the GitHub repository that `source.url` names (an issue, a pull request, the wiki), since a private one answers 404 to a request with no credentials; a page of another private repository gets the same answer and is reported, and a manifest without a GitHub `source.url` skips nothing. A link to a placeholder, a template (`https://x.org/{id}`), a name with no dot or a private, loopback or link-local address is not requested either, and neither is a redirect into one.
 - A URL is requested once per run, however many files and lines name it, without its `#fragment`, with the destination's punctuation, escapes and `<...>` as the Markdown reader takes them. At most 100 distinct URLs are requested; the rest are counted as `over_cap`. Requests have a 5 second timeout and at most 8 are in flight.
 - A 404 or 410 answer is a dead link. A host that does not resolve is one only when another probe of the run got an HTTP answer; with none, the resolver is not shown to work and the link is not checked. Any other answer (a 403, a 500, a redirect that ends well) or error (a timeout, a refused connection) is no finding.
 - A dead link is a `warn` finding `link-dead` at the file and line of each place that names it, with the message `link <url> returned 404`; it is in the `--json` document's subjects, in the text report (`WARN link-dead <file>:<line> -- <message>`) and in `report summary --format annotations`. It is never a claim: no claim, count, status, baseline comparison, verdict or exit code changes, and `--fail-on fail` exits as it does without `--online`. The gate stays offline and deterministic: a site that is down for a minute fails no pull request.
@@ -3042,9 +3046,11 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   error or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
 - Every container runs with `--security-opt no-new-privileges`, `--cap-drop
   ALL` and a `--pids-limit`, as the caller's uid and gid.
-- `--agent-network` is required while the egress proxy is missing: it gives the
-  agent's container that docker network, so the agent's commands can reach any
-  host, which is what §2 forbids. `meta.json` records it and the report warns.
+- Use `--egress-proxy` to give the agent and its sign-in preflight allowlisted
+  access through an internal Docker network. `--agent-network host|bridge` opts
+  into unrestricted access, which `meta.json` records and the report flags.
+  The agent can reach the profile and task hosts through the proxy. The
+  grader follows `image.network` and runs offline when it is `none`.
 - The report gives, per (task, arm, model), passes over finished cells with a
   Wilson 95% interval (score-only tasks: the mean of `score.metric`), grader
   failures (counted as failures too), missing cells, and mean cost and turns.
@@ -3646,12 +3652,11 @@ For the workspace and container requirements, see §3 and §1.1. The grader emit
 ```bash
 python cli.py eval check <source> --manifest <path> [--task <id>] [--warm] [--allow-unsupported]
 python cli.py repo run <source> --manifest <path> --arm guidance:raw --model <id> --reps N --name NAME \
-    --agent-network host
+    --egress-proxy
 python cli.py repo report <out>/<batch>
 python cli.py repo compare <out>/<batch> --baseline guidance:none
 ```
 
-Not implemented yet: the egress proxy (§2), so a task with `egress` is refused
-and an agent reaches its model only through an explicit `--agent-network`;
-running the `static` entry point; the regrade sample of §4.2; and the split
-by base date against a model's cutoff. See [Running](#9-running) for current execution limits.
+See [Running](#9-running) for the supported network policies. Running the
+`static` entry point, the regrade sample of §4.2 and splitting by base date
+against a model's cutoff are pending.

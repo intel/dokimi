@@ -19,6 +19,11 @@ For resumable task journals, `runs list` reads the task names and model from the
 or saved cell identity. `runs show` counts the tasks and harnesses in a plan and
 the declared files in a submission.
 
+Use `runs list --kind visibility_journey` to find same-trial visibility
+observations when the run directory contains the harness outputs. The two
+booleans describe retrieval and use for one trial. The verifier outcome
+is stored in the related task run.
+
 Catalog static receipts (`catalog_eval.v1`) are supported too: the subject is the
 catalog root, and `runs show` counts skill rows and problems. Point `DOKIMI_RUNS_DIR`
 at the dedicated `catalog eval` output directory to inspect those receipts. Their

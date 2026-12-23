@@ -83,6 +83,7 @@ CONTENTS = {
     "visibility_intents.v1": {"intents": 1},
     "visibility_query_families.v1": {"families": 1},
     "visibility_review.v1": {"results": 1},
+    "visibility_journey.v1": {},
     "tool_study.v1": {"rows": 2},
     "tool_preference.v1": {"items": 16, "results": 16},
     "ragas.v1": {},

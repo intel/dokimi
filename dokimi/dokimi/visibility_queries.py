@@ -75,31 +75,50 @@ def _order(ids: list[str]) -> list[str]:
     return sorted(ids, key=lambda key: (hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).digest(), key))
 
 
-def prepare_queries(raw: bytes, product: str, source: str, holdout_percent: int) -> tuple[dict[str, Any], dict[str, Any]]:
+def _split_intents(intents: dict[str, Intent], percent: int, *, by_family: bool) -> set[str]:
+    strata: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for key, intent in intents.items():
+        strata[(intent.applicability, intent.family if by_family else '')].append(key)
+
+    held_out: set[str] = set()
+    supported_holdout = False
+    for (applicability, _), keys in strata.items():
+        count = max(1, len(keys) * percent // 100)
+        if applicability == 'supported':
+            count = min(count, len(keys) - 1)
+            supported_holdout = supported_holdout or count > 0
+        held_out.update(_order(keys)[:count])
+    if not supported_holdout:
+        if by_family:
+            raise ValueError('--split-by-family requires at least one family with two supported intents')
+        raise ValueError('At least two distinct supported intents are required')
+    return held_out
+
+
+def prepare_queries(raw: bytes, product: str, source: str, holdout_percent: int, *,
+                    split_by_family: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
     product, source = product.strip(), source.strip()
     if not product or not source:
         raise ValueError('Product and source are required')
     if not 1 <= holdout_percent <= 99:
         raise ValueError('--holdout-percent must be between 1 and 99')
     intents, requests = _group_requests(raw)
-    supported = _order([key for key, intent in intents.items() if intent.applicability == 'supported'])
-    unsupported = _order([key for key, intent in intents.items() if intent.applicability == 'unsupported'])
-    if len(supported) < 2:
-        raise ValueError('At least two distinct supported intents are required')
-    n_supported = min(len(supported) - 1, max(1, len(supported) * holdout_percent // 100))
-    n_unsupported = max(1, len(unsupported) * holdout_percent // 100)
-    held_out = sorted(supported[:n_supported] + unsupported[:n_unsupported])
+    held_out = _split_intents(intents, holdout_percent, by_family=split_by_family)
 
     family_counts = Counter[str]()
-    for key in supported[n_supported:]:
-        family_counts[intents[key].family] += len(requests[key])
+    for key, intent in intents.items():
+        if intent.applicability == 'supported' and key not in held_out:
+            family_counts[intent.family] += len(requests[key])
     families = [{'name': name, 'requests': count}
                 for name, count in sorted(family_counts.items(), key=lambda pair: (-pair[1], pair[0]))]
     digest = hashlib.sha256(raw).hexdigest()
-    plan = dict(product=product, source=source, dataset_sha256=digest, holdout_percent=holdout_percent,
+    split: dict[str, Any] = dict(actual_holdout_percent=100 * len(held_out) / len(intents))
+    if split_by_family:
+        split['split_by_family'] = True
+    plan = dict(product=product, source=source, dataset_sha256=digest, holdout_percent=holdout_percent, **split,
                 families=families)
-    reference = dict(product=product, reference=source, dataset_sha256=digest, holdout_percent=holdout_percent,
-                     intents=[_reference_intent(key, intents[key], requests[key]) for key in held_out])
+    reference = dict(product=product, reference=source, dataset_sha256=digest, holdout_percent=holdout_percent, **split,
+                     intents=[_reference_intent(key, intents[key], requests[key]) for key in sorted(held_out)])
     return plan, reference
 
 

@@ -33,6 +33,7 @@ from pathlib import Path
 
 import yaml
 
+from dokimi import process
 from dokimi.repos.container import CONTENT_DIR, SOURCE_DIR, ContainerResult, ContainerSpec, run_process
 from dokimi.repos.host import PROBE
 
@@ -293,9 +294,19 @@ class FakeRunner:
         self.builds: list[tuple[Path, list[str]]] = []
         self.build_timeouts: list[float] = []
         self.leak = False
+        self.docker_calls: list[list[str]] = []  # the docker subcommands an egress sidecar runs, in order
+        self.sidecar_rows: list[dict] = []  # what the sidecar's log holds when it is read at teardown
 
     def image_exists(self, tag: str) -> bool:
         return tag in self.images
+
+    def docker_call(self, args: list[str], log, *, check: bool = True) -> process.Completed:
+        """A ``docker`` subcommand of the egress sidecar: recorded, and ``logs`` answers ready plus ``sidecar_rows``."""
+        self.docker_calls.append(list(args))
+        out = ""
+        if args[0] == "logs":
+            out = '{"ready": true, "port": 3128}\n' + "".join(json.dumps(r) + "\n" for r in self.sidecar_rows)
+        return process.Completed(argv=tuple(args), returncode=0, stdout_bytes=out.encode())
 
     def build(self, context: Path, dockerfile: Path, tag: str, network: str | None = None,
               timeout_s: float = 0) -> None:

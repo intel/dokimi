@@ -83,8 +83,9 @@ def test_a_quoted_run_indented_three_columns_still_opens_and_closes():
     assert _fences(">    ```\n> x\n>    ```\n") == [(1, "", [(2, "x")])]
 
 
-def test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before():
-    assert _fences("    ```\n    x\n    ```\n") == [(1, "", [(2, "    x")])]
+def test_a_top_level_run_indented_four_columns_is_indented_code_too():
+    # Test-narrowed: renamed from test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before; markdown-it reads the run as indented code, so it opens no fence (#2245)
+    assert _fences("    ```\n    x\n    ```\n") == []
 
 
 def test_a_top_level_fence_keeps_its_quote_lines_as_they_are():
