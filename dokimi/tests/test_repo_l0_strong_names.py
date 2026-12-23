@@ -519,7 +519,7 @@ def test_a_bold_name_in_indented_code_after_a_marker_gives_no_claim_on_the_scan(
 
 NAME = "**recipe/missing.sh**"
 NO_PARAGRAPH = ["{m}", "{m} ***", "{m} - - -", "{m}     example", "{m} # H", "{m} >", "{m} >***", "{m} > # H", "{m} >     code", "{m} - ", "{m} - ***", "{m} > > "]
-PARAGRAPH = ["{m} x", "{m} - x", "{m} ```"]
+PARAGRAPH = ["{m} x", "{m} - x", "{m} ``` x ```"]  # the last is inline code; a fence opener holds the next line or ends with its item (OPENS, NO_ITEM)
 QUOTED = ["{m} > x", "{m} - > x"]  # the quote on the opening line ends at the item, as markdown-it reads it, and no paragraph is open outside it
 
 
@@ -594,6 +594,13 @@ OPENS = [
     "- a\n  > b\n\n    - **recipe/missing.sh**\n",  # a quote inside an item leaves the item open
     "- > 1. a\n  2. **recipe/missing.sh**\n",  # the quote on the item's opening line ends at the next line, which is no paragraph text
     "- > - a\n  > b\n\n    - **recipe/missing.sh**\n",
+    "Title\n--\n2. **recipe/missing.sh**\n",  # a setext underline is one character repeated
+    "Title\n==\n2. **recipe/missing.sh**\n",
+    "- ```text\n  x\n  ```\n- **recipe/missing.sh**\n",  # the closing run ends a fence an item opened
+    "- ```text\n  x\n  ```\n  - **recipe/missing.sh**\n",
+    "- ```\n  x\n- **recipe/missing.sh**\n",  # a sibling item ends the unclosed fence with its item
+    "- ```\n3) **recipe/missing.sh**\n",  # so does an ordered line at the margin: a fence is no paragraph for it to interrupt
+    "- ```x``` y\n  - **recipe/missing.sh**\n",  # a backtick in the info string: inline code, no fence
 ]
 NO_ITEM = [
     "===\n2. **recipe/missing.sh**\n",  # no paragraph for the underline: it is text, and 2. cannot interrupt it
@@ -607,6 +614,14 @@ NO_ITEM = [
     "> - a\n  ***\n    - **recipe/missing.sh**\n",
     "> -\nfoo\n2. **recipe/missing.sh**\n",  # no paragraph of the quote is open, so foo is no lazy line: it opens a paragraph outside it
     "- > - a\n\n      - **recipe/missing.sh**\n",  # an item opened in a quote on the opening line ends with the quote
+    "Title\n-=\n2. **recipe/missing.sh**\n",  # `-=` and `=-` are text, no underline, so 2. continues the paragraph
+    "Title\n=-\n2. **recipe/missing.sh**\n",
+    "- ```text\n  - **recipe/missing.sh**\n  ```\n",  # a fence opened on an item's own line holds its lines
+    "1. ~~~\n   - **recipe/missing.sh**\n   ~~~\n",
+    "- ```\n\n  - **recipe/missing.sh**\n  ```\n",
+    "- - ```\n    - **recipe/missing.sh**\n    ```\n",
+    "- ````\n  ```\n  - **recipe/missing.sh**\n  ````\n",  # a shorter run does not close it
+    "- ```\n  3) **recipe/missing.sh**\n",
 ]
 
 
@@ -624,6 +639,19 @@ def test_a_name_is_no_claim_where_a_line_is_text_or_indented_code_after_an_under
 def test_a_missing_bold_name_fails_the_scan_only_where_markdown_it_reads_an_item(tmp_path, capsys, agents, code):
     got, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
     assert (got, "recipe/missing.sh" in _rows(data)) == (code, bool(code))
+
+
+@pytest.mark.parametrize("text, lang, lines", [
+    ("- ```Bash\n  make x\n\n  make y\n  ```\n- after\n", "bash", [(2, "  make x"), (3, ""), (4, "  make y")]),  # to its closing run
+    ("1. ~~~\n   make x\nafter\n", "", [(2, "   make x")]),  # to the first line that leaves the item
+])
+def test_a_fence_opened_on_an_items_own_line_is_a_fence_with_its_lines(text, lang, lines):
+    fences = split(text).fences
+    assert [(f.line, f.lang, f.lines) for f in fences] == [(1, lang, lines)]
+
+
+def test_a_fence_opened_in_a_block_quote_on_an_items_own_line_is_not_read_as_the_items_fence():
+    assert split("- > ```\n  > x\n").fences == []
 
 
 def test_a_tab_after_a_marker_that_is_indented_stops_at_the_next_tab_stop_of_four():

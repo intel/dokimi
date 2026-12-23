@@ -40,7 +40,7 @@ _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 _ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])(?:([ \t]+)\S|[ \t]*$)")  # group 3 is None for an empty item
 _HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _BREAK_RE = re.compile(r" {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*")  # a thematic break
-_UNDERLINE_RE = re.compile(r" {0,3}[-=]+[ \t]*")  # a setext heading's underline
+_UNDERLINE_RE = re.compile(r" {0,3}(?:-+|=+)[ \t]*")  # a setext heading's underline: one character, so `-=` is text
 
 
 @dataclass
@@ -81,6 +81,7 @@ class _Paragraph:
         self.blank = True  # mutation-ok[flip-bool]: the first line finds no item in ``kinds``, so after_blank has nothing to clear there
         self.open = False  # whether a paragraph is open: the last line was text, not a blank line, a heading, a break or an underline
         self.depth = 0  # the block-quote depth of the last line read
+        self.fence: tuple[str, str, int] | None = None  # the run, language and column of a fence the last line opened on an item's opening line, set by ``feed``
 
     def _scope(self, item: re.Match[str] | None, depth: int) -> None:
         """Leave the block quotes a line at quote ``depth`` is outside of: the items read inside them end. ``item`` is what ``_ITEM_RE`` matched on it.
@@ -131,9 +132,11 @@ class _Paragraph:
         if not carries:
             self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}  # the sibling it replaces, at whatever indent
             self.kinds[indent] = (marker[-1], _content_col(item), depth)
-            self.open, nested, quotes = _opening(text[_content_col(item):], _content_col(item))
+            self.open, nested, quotes, fence = _opening(text[_content_col(item):], _content_col(item))
             self.kinds.update({i: (kind, col, depth + inside) for i, kind, col, inside in nested})  # the items opened on the same line
             self.depth = depth + quotes
+            if fence:
+                self.fence = fence  # ``split`` reads the lines up to its close as code
 
     def end_at_fence(self, line: str) -> None:
         """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""
@@ -148,17 +151,18 @@ def _content_col(item: re.Match[str]) -> int:
     return len(item[1]) + len(item[2]) + (gap if 1 <= gap <= 4 else 1)
 
 
-def _opening(content: str, col: int) -> tuple[bool, list[tuple[int, str, int, int]], int]:
-    """Whether the content of a list item's opening line, which starts at column ``col``, starts a paragraph, the items it opens and its quotes.
+def _opening(content: str, col: int) -> tuple[bool, list[tuple[int, str, int, int]], int, tuple[str, str, int] | None]:
+    """Whether the content of a list item's opening line, which starts at column ``col``, starts a paragraph, the items it opens, its quotes and its fence.
 
-    An empty item, a heading, a thematic break and indented code do not. A block quote or a nested item holds what its own content does.
+    An empty item, a heading, a thematic break, indented code and a fence do not. A block quote or a nested item holds what its own content does.
     An item opened on the line is ``(indent, marker kind, content column, block quotes it is in)``; the last is the depth the line ends at.
+    A fence outside a quote is ``(its run, its language, the column its lines are indented to)``.
     """
     nested: list[tuple[int, str, int, int]] = []
     quotes = 0
     while True:
         if not content.strip() or _HEADING_RE.match(content) or _BREAK_RE.fullmatch(content) or content.startswith("    "):
-            return False, nested, quotes
+            return False, nested, quotes, None
         item = _ITEM_RE.match(content)
         if item is not None:
             nested.append((col + len(item[1]), item[2][-1], col + _content_col(item), quotes))
@@ -170,7 +174,10 @@ def _opening(content: str, col: int) -> tuple[bool, list[tuple[int, str, int, in
             content = rest[rest.startswith(" "):]
             quotes += 1
         else:
-            return True, nested, quotes
+            fence = _FENCE_RE.match(content)
+            if fence and not quotes and not (fence[1][0] == "`" and "`" in content[fence.end(1):]):  # a backtick fence's info string has no backtick
+                return False, nested, quotes, (fence[1], fence[2].lower(), col)
+            return True, nested, quotes, None
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -226,6 +233,20 @@ def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, body: str, 
     return name
 
 
+def _item_fence(para: _Paragraph, n: int, state: tuple[Fence | None, str, int | None]) -> tuple[Fence | None, str, int | None]:
+    """``state`` (the open fence, its run and the column it holds its lines to), or the fence the item that opens on line ``n`` opened on its own line, which holds the lines indented to the item's content."""
+    if para.fence is None:
+        return state
+    (marker, lang, hold), para.fence = para.fence, None
+    return Fence(n, lang), marker, hold
+
+
+def _leaves(body: str, quote_ended: bool, hold: int | None) -> bool:
+    """Whether the line ``body`` ends a fence: its quote ended, or it leaves the item that opened it, which holds the lines indented to column ``hold`` (a blank line stays)."""
+    text = body.expandtabs(4)
+    return quote_ended or (hold is not None and bool(text.strip()) and len(text) - len(text.lstrip()) < hold)
+
+
 def _drop(pieces: Pieces, repeats: set[int]) -> None:
     """Remove the spans at the indexes ``repeats``, code spans that repeat a bold name, renumber ``strong`` and note them in ``dropped``."""
     if not repeats:
@@ -249,6 +270,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     depth = 0  # mutation-ok[bump-int]: set at each line outside a fence, before any read
     fence: Fence | None = None
     marker = ""
+    hold: int | None = None  # the column a fence an item opened holds its lines to, None for a fence of its own
     items: list[tuple[int, int]] = []
     para = _Paragraph()
     repeats: list[int] = []  # the indexes in ``spans`` of the code spans that repeat the bold name of their line
@@ -260,7 +282,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         body = line
         if fence is not None:
             body, got = strip_quote_marks(line, depth)
-            if got < depth:  # the quote ended, and the fence with it
+            if _leaves(body, got < depth, hold):  # the quote or the item ended, and the fence with it
                 out.fences.append(fence)
                 fence = None
         if fence is None:
@@ -272,7 +294,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code
         if fence is None and m:
             marker = m.group(1)
-            fence = Fence(n, m.group(2).lower())
+            fence, hold = Fence(n, m.group(2).lower()), None
             _close_items(items, line)
             para.end_at_fence(line)
             continue
@@ -291,6 +313,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         name = _add_strong(out, para, n, line, body, depth, root_files)
         _add_spans(out, repeats, n, line, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
+        fence, marker, hold = _item_fence(para, n, (fence, marker, hold))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
     out.notation.extend(out.spans[i] for i in repeats)  # the name stands for them, but each still anchors the workflow a version claim names
