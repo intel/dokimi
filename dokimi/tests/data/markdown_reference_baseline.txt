@@ -654,18 +654,6 @@ repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 4 | not-fenced-r
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.
 repos.l0.markdown.split | quote_in_bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
 
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_nbsp: 3 rows
-# kept: `_FENCE_RE` in dokimi/repos/l0/markdown.py starts with `^\s*`, and `\s` matches a non-breaking space (NBSP, U+00A0), so a fence run after one opens a fence; CommonMark does not take an NBSP as whitespace. Decided in #1812.
-repos.l0.markdown.split | wsindent:nbsp:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:nbsp:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:nbsp:fence_tilde | 2 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsquote_nbsp: 3 rows
-# kept: a quoted line goes through dokimi/quote_marks.py and then `_FENCE_RE` in dokimi/repos/l0/markdown.py, whose `^\s*` matches a non-breaking space (NBSP, U+00A0), so a fence run after one in a quote opens a fence; CommonMark does not take it as whitespace. Decided in #1812.
-repos.l0.markdown.split | wsquote:space_nbsp:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsquote:space_nbsp:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsquote:space_nbsp:fence_tilde | 2 | not-fenced-read-as-fenced
-
 # repos.l0.markdown.split | not-fenced-read-as-fenced | wsnested_tab: 2 rows
 # kept: `QUOTE_MARK` in dokimi/quote_marks.py (`" {0,3}>[ \t]?"`) finds the second marker only after up to three spaces, so a tab after the first marker hides it and the quote is not read as nested. Decided in #1812.
 repos.l0.markdown.split | wsnested:tab_second_line:fence3 | 5 | not-fenced-read-as-fenced

@@ -40,6 +40,7 @@ def _is_skill_dir_root(raw: str) -> bool:
     text = raw.strip()
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
+    # mutation-ok[bump-int]: only the part before the first "#" or "?" is read, the same for any split limit of 1 or more
     text = unquote(decoded(text)).split("#", 1)[0].split("?", 1)[0].strip()
     return text in (SKILL_DIR_VAR, SKILL_DIR_VAR.rstrip("/"))
 

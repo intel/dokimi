@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from dokimi.quote_marks import code_indented, strip_quote_marks
 
-from .markdown_masks import blanked, masked
+from .markdown_masks import blanked, read
 
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
@@ -108,10 +108,13 @@ def split(text: str) -> Pieces:
     marker = ""
     items: list[tuple[int, int]] = []
     next_line = 1
+    mask, paragraphs = read(text)
+    starts = True  # the piece starts a line of the file: after a Unicode separator it does not, and markdown-it reads no fence there
     # mutation-ok[flip-bool]: masked keeps every line end in place, so the two splits have as many pieces
-    for chunk, shown in zip(text.splitlines(keepends=True), masked(text).splitlines(keepends=True), strict=True):
+    for chunk, shown in zip(text.splitlines(keepends=True), mask.splitlines(keepends=True), strict=True):
         n = next_line
-        next_line += chunk.endswith(("\r", "\n"))
+        first, starts = starts, chunk.endswith(("\r", "\n"))
+        next_line += starts
         line = chunk.splitlines()[0]
         seen = shown.splitlines()[0]  # code that CommonMark reads and the span pattern does not is blanked
         body = line
@@ -123,8 +126,8 @@ def split(text: str) -> Pieces:
         if fence is None:
             body, depth = strip_quote_marks(line)
         quoted_code = bool(depth) and code_indented(line, depth)  # four columns after the markers: indented code
-        # a line markdown-it reads whole as indented code (a ``` four columns in, after a blank line) or HTML opens no fence
-        m = None if quoted_code or blanked(seen) else _FENCE_RE.match(body)
+        # a line markdown-it reads whole as indented code or HTML, or as paragraph text (a ``` four columns in), opens no fence
+        m = None if blanked(seen) or (first and n - 1 in paragraphs) else _FENCE_RE.match(body)
         # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
         if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code

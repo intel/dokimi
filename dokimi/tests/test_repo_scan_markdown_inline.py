@@ -13,6 +13,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.external.skill_markdown import link_pieces
+from dokimi.external.validate import _link_files
 from dokimi.markdown_escapes import decoded
 from dokimi.repos.l0.markdown import split
 from dokimi.repos.l0.markdown_masks import masked
@@ -66,6 +67,30 @@ def test_a_fence_indented_four_columns_is_indented_code_and_opens_no_fence(capsy
     assert claims == [(6, "link", "docs/missing.md", "fail"), (6, "path", "docs/missing.md", "fail")]
     assert code == 1
     assert [(f.line, f.lang) for f in split("- An item.\n\n    ```bash\n    make\n    ```\n").fences] == [(3, "bash")]
+
+
+@pytest.mark.parametrize("text", [
+    "Text\n    ```\n    rm -rf build\n\nSee [x](docs/missing.md) and `docs/missing.md`.\n",
+    "Text\n\t```\n    rm -rf build\n\nSee [x](docs/missing.md) and `docs/missing.md`.\n",
+    "Text\n\u00a0```\n    rm -rf build\n\nSee [x](docs/missing.md) and `docs/missing.md`.\n",
+], ids=["spaces", "tab", "no-break-space"])
+def test_a_fence_indented_four_columns_right_after_a_paragraph_line_opens_no_fence(capsys, tmp_path, text):
+    """#2245: with no blank line the ``` four columns in is paragraph text, and a fence takes at most three columns."""
+    assert split(text).fences == []
+    claims, code = _scan(capsys, tmp_path, text)
+    assert claims == [(5, "link", "docs/missing.md", "fail"), (5, "path", "docs/missing.md", "fail")]
+    assert code == 1
+
+
+def test_a_fence_that_follows_a_paragraph_line_within_three_columns_still_opens(capsys, tmp_path):
+    assert [(f.line, f.lang) for f in split("Text\n   ```bash\n   make\n   ```\n").fences] == [(2, "bash")]
+
+
+def test_the_link_files_of_a_skill_keep_the_skill_dir_prefix_of_a_decoded_destination():
+    """#2278: a link through ``${CLAUDE_SKILL_DIR}/`` keeps the prefix, also when the destination is escaped or percent-encoded."""
+    markdown = "[a](${CLAUDE_SKILL_DIR}/refs/a.md) [b](refs/b.md) [c](${CLAUDE_SKILL_DIR}/%72efs/c.md) [d](<${CLAUDE_SKILL_DIR}/refs/d.md>)"
+    assert _link_files(markdown) == [
+        "${CLAUDE_SKILL_DIR}/refs/a.md", "refs/b.md", "${CLAUDE_SKILL_DIR}/refs/c.md", "${CLAUDE_SKILL_DIR}/refs/d.md"]
 
 
 @pytest.mark.parametrize("text", [
