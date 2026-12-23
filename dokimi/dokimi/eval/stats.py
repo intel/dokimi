@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from dokimi.eval.finite_delta import checked_delta
-from dokimi.eval.paired_proportion import pass_fail_counts
+from dokimi.eval.pass_rate_interval import score_counts
 from dokimi.eval.sign_flip import (
     ALPHA,
     METHOD,
@@ -609,7 +609,7 @@ def _cohens_d(d_mean: float, d_sd: float) -> Optional[float]:
 
 
 def describe_deltas(
-    deltas: Sequence[float], *, confidence: float, seed: int, magnitudes: Optional[Sequence[float]] = None, pass_fail: Optional[Tuple[int, int]] = None
+    deltas: Sequence[float], *, confidence: float, seed: int, magnitudes: Optional[Sequence[float]] = None, counts: Optional[Tuple[float, float, float, str]] = None
 ) -> Dict[str, Any]:
     """Effect size, the sign-flip p, and the interval that inverts it, for a delta vector.
 
@@ -625,8 +625,8 @@ def describe_deltas(
 
     ``ci_lo``/``ci_hi`` are every shift the same test does not reject at :data:`ALPHA`, uncorrected (``ci_method``
     ``sign_flip_inversion``), placed on 0 by that same ``p``: they exclude 0 exactly when ``p < ALPHA``. With
-    ``pass_fail`` (:func:`~dokimi.eval.paired_proportion.pass_fail_counts`, a pair changed) they are Tango's interval
-    instead (``tango_score``, :func:`~dokimi.eval.sign_flip.sign_flip_row`), which does not invert ``p``. An end is
+    ``counts`` (:func:`~dokimi.eval.pass_rate_interval.score_counts` of 0/1 values, a pair changed) they are Tango's interval
+    instead (``tango_score``, :func:`~dokimi.eval.sign_flip.sign_flip_row`), which does not invert ``p``; pass rates over reps keep the inversion (#2118). An end is
     ``None`` where it is open, as both are at 5 or fewer pairs and when every pair ties. ``exact`` holds the unrounded
     ends; the displayed ones are rounded to 4 places (2 significant digits where that would be 0), never onto or across
     0, and ``delta_mean`` (:func:`round_mean`: 2 places, or 2 significant digits under 0.005) is held inside them.
@@ -649,7 +649,7 @@ def describe_deltas(
     if all(math.isfinite(x) for x in d):
         if not math.isfinite(d_sd):  # the spread of finite deltas past the float range: refused, as before
             raise OverflowError("the sd of the deltas leaves the float range")
-        row = sign_flip_row(d, seed=seed, exact=True, magnitudes=magnitudes, pass_fail=pass_fail)
+        row = sign_flip_row(d, seed=seed, exact=True, magnitudes=magnitudes, counts=counts)
         p, lo, hi, shown_lo, shown_hi, method = row["p"], row["lo"], row["hi"], row["ci_lo"], row["ci_hi"], row["method"]
     else:  # a NaN delta is no evidence either way: no p, no verdict, open ends
         p, lo, hi, shown_lo, shown_hi, method = None, None, None, None, None, METHOD
@@ -705,7 +705,7 @@ def paired_test(
     if len(treatment) != len(control) or len(treatment) < 2:
         return None
     deltas = paired_differences(treatment, control)
-    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control), pass_fail=pass_fail_counts(treatment, control))
+    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control), counts=score_counts(treatment, control))
     return finalize_result(result) if rounded else result
 
 
@@ -748,7 +748,7 @@ def arm_significance(
                 confidence=confidence,
                 seed=seed,
                 magnitudes=pair_magnitudes(treat, base),
-                pass_fail=pass_fail_counts(treat, base),
+                counts=score_counts(treat, base),
             )
 
     ordered = [a for a in targets if a in out]

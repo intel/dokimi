@@ -254,7 +254,7 @@ def kill_strays(root: Path) -> List[int]:
     prefix = str(Path(root).resolve())
     killed = []
     for entry in os.listdir("/proc"):
-        if not entry.isdigit() or int(entry) == os.getpid():
+        if not entry.isdigit() or int(entry) == os.getpid():  # count-ok: a /proc directory name, not a parsed document
             continue
         try:
             cwd = os.readlink(f"/proc/{entry}/cwd")
@@ -262,8 +262,8 @@ def kill_strays(root: Path) -> List[int]:
             continue
         if cwd == prefix or cwd.startswith(prefix + os.sep):
             try:
-                os.kill(int(entry), signal.SIGKILL)
-                killed.append(int(entry))
+                os.kill(int(entry), signal.SIGKILL)  # count-ok: the pid of a /proc directory name checked by isdigit()
+                killed.append(int(entry))  # count-ok: the same pid
             except OSError:
                 pass
     return killed

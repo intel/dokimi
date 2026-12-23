@@ -770,7 +770,7 @@ def _json_list(done: Optional[process.Completed], *, wrapped_key: str = "") -> O
     if done is None or done.timed_out or done.returncode not in (0, 1):
         return None
     try:
-        data = json.loads(done.stdout or "[]")
+        data = json.loads(done.stdout or "[]")  # digits-ok: ruff's or shellcheck's own stdout, whose numbers are line and column
     except json.JSONDecodeError:
         return None
     if wrapped_key and isinstance(data, dict):  # a linter version that wraps its list in an object

@@ -27,7 +27,7 @@ from typing import Any
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
-from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
+from dokimi.eval.pass_rate_interval import SCORE_METHODS
 from dokimi.eval.sign_flip import ALPHA, EPS, min_sign_flip_p
 from dokimi.eval.stats import adjust_pvalues
 from dokimi.files import InputError, read_json_input
@@ -312,13 +312,15 @@ def format_ledger(result: dict[str, Any]) -> str:
 
 
 def _interval_note(e: dict[str, Any], alpha: float) -> str | None:
-    """Why Tango's interval may exclude 0 on a result its p leaves undecided, as ``repo compare`` notes it."""
+    """Why Tango's interval may exclude 0 on a result its p leaves undecided, or, on pass rates over runs, include 0
+    on one its p decides (#2118), as ``repo compare`` notes it."""
     d = e["delta"]
     name, p = ("p", e["p"]) if e["p_holm"] is None else ("p_holm", e["p_holm"])
-    if d["method"] != TANGO_METHOD or p is None or p < alpha or includes_zero(d["lo"], d["hi"]):
+    if d["method"] not in SCORE_METHODS or p is None or includes_zero(d["lo"], d["hi"]) != (p < alpha):
         return None
-    return (f"  the interval {format_interval(d['lo'], d['hi'])} excludes 0 but {name} {p:.4g} is ≥ {alpha}: the "
-            f"interval is Tango's score interval, not the sign-flip test's; {name} decides this result")
+    side = ("includes", "<") if p < alpha else ("excludes", "≥")
+    return (f"  the interval {format_interval(d['lo'], d['hi'])} {side[0]} 0 but {name} {p:.4g} is {side[1]} {alpha}: "
+            f"the interval is Tango's score interval, not the sign-flip test's; {name} decides this result")
 
 
 def _p(value: float | None) -> str:

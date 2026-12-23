@@ -33,6 +33,10 @@
           "type": "array", "items": {"$ref": "#/$defs/page_check"},
           "description": "A page row's title, lead and markdown checks, in that order; the row's status is the worst of them."
         }
+        , "log_tail": {
+          "type": "string",
+          "description": "The last 15 lines of a failed run's stdout then stderr, each cut at 500 characters, URL credentials and the run's workspace path replaced. Absent when the run passed or printed nothing, and from files saved before the field."
+        }
       }
     }},
     "actions": {

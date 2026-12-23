@@ -314,7 +314,7 @@ class ContainerSandbox:
         inspected = (docker(["image", "inspect", "-f", "{{json .Config.Env}}", image_id], log, check=False)
                      if image_id else None)
         try:
-            listed = json.loads(getattr(inspected, "stdout", "") or "[]") or []
+            listed = json.loads(getattr(inspected, "stdout", "") or "[]") or []  # digits-ok: docker's own `image inspect` output, a list of strings
             image_names = {e.split("=", 1)[0] for e in listed}
         except (AttributeError, json.JSONDecodeError):
             image_names = set()

@@ -70,18 +70,25 @@ def _check(args: Namespace) -> None:
         cli_output.emit_leaf("release check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",
                              verdict="fail" if "FAIL" in statuses else None if "INCONCLUSIVE" in statuses else "pass")
     else:
-        for row in data["items"]:
-            reason = f" ({row['reason']})" if "reason" in row else ""
-            print(f"{row['action']} {row['status']} {row['item']}{reason}")
-            for check in row.get("checks", []):
-                if check["status"] != "PASS":
-                    where = "".join(f", {label}{check[key]}" for key, label in (("location", "at "), ("http_status", "HTTP "))
-                                    if key in check)
-                    print(f"  {check['check']} {check['status']} ({check['reason']}{where})")
+        _print_rows(data["items"])
     if "FAIL" in statuses:
         sys.exit(EXIT_FAILURE)
     if "INCONCLUSIVE" in statuses:
         sys.exit(EXIT_INCONCLUSIVE)
+
+
+def _print_rows(items: list[dict]) -> None:
+    """One line per row; under it each page check that did not pass, then the kept end of a failed run's output."""
+    for row in items:
+        reason = f" ({row['reason']})" if "reason" in row else ""
+        print(f"{row['action']} {row['status']} {row['item']}{reason}")
+        for check in row.get("checks", []):
+            if check["status"] != "PASS":
+                where = "".join(f", {label}{check[key]}" for key, label in (("location", "at "), ("http_status", "HTTP "))
+                                if key in check)
+                print(f"  {check['check']} {check['status']} ({check['reason']}{where})")
+        for line in row.get("log_tail", "").splitlines():
+            print(f"  | {line}")
 
 
 def register(sub) -> None:
