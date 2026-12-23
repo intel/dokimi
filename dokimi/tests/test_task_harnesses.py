@@ -746,26 +746,6 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, monkeypat
         assert (result.returncode, result.reward, result.passed) == (0, 1.0, True)
 
 
-# Use one process so a background job cannot retain the output pipes through the full Harbor grace.
-_HARBOR_THAT_CLEANS_UP = """import signal
-import sys
-import time
-from pathlib import Path
-
-trial = Path(sys.argv[-1])
-
-def clean_up(*_):
-    time.sleep(0.2)
-    (trial / "removed").write_text("yes")
-    raise SystemExit(143)
-
-signal.signal(signal.SIGTERM, clean_up)
-print("trial running", flush=True)
-(trial / "up").write_text("u")
-signal.pause()
-"""
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows terminates the job at once")
 def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, monkeypatch):
     """`harbor` killed at once left its trial container and image behind (they belong to
@@ -773,7 +753,8 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     harbor = bin_dir / "harbor"
-    command = f"exec {shlex.quote(sys.executable)} -c {shlex.quote(_HARBOR_THAT_CLEANS_UP)}"
+    cleanup = Path(__file__).resolve().parent / "fixtures" / "harbor" / "cleans_up.py"
+    command = shlex.join(("exec", sys.executable, str(cleanup)))
     harbor.write_text(f'#!/bin/sh\n{command} "$@"\n', encoding="utf-8")
     harbor.chmod(harbor.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
