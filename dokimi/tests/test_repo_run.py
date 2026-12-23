@@ -449,9 +449,20 @@ def test_proxied_task_egress_uses_the_image_network_for_grading(tmp_path, monkey
     _run(s, "--arm", "guidance:raw", "--task", "fix_pip", "--egress-proxy", network=False)
 
     (result,) = (s["out"] / "b1").glob("*/result.json")
-    assert json.loads(result.read_text())["grade"]["status"] == "graded"
+    cell = json.loads(result.read_text())
+    assert cell["grade"]["status"] == "graded"
+    assert "pypi.org:443" in cell["agent"]["egress_proxy"]["allow"]
     (grader,) = [spec for spec in runner.specs if any(arg.endswith("/grade.py") for arg in spec.argv)]
     assert grader.network == "none"
+
+
+def test_report_does_not_warn_about_proxied_egress(setup):
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--egress-proxy", network=False)
+
+    summary = _report(setup)
+    assert summary["cells"] == 1
+    assert summary["unproxied_network"] == []
+    assert "could reach any host" not in format_report(summary)
 
 
 @pytest.mark.outcome("cjm-repo-run-egress")
