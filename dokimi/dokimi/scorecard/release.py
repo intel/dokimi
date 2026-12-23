@@ -344,7 +344,8 @@ def _warning(item: dict[str, Any], runner: process.Runner) -> None:
         _require_success(imported, "import of final release", work)
         successor = item["successor"].casefold()
         if not any(_retirement_warning(line, successor) for line in imported.stderr.splitlines()):
-            raise EvidenceError("FAIL", "final release import emitted no warning naming the successor")
+            raise EvidenceError("FAIL", "final release import emitted no warning naming the successor",
+                                log_tail=_output_tail(imported, work))
 
 
 def _retirement_warning(line: str, successor: str) -> bool:

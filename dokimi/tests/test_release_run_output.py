@@ -206,6 +206,17 @@ def test_a_failed_final_release_install_or_import_keeps_its_output(tmp_path, ste
                    "log_tail": f"{step} ran in {WORKSPACE}\nModuleNotFoundError: example"}
 
 
+def test_an_import_with_no_warning_naming_the_successor_keeps_its_output(tmp_path):
+    """automation.md, `retirements`: an import whose warnings do not name the successor keeps its `log_tail`."""
+    warning = "x.py:1: DeprecationWarning: example is old\n"
+    outputs = {"import": (0, "", warning, False)}
+    spec = {"product": "example", "profile": "Linux CPU", "retirements": [RETIREMENT]}
+    [row] = check_items(spec, tmp_path, 2, "example import warning", runner=_fake(outputs))
+    assert row == {"action": 2, "item": "example import warning", "status": "FAIL",
+                   "reason": "final release import emitted no warning naming the successor",
+                   "log_tail": "x.py:1: DeprecationWarning: example is old"}
+
+
 def test_the_tail_keeps_the_last_15_lines_each_bounded_with_credentials_redacted(tmp_path):
     """automation.md, `quickstart`: "the last 15 lines ..., each line cut at 500 characters, with URL credentials
     replaced by `***`"."""

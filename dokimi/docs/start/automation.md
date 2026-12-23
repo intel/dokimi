@@ -97,7 +97,8 @@ these fields. Relative source paths are relative to the specification.
   content. Use `Archived` as the page title or explicit wording such as
   `is archived` or `replaced by`. The import warning must name the successor.
   A failed install or import of the final release keeps its `log_tail`, as
-  for the quickstart. The
+  for the quickstart, and so does an import whose warnings do not name the
+  successor. The
   categories `DeprecationWarning` and `PendingDeprecationWarning` qualify by
   category. Other warnings must include retirement wording. An empty list
   explicitly declares no retirements.
