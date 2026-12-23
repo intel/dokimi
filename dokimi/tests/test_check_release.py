@@ -453,6 +453,14 @@ def test_a_bullet_in_a_raw_html_block_is_no_entry(html):
     assert cr._has_entry(f"### Fixed\n\n{html}\n\n- Real entry")
 
 
+@pytest.mark.parametrize("html", ["<!-- a --> <!-- b", "<details>\n<!-- start"])
+def test_a_comment_an_html_block_leaves_open_hides_the_bullets_up_to_its_end(html):
+    """The block ends at its first ``-->`` or a blank line, but its open ``<!--`` goes on in the page up to the next ``-->``."""
+    text = f"## [1.0.0]\n\n### Added\n\n{html}\n\n- hidden\n\n-->\n"
+    assert not cr._section_has_entry(text, "1.0.0")
+    assert cr._section_has_entry(f"{text}\n- Real entry\n", "1.0.0")
+
+
 def test_a_carriage_return_inside_a_line_does_not_shift_the_lines_read():
     """The text is split at ``\\n``: markdown-it would split a lone ``\\r`` too and number the lines after it one later."""
     assert cr._visible(["a\rb", "```", "x", "```", "y"]) == [True, False, False, False, True]

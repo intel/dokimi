@@ -44,6 +44,10 @@ _INLINE = re.compile(
     r"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|<!--(?:-?>|.*?-->)", re.DOTALL)
 
 
+# A closed HTML comment in raw HTML.
+_CLOSED = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
+
+
 def _strip(rows: list[str]) -> tuple[list[str], set[int]]:
     """``rows`` without their closed comments, and the rows that start inside one."""
     text = "\n".join(rows)
@@ -82,7 +86,8 @@ def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
     shown = ["" if row in code else line.replace("\r", "") for row, line in enumerate(lines)]
     # A comment opened in a paragraph closes only inside it (a heading or a bullet ends the paragraph), and a comment
     # block's line may hold text after its comment.
-    paragraphs = [range(*tok.map) for tok in _PARAGRAPHS.parse(source) if tok.type == "paragraph_open" and tok.map]
+    tokens = _PARAGRAPHS.parse(source)
+    paragraphs = [range(*tok.map) for tok in tokens if tok.type == "paragraph_open" and tok.map]
     inside: set[int] = set()   # the rows that start inside a comment
     for span in (*paragraphs, *blocks.comments):
         stripped, rows = _strip(shown[span.start:span.stop])
@@ -94,6 +99,13 @@ def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
             shown[cut] = shown[cut][:shown[cut].index("<!--")]
             inside.update(span[span.index(cut) + 1:])
             shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
+    # A comment a top-level HTML block leaves open (``<!-- a --> <!-- b``, ``<details>`` then ``<!-- b``) goes on past
+    # the block, as in the page: its rows up to the next ``-->`` are inside it.
+    for tok in tokens:
+        if tok.type == "html_block" and tok.level == 0 and tok.map and "<!--" in _CLOSED.sub("", tok.content):
+            rows = range(tok.map[1], len(lines))
+            end = next((row for row in rows if row not in code and "-->" in lines[row]), len(lines) - 1)
+            inside.update(range(tok.map[1], end + 1))
     # A line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry (a browser hides a comment in it).
     for row in _raw_html(blocks):
         shown[row] = ""
