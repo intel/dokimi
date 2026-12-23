@@ -115,6 +115,20 @@ def test_a_code_span_of_any_length_holds_no_link_and_no_path(capsys, tmp_path, t
     assert code == 0
 
 
+@pytest.mark.parametrize("text", [
+    "> " * 25 + "``[x](docs/missing.md)``",
+    "> " * 25 + "    [x](docs/missing.md)",
+    "> " * 25 + "<!-- [x](docs/missing.md) -->",
+    "> " * 25 + "<https://example.invalid/[x](docs/missing.md)>",
+    "".join(" " * (2 * k) + "- Item.\n" for k in range(12)) + "\n" + " " * 24 + "``[x](docs/missing.md)``",
+], ids=["quoted-code-span", "quoted-indented-code", "quoted-comment", "quoted-autolink", "code-span-in-a-list"])
+def test_what_is_blanked_is_read_as_deep_as_the_skill_checks_read_fences(capsys, tmp_path, text):
+    """docs/repo-evaluation-contract.md, the generic adapter: 100 levels of nesting are read, not markdown-it's 20."""
+    claims, code = _scan(capsys, tmp_path, text + KEPT)
+    assert claims == _kept(text.count("\n") + 3)
+    assert code == 0
+
+
 def test_a_code_span_in_the_alt_text_of_an_image_blanks_nothing_else(capsys, tmp_path):
     """#2245: markdown-it reads an image's alt text as a string of its own; a span there is blanked at its place in the
     line, and nothing else of the line is."""

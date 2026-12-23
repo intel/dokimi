@@ -25,7 +25,7 @@ from markdown_it.token import Token
 from dokimi import markdown_blocks
 
 # mutation-ok[drop-element]: with the inline rule off, text_join has no inline children to join: the tokens are the same
-_PARSER = MarkdownIt("commonmark").disable(["inline", "text_join"])
+_PARSER = MarkdownIt("commonmark", {"maxNesting": markdown_blocks.NESTING}).disable(["inline", "text_join"])
 _LINE_END = re.compile(r"\r\n|\r|\n")
 # A blanked piece reads "(<(<...": a bare link target stops at "(<(", an angle-bracket one at "<", and no span holds it.
 _BLANK = "(<"
