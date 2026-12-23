@@ -99,12 +99,13 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     nests = lower.endswith(NESTING_SUFFIXES)
     pos = 0
     while (m := pattern.search(text, pos)) is not None:
+        if m.lastgroup == "code":
+            pos = m.end()
+            continue
         stop = m.end()
-        if m.lastgroup != "code" and nests and m.group().startswith("/*"):  # mutation-ok[drop-clause]: no `code` literal of a .rs, .kt or .swift pattern starts with `/*`, so the clause never changes a match
+        if nests and m.group().startswith("/*"):
             stop = _nested_block_end(text, m.start())
         pos = stop
-        if m.lastgroup == "code":
-            continue
         line += text.count("\n", at, m.start())
         at = m.start()
         found.extend((line + k, part) for k, part in enumerate(text[m.start():stop].split("\n")))
