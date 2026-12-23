@@ -134,6 +134,14 @@ def test_found_holds_where_the_code_of_each_dollar_paren_starts_and_no_other_ope
     assert found == {2: len("$(case x in y) z;; esac)")}
 
 
+@pytest.mark.parametrize("separator", [";", "&&", "||", "\n"])
+def test_a_separator_inside_backticks_stays_in_the_part_that_holds_them(separator: str) -> None:
+    script = f"cd `printf sub {separator} true` | cat"
+    parts = shell_split.split_script(script)
+    assert [part.text for part in parts] == [script]
+    assert parts[0].in_subshell
+
+
 def test_the_memo_answers_as_a_scan_of_its_own_at_each_opener_of_every_short_line() -> None:
     pieces = ["$(", "(", ")", '"', "'", "case ", "in ", "x;; ", "esac"]
     for pieces_in_line in range(1, 6):
