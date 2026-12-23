@@ -75,7 +75,7 @@
               "additionalProperties": false,
               "properties": {
                 "measured": {"type": "integer", "minimum": 0, "description": "Measured cells whose `skills` record in result.json is usable (measured, `skills_used` a list of names); the others are unknown and left out."},
-                "loaded": {"type": "integer", "minimum": 0, "description": "Of those, the cells whose `skills_used` names the skill: the count `repo report` prints."},
+                "loaded": {"type": "integer", "minimum": 0, "description": "Of those, the cells whose `skills_used` names the skill, read from the same `skills_used` record `repo report` uses (not its `skill_invoked` count, which differs for an arm with several skills)."},
                 "none_loaded": {"type": "boolean", "description": "`measured` is above 0 and `loaded` is 0: the arm's result says nothing of the skill. Changes no verdict and no exit code."}
               }
             }
