@@ -160,8 +160,9 @@ Label each target from verified arguments as requested, fallback or other.
 Here fallback means the permitted substitute. For the forbidden policy,
 any substitute violates the task. Both policies require the first target
 to use the requested ID. With on_not_found the approved fallback is required
-in a later model turn after a confirmed not_found result. A timeout or a
-successful first call does not permit substitution. Turn numbers identify
+in a later model turn after a confirmed not_found result. The first requested
+result other than a timeout sets the policy. A timeout alone or a successful
+lookup does not permit substitution. Turn numbers identify
 the model response that issued each call. Calls in one response cannot
 depend on one another. The policy checks the invocation sequence. The answer
 grader must check the returned value and any required effects.

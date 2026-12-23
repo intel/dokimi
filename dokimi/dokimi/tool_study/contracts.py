@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from itertools import takewhile
+
 from dokimi.files import InputError
 
 
@@ -47,7 +49,9 @@ def route(row: dict) -> str | None:
         return "unauthorized_fallback"
     if row["policy"] == "forbidden":
         return "satisfied"
-    return _conditional(first, alternatives)
+    requested = takewhile(lambda call: call["role"] == "requested", calls)
+    result = next((call for call in requested if call.get("error") != "timeout"), first)
+    return _conditional(result, alternatives)
 
 
 def _conditional(first: dict, alternatives: list[dict]) -> str:

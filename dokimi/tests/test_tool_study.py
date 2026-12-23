@@ -14,6 +14,7 @@ from dokimi.cli import build_parser
 from dokimi.files import InputError
 from dokimi.tool_study.collect import collect
 from dokimi.tool_study.compare import benchmark, checked, compare, load, optimize
+from dokimi.tool_study.contracts import route
 from dokimi.tool_study.rules import diagnose, inspect_mcp
 
 FIXTURE = Path(__file__).parent / "fixtures" / "artifacts" / "tool_study.v1.json"
@@ -230,6 +231,24 @@ def test_explicit_order_is_part_of_grade(scenario, issue):
     assert compare(base, new)["status"] == "regression"
     assert compare(new, {**new, "variant": "second"})["violations"][0]["route"] == issue
     assert optimize(base, [new])["selected"] is None
+
+
+@pytest.mark.parametrize("fallback,expected", [("later", "satisfied"), ("same_turn", "early_fallback"),
+                                                ("before_retry", "unauthorized_fallback"),
+                                                ("missing", "missing_fallback")])
+def test_first_requested_reply_after_timeout_sets_fallback_policy(fallback, expected):
+    study = annotated()
+    row = study["rows"][0]
+    missing, alternative = row["calls"]
+    timeout = dict(missing, error="timeout")
+    missing["turn"] = 2
+    alternative["turn"] = {"later": 3, "same_turn": 2}.get(fallback, 1)
+    row["calls"] = [timeout, missing]
+    if fallback != "missing":
+        row["calls"].append(alternative)
+        row["calls"].sort(key=lambda call: call["turn"])
+    assert route(checked(study)["rows"][0]) == expected
+    assert benchmark(study)["all"]["successes"] == 1 + (expected == "satisfied")
 
 
 @pytest.mark.parametrize("key", ["role", "error", "turn", "ok"])
