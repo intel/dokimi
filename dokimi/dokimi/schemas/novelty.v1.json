@@ -114,6 +114,10 @@
             "items": {"type": "number"},
             "minItems": 2,
             "maxItems": 2
+          },
+          "added_beyond_noise": {
+            "type": ["boolean", "null"],
+            "description": "Written when the no_artifact_repeat arm ran. true when, over the probes all three arms answered, the atoms with more probes wrong at baseline that are right with the artifact and wrong in the repeat draw than the reverse outnumber the atoms with the reverse, by an exact one-sided sign test below 0.05; false when they do not; null when fewer than 5 atoms have a sign. Read added_net_of_noise against it: that difference is a point estimate with no level."
           }
         }
       }

@@ -386,12 +386,12 @@ def _unscored_checklist(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(judge_mod, "Judge", FakeJudge)
 
 
-@pytest.mark.parametrize("name, unscored, detail", [
-    ("pointwise", _unscored_pointwise, "0 of 1 answers judged"),
-    ("reference", _unscored_reference, "0 grades scored over 1 answers, 0 with no grading block"),
-    ("checklist", _unscored_checklist, "0 arm answers scored over 1 questions"),
+@pytest.mark.parametrize("name, unscored, detail, code", [
+    ("pointwise", _unscored_pointwise, "0 of 1 answers judged", None),
+    ("reference", _unscored_reference, "0 grades scored over 1 answers, 0 with no grading block", None),
+    ("checklist", _unscored_checklist, "0 arm answers scored over 1 questions", 1),  # every call failed
 ])
-def test_a_run_where_nothing_got_a_score_is_an_infra_error(tmp_path, monkeypatch, name, unscored, detail):
+def test_a_run_where_nothing_got_a_score_is_an_infra_error(tmp_path, monkeypatch, name, unscored, detail, code):
     """docs/run-directories.md: the cell is `infra_error` when nothing got a score, so the run ends incomplete
     by its cell; the leaf's file is still saved and listed."""
     monkeypatch.chdir(tmp_path)
@@ -399,7 +399,12 @@ def test_a_run_where_nothing_got_a_score_is_an_infra_error(tmp_path, monkeypatch
     (tmp_path / "answers.json").write_text(json.dumps(LEAVES[name][3]), encoding="utf-8")
     (tmp_path / "q.json").write_text(json.dumps(QUESTIONS), encoding="utf-8")
     unscored(monkeypatch, tmp_path)  # may replace an input
-    _run(monkeypatch, "eval", "score", name, *LEAVES[name][0], "--out-dir", "out")
+    try:
+        _run(monkeypatch, "eval", "score", name, *LEAVES[name][0], "--out-dir", "out")
+        stopped = None
+    except SystemExit as stop:
+        stopped = stop.code
+    assert stopped == code
 
     record = load_artifact("run", tmp_path / "out" / "run.json")
     assert (record["status"], record["stop"]) == ("incomplete", None)

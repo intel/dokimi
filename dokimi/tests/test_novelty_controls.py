@@ -139,6 +139,7 @@ def test_derived_controls_are_omitted_when_no_probe_is_in_all_three_arms():
     paired = paired_outcomes(runs)
     assert "noise_floor" in paired
     assert "added_net_of_noise" not in paired
+    assert "added_beyond_noise" not in paired
     assert "degraded_within_noise" not in paired
 
 
@@ -227,6 +228,85 @@ def test_an_artifact_that_does_nothing_is_rarely_called_degraded_beyond_noise():
             runs += [_run(f"a{i}", arm, RIGHT if rng.random() < q else WRONG)
                      for arm in ("no_artifact", "full", "no_artifact_repeat")]
         beyond += paired_outcomes(runs)["degraded_within_noise"] is False
+    assert beyond / seeds <= 0.05 + 2 * math.sqrt(0.05 * 0.95 / seeds)
+
+
+def _adding(only_with: int, only_repeat: int, both: int = 0, stable: int = 0, right_first: int = 0) -> list[ProbeRun]:
+    """Probes wrong at baseline that are right only with the artifact, only in the repeat, in both or in
+    neither, and probes right at baseline that degrade only with the artifact."""
+    rows = ([(WRONG, RIGHT, WRONG)] * only_with + [(WRONG, WRONG, RIGHT)] * only_repeat
+            + [(WRONG, RIGHT, RIGHT)] * both + [(WRONG, WRONG, WRONG)] * stable + [(RIGHT, WRONG, RIGHT)] * right_first)
+    return [_run(f"a{i}", arm, verdict) for i, row in enumerate(rows)
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+
+
+@pytest.mark.parametrize(("counts", "expected"), [
+    ((4, 0), None),            # 4 against 0: one-sided p = 0.0625, out of reach of 0.05 at 4 atoms
+    ((5, 0), True),            # one-sided p = 0.03125
+    ((20, 0), True),
+    ((0, 6), False),           # the repeat gains more: not the artifact's doing
+    ((6, 3), False),           # 6 against 3: one-sided p = 0.25
+    ((4, 1), False),           # 4 against 1: one-sided p = 0.19
+    ((6, 0, 3, 3, 3), True),   # gained in both, in neither, or right at baseline: not counted
+    ((4, 0, 0, 20), None),     # atoms that never gain carry no sign, however many there are
+])
+def test_added_is_beyond_noise_only_by_a_sign_test_in_the_artifacts_direction(counts, expected):
+    # docs/skill-novelty.md: `added_beyond_noise` is true only when an exact one-sided sign test of the
+    # gains is below 0.05, null when fewer than 5 atoms have a sign (#2116)
+    paired = paired_outcomes(_adding(*counts))
+    assert paired["added_beyond_noise"] is expected
+
+
+@pytest.mark.parametrize(("atoms", "expected"), [(4, None), (5, True)])
+def test_the_wordings_of_one_atom_are_one_sign_of_the_added_test(atoms, expected):
+    # eight gained probes of four atoms are four signs, below the 5 the test needs (#2116)
+    runs = [_run(f"a{i}", arm, verdict, question=kind)
+            for i in range(atoms) for kind in ("direct", "paraphrase")
+            for arm, verdict in (("no_artifact", WRONG), ("full", RIGHT), ("no_artifact_repeat", WRONG))]
+    assert paired_outcomes(runs)["added_beyond_noise"] is expected
+
+
+def test_an_atoms_gains_add_up_to_its_sign_whatever_their_order():
+    # six atoms each gain on one probe only with the artifact and not on a later one:
+    # six signs, not the last probe's (#2116)
+    runs = [_run(f"a{i}", arm, verdict, question=q)
+            for i in range(6)
+            for q, row in (("first", (WRONG, RIGHT, WRONG)), ("second", (WRONG, WRONG, WRONG)))
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+    assert paired_outcomes(runs)["added_beyond_noise"] is True
+
+
+def test_added_beyond_noise_counts_atoms_not_gain_sizes_so_it_can_be_true_beside_a_negative_net():
+    # eight atoms gain one probe only with the artifact, one atom gains ten only in the repeat:
+    # 8 signs against 1 (one-sided p = 10/512) while the pooled gain is (8 - 10) / 18 (#2116)
+    rows = [(f"a{i}", "q0", (WRONG, RIGHT, WRONG)) for i in range(8)]
+    rows += [("big", f"q{j}", (WRONG, WRONG, RIGHT)) for j in range(10)]
+    runs = [_run(atom, arm, verdict, question=q) for atom, q, row in rows
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+    paired = paired_outcomes(runs)
+    assert paired["added_net_of_noise"] == round(-2 / 18, 4)
+    assert paired["added_beyond_noise"] is True
+
+
+def test_the_gain_test_and_the_degradation_test_read_their_own_probes():
+    # five atoms gain only with the artifact and five degrade only in the repeat: each test sees its own five
+    paired = paired_outcomes(_degrading(0, 5, wrong_first=5))
+    assert (paired["added_beyond_noise"], paired["degraded_within_noise"]) == (True, True)
+    assert paired["added_net_of_noise"] == 0.5
+
+
+def test_an_artifact_that_does_nothing_is_rarely_called_a_gain_beyond_noise():
+    # A/A as above: `added_net_of_noise` is above 0.05 in about a quarter of such runs at 30 probes (#2116)
+    seeds, probes = 300, 30
+    beyond = 0
+    for seed in range(1000, 1000 + seeds):
+        rng = random.Random(seed)
+        runs = []
+        for i in range(probes):
+            q = rng.uniform(0.1, 0.9)
+            runs += [_run(f"a{i}", arm, RIGHT if rng.random() < q else WRONG)
+                     for arm in ("no_artifact", "full", "no_artifact_repeat")]
+        beyond += paired_outcomes(runs)["added_beyond_noise"] is True
     assert beyond / seeds <= 0.05 + 2 * math.sqrt(0.05 * 0.95 / seeds)
 
 
