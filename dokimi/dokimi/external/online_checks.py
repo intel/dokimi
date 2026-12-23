@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 TIMEOUT_SECONDS = 5.0
 MAX_WORKERS = 8
 MAX_URLS_PER_SKILL = 20
+MAX_URLS_PER_SCAN = 100  # ``repo scan --online``: the distinct links of every scanned file together
 PYPI_URL = "https://pypi.org/simple/{name}/"
 NPM_URL = "https://registry.npmjs.org/{name}"
 _REGISTRY = {"pypi": "PyPI", "npm": "the npm registry"}
@@ -108,7 +109,9 @@ _ANGLE_REST_RE = re.compile(
 _ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")  # a backslash escape of ASCII punctuation, as CommonMark reads it
 # An escape or a character reference of a destination, in one pass so that "\&amp;" is the text "&amp;".
 _DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
+_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
 _TEMPLATE_RE = re.compile(r"[{}$]")  # a template variable, such as ``{id}`` or ``${VERSION}``
+_LINK_TEMPLATE_RE = re.compile(r"[{}$<]")  # as _TEMPLATE_RE, and ``<id>``: a destination holds the whole template
 _EXAMPLE_DOMAINS = ("example.com", "example.org", "example.net")
 _RESERVED_SUFFIXES = (".localhost", ".test", ".invalid", ".example")
 _PLACEHOLDER_HOST_RE = re.compile(r"(?:^|[./])your[-_]")  # a host or a path segment that starts with ``your-`` or ``your_``
@@ -669,6 +672,15 @@ def add_online_findings(reviewed: Sequence[tuple["Skill", SkillReview]], *,
         plans.append((review, keys))
         dropped.update(dict.fromkeys(over))
     unique = list(dict.fromkeys(key for _, keys in plans for key in keys))
+    results, answered, summary = _run(unique, list(dropped), client)
+    for review, keys in plans:
+        review.findings.extend(f for f in (_resolved(results[key], answered) for key in keys) if f is not None)
+    return summary
+
+
+def _run(unique: list[tuple], dropped: list[str], client: Optional[httpx.Client]) -> tuple[dict[tuple, _Outcome], bool, dict]:
+    """Probe each of ``unique`` once; the outcomes, whether any probe got an HTTP answer, and the run's summary
+    (``dropped`` are the URLs past a cap, counted as ``over_cap`` unless another target of the run probed them)."""
     results: dict[tuple, _Outcome] = {}
     if unique:
         if client is None:
@@ -686,9 +698,44 @@ def add_online_findings(reviewed: Sequence[tuple["Skill", SkillReview]], *,
         else:
             not_checked[status] += 1
     not_checked["over_cap"] = sum(1 for url in dropped if ("link", url) not in results)
-    for review, keys in plans:
-        review.findings.extend(f for f in (_resolved(results[key], answered) for key in keys) if f is not None)
-    return {"checked": checked, "not_checked": not_checked}
+    return results, answered, {"checked": checked, "not_checked": not_checked}
+
+
+def link_url(target: str) -> Optional[str]:
+    """The URL to probe for a markdown link destination, as written (``https://x/y``, ``<https://x/y z>``), or None
+    for a target that is no public ``http(s)`` link: empty, another scheme, a template, a placeholder, an internal
+    host, a port outside 0-65535, or a user and password in it (a request would send them as a header).
+
+    The destination's punctuation is part of the URL, its escapes and character references are decoded, and the
+    fragment goes: anchors of one page are one request."""
+    angled = len(target) > 1 and target.startswith("<") and target.endswith(">")
+    raw = target[1:-1] if angled else target
+    if not raw.strip() or _LINK_TEMPLATE_RE.search(raw):
+        return None
+    url = _clean_url(raw, literal=True, decode=True, delimited=True)  # the parser gave the whole destination
+    url = url.partition("#")[0] if url else ""  # the scheme is read after the decoding: ``https\://x`` is ``https://x``
+    if not _SCHEME_RE.match(url) or _placeholder_url(url) or _LINK_TEMPLATE_RE.search(url):
+        return None  # the template is read again after the decoding: ``&#123;id&#125;`` is ``{id}``
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - reading it raises ValueError for a port that is no number or past 65535
+    except ValueError:
+        return None
+    return None if parts.username is not None or parts.password is not None else url
+
+
+def check_links(urls: Sequence[str], *, cap: int = MAX_URLS_PER_SKILL,
+                client: Optional[httpx.Client] = None) -> tuple[dict[str, Finding], dict]:
+    """Probe each distinct URL of ``urls`` once, the first ``cap`` of them: the ``link-dead`` finding of each dead one
+    by URL, and the run's summary (as :func:`add_online_findings` returns it). The URLs come from :func:`link_url`.
+
+    ``client`` is for tests; without it a :func:`make_client` client is opened and closed here.
+    """
+    distinct = list(dict.fromkeys(urls))
+    keys = [("link", url) for url in distinct[:cap]]
+    results, answered, summary = _run(keys, distinct[cap:], client)
+    dead = {key[1]: finding for key in keys if (finding := _resolved(results[key], answered)) is not None}
+    return dead, summary
 
 
 def _resolved(outcome: _Outcome, answered: bool) -> Optional[Finding]:
@@ -698,9 +745,11 @@ def _resolved(outcome: _Outcome, answered: bool) -> Optional[Finding]:
     return None
 
 
-def format_summary(summary: dict) -> str:
-    """The one line ``catalog check --online`` prints: the checked targets, and the not-checked ones by outcome."""
+def format_summary(summary: dict, cap: int = MAX_URLS_PER_SKILL) -> str:
+    """The one line ``catalog check --online`` prints: the checked targets, and the not-checked ones by outcome
+    (``cap`` is the URL cap the run had)."""
     not_checked = summary["not_checked"]
-    shown = [f"{_NOT_CHECKED_LABELS[name]}: {count}" for name, count in not_checked.items() if count]
+    labels = {**_NOT_CHECKED_LABELS, "over_cap": f"over the {cap}-URL cap"}
+    shown = [f"{labels[name]}: {count}" for name, count in not_checked.items() if count]
     line = f"# online: {summary['checked']} checked, {sum(not_checked.values())} not checked"
     return f"{line} ({', '.join(shown)})" if shown else line

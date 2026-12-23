@@ -405,7 +405,7 @@ def _count(value: Any) -> int | None:
     number = _number(value)
     if number is None or (isinstance(number, float) and not number.is_integer()):
         return None
-    return int(number)
+    return int(number)  # count-ok: number is finite, 0 or more and whole (_number and the check above)
 
 
 # Values that are one argument: a space in one (a checkout path) must not split it (#1306).

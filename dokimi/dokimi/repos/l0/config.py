@@ -474,12 +474,12 @@ def _meant(claim: dict[str, Any]) -> str | None:
     """The file the guidance meant at the baseline: the claim's ``match``, but of a guess only when it had several
     matches (a name that had one and moved is the same file).
 
-    A path claim of a report with no ``match`` field (older, and only the scan's own claims) that was ``ok`` has its
-    ``why`` read as the file when that is a bare path: the other reasons of an ``ok`` path claim hold a space (a glob,
-    an Action, a directory a placeholder stands for, a branch)."""
+    A path or ``pytest_path`` claim of a report with no ``match`` field (older, and only the scan's own claims) that was
+    ``ok`` has its ``why`` read as the file when that is a bare path: the other reasons of an ``ok`` path claim hold a
+    space (a glob, an Action, a directory a placeholder stands for, a branch)."""
     if "match" not in claim:
         why = str(claim.get("why"))
-        old = claim.get("kind") == "path" and claim.get("status") == "ok" and claim.get("source") == "framework"
+        old = claim.get("kind") in ("path", "pytest_path") and claim.get("status") == "ok" and claim.get("source") == "framework"
         return why if old and why and " " not in why else None
     guess = claim.get("status") in ("ok_basename", "ok_suffix")
     return str(claim["match"]) if claim["match"] and (not guess or _ambiguous(claim)) else None
@@ -512,6 +512,22 @@ def _ignore_regression(payload: dict[str, Any], claim: dict[str, Any], old: str,
     return False
 
 
+def _same_module(claim: dict[str, Any], old: str, now: str) -> bool:
+    """Whether a module claim (``python -m``, ``pytest --pyargs``) meant the same module at the baseline: ``pkg/tool.py`` and
+    ``pkg/tool/__main__.py`` or ``pkg/tool/__init__.py`` are one module in two forms, and what Python imports is unchanged."""
+    if claim.get("kind") not in ("script_path", "pytest_module"):
+        return False
+    name = str(claim.get("claim"))
+    if not re.fullmatch(r"\w+(?:\.\w+)*", name):
+        return False  # a path claim names a file, which is no module in two forms
+    base = name.replace(".", "/")  # a module named `__main__` loses its `.py` only, not its name
+
+    def stem(path: str) -> str:
+        return next((path[: -len(end)] for end in (".py", "/__main__.py", "/__init__.py") if path.endswith(base + end)), path)
+
+    return stem(old) == stem(now)
+
+
 def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,
            is_link: Callable[[str], bool], held_dirs: Iterable[str] = ()) -> None:
     """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914).
@@ -537,7 +553,7 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
         entries = olds.get(key, [])
         old, was_failed = entries[seen[key] - 1] if seen[key] <= len(entries) else (None, False)
         now = claim.get("match")
-        if not old or not now or _held(old, tracked, dirs, is_link):
+        if not old or not now or _held(old, tracked, dirs, is_link) or _same_module(claim, old, now):
             continue
         if _ignore_regression(payload, claim, old, now):
             continue
