@@ -658,7 +658,7 @@ under several judges (absolute, and with `--grounded` against each question's
 measures, and labels each arm `CONSISTENT ±`, `LEANING ±`, `JUDGE-DEPENDENT` or
 `NO DETECTABLE EFFECT`, on Holm-adjusted p over the measures that vote, or
 `NOT MEASURED` when no voting measure compared a single question (every call
-errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm. A
+errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm.
 A `--judge` that leaves answers unscored prints how many and its first
 error, which the report keeps under `unscored`, and exits 1 once the report is
 written, with or without `--strict` (so `--strict`'s 3 and 4 are not reached): a lost call is a run failure, not bad input,
