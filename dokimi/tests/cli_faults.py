@@ -49,6 +49,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    ("scorecard import-sandbox", "--profile"): ["wheel"],
     ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
@@ -190,6 +191,10 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
+    ("scorecard import-sandbox", "scan"):
+        '{"scanner_version":"0.4.1","product":"Fixture","date":"2026-12-14",'
+        '"profiles":["wheel"],"profile_meta":{},"checks":[]}',
+    ("scorecard import-sandbox", "manifest"): '{"product":"Fixture","profiles":[{"id":"wheel"}]}',
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
