@@ -3,9 +3,8 @@
 
 """CLI help placement, spending labels, and tombstones for command routes.
 
-``dokimi.cli`` reads the table to build the sectioned help and the ``[free]``/``[paid]``
-labels, and ``dokimi data schema show cli_routes`` prints it. Help text stays with each
-command's parser; the table gives a one-line help only for a route whose parser has none.
+This table drives sectioned help and ``[free]``/``[paid]`` labels and appears in ``dokimi data schema show cli_routes``.
+Each parser owns its help text, with a one-line fallback from the table.
 
 A ``paid`` route can call a model or agent harness with some flags. A ``free`` route never does.
 A root is ``paid`` if any of its leaves is paid. The sections follow issue #94 §2.1.
