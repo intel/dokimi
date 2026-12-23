@@ -371,9 +371,9 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         print(f"✗ incomplete: no pair scored under {', '.join(summary['unmeasured_conditions']) or 'any condition'} "
               f"({len(pairs)} pairs, errors per condition: {summary['n_errors']})", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
+    exit_if_lost(*wording_calls(report), "pair(s) failed", Path(args.output) if args.output else None)
     if args.strict and summary["fragile_variants"]:
         sys.exit(EXIT_FAILURE)
-    exit_if_lost(*wording_calls(report), "pair(s) failed", Path(args.output) if args.output else None)
 
 
 def _grounded_truth(args: argparse.Namespace) -> dict[str, str] | None:

@@ -280,6 +280,14 @@ def test_judge_wording_fragile_variant_exits_1_only_with_strict(tmp_path, monkey
     assert _strict_exit(argv) == 0
     assert "FRAGILE" in capsys.readouterr().out
     assert _strict_exit([*argv, "--strict"]) == 1
+    # A fragile run that also lost pairs still names the lost count on stderr under --strict.
+    report.reports["persona"].rows.extend(
+        ValidityRow(base_id=f"Q{i}", arm="baseline", variant="wrong_numbers", error="ThrottlingException")
+        for i in range(8, 10))
+    assert report.summary()["fragile_variants"] == ["wrong_numbers"]
+    capsys.readouterr()
+    assert _strict_exit([*argv, "--strict"]) == 1
+    assert "2 of 18 pair(s) failed" in capsys.readouterr().err
 
 
 def test_agreement_without_any_scores_names_the_live_judge_flag(tmp_path):
