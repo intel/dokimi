@@ -459,15 +459,17 @@ def _gap_fill_fails(*_a, **_k):
     raise RuntimeError("401 bad key")
 
 
-@pytest.mark.parametrize(("call", "ended", "detail"), [
-    (_gap_fill_fails, ("incomplete", "infra_error"), "0 questions; 3 of 3 gap-fill calls failed"),
+@pytest.mark.parametrize(("call", "ended", "detail", "code"), [
+    (_gap_fill_fails, ("incomplete", "infra_error"), "0 questions; 3 of 3 gap-fill calls failed", 1),
     (lambda *_a, **_k: json.dumps(["How do I start a task?"]), ("complete", "inconclusive"),
-     "3 questions; 0 of 3 gap-fill calls failed; no verdict of its own")])
-def test_refine_fill_gaps_is_an_infra_error_when_every_gap_fill_call_failed(work, monkeypatch, call, ended, detail):
-    """docs/run-directories.md: `infra_error` when every call failed; a fill that came back is `inconclusive`."""
+     "3 questions; 0 of 3 gap-fill calls failed; no verdict of its own", 0)])
+def test_refine_fill_gaps_is_an_infra_error_when_every_gap_fill_call_failed(work, monkeypatch, call, ended, detail,
+                                                                          code):
+    """docs/run-directories.md: `infra_error` when every call failed, and the command exits 1 once it has saved;
+    a fill that came back is `inconclusive` and exits 0."""
     monkeypatch.setattr("dokimi.questions.refiner.llm_call", call)
     (work / "questions.json").write_text('{"questions": []}', encoding="utf-8")
-    assert _leaf(monkeypatch, "refine", "--fill-gaps", "--out-dir", "out") == 0
+    assert _leaf(monkeypatch, "refine", "--fill-gaps", "--out-dir", "out") == code
     run, _, result = _ended(work / "out")
     (cell,) = result["cells"]
     assert ((run["status"], cell["status"]), cell["detail"]) == (ended, detail)

@@ -33,7 +33,8 @@ def test_write_text_or_exit_names_the_path_and_exits_with_the_code(tmp_path, cap
 
 
 class _Report:
-    verdicts = [object()]
+    verdicts = {"q": {"arm": []}}  # the shape of a pairwise and of a checklist report: a name to a name to its results
+    reports: dict = {}
     errors: list = []
     measures = [object()]
 

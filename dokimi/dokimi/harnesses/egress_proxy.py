@@ -394,7 +394,7 @@ def parse_log(text: str) -> list[dict]:
         line = line.strip()
         if line.startswith("{"):
             try:
-                row = json.loads(line)
+                row = json.loads(line)  # digits-ok: the sidecar's own log rows
             except json.JSONDecodeError:
                 continue
             if isinstance(row, dict) and "decision" in row:
