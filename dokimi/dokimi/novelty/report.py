@@ -27,7 +27,7 @@ from .bundle import Coverage, named_exclusions
 
 # The per-scoring control keys of ``paired_outcomes``; an analyze artifact keeps them too.
 CONTROL_KEYS = ("added_over_placebo", "noise_floor", "added_net_of_noise",
-                "degraded_within_noise")
+                "added_beyond_noise", "degraded_within_noise")
 
 _CAVEATS = (
     "Rates are paired per probe; trust signs and rankings, not second decimals. "

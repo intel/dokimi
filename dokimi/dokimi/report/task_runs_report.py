@@ -56,7 +56,7 @@ def _self_report(output_dir: str | None) -> tuple[str, int | None]:
     if not solver.is_file():
         return "", None
     try:
-        obj = json.loads(solver.read_text(encoding="utf-8", errors="replace"))
+        obj = json.loads(solver.read_text(encoding="utf-8", errors="replace"))  # digits-ok: dokimi's own solver.json
     except (json.JSONDecodeError, OSError):
         return "", None
     text = (obj.get("result") or "").strip().replace("\n", " ")

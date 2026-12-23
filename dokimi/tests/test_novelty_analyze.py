@@ -867,6 +867,13 @@ def test_an_analyze_artifact_keeps_the_control_fields_and_the_cluster_marker(tmp
     assert lenient["ci_cluster"] == "atom"
     assert "added_over_placebo" in lenient and "noise_floor" in lenient
     assert "added_net_of_noise" in lenient and "degraded_within_noise" in lenient
+    # docs/skill-novelty.md: the sign test of the gains is kept beside its point estimate (#2116)
+    assert "added_beyond_noise" in lenient
+    validate_artifact("novelty", {**result.artifact, "schema_version": "novelty.v1"})
+    with pytest.raises(ArtifactValidationError):
+        validate_artifact("novelty", {**result.artifact, "schema_version": "novelty.v1",
+                                      "paired": {**result.artifact["paired"],
+                                                 "lenient": {**lenient, "added_beyond_noise": "yes"}}})
 
 
 def test_neutral_framing_reaches_the_prompts_and_the_run_config(tmp_path):

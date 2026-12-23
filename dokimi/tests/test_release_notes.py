@@ -97,6 +97,28 @@ def test_parse_reads_categories_entries_and_preamble_not_fences_or_comments():
     assert len(section.categories["Added"]) == 2 and "### Not a heading" in section.categories["Added"][0]
 
 
+def test_parse_keeps_reading_after_a_fence_in_a_quote_that_shows_an_open_comment():
+    """#2230: a quoted fence is a fence, so its ``<!--`` hides neither the entry nor the next category."""
+    text = ("### Fixed\n\n> ```html\n> <!-- an open one\n> ```\n\n- ```md\n  - **Example.** x\n  ```\n\n- **One.** a.\n\n"
+            "### Added\n\n- **Two.** b.\n")
+    assert rn.parse(text).categories == {"Fixed": ["- **One.** a."], "Added": ["- **Two.** b."]}
+
+
+def test_parse_reads_a_bullet_in_a_raw_html_block_as_text_and_the_bullet_after_it_as_an_entry():
+    """A draft in a ``<div>`` is raw HTML, so it is no entry (the release check reads it so too); the bullet after the block is one."""
+    draft = "### Fixed\n\n<div>\n<!--\n- Draft entry\n-->\n</div>\n"
+    assert rn.parse(draft).categories == {"Fixed": []}
+    after = "### Fixed\n\n<div>\n- Raw bullet\n</div>\n\n- **Real.** x.\n"
+    assert rn.parse(after).categories == {"Fixed": ["- **Real.** x."]}
+
+
+@pytest.mark.parametrize("html", ["<!-- a --> <!-- b", "<details>\n<!-- start"])
+def test_parse_skips_the_bullets_in_a_comment_an_html_block_leaves_open(html):
+    """The ``<!--`` left open in the block hides the bullets up to the next ``-->``, as the release check reads them."""
+    text = f"### Added\n\n{html}\n\n- hidden\n\n-->\n\n- **Real.** x.\n"
+    assert rn.parse(text).categories == {"Added": ["- **Real.** x."]}
+
+
 def test_an_indented_top_level_bullet_is_an_entry_and_a_deeper_one_is_nested_in_it(tmp_path):
     text = "### Changed\n\n  - **New default.** Details.\n    - a nested point\n  - **Second.** More.\n"
     section = rn.parse(text)

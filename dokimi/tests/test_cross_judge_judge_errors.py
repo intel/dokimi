@@ -132,14 +132,17 @@ def test_a_judge_that_scored_nothing_exits_1_after_writing_the_report(tmp_path, 
     ({"s0"}, 2),
     ({"b0", "s0", "b1", "s1", "b2"}, 0),  # all but one: the edge of "scored none"
 ])
-def test_a_judge_that_scored_some_answers_warns_and_keeps_exit_0(tmp_path, monkeypatch, caplog, capsys,
-                                                                 failing, compared):
+def test_a_judge_that_scored_some_answers_warns_and_exits_1_after_writing_the_report(tmp_path, monkeypatch, caplog,
+                                                                                   capsys, failing, compared):
+    # Test-narrowed: renamed from ..._warns_and_keeps_exit_0; a call lost while the run went on exits 1 (#2233)
     with caplog.at_level(logging.WARNING, logger="dokimi.eval.cross_judge"):
         code, report = _cross_judge(tmp_path, monkeypatch, failing, "--no-stored")
     note = f"(aggregate): {len(failing)} of 6 answers unscored, first error: RuntimeError: {KEY_ERROR}"
+    err = capsys.readouterr().err
 
-    assert code == 0
-    assert "Error:" not in capsys.readouterr().err
+    assert code == 1  # a call lost while the run went on (docs/quickstart.md, "Exit codes")
+    assert "scored none of its" not in err, "not the line of a judge that scored none"
+    assert err.strip().splitlines()[-1] == f"anthropic/m {note}; the result is in {tmp_path / 'cj.json'}, so this exits 1"
     assert f"anthropic/m {note}" in caplog.text
     assert report["unscored"][0]["unscored"] == len(failing)
     assert report["summary"]["arms"]["skill"]["rows"][0]["n"] == compared
