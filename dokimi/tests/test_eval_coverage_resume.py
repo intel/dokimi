@@ -110,6 +110,47 @@ def test_pathless_map_reuses_model_work_and_keeps_old_corrections_unassigned(tmp
     entries = read_map(map_path)
     assert entries[("evals.json", "correction")]["confirmed_by"] == "user"
     assert entries[("evals.json", "correction", "evals.json", graph.name)]["confirmed_by"] == "model"
+    assert ("evals.json", "complete") not in entries
+    assert set(read_pending(map_path)) <= {("evals.json", "pending", "evals.json", graph.name)}
+
+
+def _strip_paths(map_path: Path) -> None:
+    old_map = json.loads(map_path.read_text())
+    for entry in old_map["entries"]:
+        del entry["source_path"], entry["graph_path"]
+    map_path.write_text(json.dumps(old_map))
+
+
+@pytest.mark.parametrize("delete_first", [False, True], ids=["after-migration", "before-migration"])
+def test_pathless_map_drops_migrated_and_deleted_records(tmp_path, graph, monkeypatch, capsys, delete_first):
+    suite = _suite(tmp_path / "evals.json", "1", "2")
+    map_path = default_map_path(graph)
+    with use_adapter(FakeAdapter(_REPLY, _REPLY)):
+        assert _run(monkeypatch, graph, suite) == 0
+    _strip_paths(map_path)
+    with use_adapter(FakeAdapter()) as mapper:
+        if not delete_first:
+            assert _run(monkeypatch, graph, suite) == 0
+            assert set(read_map(map_path)) == {("evals.json", name, "evals.json", graph.name) for name in "12"}
+        _suite(suite, "1")
+        capsys.readouterr()
+        assert _run(monkeypatch, graph, suite, "--json") == 0
+    assert mapper.requests == []
+    assert json.loads(capsys.readouterr().out)["data"]["mapper"]["removed_entries"] == 1
+    assert list(read_map(map_path)) == [("evals.json", "1", "evals.json", graph.name)]
+
+
+def test_pathless_map_keeps_records_another_suite_does_not_match(tmp_path, graph, monkeypatch):
+    first = _suite(tmp_path / "first" / "evals.json", "1", "2")
+    second = _suite(tmp_path / "second" / "evals.json", "1")
+    map_path = default_map_path(graph)
+    with use_adapter(FakeAdapter(_REPLY, _REPLY)):
+        assert _run(monkeypatch, graph, first) == 0
+    _strip_paths(map_path)
+    second.write_text(json.dumps({"evals": [{"id": "1", "prompt": "other"}]}))
+    with use_adapter(FakeAdapter(_REPLY)):
+        assert _run(monkeypatch, graph, second) == 0
+    assert {("evals.json", "1"), ("evals.json", "2")} <= set(read_map(map_path))
 
 
 def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(tmp_path, graph, monkeypatch):

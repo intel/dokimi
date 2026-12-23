@@ -72,6 +72,15 @@ class EvalRow:
             return self.source, self.id, self.source_path, self.graph_path
         return self.source, self.id, self.source_path
 
+    @property
+    def legacy_keys(self) -> tuple[MapKey, ...]:
+        """The keys older maps saved this row under, newest first."""
+        if self.source_path is None:
+            return ()
+        if self.graph_path is None:
+            return ((self.source, self.id),)
+        return (self.source, self.id, self.source_path), (self.source, self.id)
+
 
 @dataclass(frozen=True)
 class Mapping:
@@ -301,8 +310,22 @@ def _manifest_path(path: Path) -> Path:
     return base.resolve() / path.relative_to(base)
 
 
-def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: set[MapKey]) -> frozenset[MapKey]:
-    """Rows deleted from this input and graph. Other inputs and unassigned legacy records stay in the map."""
+def _legacy_group(key: MapKey) -> tuple[str, ...]:
+    return (key[0], key[2]) if len(key) == 3 else (key[0],)
+
+
+def _removed_legacy_keys(rows: list[EvalRow], saved: tuple[dict[MapKey, dict], ...], digest: str) -> set[MapKey]:
+    """Legacy records of a source that is this input's (a row still matches one by digest) whose eval is gone."""
+    row_digests = {key: row.digest for row in rows for key in row.legacy_keys}
+    legacy = [(key, entry) for records in saved for key, entry in records.items() if len(key) < 4]
+    owned = {_legacy_group(key) for key, entry in legacy
+             if entry.get("row_digest") == row_digests.get(key) and entry.get("graph_digest") == digest}
+    return {key for key, _ in legacy if key not in row_digests and _legacy_group(key) in owned}
+
+
+def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: tuple[dict[MapKey, dict], ...],
+                     digest: str) -> frozenset[MapKey]:
+    """Rows deleted from this input and graph. Other inputs and legacy records of unproven origin stay in the map."""
     graph_path = graph_path.resolve()
     source_root = graph_path.parent
     graph_key = rows[0].graph_path
@@ -312,10 +335,10 @@ def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: s
     manifest_paths = {relative_map_path(_manifest_path(path), source_root) for path in manifests}
     observed = {row.map_key for row in rows}
     return frozenset(
-        key for key in saved - observed if len(key) == 4 and key[3] == graph_key and (
+        key for records in saved for key in records.keys() - observed if len(key) == 4 and key[3] == graph_key and (
             PurePosixPath(key[2]).parent.as_posix() == task_root if key[0] == "task" else key[2] in manifest_paths
         )
-    )
+    ) | _removed_legacy_keys(rows, saved, digest)
 
 
 def read_eval_rows(root: Path, *, graph_path: Path | None = None, map_path: Path | None = None) -> list[EvalRow]:

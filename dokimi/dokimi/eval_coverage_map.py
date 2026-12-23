@@ -165,19 +165,19 @@ def _identity(row: EvalRow) -> dict[str, str]:
 
 
 def _legacy_records(records: dict[MapKey, dict], row: EvalRow) -> Iterator[dict | None]:
-    if row.source_path is not None:
-        if row.graph_path is not None:
-            yield records.get((row.source, row.id, row.source_path))
-        yield records.get((row.source, row.id))
+    return (records.get(key) for key in row.legacy_keys)
+
+
+def _lookup_key(records: dict[MapKey, dict], row: EvalRow) -> MapKey:
+    if row.map_key in records:
+        return row.map_key
+    # Exact digest matches can reuse model work. A legacy correction has no proof of which suite and graph it belongs to.
+    return next((key for key in row.legacy_keys
+                 if key in records and records[key].get("confirmed_by") != "user"), row.map_key)
 
 
 def _lookup(records: dict[MapKey, dict], row: EvalRow) -> dict | None:
-    entry = records.get(row.map_key)
-    if entry is not None or row.source_path is None:
-        return entry
-    # Exact digest matches can reuse model work. A legacy correction has no proof of which suite and graph it belongs to.
-    return next((legacy for legacy in _legacy_records(records, row)
-                 if legacy is not None and legacy.get("confirmed_by") != "user"), None)
+    return records.get(_lookup_key(records, row))
 
 
 def _unassigned_correction(previous: dict[MapKey, dict], row: EvalRow, gd: str) -> bool:
@@ -305,23 +305,31 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
     order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
     keys = {row.map_key for row in rows}
     pending = pending or {}
-    run = _Run(gd, order, model, draws,
-               kept=[entry for key, entry in previous.items() if key not in keys and key not in removed],
-               pending=[entry for key, entry in pending.items() if key not in keys and key not in removed])
+    run = _Run(gd, order, model, draws)
+    migrated: set[MapKey] = set()  # legacy records a row took over: its own entry replaces them
+    resumed: set[MapKey] = set()
     for row in rows:
         key = row.map_key
-        candidate = _lookup(previous, row)
+        candidate_key = _lookup_key(previous, row)
+        candidate = previous.get(candidate_key)
         if key in corrections:
             run.current.append(_sorted_entry(_correction(row, gd, corrections[key]), order))
         elif candidate is not None and _fresh(candidate, row, gd, model, draws):
             run.current.append(_sorted_entry({**candidate, **_identity(row)}, order))
             run.reused += 1
+            migrated.add(candidate_key)
         else:
             prev = previous.get(key)
             run.unassigned_corrections += _unassigned_correction(previous, row, gd)
             if prev is not None and prev.get("confirmed_by") == "user":
                 run.stale += 1  # the eval or the graph moved under a person's correction: counted as stale, even when a cap parks the row
-            run.map_row(client, graph, row, prev, _lookup(pending, row))
+            resume_key = _lookup_key(pending, row)
+            if _resume(pending.get(resume_key), row, gd, model, draws):
+                resumed.add(resume_key)
+            run.map_row(client, graph, row, prev, pending.get(resume_key))
+    replaced = keys | removed
+    run.kept = [entry for key, entry in previous.items() if key not in replaced and key not in migrated] + run.kept
+    run.pending = [entry for key, entry in pending.items() if key not in replaced and key not in resumed] + run.pending
     current = run.current
     unmapped = len(rows) - len(current)
     model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]
