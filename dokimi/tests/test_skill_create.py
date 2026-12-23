@@ -91,7 +91,11 @@ def test_json_guides_the_agent_without_reading_or_echoing_answers(tmp_path, monk
     assert doc["data"]["remaining"] == 0
     assert doc["data"]["field"] is None and doc["data"]["question"] is None
     error = run_main(args, cwd=tmp_path)
-    assert error.returncode == 2 and json.loads(error.stdout)["error"]["code"] == "input"
+    assert error.returncode == 2
+    document = json.loads(error.stdout)
+    assert document["error"]["code"] == "input"
+    assert "dokimi skill create parcelbridge --resume-from" in document["error"]["message"]
+    assert "brief.md --json" in document["error"]["message"]
 
 
 def test_human_answer_cannot_add_another_brief_field(tmp_path, monkeypatch):

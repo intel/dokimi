@@ -145,7 +145,19 @@ def cmd_skill_create(args: argparse.Namespace) -> None:
         path = args.resume_from
     else:
         workspace = args.out_dir or Path(f"{args.name}-workspace")
-        path = create_workspace(args.name, workspace)["brief.md"]
+        try:
+            path = create_workspace(args.name, workspace)["brief.md"]
+        except InputError as error:
+            brief = workspace / "brief.md"
+            if not isinstance(error.__cause__, FileExistsError) or not brief.is_file():
+                raise
+            if str(brief).startswith("-"):
+                brief = brief.absolute()
+            resume = render_command([
+                "dokimi", "skill", "create", args.name, "--resume-from", str(brief),
+                *(["--json"] if args.json else []),
+            ])
+            raise InputError(f"Workspace {workspace} already exists. Resume with {resume}.") from error
     if str(path).startswith("-"):
         path = path.absolute()
     previous = _read(path)
