@@ -19,6 +19,7 @@ from urllib.parse import unquote
 
 from dokimi import markdown_blocks
 from dokimi.code_spans import CodeSpan, iter_code_spans, replace_code_spans
+from dokimi.markdown_escapes import decoded
 
 
 def code_spans(text: str) -> Iterator[CodeSpan]:
@@ -38,8 +39,6 @@ BRACKET_RE = re.compile(r"\\\\|\\[\[\]]|[\[\]]")
 _TITLE = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))"""
 _TARGET_TITLE = rf"(?:\s+{_TITLE})?"
 _LINK_OPEN_RE = re.compile(r"\]\(\s*")
-# A backslash before ASCII punctuation is an escape in a link destination (``guide\_notes.md``).
-ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 # RFC 3986 scheme, dots included; a dotted one with a line or symbol after it is a file (:func:`is_uri`).
 _URI_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+\-.]*:")
 # After a file, a line or a symbol (``run.py:42``, ``run.py:10-20``, ``run.py:main``): read as the file's name.
@@ -289,11 +288,11 @@ def is_uri(text: str) -> bool:
 
 
 def _decoded_destination(raw: str) -> str:
-    """The destination as a path or URI, decoded as the bundled link check decodes it."""
+    """The destination as a path or URI: its escapes and character references decoded as CommonMark decodes them, then its ``#``, ``?`` and ``%`` read."""
     text = raw.strip()
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
-    text = ESCAPE_RE.sub(r"\1", text)
+    text = decoded(text)  # as `repo scan` decodes a destination (#2278)
     # mutation-ok[bump-int]: only the piece before the first ``#`` or ``?`` is read
     return unquote(text.split("#", 1)[0].split("?", 1)[0].strip())
 
