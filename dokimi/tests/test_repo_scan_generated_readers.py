@@ -377,6 +377,30 @@ def test_a_meson_extension_module_with_no_literal_pyx_source_declares_nothing(me
     assert generated._meson("meson.build", meson) == []
 
 
+def test_a_meson_file_that_ends_on_a_function_name_declares_nothing():
+    # contract: only a call is read; a name that is the last token of the file has no `(` after it
+    assert generated._meson("meson.build", "executable") == []
+    assert generated._meson("meson.build", "x = 1\nextension_module") == []
+
+
+def test_a_meson_extension_module_with_a_bare_override_options_name_still_declares_its_c_file():
+    # contract: only `override_options: <value>` is the option; the name alone, with no colon after it, is read as no option
+    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx', override_options)\n")] == ["m.c"]
+
+
+def test_a_meson_extension_module_whose_name_is_not_one_string_declares_its_file_with_no_target_name():
+    # contract: the target name is the first argument only when it is one literal string
+    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m' + x, 'm.pyx')\n")] == [("m.c", "")]
+    assert [(o.name, o.target) for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx')\n")] == [("m.c", "m")]
+
+
+def test_a_directory_the_gitignore_ignores_above_the_base_is_not_a_build_directory_below_it(tmp_path):
+    # contract: the build directory is one below the base; an ignored directory that holds the base is no part of the path below it
+    files = {"meson.build": "", ".gitignore": "gone/\n"}
+    assert _below(tmp_path, files, "gone/sub", "gone/sub/gen.h") == ""
+    assert _below(tmp_path / "b", files, "", "gone/gen.h") == "gen.h"
+
+
 def test_only_the_meson_functions_are_read_after_no_dot():
     # contract: a call on an object (`x.configure_file(...)`, `x.custom_target(...)`, `x.executable(...)`) is not the function
     meson = ("x.configure_file(output: 'a.h')\nx.custom_target('t', output: 'b.h')\nx.executable('e', 'e.c')\n"
