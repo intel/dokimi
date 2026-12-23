@@ -628,6 +628,9 @@ NO_ITEM = [
     "- Files\n =\n  2. **recipe/missing.sh**\n",  # an underline short of the item's content column is a lazy line, and 2. cannot interrupt it
     "- a\n  - b\n   =\n    2. **recipe/missing.sh**\n",  # short of the innermost item's column, though past the outer one's
     "- ```text\n      ```\n  - **recipe/missing.sh**\n  ```\n",  # a closing run four columns past the item's content is fence content
+    "-\n x\n    - **recipe/missing.sh**\n",  # text short of an empty item's content ends it, and the next line continues that text
+    "-\n===\n    - **recipe/missing.sh**\n",
+    "- #\n x\n    - **recipe/missing.sh**\n",
 ]
 
 

@@ -121,7 +121,7 @@ class _Paragraph:
         if item is not None and len(item[1]) > 3 and not any(col <= len(item[1]) < col + 4 for _, col, _ in self.kinds.values()):
             item = None  # indented text: it opens no item
         if item is None:
-            if after_blank:  # a paragraph after a blank line ends the items whose content it does not reach
+            if after_blank or not was_open:  # a paragraph after a blank line or a line with no paragraph ends the items whose content it does not reach
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return
         indent, marker = len(item[1]), item[2]
