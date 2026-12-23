@@ -508,14 +508,29 @@ def test_collect_keeps_short_host_option_in_target_call(tmp_path):
     ]
 
 
-def test_collect_does_not_count_shell_status_as_tool_exit(tmp_path):
+def test_collect_does_not_count_shell_status_as_tool_exit(tmp_path, capsys):
     compound = ["lookup fetch || true", "lookup fetch|cat", "lookup fetch && echo ok",
                 "lookup fetch\ntrue", "lookup fetch > output.log", "lookup fetch 2>&1"]
     direct = ['lookup fetch "|"', r"lookup fetch \|", "lookup fetch\n"]
     _native(tmp_path, "codex", [dict(kind="command", text=cmd, rc=0) for cmd in compound]
             + [dict(kind="command", text=cmd, rc=4) for cmd in direct])
-    calls = collect(tmp_path, "raw", "lookup fetch", [4])["rows"][0]["calls"]
-    assert calls == [dict(kind="target", ok=True, chars=None, exit_code=4)] * 3
+    output = tmp_path / "study.json"
+    result = invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "lookup fetch",
+                    "--success-code", 4, "--out", output)
+    assert result["data"]["all"]["skipped_shell_commands"] == len(compound)
+    row = load(str(output))["rows"][0]
+    assert row["skipped_shell_commands"] == len(compound)
+    assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)] * 3
+
+
+def test_diagnose_distinguishes_skipped_shell_commands_from_missing_direct_calls(tmp_path):
+    _native(tmp_path, "codex", [dict(kind="command", text="catalog release demo | head -5", rc=0)])
+    study = collect(tmp_path, "raw", "catalog release", [0])
+    result = diagnose(study)
+    assert result["skipped_shell_commands"] == 1
+    assert [finding["observation"] for finding in result["findings"]] == [
+        "No target call counted on a failed task",
+    ]
 
 
 @pytest.mark.parametrize("trace_errors", [1, "bad event", [1], None, {}])

@@ -71,6 +71,7 @@ def metrics(rows: list[dict]) -> dict:
         "calls": len(calls), "help_calls": sum(c["kind"] == "help" for c in calls),
         "failed_calls": sum(c["ok"] is False for c in calls),
         "missing_tokens": sum(r.get("tokens") is None for r in rows),
+        "skipped_shell_commands": sum(r.get("skipped_shell_commands", 0) for r in rows),
         **{f"{key}_per_success": _per_success(rows, key, successes)
            for key in ("tokens", "cost_usd", "output", "seconds")},
     }

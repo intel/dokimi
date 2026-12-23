@@ -71,14 +71,26 @@ def _executable_name(arg: str) -> str:
     return path.stem if path.suffix.lower() in (".exe", ".cmd", ".bat") else path.name
 
 
-def _command_args(text: str, target: str) -> list[str]:
+def _command_body(text: str) -> str:
     text = text.strip()
     # PowerShell uses a leading call operator to invoke a quoted executable path.
-    if text.startswith(("& ", "&\t")):
-        text = text[1:].lstrip(" \t")
-    shell_text = masked(text)
-    if any(operator in shell_text for operator in "|&;()<>\r\n"):
-        return []
+    return text[1:].lstrip(" \t") if text.startswith(("& ", "&\t")) else text
+
+
+def _shell_command(text: str) -> bool:
+    shell_text = masked(_command_body(text))
+    return any(operator in shell_text for operator in "|&;()<>\r\n")
+
+
+def _direct_events(events: list[dict], operation: str) -> tuple[list[dict], int]:
+    if operation.startswith("mcp__"):
+        return events, 0
+    direct = [event for event in events if event["kind"] != "command" or not _shell_command(event["text"])]
+    return direct, len(events) - len(direct)
+
+
+def _command_args(text: str, target: str) -> list[str]:
+    text = _command_body(text)
     executable = text.lstrip("\"'")
     windows_path = PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\"))
     if not windows_path:
@@ -173,13 +185,15 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format:
     passed = False if grade["status"] == "grader_failure" else grade["success"]
     prompts: list = [e.get("prompt_tokens") for e in events if e["kind"] == "turn" and not e.get("agent")]
     known = bool(prompts) and all(type(p) is int and p >= 0 for p in prompts)
+    direct, skipped = _direct_events(events, operation)
     return {"task": cell["task"], "rep": cell.get("rep"), "model": cell["model"],
             "family": cell.get("family", cell["task"]),
             "split": "train", "control": False, "passed": None if reason else passed,
             "turns": len(prompts) or None, **({"invalid_reason": reason} if reason else {}),
             "tokens": sum(prompts) if known else None, "peak": max(prompts) if known else None,
             "cost_usd": agent["cost_usd"], "seconds": agent.get("wall_s"),
-            "calls": _calls(events, operation, codes, harness)}
+            **({"skipped_shell_commands": skipped} if skipped else {}),
+            "calls": _calls(direct, operation, codes, harness)}
 
 
 def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_format: str | None = None) -> dict:

@@ -26,7 +26,7 @@ _RULES = {
               "Check delivery before the decision and retest the neighboring intent"),
     "unknown_command": ("Unknown command", "Include the verified invocation in the error",
                         "Keep exit codes and test an ambiguous command"),
-    "discovery": ("No target call on a failed task", "Put a goal and the exact route first",
+    "discovery": ("No target call counted on a failed task", "Put a goal and the exact route first",
                   "Repeat with a competing operation and a no-tool control"),
     "selection": ("Another operation came first", "State which operation handles each intent",
                   "Swap listing order and test neighboring intents"),
@@ -164,4 +164,5 @@ def diagnose(study: dict, suggest: bool = False, purpose: str | None = None, exa
             item.update(change=edit, verify=control, surface=surface)
         findings.append(item)
     return {"variant": study["variant"], "scope": "train" if suggest else "all",
-            "measured": len(rows), "findings": findings, "drafts": _drafts(study["interface"], purpose, example)}
+            "measured": len(rows), "skipped_shell_commands": sum(r.get("skipped_shell_commands", 0) for r in rows),
+            "findings": findings, "drafts": _drafts(study["interface"], purpose, example)}
