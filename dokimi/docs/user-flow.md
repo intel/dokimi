@@ -236,6 +236,31 @@ artifacts record `actual_holdout_percent` across distinct input intents.
 This mode requires at least one family with two supported intents. Both
 artifacts record the source, export digest, and flag when used.
 
+### Freeze a reference across imports
+
+```bash
+dokimi visibility import-queries requests.jsonl --product demo --source synthetic \
+  --holdout-percent 30 --out-dir v1 --write-manifest private/split.json
+dokimi visibility import-queries next.jsonl --product demo --source synthetic \
+  --out-dir v2 --reuse-manifest private/split.json --new-intents quarantine
+```
+
+Each import writes a private `split-manifest.json` into its new output
+directory. `--write-manifest` also publishes an immutable copy at the
+requested path. Use each revised manifest as the parent for the next revision.
+Reordering preserves semantic identity. New intents are quarantined by
+default, or can be placed in development or rejected with `--new-intents`.
+Old held-out IDs retain their partition and representative wording. Missing
+IDs are recorded without a replacement. If no supported reference remains,
+the command writes the manifest and family plan, omits the reference file
+and exits 3. Changed annotations, source, market or split settings require a
+new lineage. Use distinct IDs for distinct events.
+
+The manifest records both original and current weights and reports whether
+the result is comparable to the baseline. For a fixed-weight series, start
+the lineage with `--fixed-weights`. The generation plan continues to contain
+development family names and counts only.
+
 The generation plan contains only supported development family names and their
 request counts. Generation takes the most frequent families up to the scenario
 budget, divides the budget across them evenly and records the plan digest.

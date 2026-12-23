@@ -66,7 +66,7 @@ def _group_requests(raw: bytes) -> tuple[dict[str, Intent], dict[str, dict[str, 
                 raise ValueError('Use consistent capitalization for family labels')
             seen_ids.add(request_id)
             requests[intent_id][request_id] = query
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError(f'Request line {number}: {exc}') from exc
     return intents, requests
 
@@ -105,9 +105,16 @@ def prepare_queries(raw: bytes, product: str, source: str, holdout_percent: int,
     intents, requests = _group_requests(raw)
     held_out = _split_intents(intents, holdout_percent, by_family=split_by_family)
 
+    return query_artifacts(raw, product, source, holdout_percent, intents, requests, held_out, set(),
+                           split_by_family=split_by_family)
+
+
+def query_artifacts(raw: bytes, product: str, source: str, holdout_percent: int,
+                    intents: dict[str, Intent], requests: dict[str, dict[str, str]],
+                    held_out: set[str], quarantined: set[str], *, split_by_family: bool) -> tuple[dict[str, Any], dict[str, Any]]:
     family_counts = Counter[str]()
     for key, intent in intents.items():
-        if intent.applicability == 'supported' and key not in held_out:
+        if intent.applicability == 'supported' and key not in held_out and key not in quarantined:
             family_counts[intent.family] += len(requests[key])
     families = [{'name': name, 'requests': count}
                 for name, count in sorted(family_counts.items(), key=lambda pair: (-pair[1], pair[0]))]

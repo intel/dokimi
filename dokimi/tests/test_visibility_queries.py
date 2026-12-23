@@ -192,3 +192,78 @@ def test_family_split_records_requested_and_observed_holdout_share():
     for artifact in (plan, reference):
         assert artifact['holdout_percent'] == 10
         assert artifact['actual_holdout_percent'] == 50
+
+
+def test_frozen_manifest_keeps_membership_and_separates_weights(tmp_path):
+    from dokimi.visibility_split import frozen_split
+
+    rows = [request(f'i{i}', 'Home repair', applicability='unsupported' if i == 10 else 'supported')
+            for i in range(1, 12)]
+    rows.append(dict(rows[1], id='repeat'))
+    plan, reference, baseline = frozen_split(encode(rows), 'demo', 'synthetic')
+    _, reverse, manifest = frozen_split(encode(reversed(rows)), 'demo', 'synthetic', prior=baseline)
+    assert baseline['semantic_sha256'] == manifest['semantic_sha256']
+    assert baseline['dataset_sha256'] != manifest['dataset_sha256']
+    assert [row['id'] for row in reverse['intents']] == ['i10', 'i2', 'i5', 'i6']
+    assert manifest['revision'] == 2 and manifest['lineage'] == baseline['lineage']
+    assert [row['id'] for row in reference['intents']] == ['i10', 'i2', 'i5', 'i6']
+    assert plan['families'] == [{'name': 'Home repair', 'requests': 7}]
+    extra = [request('i21', 'Home repair'), dict(rows[1], id='aaa', query='A separate occurrence')]
+    plan, updated, manifest = frozen_split(encode(rows + extra), 'demo', 'synthetic', prior=baseline)
+    assert [row['id'] for row in updated['intents']] == ['i10', 'i2', 'i5', 'i6']
+    assert updated['intents'][1]['problem'] == reference['intents'][1]['problem']
+    assert updated['intents'][1]['weight'] == 3
+    assert manifest['intents']['i21']['partition'] == 'quarantine'
+    assert manifest['intents']['i2']['original_weight'] == 2
+    assert manifest['intents']['i2']['current_weight'] == 3
+    assert manifest['reference_comparable'] and not manifest['weighted_comparable']
+    assert plan['families'] == [{'name': 'Home repair', 'requests': 7}]
+    assert 'i21' not in json.dumps(plan) and 'separate occurrence' not in json.dumps(plan)
+
+    _, _, fixed = frozen_split(encode(rows), 'demo', 'synthetic', fixed_weights=True)
+    _, updated, manifest = frozen_split(encode(rows + extra), 'demo', 'synthetic', prior=fixed)
+    assert manifest['weighted_comparable'] and updated['intents'][1]['weight'] == 2
+
+    reduced = [row for row in rows if row['intent_id'] not in {'i2', 'i5', 'i6'}]
+    _, unavailable, manifest = frozen_split(encode(reduced), 'demo', 'synthetic', prior=baseline)
+    assert unavailable is None
+    assert manifest['intents']['i2']['missing'] and not manifest['reference_comparable']
+
+
+def test_frozen_manifest_cli_rejects_changes_and_preserves_the_baseline(tmp_path, capsys):
+    parser = build_parser()
+    requests = tmp_path / 'requests.jsonl'
+    before = tmp_path / 'v1'
+    after = tmp_path / 'v2'
+    baseline = tmp_path / 'private' / 'split.json'
+    static = ['visibility', 'import-queries', str(requests), '--product', 'Demo', '--source', 'Sample']
+
+    def run(*argv):
+        parsed = parser.parse_args([*static, *map(str, argv)])
+        parsed.func(parsed)
+
+    rows = corpus()
+    requests.write_bytes(encode(rows))
+    run('--write-manifest', baseline, '--out-dir', before)
+    original = baseline.read_bytes()
+    requests.write_bytes(encode(rows + [request('new')]))
+    with pytest.raises(InputError, match='New intent'):
+        run('--reuse-manifest', baseline, '--new-intents', 'reject', '--out-dir', after)
+    with pytest.raises(InputError, match='new lineage'):
+        run('--reuse-manifest', baseline, '--market', 'different', '--out-dir', after)
+    changed = [dict(row, constraints=['changed']) if row['intent_id'] == 'batch' else row for row in rows]
+    requests.write_bytes(encode(changed))
+    with pytest.raises(InputError, match='changed'):
+        run('--reuse-manifest', baseline, '--out-dir', after)
+    requests.write_bytes(encode(rows + [rows[0]]))
+    with pytest.raises(InputError, match='Duplicate request ID'):
+        run('--reuse-manifest', baseline, '--out-dir', after)
+    requests.write_bytes(encode(rows + [request('new')]))
+    with pytest.raises(InputError):
+        run('--write-manifest', baseline, '--out-dir', after)
+    assert not after.exists()
+    run('--reuse-manifest', baseline, '--new-intents', 'development', '--out-dir', after)
+    assert baseline.read_bytes() == original
+    manifest = load_artifact('visibility_split_manifest', after / 'split-manifest.json')
+    assert manifest['intents']['new']['partition'] == 'development'
+    assert capsys.readouterr().out
