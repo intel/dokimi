@@ -131,8 +131,10 @@ times. A test that is slow, or right only on a fast machine, fails there (#1596)
   an `sh` script.
 - Make a venv with `without_pip` of `tests/fast_venv.py` (pip is 2 s a venv),
   unless pip is what the test checks.
-- For a deep-nesting input, `"[" * 1000` already reaches the `RecursionError`;
-  a larger one only makes the parser slow.
+- For a deep-nesting input, YAML takes `OPEN` or `CLOSED` of `tests/deep_yaml.py`
+  (a longer line makes PyYAML slow); JSON takes `"[" * 100_000`, since
+  `json.loads` reaches the `RecursionError` at a depth that grows with the
+  Python version (~1,000 on 3.11, ~10,000 on 3.12, more on 3.14).
 
 `scripts/check_test_timing.py` fails a new sleep, timer, `Event().wait(n)` on a
 fresh event or clock bound in `tests/`; one that must stay ends its line with
