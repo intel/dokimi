@@ -167,6 +167,8 @@ def test_the_baseline_arm_that_installs_the_skill_has_the_count(tmp_path):
     ([_used()] * 5, f"- Skill `{SKILL}` was loaded in none of 5 measured cells: the result of this arm says nothing of the skill."),
     ([_used(SKILL)] * 3 + [...] * 2, f"- Skill `{SKILL}` loaded in 3 of 3 measured cells (2 cells without a usable skills record left out)."),
     ([...] * 2, f"- Skill `{SKILL}`: no measured cell with a skills record, so whether it was loaded is unknown."),
+    ([_used(SKILL), ...], f"- Skill `{SKILL}` loaded in 1 of 1 measured cell (1 cell without a usable skills record left out)."),
+    ([_used(), ...], f"- Skill `{SKILL}` was loaded in none of 1 measured cell (1 cell without a usable skills record left out): the result of this arm says nothing of the skill."),
 ])
 def test_the_printed_report_has_one_line_under_the_arms_heading(tmp_path, records, line):
     for rep, record in enumerate(records):

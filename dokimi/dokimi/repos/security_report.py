@@ -43,18 +43,22 @@ def _coverage_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _cells(n: int, kind: str = "") -> str:
+    return f"{n} {kind}cell{'' if n == 1 else 's'}"
+
+
 def _skill_lines(data: dict[str, Any]) -> list[str]:
     """One line per skill the arm installs: in how many measured cells the agent loaded it (an arm that loaded it in none says nothing of it)."""
     lines = []
     for name, c in data.get("skills_loaded", {}).items():
         left_out = data["cells"] - c["measured"]
-        extra = f" ({left_out} cells without a usable skills record left out)" if left_out else ""
+        extra = f" ({_cells(left_out)} without a usable skills record left out)" if left_out else ""
         if not c["measured"]:
             lines.append(f"Skill `{name}`: no measured cell with a skills record, so whether it was loaded is unknown.")
         elif c["none_loaded"]:
-            lines.append(f"Skill `{name}` was loaded in none of {c['measured']} measured cells{extra}: the result of this arm says nothing of the skill.")
+            lines.append(f"Skill `{name}` was loaded in none of {_cells(c['measured'], 'measured ')}{extra}: the result of this arm says nothing of the skill.")
         else:
-            lines.append(f"Skill `{name}` loaded in {c['loaded']} of {c['measured']} measured cells{extra}.")
+            lines.append(f"Skill `{name}` loaded in {c['loaded']} of {_cells(c['measured'], 'measured ')}{extra}.")
     return lines
 
 
