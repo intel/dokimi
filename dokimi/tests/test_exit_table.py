@@ -48,6 +48,8 @@ NO_ROW: dict[str, str] = {
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
     "eval coverage": "maps evals with one call each: its cap stop is covered in tests/test_eval_coverage.py",
     "skill pilot": "uses a preflight estimate: budget and unpriced route refusals are covered in tests/test_skill_pilot.py",
+    "visibility review": "uses a shared reservation journal: cap and resume outcomes are covered in tests/test_visibility_review_run.py",
+    "visibility review-questions": "uses the same bounded runner and standalone fixtures in tests/test_visibility_review_run.py",
 }
 
 CELLS = [pytest.param(c, s, id=f"{c.name.replace(' ', '-').replace(':', '')}-{s.id}")

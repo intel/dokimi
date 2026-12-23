@@ -63,7 +63,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import re
 import threading
 import time
@@ -83,6 +82,7 @@ from dokimi.llm_providers import (
     canonical_provider,
     check_caller_provider as check_caller_provider,
     credential_env_var as credential_env_var,
+    resolve_api_key as resolve_api_key,
 )
 from dokimi.llm_turn import _TRUNCATED, ToolCall, parse_turn
 from dokimi.metrics.usage import UsageRecord
@@ -90,26 +90,6 @@ from dokimi.metrics.usage import UsageRecord
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-def resolve_api_key(provider: str, api_key: Optional[str] = None) -> Optional[str]:
-    """*api_key*, else the provider's environment variable; a ``file:<path>`` value is read.
-
-    Returns ``None`` when there is no key; a CLI provider takes its login, never a key.
-
-    Raises:
-        ValueError: a ``file:`` key is unreadable.
-    """
-    var = credential_env_var(provider)  # None for a CLI backend too
-    key = "" if llm_cli.backend(provider) else (api_key or (os.environ.get(var, "") if var else ""))
-    if key.startswith("file:"):
-        path = os.path.expanduser(key[len("file:"):])
-        try:
-            with open(path, encoding="utf-8") as fh:
-                key = fh.read().strip()
-        except (OSError, UnicodeDecodeError) as exc:
-            raise ValueError(f"Cannot read API key from file '{path}': {exc}") from exc
-    return key or None
-
 
 def _litellm() -> Any:
     """litellm, with its banners off: printed to stdout on a failed call, they break ``--json`` output."""
@@ -408,6 +388,7 @@ class Request:
     stream: bool = False
     tools: Optional[List[Dict[str, Any]]] = None
     tool_choice: Optional[str] = None
+    disable_transport_retries: bool = False
 
 
 @dataclass(frozen=True)
@@ -441,6 +422,11 @@ def response_usage(resp: Any, model: str, provider: str, *, latency_sec: float =
     return _extract_usage(resp, model, provider, latency_sec=latency_sec)
 
 
+def _transport_retry_options(request: Request) -> dict[str, int]:
+    # LiteLLM and provider SDKs can retry independently of LLM._send.
+    return {"num_retries": 0, "max_retries": 0} if request.disable_transport_retries else {}
+
+
 def _stream(completion: Any, request: Request) -> Reply:
     """Streaming variant of a single completion that also measures TTFT.
 
@@ -459,6 +445,7 @@ def _stream(completion: Any, request: Request) -> Reply:
         api_key=request.api_key,
         stream=True,
         stream_options={"include_usage": True},
+        **_transport_retry_options(request),
         **_sampling_kwargs(max_tokens=request.max_tokens or None,
                            temperature=request.temperature, seed=request.seed),
     )
@@ -518,6 +505,7 @@ class LiteLLMAdapter:
             return _stream(completion, request)
         kwargs = _sampling_kwargs(max_tokens=request.max_tokens,
                                   temperature=request.temperature, seed=request.seed)
+        kwargs.update(_transport_retry_options(request))
         if request.tools:
             kwargs["tools"] = request.tools
             kwargs["tool_choice"] = request.tool_choice or "auto"
@@ -651,6 +639,7 @@ class LLM:
     adapter: Optional[Adapter] = field(default=None, repr=False)
     max_retries: int = 3
     retry_delay: float = 2.0
+    disable_transport_retries: bool = False
     litellm_model: str = field(init=False)
     _lock: Any = field(init=False, repr=False, default_factory=threading.Lock)
     _total: UsageRecord = field(init=False, repr=False,
@@ -770,7 +759,8 @@ class LLM:
         return Request(
             model=self.model, provider=self.provider, litellm_model=self.litellm_model,
             messages=messages, api_key=api_key,
-            temperature=self.temperature, seed=self.seed, **kwargs,
+            temperature=self.temperature, seed=self.seed,
+            disable_transport_retries=self.disable_transport_retries, **kwargs,
         )
 
     def _send(self, request: Request) -> Reply:

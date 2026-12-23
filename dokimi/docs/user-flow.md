@@ -307,6 +307,108 @@ prompt, usage draft, task link, and scenario ID are preserved. Review the
 new bundle to confirm that each revised control changes one binding
 requirement and makes the product unsuitable as stated.
 
+### Replay external reviews of standalone questions
+
+Use a `visibility_questions.v1` file with `product`, `locale`, and a
+`questions` array of objects containing `id`, `text`, and optional
+`evidence_ids` and `negative_control`. The optional `evidence` array
+contains objects with `id`, `text`, and optional `source` and `version`.
+A question with no cited evidence has unknown grounding. A question with no
+control has no control verdict. These reviews have no executable usage trials.
+
+```bash
+dokimi visibility review-sheet --questions questions.json --intents holdout-intents.json \
+  --out reviewed.jsonl
+dokimi visibility score --questions questions.json --intents holdout-intents.json \
+  --decisions reviewed.jsonl --summary-only --out summary.json
+```
+
+Fill in each unsigned template with `reviewer` (an object with `kind` of
+`human` or `model` and an `id`), `status`, and `intent_id`. A `matched`
+decision requires a known intent ID. Use `eligible: false` when the match is
+confirmed but does not qualify for coverage. External reviewers otherwise
+confirm eligibility when submitting a match. Use `intent_id: null` for
+`no_match`, `disputed`, or `error`. Submit one final decision per question.
+To record a human override, preserve the original decisions separately and
+attach their applicable original decision fingerprint as `supersedes_sha256`
+to the human's replacement. The fingerprint identifies content. Reviewer
+authorization remains the caller's responsibility.
+
+The `goal-constraints/v1` rubric matches one primary goal, required output
+and all decisive constraints. For example, “Who can find a leak?” omits the
+timing in a reference for same-day leak detection. The
+`external-confirmed/v1` policy counts supported, confirmed, eligible intent
+IDs once. It divides their count and weight respectively by the supported
+reference count and weight. The denominator describes the reference sample.
+
+Fingerprints use SHA-256 over compact UTF-8 JSON with object keys sorted in
+Unicode code point order, literal non-ASCII characters, standard JSON string
+escaping and no whitespace between tokens. Use Python's
+`json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))`
+for the exact encoding, including finite numeric values. Whitespace inside
+strings is preserved. The input ` { "z" : "café ☕", "a" : " x " } ` encodes
+as `{"a":" x ","z":"café ☕"}` (without a newline) and hashes to
+`acc08a147acd19da14f778243c1d0d99bfe40ed26c4b7ed234f2c37585bf366e`.
+The question hash covers the version, product, locale, rubric and complete
+question object. The evidence hash covers the cited records sorted by ID.
+The reference hash covers the complete reference with intents sorted by ID
+and excludes the run envelope, `dataset_sha256`, `holdout_percent`,
+`actual_holdout_percent` and `split_by_family`. `dataset_sha256` describes
+the raw imported corpus. Import statistics can change even when the
+reference problems and weights stay fixed.
+
+A complete score exits 0. Invalid or stale inputs exit 2. An incomplete
+score exits 3 and preserves the counts. When every decision is present and
+the only unresolved rows are disputes, the report gives confirmed lower
+bounds. Missing decisions or errors withhold both rates. Any unresolved row
+withholds actionable missing-intent lists. Use `--audit` to include
+restricted inputs and IDs in the file written to `--out`. The default
+aggregate and the `--json` output contain counts and rates without source
+text, IDs or group breakdowns.
+
+The Python entry points are `dokimi.visibility_score.decision_bindings`
+and `dokimi.visibility_score.score_visibility`. They take decoded objects
+and perform no I/O. The paired-scenario adapter
+`dokimi.visibility_review.scenario_decisions` applies the existing
+scenario eligibility criteria before they reach the same coverage arithmetic.
+
+Use `review-questions` when a model should supply the assessments.
+
+```bash
+dokimi visibility review-questions questions.json --intents holdout-intents.json \
+  --model PROVIDER/MODEL --out private/review.json --export-decisions private/reviewed.jsonl
+```
+
+The restricted review keeps realism, grounding, mapping and control
+verdicts individually. Use `--judge PROVIDER/SECOND_MODEL` for independent
+agreement. Both verdicts and the fields on which they disagree are saved.
+The JSONL export can be passed directly to `visibility score`.
+
+### Preview and resume paid visibility reviews
+
+Both `visibility review` and `visibility review-questions` support
+`--dry-run`, `--max-calls`, `--max-usd`, `--checkpoint` and `--resume`.
+Dry-run shows the planned and remaining calls, largest request in bytes,
+token estimates and route pricing. A USD budget requires priced routes. Its
+reservation uses a conservative prompt estimate and an output ceiling, and
+settles against spend reported by the provider. An unknown charge stops a
+currency-capped run. A call cap also works for unpriced routes. It counts
+each request Dokimi issues. CLI backends manage their own internal requests.
+
+Use a new `--checkpoint` directory for the first invocation, then repeat
+the same inputs and add `--resume`. The checkpoint binds the content,
+rubric, model routes and sampling settings, and charges prior reservations
+against the cap even if their spend is unknown. Failed and interrupted
+attempts can be tried again when the budget permits. Only valid verdicts are
+reused. The checkpoint fingerprints intent IDs and omits explanations and
+provider error text. Use a different directory to start a new run after
+inputs or settings change.
+
+With a second judge, `--judge-fraction` and `--judge-seed` select a
+deterministic subset by seeded ranking of stable IDs, rounding the number
+selected up. Reports give the total, selected, completed, disputed, failed
+and pending pair counts. Agreement is measured on the selected subset.
+
 ### Run discovery and usage trials
 
 `visibility run` measures model recall without a repository. Add

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/visibility_decision.v1.json",
+  "title": "Final standalone visibility decision",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "visibility_decision.v1"
+    },
+    "question_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])"
+    },
+    "question_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "evidence_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "reference_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "rubric": {
+      "const": "goal-constraints/v1"
+    },
+    "reviewer": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "human",
+            "model"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "status": {
+      "enum": [
+        "matched",
+        "no_match",
+        "disputed",
+        "error"
+      ]
+    },
+    "intent_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "supersedes_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "eligible": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "question_id",
+    "question_sha256",
+    "evidence_sha256",
+    "reference_sha256",
+    "rubric",
+    "reviewer",
+    "status",
+    "intent_id"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "matched"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "intent_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "intent_id": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "supersedes_sha256"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reviewer": {
+            "properties": {
+              "kind": {
+                "const": "human"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "eligible"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "matched"
+          }
+        }
+      }
+    }
+  ]
+}
