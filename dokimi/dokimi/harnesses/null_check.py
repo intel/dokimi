@@ -56,11 +56,11 @@ def pytest_counts(output: str) -> Optional[dict[str, int]]:
     counts: dict[str, int] = {}
     for number, word in _COUNT.findall(found[-1]):
         key = "error" if word.startswith("error") else word
-        counts[key] = counts.get(key, 0) + int(number)
+        counts[key] = counts.get(key, 0) + int(number)  # count-ok: number is a \d+ group of a pytest summary line
     for earlier in found[:-1]:
         for number, word in _COUNT.findall(earlier):
             if word.startswith("error"):
-                counts["error"] = counts.get("error", 0) + int(number)
+                counts["error"] = counts.get("error", 0) + int(number)  # count-ok: a \d+ group of a pytest summary line
     return counts
 
 
