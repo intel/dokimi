@@ -733,11 +733,9 @@ def _python(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
 
 # ---------------------------------------------------------------- pre-commit
 def _pre_commit(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    if len(toks) < 3 or toks[1] != "run" or toks[2].startswith("-"):
+    if not _names_something(toks):
         return
     hook = toks[2]
-    if dynamic(hook):
-        return
 
     def make() -> set[str] | None:
         if ".pre-commit-config.yaml" not in scan.file_set:
@@ -780,13 +778,15 @@ def run_command(scan: Scan, file: str, line: int, toks: list[str], text: str) ->
     entry = COMMANDS.get(toks[0])
     if entry is not None and entry[0] in scan.adapters:
         entry[1](scan, file, line, toks, text)
-    elif entry is not None and entry[0] != "pre-commit" and _names_something(toks):
+    elif entry is not None and _names_something(toks):
         note_off(scan, entry[0], file, line)
 
 
 def _names_something(toks: list[str]) -> bool:
     """Whether a command gives its adapter a word to check: a target, path or label, not only options (``make -j4``).
-    ``python`` counts only as ``python -m pytest``."""
+    ``python`` counts only as ``python -m pytest``; ``pre-commit`` only as ``pre-commit run <hook>`` with a hook id written out."""
+    if toks[0] == "pre-commit":
+        return len(toks) >= 3 and toks[1] == "run" and not toks[2].startswith("-") and not dynamic(toks[2])
     args = toks[1:]
     if toks[0] in ("python", "python3"):
         args = toks[3:] if toks[1:3] == ["-m", "pytest"] else []

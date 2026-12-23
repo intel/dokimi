@@ -127,6 +127,7 @@ def test_checklist_real_run_is_not_refused_under_a_cap(provider_calls, tmp_path,
     out = tmp_path / "ck_out.json"
     argv = ["eval", "score", "checklist", "--answers", _answers_file(tmp_path), "--questions", _points_file(tmp_path),
             "--judge", "openai/gpt-4o-mini", "--out", str(out), "--max-usd", "1000"]
+    provider_calls.push(*["YES"] * 24)  # a reply the run can use: one with no usable reply exits 1
     assert _cli(monkeypatch, *argv) == 0
     assert provider_calls.calls  # the real run makes its calls once the cap has passed
     assert out.exists()
