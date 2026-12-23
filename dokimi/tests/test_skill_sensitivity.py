@@ -142,13 +142,15 @@ def test_every_arm_uses_the_same_whitespace_for_remaining_text():
 
 
 # --- the paired interval -----------------------------------------------------------------------
+# The zero-width tests of an all-equal sample are the open-end tests below since #2114: same delta and significant.
 
-def test_identical_arms_have_no_delta_and_an_interval_around_zero():
+def test_identical_arms_have_no_delta_and_open_ends():
+    # docs/skill-sensitivity.md: every query moving by the same amount (here 0) leaves both ends null (#2114)
     rows = [_row(q, correct=True) for q in ["a", "b", "c", "d"]] + [
         _row("e", correct=False), _row("e", correct=True)]
     result = paired_delta(rows, rows)
     assert result["delta"] == 0.0
-    assert result["ci_low"] <= 0 <= result["ci_high"]
+    assert (result["ci_low"], result["ci_high"]) == (None, None)
     assert result["significant"] is False
     assert (result["queries_worse"], result["queries_better"]) == (0, 0)
 
@@ -193,7 +195,7 @@ def test_failed_repeats_do_not_weight_queries_differently_across_arms():
     arm = [_row("q1", correct=True), _row("q1", error="timeout"),
            _row("q2", correct=False), _row("q2", correct=False)]
     result = paired_delta(base, arm)
-    assert result["delta"] == result["ci_low"] == result["ci_high"] == 0.0
+    assert (result["delta"], result["ci_low"], result["ci_high"]) == (0.0, None, None)
     assert result["baseline_rate"] == result["ablated_rate"] == 0.5
     assert (result["queries_worse"], result["queries_better"]) == (0, 0)
 
@@ -215,7 +217,7 @@ def test_one_shared_query_is_never_called_significant():
     base = [_row("q1", correct=True)]
     arm = [_row("q1", correct=False)]
     result = paired_delta(base, arm)
-    assert result["delta"] == -1.0 and result["ci_low"] == result["ci_high"] == -1.0
+    assert (result["delta"], result["ci_low"], result["ci_high"]) == (-1.0, None, None)
     assert result["significant"] is False
 
 
@@ -276,28 +278,28 @@ def test_four_queries_that_all_get_worse_are_below_the_floor():
     base = [_row(f"q{i}", correct=True) for i in range(4)]
     arm = [_row(f"q{i}", correct=False) for i in range(4)]
     result = paired_delta(base, arm)
-    assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, False)
+    assert (result["ci_low"], result["ci_high"], result["significant"]) == (None, None, False)
 
 
 @pytest.mark.parametrize("arm_correct,expected", [
-    (False, (-1.0, -1.0, True)),  # every query from always to never picked: a sign test gives p = 2/256
-    (True, (0.0, 0.0, False)),
+    (False, (-1.0, None, None, True)),  # every query from always to never picked: a sign test gives p = 2/256
+    (True, (0.0, None, None, False)),
 ])
-def test_eight_queries_that_all_move_alike_give_a_zero_width_interval(arm_correct, expected):
-    # docs/skill-sensitivity.md: every query moving by the same amount gives a zero-width interval there
+def test_eight_queries_that_all_move_alike_give_open_ends_beside_the_delta(arm_correct, expected):
+    # docs/skill-sensitivity.md: every query moving by the same amount leaves ci_low and ci_high null (#2114)
     base = [_row(f"q{i}", correct=True) for i in range(8)]
     arm = [_row(f"q{i}", correct=arm_correct) for i in range(8)]
     result = paired_delta(base, arm)
-    assert (result["ci_low"], result["ci_high"], result["significant"]) == expected
+    assert (result["delta"], result["ci_low"], result["ci_high"], result["significant"]) == expected
 
 
 @pytest.mark.parametrize("queries,significant", [(5, False), (6, True)])
-def test_a_zero_width_interval_is_significant_only_where_a_sign_test_rejects(queries, significant):
+def test_open_ends_are_significant_only_where_a_sign_test_rejects(queries, significant):
     # docs/skill-sensitivity.md: five queries that all move alike give an exact sign-test p of 0.0625 (#2115 review)
     base = [_row(f"q{i}", correct=True) for i in range(queries)]
     arm = [_row(f"q{i}", correct=False) for i in range(queries)]
     result = paired_delta(base, arm)
-    assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, significant)
+    assert (result["ci_low"], result["ci_high"], result["significant"]) == (None, None, significant)
 
 
 def _rate_rows(hits, attempts):
@@ -431,7 +433,8 @@ def test_a_sentence_with_no_effect_is_held_at_95_percent_and_significant_at_5():
     seeds = range(1000, 3000)
     results = [paired_delta(*_no_effect_rows(seed, queries=5, repeats=3), seed=seed) for seed in seeds]
     two_se = 2 * (0.95 * 0.05 / len(seeds)) ** 0.5
-    assert sum(r["ci_low"] <= 0 <= r["ci_high"] for r in results) / len(seeds) >= 0.95 - two_se
+    held = [(r["ci_low"] is None or r["ci_low"] <= 0) and (r["ci_high"] is None or 0 <= r["ci_high"]) for r in results]
+    assert sum(held) / len(seeds) >= 0.95 - two_se
     assert sum(r["significant"] for r in results) / len(seeds) <= 0.05 + two_se
 
 
@@ -558,6 +561,26 @@ def test_the_command_writes_the_sensitivity_record(tmp_path, monkeypatch, capsys
     assert saved["sensitivity"]["sentences"][KEY_SENTENCE]["delta"] == -1.0
     assert saved["field"]["competitors"] == ["rival-a", "rival-b"]
     assert "sentence" in capsys.readouterr().out
+
+
+def test_the_summary_prints_open_ends_and_says_what_the_star_means(tmp_path, monkeypatch, capsys):
+    # docs/skill-sensitivity.md: every query moving alike saves null ends and prints [open] (#2114)
+    monkeypatch.setattr(novelty_cost, "client", lambda model, provider, role, args: _client())
+    artifact, competitors, queries = _field(tmp_path)
+    six = tmp_path / "six.json"
+    six.write_text(json.dumps(QUERIES + ["the merge request check failed", "merge request CI is red", "a red merge request"]),
+                   encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(six), "--model", "selector-m", "--out", str(out))
+    args.func(args)
+    key = json.loads(out.read_text(encoding="utf-8"))["sensitivity"]["sentences"][KEY_SENTENCE]
+    assert (key["delta"], key["ci_low"], key["ci_high"], key["significant"]) == (-1.0, None, None, True)
+    printed = capsys.readouterr().out
+    assert re.search(rf"(?m)^ +{KEY_SENTENCE} +-1\.000 \[open\]  \* +Use when CI fails", printed)
+    assert re.search(r"(?m)^ +0 +\+0\.000 \[open\] +Triage", printed)
+    assert ("* = significant: the interval excludes 0 on 5+ queries, or, with [open] ends, "
+            "all 6+ queries moved the same way") in printed
 
 
 @pytest.mark.parametrize("failed_repeats", [1, 2])

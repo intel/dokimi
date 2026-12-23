@@ -682,7 +682,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
-    ("scorecard", "build"),
+    ("scorecard", "build"), ("scorecard", "import-sandbox"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
     ("skill", "capture-help"), ("skill", "drift"),
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.

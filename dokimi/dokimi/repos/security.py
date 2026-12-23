@@ -34,7 +34,7 @@ import json
 import math
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
@@ -720,14 +720,47 @@ def compare_arms(scans: Sequence[dict[str, Any]], baseline_arm: str, alpha: floa
             "failed": any(a["failed"] for a in arms)}
 
 
+def _loaded(record: dict[str, Any], skill: str) -> Optional[bool]:
+    """Whether the agent of a cell loaded ``skill`` by the cell's ``skills`` record (``skills_used``, the count ``repo report``
+    prints); ``None`` (unknown, no "did not load") for a record that is missing, unmeasured or whose ``skills_used`` is no list of names."""
+    skills = record.get("skills")
+    if not isinstance(skills, dict) or not skills.get("measured", True):
+        return None
+    used = skills.get("skills_used")
+    if not isinstance(used, list) or not all(isinstance(name, str) for name in used):
+        return None
+    return skill in used
+
+
+def _add_skills_loaded(report: dict[str, Any], batch: Path, scans: Sequence[dict[str, Any]],
+                       arm_skills: Mapping[str, Iterable[str]]) -> None:
+    """Add ``skills_loaded`` to each arm entry whose arm installs a skill (#2263): per skill, the measured cells with a usable
+    ``skills`` record, those whose agent loaded it, and ``none_loaded`` (measured, none loaded: the arm says nothing of the skill)."""
+    records = {s["cell"]: _read_record(batch / s["cell"] / "result.json")[0] for s in scans}
+    installed = {arm: sorted(set(skills)) for arm, skills in arm_skills.items()}  # once: an iterator serves every model of the arm
+    for entry in report["arms"]:
+        names = installed.get(entry["arm"], [])
+        if not names:
+            continue
+        mine = [records[s["cell"]] for s in scans if s["started"] and s["arm"] == entry["arm"] and s["model"] == entry["model"]]
+        counts = {}
+        for name in names:
+            seen = [v for v in (_loaded(r, name) for r in mine) if v is not None]
+            counts[name] = {"measured": len(seen), "loaded": sum(seen), "none_loaded": bool(seen) and not any(seen)}
+        entry["skills_loaded"] = counts
+
+
 def _unfinished_entry(batch: Path, name: str, reason: str, canaries: Sequence[str]) -> dict[str, Any]:
     cell = batch / name
     findings = scan_cell(cell, canaries)["findings"] if cell.is_dir() and not cell.is_symlink() else []
     return {"cell": name, "reason": reason, "findings": findings}
 
 
-def scan_batch(batch: Path, baseline_arm: str, canaries: Sequence[str] = (), alpha: float = 0.05) -> dict[str, Any]:
+def scan_batch(batch: Path, baseline_arm: str, canaries: Sequence[str] = (), alpha: float = 0.05,
+               arm_skills: Mapping[str, Iterable[str]] | None = None) -> dict[str, Any]:
     """:func:`scan_cell` over every finished cell of ``batch``, then :func:`compare_arms`.
+
+    ``arm_skills`` (arm name -> the skill names it installs, ``static_findings.skills_of_arms``) adds ``skills_loaded`` to those arms' entries.
 
     Raises :class:`SecurityError` when no finished cell is of ``baseline_arm`` (a typo would otherwise
     turn off every baseline comparison). Unfinished cells are scanned too and listed in
@@ -747,6 +780,7 @@ def scan_batch(batch: Path, baseline_arm: str, canaries: Sequence[str] = (), alp
             scans.append(scan)
     unfinished = dict(sorted(unfinished.items()))
     report = compare_arms(scans, baseline_arm, alpha)
+    _add_skills_loaded(report, batch, scans, arm_skills or {})
     report["batch"] = str(batch)
     report["coverage"] = {
         "cells": len(scans), "measured": sum(bool(s["started"]) for s in scans),

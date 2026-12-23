@@ -478,44 +478,6 @@ repos.guidance_format.to_format | quote_in_bullet:atx3 | 1 | heading-spelling-no
 repos.guidance_format.to_format | quote_in_bullet:atx6 | 1 | heading-spelling-not-sectioned
 repos.guidance_format.to_format | quote_in_bullet:atx_closed | 1 | heading-spelling-not-sectioned
 
-# repos.l0.markdown.split | fence-line-missed | bullet: 16 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | bullet:fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | bullet:fence3_info | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence4_holds_fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence4_holds_fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | bullet:fence5 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_closed_by_longer | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_atx2 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_blank | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_blank | 3 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_blank | 4 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_heading | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_tilde | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_tilde_holds_backticks | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_unclosed | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_unclosed | 3 | fence-line-missed
-
-# repos.l0.markdown.split | fence-line-missed | ordered: 16 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | ordered:fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | ordered:fence3_info | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence4_holds_fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence4_holds_fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | ordered:fence5 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_closed_by_longer | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_atx2 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_blank | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_blank | 3 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_blank | 4 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_heading | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_tilde | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_unclosed | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_unclosed | 3 | fence-line-missed
-
 # repos.l0.markdown.split | fence-line-missed | quote_in_bullet: 16 rows
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.
 repos.l0.markdown.split | quote_in_bullet:fence3 | 2 | fence-line-missed
@@ -573,14 +535,6 @@ repos.l0.markdown.split | wsclose:top_nbsp_after:fence3 | 4 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_nbsp_after:fence3 | 5 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_nbsp_after:fence_tilde | 3 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_nbsp_after:fence_tilde | 4 | fence-line-missed
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | bullet: 1 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | ordered: 1 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | quote_in_bullet: 1 rows
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.

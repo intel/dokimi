@@ -369,8 +369,9 @@ def run_checklist(
 def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:
     """question_id -> required points, and the ids of the ``expected_outcome: ask`` questions.
 
-    A record that is not an object is an ``InputError`` naming ``path`` and its index (docs/quickstart.md "Exit
-    codes": a malformed input file exits 2), as ``eval questions analyze`` refuses one.
+    A record that is not an object, or whose id is not a string or a whole number (``questions.v1``), is an
+    ``InputError`` naming ``path`` and its index (docs/quickstart.md "Exit codes": a malformed input file exits 2),
+    as ``eval questions analyze`` refuses one.
     """
     from dokimi.questions.artifact import load_questions
 
@@ -378,6 +379,10 @@ def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise InputError(f"--questions {path}: question {index} is {JSON_TYPES[type(record)]}, not an object")
+        qid = question_id(record)
+        if not (isinstance(qid, str) or type(qid) is int or (type(qid) is float and qid.is_integer())):  # load_questions numbered a record with no id
+            what = "a number that is not whole" if type(qid) is float else JSON_TYPES[type(qid)]
+            raise InputError(f"--questions {path}: question {index} has an id that is {what}, not a string or a whole number")
     # Only ids, points and outcomes are read here, so a record without question text is no fault.
     questions = [q for q in records if question_id(q) is not None]  # mutation-ok[drop-filter]: load_questions numbers a record with no id, so every one has an id
     return ({question_id(q): points_of(q) for q in questions},

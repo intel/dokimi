@@ -13,7 +13,7 @@ import pytest
 from dokimi.repos.compare import compare, format_compare
 from dokimi.repos.events import convert
 from dokimi.repos.report import format_report, summarize, unmeasured_note
-from dokimi.repos.uptake import arm_uptake, mcp_servers
+from dokimi.repos.uptake import arm_uptake, base_servers, mcp_servers
 from dokimi.repos.workspace import parse_arm
 from repo_eval_fixture import cli_parser
 from test_repo_arms import setup, toy, _prep  # noqa: F401  # fixtures
@@ -168,6 +168,26 @@ def test_prep_records_as_added_a_file_gitignore_hides_not_a_file_the_patch_chang
 def test_a_mcp_json_the_patch_did_not_write_names_no_server(tmp_path):
     (tmp_path / ".mcp.json").write_text('{"mcpServers": {"from-base": {}}}')
     assert mcp_servers(tmp_path, ["tools/fmt"]) == [] and mcp_servers(tmp_path, [".mcp.json"]) == ["from-base"]
+
+
+@pytest.mark.parametrize("text", ["[" * 200000 + "]" * 200000, '{"mcpServers": {"a": ' + "9" * 5000 + "}}"],
+                         ids=["nested past the recursion limit", "integer past the digit limit"])
+def test_a_mcp_json_text_the_parser_refuses_with_a_plain_error_names_no_server(text):
+    assert base_servers(text) == set()
+
+
+@pytest.fixture
+def deep_mcp_base(tmp_path):
+    """Written before ``toy`` makes its repository, so the task's base commit holds a deeply nested ``.mcp.json``."""
+    (tmp_path / "toy").mkdir()
+    (tmp_path / "toy" / ".mcp.json").write_text("[" * 200000 + "]" * 200000)
+
+
+def test_prep_of_an_arm_over_a_deeply_nested_base_mcp_json_declares_no_base_server(deep_mcp_base, toy):  # noqa: F811 - the toy fixture is imported from test_repo_arms, as the tests above do
+    patch = toy["tmp"] / "kit.diff"
+    patch.write_text(FILE_ONLY_PATCH)
+    meta, _ = _prep(toy, parse_arm(f"patch:{patch}"))
+    assert meta["arm_patch"]["added"] == ["tools/fmt"] and meta["arm_patch"]["mcp_servers"] == []
 
 
 def _run(s, batch, *arms, model="m-1"):

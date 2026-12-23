@@ -502,6 +502,26 @@ def test_discovery_gap_no_scored_cells_differs_from_different_attempted():
     assert "— (arms ran or lost different cells)" not in md_err
 
 
+def test_the_answer_detail_shows_the_self_report_and_turns_of_a_cells_solver_json(tmp_path):
+    cell = tmp_path / "cell"
+    cell.mkdir()
+    (cell / "solver.json").write_text('{"result": "all tests pass, done", "num_turns": 7}', encoding="utf-8")
+    data = _artifact()
+    data["results"][0]["output_dir"] = str(cell)
+    detail = render_task_runs_report(data).split("## Per-cell answer detail")[1]
+    row = next(line for line in detail.split("\n") if "all tests pass, done" in line)
+    assert "| 7 |" in row and "❌ ⚠️" in row  # turns, and a failed cell whose model claimed to be done
+
+
+def test_the_answer_detail_goes_on_without_a_solver_json_that_is_not_json(tmp_path):
+    cell = tmp_path / "cell"
+    cell.mkdir()
+    (cell / "solver.json").write_text("{not json", encoding="utf-8")
+    data = _artifact()
+    data["results"][0]["output_dir"] = str(cell)
+    assert "## Per-cell answer detail" in render_task_runs_report(data)
+
+
 def test_a_flag_in_a_discovery_rate_cell_prints_a_dash_not_100_percent():
     """bool is an int: a rate stored as ``true`` must not read as 100% in the discovery table."""
     data = _gap_data((0, 1), (), ())
