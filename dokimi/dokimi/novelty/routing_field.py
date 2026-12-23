@@ -52,11 +52,10 @@ def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
     """Refuse a competitor field in which selection is not a measurement.
 
     A skill at another path can compete when its visible card differs from the gold card.
-    Distinct files with identical cards give the selector no way to identify the gold one.
+    The selector cannot distinguish any two files with identical visible cards.
 
     Raises:
-        RoutingInputError: No competitors, the gold file or an identical card among the
-            competitors, or a competitor file given twice.
+        RoutingInputError: No competitors, a file given twice, or indistinguishable cards.
     """
     if not competitors:
         raise RoutingInputError(
@@ -81,4 +80,13 @@ def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
         raise RoutingInputError(
             f"`{gold.name}` has an identical routing card in --competitors; the selector only sees "
             "the name and description. Drop that competitor or give it a distinct description."
+        )
+
+    cards = Counter(candidate.card for candidate in competitors)
+    repeated_cards = sorted({candidate.name for candidate in competitors if cards[candidate.card] > 1})
+    if repeated_cards:
+        names = ", ".join(f"`{name}`" for name in repeated_cards)
+        raise RoutingInputError(
+            f"--competitors gives {names} an identical routing card; the selector only sees "
+            "the name and description. Keep one file per card or give each a distinct description."
         )

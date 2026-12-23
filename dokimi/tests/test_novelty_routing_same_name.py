@@ -48,6 +48,14 @@ def test_a_competitor_with_the_same_visible_card_is_refused():
         check_field(gold, [TBB, copy])
 
 
+def test_competitors_with_the_same_visible_card_are_refused():
+    first = Candidate("csv", "Read a CSV file", path="/a/csv/SKILL.md")
+    second = Candidate("csv", "Read a CSV file", path="/b/csv/SKILL.md")
+    with pytest.raises(RoutingInputError, match="identical routing card"):
+        check_field(TBB, [first, second])
+    check_field(TBB, [first, Candidate("csv", "Write a CSV file", path=second.path)])
+
+
 def _copy_of(root, description):
     """A SKILL.md named ``a`` under ``root``: two of these are two copies of one skill name."""
     root.mkdir(parents=True)
