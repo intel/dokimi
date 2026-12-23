@@ -613,7 +613,7 @@ repos.l0.markdown.split | wsnested:tab_second_line:fence3 | 3 | fence-line-misse
 repos.l0.markdown.split | wsnested:tab_second_line:fence_tilde | 2 | fence-line-missed
 
 # repos.l0.markdown.split | fence-line-missed | wsclose_top_closer: 12 rows
-# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more closes one.
+# kept: a top-level run closes a fence at any indentation: the four-column rule for a closer is for a quote only, so a run indented four columns or more closes one. A run that opens one is checked against the mask (`markdown_masks.blanked`, tests/test_repo_l0_markdown_quotes.py, test_a_top_level_run_indented_four_columns_is_indented_code_too); inside a fence the mask blanks nothing.
 repos.l0.markdown.split | wsclose:top_space2_tab:fence3 | 4 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_space2_tab:fence3 | 5 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_space2_tab:fence_tilde | 3 | fence-line-missed
@@ -653,27 +653,6 @@ repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 4 | not-fenced-r
 # repos.l0.markdown.split | not-fenced-read-as-fenced | quote_in_bullet: 1 rows
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.
 repos.l0.markdown.split | quote_in_bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | pair: 3 rows
-# kept: an HTML block is not modelled: a line right after an HTML tag line is read as Markdown.
-repos.l0.markdown.split | pair:html_div+fence3:adjacent | 5 | not-fenced-read-as-fenced
-repos.l0.markdown.split | pair:html_div+fence3:adjacent | 6 | not-fenced-read-as-fenced
-repos.l0.markdown.split | pair:html_div+fence_tilde:adjacent | 5 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_run: 12 rows
-# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more opens a fence.
-repos.l0.markdown.split | wsindent:space1_tab:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space1_tab:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space1_tab:fence_tilde | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space3_tab:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space3_tab:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space3_tab:fence_tilde | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space4:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space4:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space4:fence_tilde | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:tab:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:tab:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:tab:fence_tilde | 2 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_nbsp: 3 rows
 # kept: `_FENCE_RE` in dokimi/repos/l0/markdown.py starts with `^\s*`, and `\s` matches a non-breaking space (NBSP, U+00A0), so a fence run after one opens a fence; CommonMark does not take an NBSP as whitespace. Decided in #1812.

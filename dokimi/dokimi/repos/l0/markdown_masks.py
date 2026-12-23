@@ -89,6 +89,12 @@ def _blank(chars: list[str], offsets: Iterable[int]) -> None:
             chars[i] = _BLANK[k % 2]
 
 
+def blanked(shown: str) -> bool:
+    """Whether a line of :func:`masked` text is blanked whole, as a line of indented code or of an HTML block is (a line
+    that holds only blanking characters or nothing reads so too: it holds no code fence either)."""
+    return not shown.strip(_BLANK)
+
+
 def masked(text: str) -> str:
     """``text`` with the code ``split`` must not read blanked, of the same length and with the same line ends."""
     lines = markdown_blocks.lines(text)

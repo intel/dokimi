@@ -57,6 +57,17 @@ def test_indented_code_holds_no_link_and_no_path(capsys, tmp_path, text):
     assert code == 0
 
 
+def test_a_fence_indented_four_columns_is_indented_code_and_opens_no_fence(capsys, tmp_path):
+    """#2245: a ``` line indented four columns after a blank line is indented code, so it opens no fence that would hold
+    the rest of the file; one under a list item, in the item's content, still opens one."""
+    text = "Text\n\n    ```\n    rm -rf build\n\nSee [x](docs/missing.md) and `docs/missing.md`.\n"
+    assert split(text).fences == []
+    claims, code = _scan(capsys, tmp_path, text)
+    assert claims == [(6, "link", "docs/missing.md", "fail"), (6, "path", "docs/missing.md", "fail")]
+    assert code == 1
+    assert [(f.line, f.lang) for f in split("- An item.\n\n    ```bash\n    make\n    ```\n").fences] == [(3, "bash")]
+
+
 @pytest.mark.parametrize("text", [
     "Read `[x](docs/missing.md)`.",
     "Read ``[x](docs/missing.md)``.",
