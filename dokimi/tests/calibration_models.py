@@ -25,6 +25,7 @@ from dokimi.novelty.controls import clustered_ci, control_fields
 from dokimi.novelty.retest import retest_summary
 from dokimi.novelty.sensitivity import paired_delta
 from dokimi.repos import security
+from dokimi.repos.compare import sign_flip_summary
 
 Params = Mapping[str, Any]
 Draw = Callable[[Params, int], Optional[bool]]
@@ -117,6 +118,15 @@ def draw_pass_fail_interval(p: Params, seed: int) -> Optional[bool]:
     t, c = task_rates(rng_of("sfb", p, seed), p)
     ex = stats.paired_test(t, c, seed=seed)["exact"]
     return covers(ex["ci_lo"], ex["ci_hi"], logit_delta(p["base"], p["effect"]))
+
+
+def draw_gate_runs_interval(p: Params, seed: int) -> Optional[bool]:
+    """A ``repo compare`` gate row of ``runs`` cells a task and arm: its unrounded interval holds the population delta."""
+    t, c = task_rates(rng_of("sfb", p, seed), p)
+    pairs = [{"task": f"t{i}", "baseline": b, "treatment": a, "delta": a - b, "n_baseline": p["runs"],
+              "n_treatment": p["runs"]} for i, (a, b) in enumerate(zip(t, c, strict=True))]
+    d = sign_flip_summary(pairs, "gate", seed=seed, exact=True)["delta"]
+    return covers(d["lo"], d["hi"], logit_delta(p["base"], p["effect"]))
 
 
 def draw_holm_family(p: Params, seed: int) -> bool:
@@ -336,9 +346,9 @@ def draw_degraded_within_noise(p: Params, seed: int) -> bool:
     return novelty_controls(p, seed)["degraded_within_noise"] is False
 
 
-def draw_added_net_of_noise(p: Params, seed: int) -> bool:
-    """``added_net_of_noise`` above 0.05, which reads as a gain of a few points beyond noise."""
-    return novelty_controls(p, seed)["added_net_of_noise"] > 0.05
+def draw_added_beyond_noise(p: Params, seed: int) -> bool:
+    """The gain is called beyond noise (``added_beyond_noise`` True), the reading the docs give the field (#2116)."""
+    return novelty_controls(p, seed)["added_beyond_noise"] is True
 
 
 def draw_sprt(p: Params, seed: int) -> bool:

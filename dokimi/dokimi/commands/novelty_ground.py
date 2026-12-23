@@ -9,8 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from dokimi.artifacts import checked_if_stamped
-from dokimi.files import InputError, read_json_input
+from dokimi.files import InputError
 
 
 def _refuse_bad_sources(tools: list[str], headers: list[str], libraries: list[str],
@@ -40,15 +39,14 @@ def _describe(check: dict) -> str:
 def cmd_novelty_ground(args: argparse.Namespace) -> None:
     """Write ``identifiers`` vetoes from each ``--tool``'s ``--help`` and each source's names."""
     from dokimi.atomic_write import write_text_atomic
-    from dokimi.novelty.atoms import load_atoms_record
+    from dokimi.commands.novelty_view_inputs import load_checked_atoms
     from dokimi.novelty.grounding import add_checks, help_text, identifiers_check, verify_keys
     from dokimi.novelty.symbols import symbols_check
 
     tools, headers = list(args.tool or []), list(args.header or [])
     libraries, prefixes = list(args.shared_lib or []), list(args.prefix or [])
     _refuse_bad_sources(tools, headers, libraries, prefixes, args.tool_version)
-    checked_if_stamped("novelty_atoms", read_json_input(args.atoms), args.atoms, flag="--atoms")  # before the atoms reader
-    _, _, data = load_atoms_record(args.atoms)
+    _, _, data = load_checked_atoms(args.atoms)  # one read: a pipe given as --atoms is drained by the first
     checks = [identifiers_check(tool, help_text(tool), version=args.tool_version) for tool in tools]
     if headers or libraries:
         checks.append(symbols_check(prefixes, headers, libraries))

@@ -436,8 +436,13 @@ Tango's in at least 97% from 2 to 30 pairs
 so it can exclude 0 where p is 0.05 or more; p and the Holm correction still
 give the verdict. Values in thirds or halves are not pass/fail and keep the
 inversion: over the mean pass rate of 3 runs a pair, that interval is not a 95%
-interval when few pairs change (90% to 97% coverage with an effect at 8 to 30
-pairs in a simulation). `ci_method` is `sign_flip_inversion` otherwise; an
+interval when few pairs change (in 2,000 simulated arms a cell, 90.1% coverage
+with an effect at 12 pairs near a pass rate of 0.9 and 93.1% near 0.5; over 2,
+3 and 5 runs at 8 to 30 pairs, short of 94.03% in 10 of 36 cells, 92.0% at 12
+pairs over 5 runs). An arm does not record how many runs a value pools, so it cannot
+take the interval a `repo compare` gate row of several cells a task takes
+(`tango_score_clustered`, which covers at least 96.0% of those cells,
+[#2118](https://github.com/intel/dokimi/issues/2118)). `ci_method` is `sign_flip_inversion` otherwise; an
 `arms.json` written before this method holds `student_t`, `percentile_bootstrap`
 or `degenerate` there, and `p_ttest` (with `p_wilcoxon`, `n_wilcoxon`) instead of
 `p`, and the report still renders it.
@@ -463,6 +468,22 @@ not answer that question — the baselines drift between runs. The tie rule abov
 applies to the contrast with the largest of the question's four scores as its
 value (AB = 1e-300 with A, B and baseline all zero is a change), and to each arm
 delta with the larger score of its pair.
+
+On pass/fail scores the contrast's interval, the inversion of its sign-flip
+test, is not a 95% interval near a pass rate of 0 or 1 at few questions,
+where the contrasts are mostly ties and one-sided. In 2,000 simulated runs a
+cell (seeds 1000..2999; a question's pass logit the base's plus N(0, 1.5), one
+run a question and arm, A and B each +1 on the logit and A+B +2), it covered
+the true contrast in 82.0% at 8 questions near a pass rate of 0.9, 85.7% at 12,
+92.0% at 20 and 94.0% at 30, 89.0% at 8 near 0.1 and 91.3% at 8 near 0.5; in
+94.5% to 96.3% of the other cells with that effect, and in 97.4% to 100% of
+every cell without one. None of the intervals tried holds every cell either (a
+Student-t over the contrasts covers 85.7% and 91.6% at 8 and 12 questions near
+0.9; score and empirical-likelihood intervals 51.6% to 62.7% at 8), so the
+inversion stays ([#2119](https://github.com/intel/dokimi/issues/2119)). Read
+`significant` there, which the sign-flip p decides (true in at most 2.6% of
+those runs without an effect), and not whether the interval excludes 0; the
+report's interaction table says so above it.
 
 Scores whose paired difference or interaction contrast leaves the float range are
 refused by the statistics. The run is still saved: `summary.significance_error` or
@@ -658,11 +679,11 @@ under several judges (absolute, and with `--grounded` against each question's
 measures, and labels each arm `CONSISTENT ±`, `LEANING ±`, `JUDGE-DEPENDENT` or
 `NO DETECTABLE EFFECT`, on Holm-adjusted p over the measures that vote, or
 `NOT MEASURED` when no voting measure compared a single question (every call
-errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm. A
+errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm.
 A `--judge` that leaves answers unscored prints how many and its first
-error, which the report keeps under `unscored`; one that scored none of its
-answers exits 1 once the report is written, with or without `--strict`, as
-`eval score pairwise` does when every comparison fails (a run failure, not bad input). With
+error, which the report keeps under `unscored`, and exits 1 once the report is
+written, with or without `--strict` (so `--strict`'s 3 and 4 are not reached): a lost call is a run failure, not bad input,
+as it is for `eval score pairwise` and the other judge leaves (see "Exit codes" in the quickstart). With
 `--validity` reports, a judge that failed its gate is shown but does not vote
 (its grounded and checklist measures included, in any context);
 `--require-validated` leaves only judges that passed. The stored measure is
@@ -701,7 +722,8 @@ rewrite moves it on the same pairs: a paired sign test against the original
 prompt, Holm-adjusted over every rewrite and variant. Re-draws of the original
 are shown as a noise floor but do not decide the flag. A condition with no
 scored pair (every call errored) is reported NOT MEASURED, not as "no rewrite
-moves anything", and `--strict` exits 1 on it. Use at least 30 bases; at
+moves anything", and `--strict` exits 1 on it. A run that lost a pair exits 1
+once its report is saved, with or without `--strict`. Use at least 30 bases; at
 20 bases only a large wording effect is detectable.
 
 `eval score checklist` asks, per expected topic and in both polarities, whether the
