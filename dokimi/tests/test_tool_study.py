@@ -380,11 +380,13 @@ def test_compare_with_unchanged_repeat_and_improvement_check(capsys, tmp_path):
     assert invoke(capsys, *strict, code=1)["data"]["against_repeat"]["status"] == "regression"
 
 
-def _native(batch, harness, events, *, arm="raw", status="graded", **agent):
-    cell = batch / arm
+def _native(batch, harness, events, *, arm="raw", status="graded", cell_name=None,
+            task="first", model_resolved=None, **agent):
+    cell = batch / (cell_name or arm)
     cell.mkdir()
     run = dict(timed_out=False, over_budget=False, is_error=False, cost_usd=0, num_turns=2)
-    record = dict(arm=arm, harness=harness, task="first", family="shared", rep=1, model="test", score_task=False,
+    record = dict(arm=arm, harness=harness, task=task, family="shared", rep=1, model="test", score_task=False,
+                  model_resolved=model_resolved,
                   grade=dict(success=False, status=status, score=None), agent={**run, **agent})
     (cell / "result.json").write_text(json.dumps(record))
     (cell / "events.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events))
@@ -544,6 +546,24 @@ def test_native_grades_and_no_tool_completion(tmp_path):
     ]:
         _native(tmp_path, "codex", [dict(kind="turn")], arm=name, status=status, **agent)
         assert collect(tmp_path, name, "lookup", [0])["rows"][0]["passed"] is passed
+
+
+@pytest.mark.parametrize("events", [[], [dict(kind="result")]])
+def test_collect_leaves_an_agent_outage_in_an_otherwise_comparable_arm(tmp_path, capsys, events):
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    for arm in ("base", "edit"):
+        _native(batch, "claude-code", [dict(kind="turn")], arm=arm, cell_name=f"{arm}-2",
+                task="second", model_resolved=["observed-model"])
+    _native(batch, "claude-code", [dict(kind="turn")], arm="base", model_resolved=["observed-model"])
+    _native(batch, "claude-code", events, arm="edit", num_turns=0, is_error=True)
+    paths = [tmp_path / f"{arm}.json" for arm in ("base", "edit")]
+    for path in paths:
+        invoke(capsys, "collect", batch, "--arm", path.stem, "--operation", "lookup", "--out", path)
+    outage = next(row for row in load(str(paths[1]))["rows"] if row["task"] == "first")
+    assert outage["invalid_reason"] == "agent outage" and outage["passed"] is None
+    data = invoke(capsys, "compare", "--baseline", paths[0], "--candidate", paths[1], "--check", code=3)["data"]
+    assert data["pairs"] == 1 and data["ungraded"] == [["first", "test", 1]]
 
 
 def test_no_substitution_needs_no_error_type_and_shared_violation_fails():

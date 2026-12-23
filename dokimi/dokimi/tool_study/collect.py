@@ -147,8 +147,8 @@ def _invalid_reason(cell: dict, path: Path) -> str | None:
     return None
 
 
-def _empty_completion(harness: str, cell: dict, reason: str | None) -> bool:
-    if harness != "copilot-json" or reason:
+def _empty_completion(harness: str, cell: dict) -> bool:
+    if harness != "copilot-json":
         return False
     process = cell.get("process")
     calls = process.get("tool_calls") if isinstance(process, dict) else None
@@ -167,7 +167,7 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format:
     if cell["score_task"]:
         raise InputError(f"{path}: expected a gate task")
     reason = _invalid_reason(cell, path) or ("trace error" if invalid_identifiers else None)
-    if not events and not invalid_identifiers and not _empty_completion(harness, cell, reason):
+    if not events and reason is None and not _empty_completion(harness, cell):
         raise InputError(f"{path}: no events")
     passed = False if grade["status"] == "grader_failure" else grade["success"]
     prompts: list = [e.get("prompt_tokens") for e in events if e["kind"] == "turn" and not e.get("agent")]
@@ -196,7 +196,7 @@ def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_forma
     if not rows:
         raise InputError(f"{batch}: no cells for {arm}")
     executions = sorted({json.dumps([c.get(k) for k in ("model", "model_resolved", "harness", "harness_version")])
-                         for c in selected})
+                         for c, row in zip(selected, rows, strict=True) if row.get("invalid_reason") != "agent outage"})
     return checked({"schema_version": "tool_study.v1", "variant": arm,
                     "protocol": json.dumps([operation, sorted(codes), executions, trace_format]),
                     "interface": "mcp" if operation.startswith("mcp__") else "cli", "rows": rows})
