@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""context subcommand group: what an agent's context window held during a run."""
+"""trace subcommand group: what an agent's context window held during a run."""
 
 from __future__ import annotations
 
@@ -9,39 +9,100 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from dokimi import markdown_cell
 from dokimi.cli_types import non_negative_int, unit_interval
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError, refuse_device
 
+if TYPE_CHECKING:
+    from dokimi.context import ContextTrace
+
+
+_TRACE_COMPARE_EXAMPLE = 'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json'
+_TRACE_CALLS_EXAMPLE = "dokimi trace inspect A.jsonl --calls --json"
+_TRACE_WINDOW_EXAMPLE = "dokimi trace inspect A.jsonl --window 128000 --json"
+
 
 def cmd_context_trace(args: argparse.Namespace) -> None:
     """Per-call prompt size, peak, compactions and tool-output weight of one or more traces."""
-    from dokimi import cli_output
+    if args.summary:
+        _print_trace_summary(args)
+    else:
+        _print_trace_details(args)
+
+
+def _read_context_trace(name: str) -> ContextTrace | None:
     from dokimi.context import TraceError, read_trace
+
+    try:
+        trace = read_trace(Path(name))
+    except TraceError as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return None
+    for problem in trace.errors:
+        print(f"warning: {name}: {problem}", file=sys.stderr)
+    return trace
+
+
+def _print_trace_summary(args: argparse.Namespace) -> None:
+    """Print the complete batch and use the exit codes documented in docs/context-window.md."""
+    from dokimi import cli_output
+    from dokimi.artifacts import stamp
+
+    if not args.json:
+        raise InputError(f"--summary requires --json. Compare with: {_TRACE_COMPARE_EXAMPLE}")
+    if args.calls or args.window is not None:
+        example = _TRACE_WINDOW_EXAMPLE if args.window is not None else _TRACE_CALLS_EXAMPLE
+        raise InputError(f"--summary cannot be combined with --calls or --window. Use: {example}")
+
+    rows = [_trace_summary_row(name) for name in args.traces]
+    partial = any(row["status"] != "ok" for row in rows)
+    cli_output.emit_leaf("trace inspect", stamp("context_trace_summary", {"traces": rows}),
+                         status="partial" if partial else "complete",
+                         reason="one or more traces lack complete usage" if partial else None)
+    if partial:
+        sys.exit(EXIT_FAILURE)
+
+
+def _trace_summary_row(name: str) -> dict[str, str | int | None]:
+    trace = _read_context_trace(name)
+    if trace is None:
+        return {
+            "path": name, "status": "invalid", "main_calls": None, "peak_prompt_tokens": None,
+            "total_prompt_tokens": None, "subagent_calls": None, "compactions": None,
+        }
+    counts = trace.prompt_summary()
+    unknown_prompt = bool(counts["main_calls"]) and counts["total_prompt_tokens"] is None
+    if unknown_prompt:
+        print(f"warning: {name}: one or more main-thread calls have unknown prompt size", file=sys.stderr)
+    if trace.errors or unknown_prompt:
+        status = "partial"
+    else:
+        status = "ok" if counts["main_calls"] else "no_usage"
+    return {"path": name, "status": status, **counts}
+
+
+def _print_trace_details(args: argparse.Namespace) -> None:
+    from dokimi import cli_output
 
     rows, failed, skipped = [], False, False
     for name in args.traces:
-        try:
-            trace = read_trace(Path(name))
-        except TraceError as exc:  # report it, and still print the traces that read
-            print(f"✗ {exc}", file=sys.stderr)
+        trace = _read_context_trace(name)
+        if trace is None:
             failed = True
             continue
-        for problem in trace.errors:
-            print(f"warning: {name}: {problem}", file=sys.stderr)
-            skipped = True
+        skipped |= bool(trace.errors)
         row = {"trace": name, **trace.summary(args.window)}
         if args.calls:
             row["per_call"] = trace.calls
             row["compaction_events"] = trace.compactions
         rows.append(row)
 
-    if not rows:  # nothing read is a bad input (exit 2), not a partial result
+    if not rows:  # nothing read is a bad input (exit 2) for trace inspect
         raise InputError("no trace could be read (see stderr)")
-    if args.json:  # always a list, one entry per trace that read
+    elif args.json:
         status = "partial" if failed or skipped else "complete"
         reason = ("one or more traces could not be read (see stderr)" if failed
                   else "lines of a trace were skipped (see stderr)" if skipped else None)
@@ -359,19 +420,28 @@ def _contract_text(contract: dict, runs: int) -> list[str]:
     return lines
 
 
-def register(sub, positive_int) -> None:
-    """Add the `trace` group (#94 M2: it was `context`): what a run's trace and sessions show."""
-    trace_p = sub.add_parser(
-        "trace",
-        help="What an agent's context window held during a run, read from its trace. No LLM call.",
-    )
-    trace_sub = trace_p.add_subparsers(dest="trace_cmd", required=True)
-
-    inspect_p = trace_sub.add_parser(
+def _register_trace_inspect(sub, positive_int) -> None:
+    inspect_p = sub.add_parser(
         "inspect",
         help="Prompt size at every model call of a Claude Code stream-json trace: what start-up "
         "loaded, how the history grew, compactions, which tool results weighed most, failed and "
         "repeated tool calls. Several traces print as one comparison table.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            f"Compare peak and total: {_TRACE_COMPARE_EXAMPLE}\n"
+            "  Read data.traces[].peak_prompt_tokens, total_prompt_tokens, main_calls and status.\n"
+            f"Window fill:           {_TRACE_WINDOW_EXAMPLE}\n"
+            "  Read peak_prompt_tokens and peak_fill (a fraction) in data[]; use your window size.\n"
+            f"Calls and compaction:  {_TRACE_CALLS_EXAMPLE}\n"
+            "  Read per_call and compaction_events in data[]. Main-thread calls have agent: null.\n\n"
+            "Reads Claude Code stream-json locally. Prompt tokens include fresh input,\n"
+            "cache writes and cache reads across compactions. Subagents count separately.\n"
+            "new_tokens measures fresh input and cache writes.\n\n"
+            "Summary writes a row per argument, in order, including repeats and missing paths.\n"
+            "Exit 0: all rows ok. Exit 1: full JSON on stdout; inspect row statuses and stderr.\n"
+            "A measured zero is 0. An unavailable prompt size is null.\n"
+            "--summary requires --json and conflicts with --calls and --window."
+        ),
     )
     inspect_p.add_argument("traces", nargs="+",
                            help="`claude -p --output-format stream-json --verbose` output files")
@@ -379,8 +449,20 @@ def register(sub, positive_int) -> None:
                            help="Context window of the model in tokens; adds the peak's fill fraction")
     inspect_p.add_argument("--calls", action="store_true",
                            help="Also give every call's token counts and every compaction event")
-    inspect_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the summaries under data)")
+    inspect_p.add_argument("--summary", action="store_true",
+                           help="Put the compact context_trace_summary.v1 comparison under data (requires --json)")
+    inspect_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (trace results under data)")
     inspect_p.set_defaults(func=cmd_context_trace, emits_cli_output=True, cli_kind="trace inspect")
+
+
+def register(sub, positive_int) -> None:
+    """Add local analysis of Claude Code traces and sessions."""
+    trace_p = sub.add_parser(
+        "trace",
+        help="What an agent's context window held during a run, read from its trace. No LLM call.",
+    )
+    trace_sub = trace_p.add_subparsers(dest="trace_cmd", required=True)
+    _register_trace_inspect(trace_sub, positive_int)
 
     cons_p = trace_sub.add_parser(
         "consistency",
