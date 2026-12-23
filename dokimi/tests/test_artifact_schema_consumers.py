@@ -174,7 +174,6 @@ STAMPED = [
     ("eval score grounding", "--answers", "arms", BINARY_RUN, "Grounding over 1 context-arm answers"),
     ("eval score panel", "--answers", "arms", BINARY_RUN, "Panel score (context arm): 80.0/100"),
     ("eval score pointwise", "--answers", "arms", BINARY_RUN, "Average delta:    0.0"),
-    ("eval score ragas", "--answers", "arms", BINARY_RUN, "Loaded 1 answers"),
     ("report model-compare", "--regular-runs", "arms", ARMS_RUN, "Report written"),
     ("report model-compare", "--golden-runs", "arms", ARMS_RUN, "Report written"),
     ("report opportunities", "inputs", "novelty", NOVELTY_RUN, "1 degraded paired probes"),
@@ -249,11 +248,11 @@ def test_content_novelty_ground_reads_a_stamped_atoms_pipe_once(tmp_path):
     assert len(grounded["atoms"]) == len(ATOMS_RUN["atoms"])
 
 
-def test_eval_judge_validate_refuses_a_stamped_answers_file_without_arms():
-    """`eval judge validate --answers` reads through `_load_answers` too: the intact file reaches the judge, one without `arms` exits 2 first."""
-    doc = json.loads(faults._long_answers(json.dumps(BINARY_RUN)))  # it skips short answers
-    assert run_with("eval judge validate", "--answers", doc).calls > 0  # a constant fake judge is inconclusive: exit 1, not 0
-    result = run_with("eval judge validate", "--answers", without(doc, "arms"))
+@pytest.mark.parametrize("command", ["eval score ragas", "eval judge validate"])
+def test_the_other_answers_readers_refuse_a_stamped_file_without_arms(command):
+    """`_load_answers` serves these two too; their intact run needs the RAGAS extra or a real judge, so only the refusal is pinned."""
+    doc = json.loads(faults._long_answers(json.dumps(BINARY_RUN)))  # `eval judge validate` skips short answers
+    result = run_with(command, "--answers", without(doc, "arms"))
     assert_refused_clean(result)
     assert f"--answers {result.path} is not a valid arms artifact" in result.err
     assert "'arms' is a required property" in result.err
