@@ -82,12 +82,12 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self) -> None:  # noqa: N802 - http.server's name
-        length = int(self.headers.get("content-length", "0"))
+        length = int(self.headers.get("content-length", "0"))  # count-ok: the test double RecordingServer reads the header of a request its own test sends
         raw = self.rfile.read(length)
         server: "RecordingServer" = self.server  # type: ignore[assignment]
         record: dict[str, Any] = {"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}}
         try:
-            record["body"] = json.loads(raw.decode("utf-8"))
+            record["body"] = json.loads(raw.decode("utf-8"))  # digits-ok: a loopback test fixture whose client is the CLI under test
         except (UnicodeDecodeError, json.JSONDecodeError):
             record["body"] = None
         with server.lock:

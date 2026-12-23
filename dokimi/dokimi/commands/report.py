@@ -11,6 +11,7 @@ import os
 import sys
 from pathlib import Path
 from dokimi import cli_flags
+from dokimi.artifacts import checked_if_stamped
 from dokimi.commands._output import exit_on_rejected
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError, read_json_input
@@ -80,14 +81,14 @@ def cmd_report_model_compare(args: argparse.Namespace) -> None:
         for run_id, path in zip(run_ids, args.regular_runs, strict=True):
             with _human_stdout(args):
                 print(f"Loading {run_id} (regular): {path}")
-            regular_runs.append((run_id, load_run(path)))
+            regular_runs.append((run_id, checked_if_stamped("arms", load_run(path), path, flag="--regular-runs")))
 
     golden_runs = []
     if args.golden_runs:
         for run_id, path in zip(run_ids, args.golden_runs, strict=True):
             with _human_stdout(args):
                 print(f"Loading {run_id} (golden): {path}")
-            golden_runs.append((run_id, load_run(path)))
+            golden_runs.append((run_id, checked_if_stamped("arms", load_run(path), path, flag="--golden-runs")))
 
     # Consistency checks — hard errors abort, warnings go to stderr *and* into
     # the report body so a shared .md still carries them

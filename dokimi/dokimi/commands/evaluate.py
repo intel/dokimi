@@ -41,9 +41,16 @@ _warn_judge_independence = warn_judge_independence
 
 def _load_answers(path: str):
     """The answers artifact at ``path`` (read by dokimi/records.py); a RecordError (an InputError) if not."""
-    from dokimi.records import load
+    from dokimi.artifacts import checked_if_stamped
+    from dokimi.files import read_json_input
+    from dokimi.records import RecordError, read
 
-    return load(path, section="answers")
+    try:
+        data = read_json_input(path)
+    except InputError as exc:
+        raise RecordError(str(exc)) from exc
+    checked_if_stamped("arms", data, path, flag="--answers")  # a stamped file is the artifact it names
+    return read(data, source=str(path), section="answers")
 
 
 def _print_left_out(rows: list, valid: list) -> None:

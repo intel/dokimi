@@ -63,7 +63,11 @@ CI also holds a PR to:
   `def _raise(e): raise e` (`scripts/check_tree_walks.py`, `# walk-ok: <reason>`).
 - Catch `RecursionError` next to a `json`, `yaml` or `tomllib` parse inside a
   `try`, or read a JSON file with `dokimi.files.read_json_input`
-  (`scripts/check_deep_parse.py`, `# deep-ok: <reason>`).
+  (`scripts/check_deep_parse.py`, `# deep-ok: <reason>`). Catch `ValueError` there too when
+  the `try` names only the decode error (`JSONDecodeError`, `TOMLDecodeError`, `YAMLError`): an
+  integer of over 4300 digits raises a plain `ValueError`, which they do not catch (the same
+  script's second rule, `# digits-ok: <reason>`; its baseline `scripts/digit_limit_baseline.json`
+  only shrinks).
 - Read a count from a parsed harness or CLI result as a finite number of 0 or more
   (`harnesses/claude_json._count`), not `int(x)` (`scripts/check_count_reads.py`,
   `# count-ok: <reason>`, a baseline that only shrinks).
