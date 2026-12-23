@@ -20,7 +20,7 @@ def load_checked_atoms(path: str, *, flag: str = "--atoms"):
 
     data = read_json_input(path)
     checked_if_stamped("novelty_atoms", data, path, flag=flag)
-    return load_atoms_record(path, data)
+    return load_atoms_record(path, data=data)
 
 
 def load_view_inputs(novelty_path: str, atoms_path: str):
