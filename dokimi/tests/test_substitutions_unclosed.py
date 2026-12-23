@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import itertools
+from collections.abc import Iterator
 
 import pytest
 
@@ -19,6 +20,7 @@ SHAPES = {
     "arithmetic": "$((",
     "after a closed nest": "$(a $(b)) $( ",
     "quoted after a closed nest": '$(a) "$( ',
+    "case": "$(case x in ",
 }
 
 
@@ -68,6 +70,35 @@ def test_the_scan_reads_a_line_of_unclosed_openers_a_constant_number_of_times_pe
     for n in (500, 1000, 2000):
         text = "echo " + shape * n
         assert _steps(monkeypatch, text) <= 3 * len(text), n
+
+
+class _CountingStack(list[str]):
+    """An open stack that counts the frames read by a scan of it (``in``, a loop): a ``case`` must not cost the depth."""
+
+    read = 0
+
+    def __iter__(self) -> Iterator[str]:
+        for frame in super().__iter__():
+            _CountingStack.read += 1
+            yield frame
+
+    def __contains__(self, frame: object) -> bool:
+        return any(item == frame for item in self)
+
+
+@pytest.mark.parametrize("shape", SHAPES.values(), ids=SHAPES)
+def test_the_scan_does_not_read_the_open_stack_whole_at_each_word(shape: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    init = shell_split._Splitter.__init__
+
+    def counting(self: shell_split._Splitter, script: str) -> None:
+        init(self, script)
+        self.opened = _CountingStack()
+
+    monkeypatch.setattr(shell_split._Splitter, "__init__", counting)
+    monkeypatch.setattr(_CountingStack, "read", 0)
+    text = "echo " + shape * 1000
+    core._substitutions(text)
+    assert _CountingStack.read <= len(text)
 
 
 @pytest.mark.parametrize("shape", SHAPES.values(), ids=SHAPES)

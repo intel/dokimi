@@ -48,7 +48,7 @@ def substitution_end(text: str, at: int, found: dict[int, int] | None = None) ->
         return found[at]
     splitter = _Splitter(text)
     splitter.nested = True
-    splitter.opened.append("$(")
+    splitter.open("$(")
     starts = [at]  # per open frame, innermost last: where its code starts if it is a ``$(``, -1 for a ``(`` or a ``case``
     while at < len(text) and splitter.opened:
         depth = len(splitter.opened)
@@ -119,6 +119,8 @@ class _Splitter:
         self.outer: list[str] = []  # the text of the part being built that is outside any parenthesis or backtick
         self.quote = ""
         self.opened: list[str] = []  # the open ``$(``, ``(`` and, inside a ``$(``, ``case``, innermost last
+        self.framed: list[str] = []  # the frames of ``opened`` that are no ``(``, innermost last, so a ``case`` reads the innermost one without a scan of the stack (#1830)
+        self.dollars = 0  # how many ``$(`` ``opened`` holds
         self.paren = False  # the part being built holds a parenthesis
         self.tick = False  # inside a backtick substitution, a subshell as ``$( )`` is
         self.cases: list[list[int]] = []  # per open ``case``, innermost last: where its word is and where its last pattern's ``)`` is (-1 for none), after which a command word starts
@@ -138,6 +140,18 @@ class _Splitter:
             self.parts.append(Part(text, op if op != "\n" else ";", in_subshell, "".join(self.outer).strip()))
         self.cur, self.outer = [], []
         self.paren = bool(self.opened) or self.tick
+
+    def open(self, frame: str) -> None:
+        self.opened.append(frame)
+        if frame != "(":
+            self.framed.append(frame)
+        self.dollars += frame == "$("
+
+    def close(self) -> None:
+        frame = self.opened.pop()
+        if frame != "(":
+            self.framed.pop()
+        self.dollars -= frame == "$("
 
     def step(self, i: int) -> int:
         """Take the text at ``i``; the index to continue at."""
@@ -168,9 +182,9 @@ class _Splitter:
         top = self.opened[-1:]
         if self.script[i] == "(":
             arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("]  # ``$((`` and ``((``: the text is an expression, with no ``case``
-            self.opened.append("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
+            self.open("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
         elif top not in ([], ["case"]):
-            self.opened.pop()
+            self.close()
             if self.resume and len(self.opened) == self.resume[-1][0]:
                 self.quote = self.resume.pop()[1]
         if self.script[i] == ")" and top != ["$("] and self.opened[-1:] == ["case"]:
@@ -181,16 +195,15 @@ class _Splitter:
         """``case`` or ``esac`` at ``i`` as a command word inside a ``$(``, which opens or closes a ``case`` there;
         ``""`` for any other text."""
         m = _CASE_WORD.match(self.script, i)
-        if not m or "$(" not in self.opened:  # the text is checked before the open stack, which costs its depth
+        if not m or not self.dollars:
             return ""  # mutation-ok[return-none]: the one caller tests the word for truth, and ``None`` and ``""`` are both false
-        inner = [frame for frame in self.opened if frame != "("][-1:]
-        if inner == ["(("] or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
+        if self.framed[-1] == "((" or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
             return ""
         if m.group() == "case":
-            self.opened.append("case")
+            self.open("case")
             self.cases.append([i, -1])  # mutation-ok[bump-int]: any value before the ``case`` word reads as no pattern yet
         elif self.opened[-1] == "case":
-            self.opened.pop()
+            self.close()
             self.cases.pop()
         return m.group()
 
@@ -225,7 +238,7 @@ class _Splitter:
             self.add(script[i])
         elif self.nested and self.quote == '"' and script.startswith("$(", i):
             self.resume.append((len(self.opened), self.quote))
-            self.opened.append("$(")
+            self.open("$(")
             self.quote = ""
             return i + 2
         elif c == self.quote:
@@ -241,7 +254,7 @@ class _Splitter:
         if not op and (word := self._case_word(i)):
             self.add(word)
             return i + len(word)
-        if not op or self.tick or "$(" in self.opened:  # a substitution's own list: its text stays in the part
+        if not op or self.tick or self.dollars:  # a substitution's own list: its text stays in the part
             self.add(c)
             return i + 1
         self.flush(op)
