@@ -206,8 +206,9 @@ def _progress(name: str, root: Path, paths: dict[str, Path]) -> Progress:
     if any(key.startswith("pilot") for key in paths):
         if not _scored(paths.get("pilot_reference")):
             return _need("local_checks", "pilot_unscored", "The saved pilot has no scored results.",
-                         "Inspect the saved answers and run status, then use skill pilot with a fresh output "
-                         "directory. Ask the owner to approve the inputs, models and budget before executing it.",
+                         "Check local readiness, inspect the saved answers and run status, then use skill pilot "
+                         "with a fresh output directory. Ask the owner to approve the inputs, models and budget "
+                         "before executing it.",
                          readiness, check, leak, ["dokimi", "skill", "pilot", "--help"])
         return Progress("review_pilot", "Review the saved pilot alongside the current skill and questions. "
                         "Verify the tested revision and inspect paired answers, criteria, errors and cost. "

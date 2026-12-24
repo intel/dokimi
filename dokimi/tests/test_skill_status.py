@@ -194,6 +194,7 @@ def test_unscored_pilot_is_a_blocker_not_a_review(workspace, relative, key, cont
     result = _status(workspace)
     assert result["data"]["stage"] == "local_checks"
     assert [b["code"] for b in result["data"]["blockers"]] == ["pilot_unscored"]
+    assert result["data"]["next_step"].startswith("Check local readiness,")
     assert result["artifacts"][key] == str(pilot)
     assert result["next"][-1]["argv"][1:3] == ["skill", "pilot"]
 
