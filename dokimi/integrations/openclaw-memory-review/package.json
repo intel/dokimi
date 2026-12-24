@@ -12,7 +12,7 @@
   },
   "openclaw": {
     "extensions": ["./index.mjs"],
-    "compat": {"pluginApi": "2026.12.18-beta.2"},
-    "build": {"openclawVersion": "2026.12.18-beta.2"}
+    "compat": {"pluginApi": ">=2026.12.18-beta.2 <=2026.12.20"},
+    "build": {"openclawVersion": "2026.12.20"}
   }
 }
