@@ -503,3 +503,16 @@ def test_a_task_the_candidate_never_ran_does_not_refuse_the_gate():
     ]
     res = gate(rows, "v0", "v1", n_resamples=200)
     assert set(res["per_task"]) == {"t1", "t3"}
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ('echo $(echo ")"; pytest -q)', ["test"]),                 # a quoted ")" does not close the substitution
+    ('x=$(python -c "print(\')\')")', ["run"]),                 # nor does one inside a nested quote
+    ("[ $((n % 2)) -eq 0 ] && pytest -q", ["test"]),           # arithmetic runs nothing and names no step
+    ('echo "$(" | pytest', ["test"]),                           # an unclosed substitution stays literal
+    ('COMMIT_MSG="fix pytest" git commit -m x', ["other"]),    # a quoted value with a space is one prefix word
+    ('GREP_OPTS="-r pytest" grep x f', ["inspect"]),
+    ("x=1 pytest -q", ["test"]),
+])
+def test_quotes_and_arithmetic_do_not_hide_or_invent_steps(text, labels):
+    assert command_labels(text) == labels
