@@ -111,7 +111,7 @@ def _training_gradings(path: Path, run: records.Run) -> dict[str, Mapping[str, A
     if not isinstance(meta, Mapping) or meta.get("questions_sha256") != questions_digest(questions):
         raise InputError("--training-questions must match the grading digest stamped by reference scoring")
     try:
-        return grading_by_id(questions)
+        return grading_by_id(list(questions))
     except ValueError as exc:
         raise InputError(f"--training-questions: {exc}") from exc
 
