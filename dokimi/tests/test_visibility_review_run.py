@@ -147,6 +147,24 @@ def test_dry_run_and_deterministic_judge_sampling(review_inputs, tmp_path, monke
             assert metadata['total'] == 10 and metadata['selected'] == metadata['completed'] == 3
 
 
+@pytest.mark.parametrize(('fraction', 'selected'), [('0.07', 7), ('0.07000000000000001', 8), ('1e-20', 1)])
+def test_second_judge_sample_ceil_uses_decimal_fraction(
+        fraction, selected, review_inputs, tmp_path, monkeypatch, capsys):
+    scenarios = json.loads(review_inputs[0].read_text())
+    scenarios['scenarios'] = [
+        dict(scenarios['scenarios'][0], scenario_id=f'scenario-{i}', discovery_prompt=f'Prompt {i}')
+        for i in range(100)
+    ]
+    review_inputs[0].write_text(json.dumps(scenarios), encoding='utf-8')
+    adapter = fake_responder()
+    with llm.use_adapter(adapter):
+        assert review_cli(monkeypatch, review_inputs, tmp_path / 'out.json',
+                          '--dry-run', '--judge-fraction', fraction) == 0
+    estimate = json.loads(capsys.readouterr().out)['data']
+    assert estimate['selected'] == selected and estimate['planned_calls'] == 100 + selected
+    assert adapter.requests == []
+
+
 def test_currency_refusal_and_per_attempt_cost(review_inputs, tmp_path, monkeypatch, capsys):
     out = tmp_path / 'out.json'
     adapter = fake_responder(cost=.011)

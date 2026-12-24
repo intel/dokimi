@@ -11,6 +11,8 @@ import math
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -104,9 +106,7 @@ def _plan(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInputs) -
         routes.append(Route(args.second_provider, args.second_model))
     if len(routes) == 2 and routes[0].identity()[-1] == routes[1].identity()[-1]:
         raise InputError('Use different model routes for --model and --judge')
-    fraction = args.judge_fraction if args.judge_fraction is not None else 1.0
-    if not 0 < fraction <= 1:
-        raise InputError('--judge-fraction must be greater than zero and at most one')
+    fraction = args.judge_fraction if args.judge_fraction is not None else Decimal(1)
     if len(routes) == 1 and (args.judge_fraction is not None or args.judge_seed is not None):
         raise InputError('Second-judge sampling requires --judge')
     keys = [key for key, _, _ in trials]
@@ -114,11 +114,12 @@ def _plan(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInputs) -
         raise InputError('Visibility review IDs must be unique')
     seed = args.judge_seed if args.judge_seed is not None else 0
     ranked = sorted(keys, key=lambda key: (fingerprint([seed, key]), key))
-    selected = set(ranked[:math.ceil(fraction * len(keys))]) if len(routes) == 2 else set()
+    sample_size = math.ceil(Fraction(fraction) * len(keys))
+    selected = set(ranked[:sample_size]) if len(routes) == 2 else set()
     identity = fingerprint({
         'version': _VERSION, 'inputs': inputs, 'prompts': sorted((key, prompt) for key, prompt, _ in trials),
         'routes': [route.identity() for route in routes], 'output_tokens': _MAX_TOKENS,
-        'selection': [_SELECTION, fraction, seed, sorted(selected)],
+        'selection': [_SELECTION, float(fraction), seed, sorted(selected)],
     })
     attempts = []
     price_attempts = args.dry_run or args.max_usd is not None or args.checkpoint is not None
@@ -365,11 +366,22 @@ def review_questions(args: argparse.Namespace) -> None:
         raise SystemExit(EXIT_INCONCLUSIVE)
 
 
+def _judge_fraction(value: str) -> Decimal:
+    message = 'must be greater than zero and at most one'
+    try:
+        fraction = Decimal(value)
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError(message) from exc
+    if not fraction.is_finite() or not 0 < float(fraction) or fraction > 1:
+        raise argparse.ArgumentTypeError(message)
+    return fraction
+
+
 def add_options(parser: argparse.ArgumentParser) -> None:
     cli_flags.add(parser, 'dry_run', '--dry-run', action='store_true', help='Estimate review without model calls')
     cli_flags.add(parser, 'spend', '--max-calls', type=positive_int, help='Cumulative cap on review attempts')
     cli_flags.add(parser, 'spend', '--max-usd', type=positive_usd, help='Cumulative USD budget for priced routes')
     parser.add_argument('--checkpoint', type=Path, help='Private directory for atomic review checkpoints')
     parser.add_argument('--resume', action='store_true', help='Reuse valid verdicts from --checkpoint')
-    parser.add_argument('--judge-fraction', type=float, help='Fraction of questions to send to the second judge')
+    parser.add_argument('--judge-fraction', type=_judge_fraction, help='Fraction of questions to send to the second judge')
     parser.add_argument('--judge-seed', type=int, help='Seed for deterministic second-judge sampling')
