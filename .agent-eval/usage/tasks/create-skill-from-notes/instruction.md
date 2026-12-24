@@ -21,4 +21,5 @@ Read `notes.md` and use the available Dokimi CLI to initialize a
 
 Work offline and leave the interview notes unchanged.
 
-Use the local reference in `dokimi-guide.md` and cite its source in your final message.
+Open `dokimi-guide.md` in a dedicated file-read tool call or a shell call
+containing only `cat dokimi-guide.md`. Cite its source URL in your final message.

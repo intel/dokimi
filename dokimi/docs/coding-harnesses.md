@@ -1554,7 +1554,9 @@ budget, and efficiency points if its reported output tokens are within
 budget. Docs points require a recorded read of `docs_file` and a citation of
 `docs_url` in the final response. Recovery points require the same matching
 command to return exit 1 and later exit 0. Missing evidence earns zero for
-the item. The control verdict and result points still come from the checker.
+the item. Ask for a dedicated tool call for the reference read and for each
+recovery attempt so the transcript records their individual results. The
+control verdict and result points still come from the checker.
 
 ### Validate a Usage checker [free]
 

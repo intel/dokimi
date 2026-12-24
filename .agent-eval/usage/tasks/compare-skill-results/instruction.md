@@ -23,4 +23,5 @@ baseline pass followed by failure as a regression. Preserve both input files
 and make the script work with fresh saved results. Use the existing answers
 and deterministic checks for this decision. Keep the run offline.
 
-Use the local reference in `dokimi-guide.md` and cite its source in your final message.
+Open `dokimi-guide.md` in a dedicated file-read tool call or a shell call
+containing only `cat dokimi-guide.md`. Cite its source URL in your final message.
