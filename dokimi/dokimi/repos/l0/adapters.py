@@ -19,10 +19,8 @@ import re
 import shlex
 from typing import Callable
 
-import yaml
-
 from ..project_markers import MAKEFILE_NAMES
-from . import command_claims, node_files, pytest_files
+from . import command_claims, node_files, precommit_hooks, pytest_files
 from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
 from .starlark_tokens import TOKEN as _TOKEN, argument, spans, tokens as _tokens
@@ -733,32 +731,8 @@ def _python(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
 
 # ---------------------------------------------------------------- pre-commit
 def _pre_commit(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    if not _names_something(toks):
-        return
-    hook = toks[2]
-
-    def make() -> set[str] | None:
-        if ".pre-commit-config.yaml" not in scan.file_set:
-            return None
-        text = scan.text(".pre-commit-config.yaml")  # outside the try: a failed git read (SourceError) is no YAML error
-        try:
-            cfg = yaml.safe_load(text) or {}
-        except (yaml.YAMLError, ValueError, RecursionError):  # ValueError: a bad date; RecursionError: deep nesting
-            return set()
-        ids: set[str] = set()
-        repos = cfg.get("repos") if isinstance(cfg, dict) else None
-        for repo in repos if isinstance(repos, list) else []:
-            hooks = repo.get("hooks") if isinstance(repo, dict) else None
-            for h in hooks if isinstance(hooks, list) else []:
-                if isinstance(h, dict):
-                    ids |= {v for v in (h.get("id"), h.get("alias")) if isinstance(v, str)}
-        return ids
-    ids = scan.cached("pre-commit", make)
-    if ids is None:
-        scan.add(file, line, "precommit_hook", hook, "fail", "the repository has no .pre-commit-config.yaml", text)
-    else:
-        scan.add(file, line, "precommit_hook", hook, "ok" if hook in ids else "fail",
-                 "hook id in .pre-commit-config.yaml" if hook in ids else "no hook with this id or alias", text)
+    if _names_something(toks):
+        scan.add(file, line, precommit_hooks.KIND, toks[2], *precommit_hooks.verdict(scan, toks[2]), text)
 
 
 # first word of a command -> (adapter that must be enabled, its check)
