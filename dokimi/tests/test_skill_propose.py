@@ -554,7 +554,11 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
     snapshot = tmp_path / "questions.json"
     questions = [
         {"id": row["question_id"], "question": row["question_text"], "grading": {"checks": [
-            {"type": "judge", "criterion": "Explain how to set up the queue", "weight": 0.1},
+            {"type": "judge", "criterion": "Explain how to set up the queue",
+             "reference": "Private queue reference", "weight": 0.05},
+            {"type": "match", "value": "Private match target", "weight": 0.025},
+            {"type": "identifiers", "pattern": "(--private-[a-z]+)",
+             "known": ["--private-approved"], "weight": 0.025},
             {"type": "judge", "criterion": "Already covered requirement", "weight": 0.9},
         ]}}
         for row in artifact["answers"]
@@ -563,7 +567,10 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
         failed = i == 0
         evaluation["scores"][ARM] = {
             "scorer": "reference", "aggregate": 90 if failed else 100, "passed": not failed,
-            "checks": [{"type": "judge", "passed": not failed, "score": 0 if failed else 1, "weight": 0.1},
+            "checks": [{"type": "judge", "passed": not failed, "score": 0 if failed else 1, "weight": 0.05},
+                       {"type": "match", "passed": not failed, "score": 0 if failed else 1, "weight": 0.025},
+                       {"type": "identifiers", "passed": not failed, "score": 0 if failed else 1, "weight": 0.025,
+                        "detail": "not in source: --private-unknown" if failed else ""},
                        {"type": "judge", "passed": True, "score": 1, "weight": 0.9}],
         }
     artifact["reference_scoring"] = {"questions": str(snapshot), "questions_sha256": questions_digest(questions)}
@@ -600,6 +607,11 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
     assert "Explain how to set up the queue" in fake.prompts[0]
     assert "Already covered requirement" not in fake.prompts[0]
     assert "Private full reference" not in fake.prompts[0]
+    assert "Private queue reference" not in fake.prompts[0]
+    assert "Private match target" not in fake.prompts[0]
+    assert "(--private-[a-z]+)" not in fake.prompts[0]
+    assert "--private-approved" not in fake.prompts[0]
+    assert "not in source: --private-unknown" in fake.prompts[0]
 
 
 @pytest.mark.parametrize("results", [None, [], [{"type": "judge", "passed": False}]])

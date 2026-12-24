@@ -107,10 +107,11 @@ dokimi skill propose "$SEED" --training results/pilot/reference-scored.arms.v1.j
   --out-dir results/proposal
 ```
 
-SkillOpt samples failed reference verdicts, ordered by aggregate, and sends
-their failed check definitions and results as feedback. The question file
-must match the scored question IDs, text and grading digest. Use a training-only
-pilot and keep held-out questions in a separate file.
+SkillOpt samples failed reference verdicts, ordered by aggregate. It sends the
+type, criterion (when supplied), score and result detail of each failed check
+as feedback. The question file must match the scored question IDs, text and
+grading digest. Use a training-only pilot and keep held-out questions in a
+separate file.
 
 The report records the reason and optimizer usage if the reply is empty or
 truncated, the patch cannot be interpreted or applied, or the edited body is
