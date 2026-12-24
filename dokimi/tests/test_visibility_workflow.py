@@ -374,13 +374,17 @@ def test_fit_requires_distinct_routes(tmp_path, bundle_path):
         args.func(args)
 
 
-def test_repair_audit_requires_distinct_resolved_routes(tmp_path, bundle_path, monkeypatch):
+@pytest.mark.parametrize(('generator', 'auditor'), [
+    ('anthropic/claude-sonnet-5-5', 'anthropic/anthropic/claude-sonnet-5-5'),
+    ('openai/gpt-4o', 'openai/openai/gpt-4o'),
+])
+def test_repair_audit_requires_distinct_resolved_routes(tmp_path, bundle_path, monkeypatch, generator, auditor):
     review = _review(tmp_path, bundle_path, monkeypatch, 'disputed')
     calls = []
     _install(monkeypatch, lambda model, prompt: calls.append(model))
     output = tmp_path / 'audited.json'
-    args = _parse('repair-controls', bundle_path, '--review', review, '--model', 'anthropic/claude-sonnet-5-5',
-                  '--judge', 'anthropic/anthropic/claude-sonnet-5-5', '--out', output)
+    args = _parse('repair-controls', bundle_path, '--review', review, '--model', generator, '--judge', auditor,
+                  '--out', output)
     with pytest.raises(InputError, match='different model route'):
         args.func(args)
     assert not calls

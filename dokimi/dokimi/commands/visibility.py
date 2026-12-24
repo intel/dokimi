@@ -523,6 +523,8 @@ def review(args: argparse.Namespace) -> None:
 
 
 def repair_controls(args: argparse.Namespace) -> None:
+    from dokimi.scorecard.choice import model_route
+
     spend = Spend()
     try:
         inputs = [args.scenarios, args.review, *([args.discovery] if args.discovery else [])]
@@ -536,8 +538,8 @@ def repair_controls(args: argparse.Namespace) -> None:
         def repair(prompt: str) -> str:
             return _MeteredModel(get_llm(args.provider, args.model), spend).invoke(prompt).content
 
-        if args.audit_model and resolve_model(args.audit_model, args.audit_provider) == resolve_model(
-            args.model, args.provider,
+        if args.audit_model and model_route(args.provider, args.model) == model_route(
+            args.audit_provider, args.audit_model,
         ):
             raise ValueError('The control auditor must use a different model route from the repair generator')
         originals = bundle['scenarios']
