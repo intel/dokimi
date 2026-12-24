@@ -14,10 +14,10 @@ from dokimi.artifacts import load_artifact
 from dokimi.cli import parse_args
 from dokimi.cli_types import positive_usd
 from dokimi.console import tolerate_console_encoding
-from dokimi.digest import key_bytes
 from dokimi.eval.arms_run import ArmsRunConfig
 from dokimi.files import InputError
 from dokimi.skills.loader import load_skill
+from dokimi.subjects.scorecard import _field
 from scripts import compare_skill_pilots as compare
 
 
@@ -33,7 +33,7 @@ def _verify_snapshot(pilot: compare.Pilot, original: object) -> None:
         raise InputError("The earlier pilot needs its matching answer plan and question metadata.")
     # arms_plan hashes the original path label and the file bytes via scorecard._digest_values.
     # Treat that label strictly as data so a copied pilot can never direct us to another file.
-    label = hashlib.sha256(key_bytes(original)).digest()
+    label = _field(original)
     contents = hashlib.sha256((pilot.path / "questions.json").read_bytes()).digest()
     fingerprint = "sha256:" + hashlib.sha256(label + b"f" + contents).hexdigest()
     if [suite["hash"] for suite in plan["suites"]] != [fingerprint]:
