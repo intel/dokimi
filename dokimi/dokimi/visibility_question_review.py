@@ -8,14 +8,9 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from dokimi.visibility_score import decision_bindings, question_inputs, score_visibility
-
-if TYPE_CHECKING:
-    from dokimi.llm import ChatModel
-
-__all__ = ['review_questions']
 
 _FIELDS = ('intent_id', 'realistic', 'grounding', 'valid_control')
 VERSION = 'visibility_question_review.v1'
@@ -57,17 +52,6 @@ def parse_question_review(raw: str, known: set[str], *, evidence: bool, control:
     return row
 
 
-def _judge(model: ChatModel, prompt: str, parse: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
-    try:
-        reply = model.invoke(prompt, cache_if=lambda _: False)
-    except Exception:  # noqa: BLE001 - keep other questions runnable without copying provider errors
-        return {'error': 'provider_failure'}
-    try:
-        return parse(reply.content)
-    except (AttributeError, TypeError, ValueError, RecursionError):
-        return {'error': 'malformed_verdict'}
-
-
 def _decision(primary: dict[str, Any], secondary: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
     if 'error' in primary or (secondary is not None and 'error' in secondary):
         return {'status': 'error', 'intent_id': None}, []
@@ -80,21 +64,6 @@ def _decision(primary: dict[str, Any], secondary: dict[str, Any] | None) -> tupl
         'status': 'matched', 'intent_id': primary['intent_id'],
         'eligible': primary['realistic'] and primary['grounding'] == 'supported' and primary['valid_control'] is not False,
     }, []
-
-
-def review_questions(bundle: dict[str, Any], reference: dict[str, Any], model: ChatModel, *,
-                     reviewer_id: str, second: ChatModel | None = None,
-                     second_reviewer_id: str | None = None) -> dict[str, Any]:
-    """Review with one or two judges. Two judges must agree on the verdict fields."""
-    if not reviewer_id.strip() or (second is not None and not second_reviewer_id):
-        raise ValueError('Each judge needs an identifier')
-    bindings, trials = question_review_inputs(bundle, reference)
-    verdicts = {
-        key: (_judge(model, prompt, parse), _judge(second, prompt, parse) if second is not None else None)
-        for key, prompt, parse in trials
-    }
-    calls = len(trials) * (2 if second is not None else 1)
-    return question_review_report(bundle, reference, bindings, verdicts, reviewer_id, second_reviewer_id, calls)
 
 
 def question_review_inputs(bundle: dict[str, Any], reference: dict[str, Any]

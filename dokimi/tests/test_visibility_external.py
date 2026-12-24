@@ -14,7 +14,6 @@ import pytest
 from dokimi import atomic_write, llm
 from dokimi.cli import main
 from dokimi.commands import visibility, visibility_review_run
-from dokimi.visibility_question_review import review_questions
 from dokimi.visibility_review import review_scenarios, scenario_decisions
 from dokimi.visibility_score import canonical_json, decision_bindings, fingerprint, score_visibility
 
@@ -219,12 +218,22 @@ def chat_model(*responses):
     return llm.Invoker(llm.LLM('demo', adapter=llm.FakeAdapter(*responses), max_retries=0))
 
 
-def test_question_review_separates_no_match_grounding_and_controls(inputs):
+def question_review_cli(inputs, tmp_path, monkeypatch, adapter, *options, expected=0):
+    questions, reference = [write_json(tmp_path / f'input-{i}.json', data) for i, data in enumerate(inputs)]
+    out = tmp_path / 'review.json'
+    with llm.use_adapter(adapter):
+        assert invoke(monkeypatch, 'review-questions', questions, '--intents', reference, '--out', out,
+                      '--model', 'openai/first', *options) == expected
+    return json.loads(out.read_text())
+
+
+def test_question_review_separates_no_match_grounding_and_controls(inputs, tmp_path, monkeypatch):
     questions, reference = inputs
     questions['questions'][0]['negative_control'] = 'Can it be fixed tomorrow?'
     questions['questions'][1]['evidence_ids'] = []
-    output = review_questions(questions, reference, chat_model(judge_reply(valid_control=False),
-                              judge_reply(grounding='supported'), judge_reply(intent=None)), reviewer_id='first')
+    adapter = llm.FakeAdapter(judge_reply(valid_control=False), judge_reply(grounding='supported'),
+                              judge_reply(intent=None))
+    output = question_review_cli(inputs, tmp_path, monkeypatch, adapter)
     assert output['control_reviewed'] == 1 and output['control_passed'] == output['usage_reviewed'] == 0
     assert [row['status'] for row in output['decisions']] == ['matched', 'matched', 'no_match']
     assert [row.get('eligible') for row in output['decisions']] == [False, False, None]
@@ -233,11 +242,10 @@ def test_question_review_separates_no_match_grounding_and_controls(inputs):
     assert score_visibility(questions, reference, output['decisions'])['model_calls'] == 0
 
 
-def test_question_review_dispute_outage_and_malformed_response(inputs):
-    questions, reference = inputs
-    output = review_questions(questions, reference, chat_model(judge_reply(), judge_reply(), '{broken'),
-                              reviewer_id='first', second=chat_model(judge_reply(intent='i5'),
-                              RuntimeError(SECRET), judge_reply()), second_reviewer_id='second')
+def test_question_review_dispute_outage_and_malformed_response(inputs, tmp_path, monkeypatch):
+    adapter = llm.FakeAdapter(judge_reply(), judge_reply(intent='i5'), judge_reply(), RuntimeError(SECRET),
+                              '{broken', judge_reply())
+    output = question_review_cli(inputs, tmp_path, monkeypatch, adapter, '--judge', 'openai/second', expected=1)
     assert [row['status'] for row in output['decisions']] == ['disputed', 'error', 'error']
     assert output['results'][0]['disagreements'] == ['intent_id']
     assert output['results'][0]['secondary']['intent_id'] == 'i5'
