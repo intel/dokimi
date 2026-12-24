@@ -58,8 +58,6 @@ def _record_intents(intents: dict[str, Intent], requests: dict[str, dict[str, st
                    'problem': observations[min(observations)] if partition == 'reference' else None}
         elif old['annotation_sha256'] != annotation:
             raise ValueError('Intent annotation changed. Review it and start a new lineage.')
-        if old['partition'] == 'quarantine' and new_intents == 'development':
-            old = {**old, 'partition': 'development'}
         entries[key] = {**old, 'current_weight': weight, 'missing': False}
     return entries, events
 

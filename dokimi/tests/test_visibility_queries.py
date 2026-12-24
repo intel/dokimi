@@ -294,3 +294,18 @@ def test_generation_refuses_overwriting_the_private_manifest(tmp_path):
         _visibility_command('generate', '--documents', docs, '--query-families', output / 'query-families.json',
                             '--product', 'Demo', '--evidence-only', '--out', manifest)
     assert manifest.read_bytes() == original
+
+
+def test_new_intent_policy_keeps_existing_quarantine_partition():
+    from dokimi.visibility_split import frozen_split
+
+    rows = corpus()
+    _, _, baseline = frozen_split(encode(rows), 'demo', 'synthetic')
+    rows.append(request('quarantined', 'Quarantined'))
+    plan, _, parent = frozen_split(encode(rows), 'demo', 'synthetic', prior=baseline)
+    plan_with_new, _, revision = frozen_split(encode([*rows, request('added', 'Added')]), 'demo',
+                                              'synthetic', prior=parent, new_intents='development')
+
+    assert revision['intents']['quarantined']['partition'] == 'quarantine'
+    assert revision['intents']['added']['partition'] == 'development'
+    assert {row['name'] for row in plan_with_new['families']} == {row['name'] for row in plan['families']} | {'Added'}
