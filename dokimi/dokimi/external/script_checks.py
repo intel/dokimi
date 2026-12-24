@@ -37,6 +37,9 @@ MAX_FILES = 200  # the files of a bundle the walk considers, as command_checks.B
 SHEBANG_BYTES = 255  # a #! line is read to this many bytes, as Linux 5.1 and later reads it (one byte is kept for a nul)
 SYNTAX_TIMEOUT_SEC = 10.0
 LINT_TIMEOUT_SEC = 60.0
+# Nothing of the caller's environment. HOME is set because ruff without it looks the user up in the passwd
+# database, about 2 s per start on a host that reads it from NIS.
+TOOL_ENV = process.Env.only(set={"HOME": "/nonexistent"})
 RUFF_SELECT = "S,E9,F63,F7,F82"
 SHELL_SUFFIXES = (".sh", ".bash")
 SCRIPT_SUFFIXES = (*SHELL_SUFFIXES, ".py")
@@ -714,8 +717,8 @@ def _shell_options(data: bytes) -> Optional[list[str]]:
 
 
 def _shell_problem(bash: str, options: list[str], data: bytes, runner: process.Runner) -> Optional[str]:
-    """The first line ``bash -n`` reports for the script on stdin, or None. Nothing is run; no environment is passed."""
-    done = _spawn(runner, [bash, *options, "-n"], timeout=SYNTAX_TIMEOUT_SEC, env=process.Env.only(), input=data)
+    """The first line ``bash -n`` reports for the script on stdin, or None. Nothing is run; only ``TOOL_ENV`` is passed."""
+    done = _spawn(runner, [bash, *options, "-n"], timeout=SYNTAX_TIMEOUT_SEC, env=TOOL_ENV, input=data)
     if done is None or done.timed_out or done.returncode == 0:
         return None
     first = next((line.strip() for line in done.stderr.splitlines() if line.strip()), "")
@@ -743,7 +746,7 @@ def _lint(python_files: list[Path], shell_files: list[Path], which: Which,
 def _ruff_counts(ruff: str, files: list[Path], runner: process.Runner) -> Optional[Counter]:
     # --isolated: no config from the skill's own directory; --no-cache: nothing written into it
     done = _spawn(runner, [ruff, "check", "--select", RUFF_SELECT, "--output-format", "json", "--isolated",
-                           "--no-cache", *map(str, files)], timeout=LINT_TIMEOUT_SEC, env=process.Env.only(),
+                           "--no-cache", *map(str, files)], timeout=LINT_TIMEOUT_SEC, env=TOOL_ENV,
                   capture_limit=None)  # the report is parsed whole: a cut one would drop the note
     items = _json_list(done)
     if items is None:
@@ -754,7 +757,7 @@ def _ruff_counts(ruff: str, files: list[Path], runner: process.Runner) -> Option
 
 def _shellcheck_counts(shellcheck: str, files: list[Path], runner: process.Runner) -> Optional[Counter]:
     done = _spawn(runner, [shellcheck, "-f", "json", "--norc", *map(str, files)],
-                  timeout=LINT_TIMEOUT_SEC, env=process.Env.only(), capture_limit=None)
+                  timeout=LINT_TIMEOUT_SEC, env=TOOL_ENV, capture_limit=None)
     data = _json_list(done, wrapped_key="comments")
     if data is None:
         return None

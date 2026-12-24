@@ -269,7 +269,7 @@ Query the status endpoint.
      "status-with-mutation", "mutating-status-expectation", "request", "get", "issue", "while", "whereas",
      "status-of-lease", "while-valid", "issue-report", "no-fresh-lease", "and",
      "fetch", "create", "generate", "take", "allocate", "description-names-cases", "case-table", "standalone-no",
-     "when-no-valid-lease", "with-no-mutation", "status-condition-mutation"])
+     "when-no-valid-lease", "with-no-mutation", "status-condition-mutation", "job-state-question"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -310,7 +310,7 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
     else:
         valid_cases = {"heading-actions", "reuse-after-negation", "status-of-lease", "while-valid",
                        "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no",
-                       "when-no-valid-lease", "with-no-mutation"}
+                       "when-no-valid-lease", "with-no-mutation", "job-state-question"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
 
@@ -323,6 +323,10 @@ def change_skill_evals(draft, skill, problem):
         path.write_text(json.dumps(evals), encoding="utf-8")
     if problem == "mutating-status-expectation":
         evals["evals"][2]["expectations"] = ["Reads the job status and resumes processing it."]
+        path.write_text(json.dumps(evals), encoding="utf-8")
+    if problem == "job-state-question":
+        evals["evals"][2]["prompt"] = "My worker timed out. I just want to know what state the job is in right now."
+        evals["evals"][2]["expectations"] = ["Tells the worker to use the status endpoint to check the job."]
         path.write_text(json.dumps(evals), encoding="utf-8")
     if problem == "prompts-in-reference":
         references = skill / "references"
