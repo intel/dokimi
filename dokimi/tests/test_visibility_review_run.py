@@ -9,7 +9,7 @@ import pytest
 
 from dokimi import llm
 from dokimi.cli import main
-from dokimi.commands import visibility_review_run, visibility_score
+from dokimi.commands import visibility, visibility_review_run, visibility_score
 from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.metrics.usage import UsageRecord
 from dokimi.visibility_workflow import artifact_digest
@@ -240,6 +240,54 @@ def test_question_review_writes_escaped_judge_reasons_on_resume(question_inputs,
     result = initial_results[0]
     assert result['primary']['reason'] == result['secondary']['reason'] == reason
     assert 'Missing a constraint' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('questions', [False, True])
+def test_checkpoint_lock_covers_report_publication(
+        questions, review_inputs, question_inputs, tmp_path, monkeypatch, capsys):
+    report, checkpoint, decisions = tmp_path / 'out.json', tmp_path / 'private', tmp_path / 'decisions.jsonl'
+    adapter = fake_responder(QUESTION_VERDICT if questions else SCENARIO_VERDICT)
+    runner, inputs = (question_cli, question_inputs) if questions else (review_cli, review_inputs)
+    options = ['--checkpoint', checkpoint]
+    if questions:
+        options += ['--export-decisions', decisions]
+    interleaved = []
+
+    def resume_before_publication():
+        if interleaved:
+            return
+        interleaved.append(None)
+        with monkeypatch.context() as other:
+            interleaved[0] = runner(other, inputs, report, *options, '--resume', '--max-calls', 20)
+
+    if questions:
+        save_private = visibility_review_run.write_private
+
+        def publish_decisions(path, text, **kwargs):
+            if path == decisions:
+                resume_before_publication()
+            save_private(path, text, **kwargs)
+
+        monkeypatch.setattr(visibility_review_run, 'write_private', publish_decisions)
+    else:
+        save_scenario = visibility._save_scenario_review
+
+        def publish_scenarios(*args):
+            resume_before_publication()
+            return save_scenario(*args)
+
+        monkeypatch.setattr(visibility, '_save_scenario_review', publish_scenarios)
+
+    with llm.use_adapter(adapter):
+        assert runner(monkeypatch, inputs, report, *options, '--max-calls', 1) == 3
+        assert interleaved == [2]
+        captured = capsys.readouterr()
+        assert 'visibility review checkpoint is in use' in captured.out + captured.err
+        assert len(adapter.requests) == 1
+        assert runner(monkeypatch, inputs, report, *options, '--resume', '--max-calls', 20) == 0
+    assert json.loads(report.read_text(encoding='utf-8'))['summary']['errors'] == 0
+    if questions:
+        assert json.loads(decisions.read_bytes())['status'] == 'matched'
 
 
 def test_interrupted_reservation_is_charged_to_call_cap(review_inputs, tmp_path, monkeypatch, capsys):

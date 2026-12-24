@@ -483,7 +483,8 @@ def _second_judge(args: argparse.Namespace, spend: Spend) -> ChatModel | None:
 
 
 def _bounded_scenario_review(args: argparse.Namespace, bundle: dict[str, Any], reference: dict[str, Any],
-                             spend: SpendCap) -> tuple[dict[str, Any], visibility_review_run.ReviewResult] | None:
+                             reference_raw: bytes, spend: SpendCap
+                             ) -> tuple[dict[str, Any], visibility_review_run.ReviewResult] | None:
     from dokimi.visibility_review import (
         combine_scenario_reviews, parse_scenario_review, scenario_review_inputs, scenario_review_report,
     )
@@ -493,14 +494,14 @@ def _bounded_scenario_review(args: argparse.Namespace, bundle: dict[str, Any], r
     intents, supported, prompts = scenario_review_inputs(bundle, reference)
     parse = partial(parse_scenario_review, intent_ids=set(intents))
     trials: list[visibility_review_run.Trial] = [(key, prompt, parse) for key, prompt in prompts]
-    result = visibility_review_run.run_review(args, trials, (bundle, reference), [*paths, args.output], spend)
-    if result is None:
-        return None
-    rows = [dict(scenario_id=key, **(combine_scenario_reviews(first, other) if other is not None else first))
-            for key, (first, other) in result.verdicts.items()]
-    output = scenario_review_report(bundle, reference, rows, intents, supported, paired=args.second_model is not None)
-    output['review_run'] = result.metadata
-    return output, result
+    with visibility_review_run.run_review(args, trials, (bundle, reference), [*paths, args.output], spend) as result:
+        if result is None:
+            return None
+        rows = [dict(scenario_id=key, **(combine_scenario_reviews(first, other) if other is not None else first))
+                for key, (first, other) in result.verdicts.items()]
+        output = scenario_review_report(bundle, reference, rows, intents, supported, paired=args.second_model is not None)
+        output['review_run'] = result.metadata
+        return _save_scenario_review(args, output, reference_raw, bundle), result
 
 
 def _save_scenario_review(args: argparse.Namespace, output: dict[str, Any], reference_raw: bytes,
@@ -527,21 +528,21 @@ def review(args: argparse.Namespace) -> None:
         validate_artifact('visibility_intents', reference)
         result = None
         if visibility_review_run.bounded(args):
-            bounded = _bounded_scenario_review(args, bundle, reference, spend)
+            bounded = _bounded_scenario_review(args, bundle, reference, reference_raw, spend)
             if bounded is None:
                 return
-            output, result = bounded
+            saved, result = bounded
         else:
             check_artifact_output(str(args.output))
             second = _second_judge(args, spend)
             model = _MeteredModel(get_llm(args.provider, args.model), spend)
             output = review_scenarios(bundle, reference, model, second=second)
-        saved = _save_scenario_review(args, output, reference_raw, bundle)
+            saved = _save_scenario_review(args, output, reference_raw, bundle)
     except (OSError, ValueError) as exc:
         error = InputError(str(exc))
         _publish_paid_failure(args, error, cli_output.cost_from_spend(spend, cap_usd=args.max_usd))
         raise error from exc
-    summary = output['summary']
+    summary = saved['summary']
     if result is not None:
         visibility_review_run.finish_budget_stop(args, result, saved)
     if args.json:

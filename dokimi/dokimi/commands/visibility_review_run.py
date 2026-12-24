@@ -8,8 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -269,8 +269,10 @@ def _run(budget: SpendCap, plan: ReviewPlan, target: Path | None,
     }, stop)
 
 
+@contextmanager
 def run_review(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInputs, paths: list[Path],
-               budget: SpendCap) -> ReviewResult | None:
+               budget: SpendCap) -> Iterator[ReviewResult | None]:
+    """Run the review and hold the checkpoint lock while the caller publishes its files."""
     if args.resume and args.checkpoint is None:
         raise InputError('--resume requires --checkpoint')
     target = args.checkpoint / 'review-checkpoint.json' if args.checkpoint is not None else None
@@ -292,11 +294,12 @@ def run_review(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInpu
             cli_output.emit_estimate(args.cli_kind, estimate, cap_usd=args.max_usd)
         else:
             print(json.dumps(estimate, indent=2))
-        return None
+        yield None
+        return
     lock = locked_run(args.checkpoint, description='visibility review checkpoint') if target is not None else nullcontext()
     with lock:
         records, completed = _load_records(plan, target, args.resume)
-        return _run(budget, plan, target, records, completed)
+        yield _run(budget, plan, target, records, completed)
 
 
 def bounded(args: argparse.Namespace) -> bool:
@@ -333,20 +336,20 @@ def review_questions(args: argparse.Namespace) -> None:
     spend = SpendCap(args.max_usd, max_calls=args.max_calls)
     try:
         bindings, trials = question_review_inputs(bundle, reference)
-        result = run_review(args, trials, (bundle, reference), [*inputs, args.output], spend)
-        if result is None:
-            return
-        output = question_review_report(
-            bundle, reference, bindings, result.verdicts, f'{args.provider}/{args.model}',
-            f'{args.second_provider}/{args.second_model}' if args.second_model is not None else None, spend.calls)
-        output['review_run'] = result.metadata
-        payload = stamp('visibility_question_review', output)
-        validate_artifact('visibility_question_review', payload)
-        text = json_utf8_bytes(json.dumps(payload, ensure_ascii=False, indent=2) + '\n').decode('utf-8')
-        write_private(args.output, text)
-        if args.decisions_out is not None:
-            write_private(args.decisions_out, ''.join(json.dumps(row) + '\n' for row in output['decisions']),
-                          option='--export-decisions')
+        with run_review(args, trials, (bundle, reference), [*inputs, args.output], spend) as result:
+            if result is None:
+                return
+            output = question_review_report(
+                bundle, reference, bindings, result.verdicts, f'{args.provider}/{args.model}',
+                f'{args.second_provider}/{args.second_model}' if args.second_model is not None else None, spend.calls)
+            output['review_run'] = result.metadata
+            payload = stamp('visibility_question_review', output)
+            validate_artifact('visibility_question_review', payload)
+            text = json_utf8_bytes(json.dumps(payload, ensure_ascii=False, indent=2) + '\n').decode('utf-8')
+            write_private(args.output, text)
+            if args.decisions_out is not None:
+                write_private(args.decisions_out, ''.join(json.dumps(row) + '\n' for row in output['decisions']),
+                              option='--export-decisions')
     except (OSError, ValueError, RecursionError, OverflowError) as exc:
         message = str(exc) if isinstance(exc, InputError) else 'Could not validate, review or save visibility questions'
         error = InputError(message)
