@@ -16,14 +16,14 @@ export default {
   register(api) {
     api.registerCli(({ program }) => {
       const review = program.command(descriptor.name).description(descriptor.description);
-      for (const action of ["prepare", "approve", "undo", "checkpoint"]) {
+      for (const action of ["prepare", "approve", "reject", "undo", "checkpoint"]) {
         const cmd = review.command(action).requiredOption("--workspace <path>", "Local workspace");
         if (action === "prepare") {
           cmd.requiredOption("--date <date>")
             .option("--model <name>", "Bedrock profile", "haiku")
             .option("--context-date <date...>", "Include dated notes containing prior decisions");
         }
-        if (action === "approve" || action === "undo") {
+        if (["approve", "reject", "undo"].includes(action)) {
           cmd.requiredOption("--id <id>");
         }
         cmd.action((opts) => {
