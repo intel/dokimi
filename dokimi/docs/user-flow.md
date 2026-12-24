@@ -446,9 +446,8 @@ sampling options. Keep these options consistent when comparing reports,
 since an unbounded paired review may retry or receive longer responses.
 
 Use a new `--checkpoint` directory for the first invocation, then repeat
-the same inputs and add `--resume`. A second invocation using the same
-checkpoint is refused until the active invocation writes its outputs.
-The checkpoint binds the content,
+the same inputs and add `--resume`. Only one invocation can write outputs
+using a given checkpoint at a time. The checkpoint binds the content,
 rubric, model routes and sampling settings. Each prior attempt counts
 against the call cap. A priced reservation from an interrupted attempt
 reduces the remaining USD budget while its actual charge stays unknown.
