@@ -169,6 +169,7 @@ def propose(notes, previous, day, model, context_dates):
     return dict(
         report,
         status="pending",
+        source_paths=scope,
         before=memory,
         after="".join(updated),
         evidence=quote,
@@ -194,6 +195,15 @@ def read_proposal(state, ticket):
 
 def approved_marker(state, day):
     return state / ("approved-" + day + ".json")
+
+
+def previously_rejected(state, day, inputs, context_dates):
+    requested = {f"memory/{date}.md" for date in context_dates}
+    for marker in state.glob(f"rejected-{day}-*.json"):
+        sources = json.loads(marker.read_bytes())["sources"]
+        if requested.issubset(sources) and all(inputs.get(k) == v for k, v in sources.items()):
+            return True
+    return False
 
 
 def read_marker(path):
@@ -283,6 +293,8 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
                 raise ValueError("expected ISO date")
             if f"memory/{day}.md" in notes and day < newest:
                 return {"status": "superseded", "approved_date": newest}
+            if previously_rejected(state, day, current, context_dates):
+                return {"status": "rejected"}
             marker = approved_marker(state, day)
             if (
                 not context_dates
@@ -330,7 +342,15 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
                 }
             result = propose(notes, previous, day, model, context_dates)
             if result["status"] == "pending":
-                record = dict(result, inputs=current, event=day, prior_approval=prior)
+                source_paths = result.pop("source_paths")
+                record = dict(
+                    result,
+                    inputs=current,
+                    event=day,
+                    prior_approval=prior,
+                    source_paths=source_paths,
+                    context_dates=context_dates,
+                )
                 data = json.dumps(record).encode()
                 key = digest(data)
                 atomic(state / (key + ".json"), data)
@@ -354,6 +374,15 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
             raise ValueError("stale proposal or already applied")
         elif record["before"] == record["after"]:
             raise ValueError("proposal does not change MEMORY.md")
+        elif action == "reject":
+            # Older drafts stored the whole inventory but did not record the selected subset.
+            sources = {k: current[k] for k in record.get("source_paths", current)}
+            set_marker(state / f"rejected-{record['event']}-{ticket}.json", {"sources": sources})
+            return {"status": "rejected"}
+        elif action != "approve":
+            raise ValueError("expected approve, reject, or undo for this proposal")
+        elif previously_rejected(state, record["event"], current, record.get("context_dates", ())):
+            raise ValueError("owner rejected this review for the current source revisions")
         publish(state, root / "MEMORY.md", record, ticket, action == "approve", current)
         return {"status": "undone" if action == "undo" else "applied"}
 
@@ -361,7 +390,7 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("workspace", type=Path)
-    p.add_argument("action", choices=["checkpoint", "prepare", "approve", "undo"])
+    p.add_argument("action", choices=["checkpoint", "prepare", "approve", "reject", "undo"])
     p.add_argument("--date")
     p.add_argument("--context-date", action="append", default=[])
     p.add_argument("--id")

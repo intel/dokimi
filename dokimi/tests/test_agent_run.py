@@ -21,35 +21,9 @@ from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import TaskSpec
 from dokimi.files import InputError
 
-
-def _done(argv, *records, rc=0, stderr=""):
-    stdout = "\n".join(json.dumps(row) for row in records).encode()
-    return process.Completed(tuple(map(str, argv)), rc, stdout, stderr.encode())
-
-
-@pytest.fixture(autouse=True)
-def _posix_agent_launch(monkeypatch):
-    # The fake runners expect bare `claude` / `codex`; the windows_agent tests switch the Windows lookup back on.
-    from dokimi.agent_run import adapters
-
-    monkeypatch.setattr(adapters, "_WINDOWS", False)
-
-
-@pytest.fixture(autouse=True)
-def _verified_control_precondition(monkeypatch):
-    from dokimi.agent_run import runner
-
-    def verified(tasks, mode, **kwargs):
-        return {"mode": mode, "tasks": [{"task": task.name, "status": "PASS",
-                                         "task_digest": runner.task_control_digest(task.path)} for task in tasks]}
-
-    monkeypatch.setattr(runner, "check_controls", verified)
-
-
-def _task(root):
-    root.mkdir(parents=True, exist_ok=True)
-    return TaskSpec("first-result", root, "Run a fit", {"usage_group": "Core"},
-                    {"host_command": ["{python}", "{task_path}", "{workspace}", "{transcript}"]})
+from tests._agent_run_fixtures import _done, _task
+from tests._agent_run_fixtures import _posix_agent_launch as _posix_agent_launch
+from tests._agent_run_fixtures import _verified_control_precondition as _verified_control_precondition
 
 
 def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypatch):

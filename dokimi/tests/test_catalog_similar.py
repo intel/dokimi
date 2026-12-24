@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from argparse import Namespace
 from pathlib import Path
 
@@ -176,14 +177,14 @@ def test_cli_writes_sidecars_and_refuses_an_unreadable_root(tmp_path: Path):
         (root / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n{body}\n",
                                                          encoding="utf-8")
     out = tmp_path / "out"
-    args = Namespace(root=str(root), top_k=10, same_domain=False, out=str(out))
+    args = Namespace(root=str(root), top_k=10, same_domain=False, skip_unloadable=False, out=str(out))
     cmd_catalog_similar(args)
     payload = load_artifact("catalog_similar", out / SIMILAR_JSON)
     assert payload["counts"]["units"] == 2
     assert (out / SIMILAR_MD).read_text(encoding="utf-8").startswith("# Similar skills")
     with pytest.raises(InputError):
         cmd_catalog_similar(Namespace(root=str(tmp_path / "missing" / "deeper"), top_k=10, same_domain=False,
-                                      out=None))
+                                      skip_unloadable=False, out=None))
 
 
 def test_cosine_rejects_zero_vectors_without_nan():
@@ -207,7 +208,7 @@ def test_cli_reports_mirrors_within_the_catalog(tmp_path: Path, original, mirror
     for location in (original, mirror, "template/port", "node_modules/port"):
         _write_skill(root / location, "port", PORT_BODY)
     out = tmp_path / "out"
-    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, skip_unloadable=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert payload["counts"]["units"] == 2
     assert payload["duplicate_groups"] == [
@@ -237,6 +238,109 @@ def test_cli_reports_invalid_catalog_skill_as_bad_input(tmp_path: Path, monkeypa
     assert "Traceback" not in stderr
 
 
+def _run_similar(monkeypatch, *argv: str) -> None:
+    from dokimi.cli import main
+
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "similar", *argv])
+    main()
+
+
+def test_cli_skip_unloadable_names_the_skill_and_compares_the_rest(tmp_path: Path, monkeypatch, capsys):
+    from dokimi.artifacts import load_artifact
+
+    root, out = tmp_path / "catalog", tmp_path / "out"
+    for location in ("a/port", "b/port"):
+        _write_skill(root / location, "port", PORT_BODY)
+    (root / "broken").mkdir()
+    (root / "broken" / "SKILL.md").write_text("no frontmatter\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc:
+        _run_similar(monkeypatch, str(root))
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    err = capsys.readouterr().err
+    assert f"under {root}: broken: " in err and "--skip-unloadable" in err
+
+    _run_similar(monkeypatch, str(root), "--skip-unloadable", "--out", str(out))
+    captured = capsys.readouterr()
+    assert "skipped broken: " in captured.err
+    assert "in none of these counts: 1." in captured.out
+    payload = load_artifact("catalog_similar", out / "similar.json")
+    assert payload["counts"]["units"] == 2 and payload["counts"]["exact_copies"] == 1
+    assert [row["label"] for row in payload["skipped"]] == ["broken"]
+    reason = payload["skipped"][0]["reason"]
+    assert "frontmatter" in reason and str(tmp_path) not in reason
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file")
+def test_cli_skip_unloadable_covers_a_skill_file_that_cannot_be_read(tmp_path: Path, monkeypatch, capsys):
+    _write_skill(tmp_path / "good", "good", PORT_BODY)
+    _write_skill(tmp_path / "locked", "locked", PORT_BODY)
+    (tmp_path / "locked" / "SKILL.md").chmod(0)
+    _run_similar(monkeypatch, str(tmp_path), "--skip-unloadable")
+    assert "skipped locked: " in capsys.readouterr().err
+
+
+def test_cli_skip_unloadable_reason_of_an_os_error_keeps_no_root(tmp_path: Path, monkeypatch, capsys):
+    from dokimi.skills import loader
+
+    # a backslash in the root, as on Windows: str() of the error doubles it in its repr() of the filename
+    root = tmp_path / ("cata\\log" if os.sep == "/" else "catalog")
+    _write_skill(root / "good", "good", PORT_BODY)
+    _write_skill(root / "locked", "locked", PORT_BODY)
+    real_load = loader.load_skill
+
+    def load_skill(path):
+        if Path(path).parent.name == "locked":
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_load(path)
+
+    monkeypatch.setattr(loader, "load_skill", load_skill)
+    _run_similar(monkeypatch, str(root), "--skip-unloadable")
+    line = next(line for line in capsys.readouterr().err.splitlines() if line.startswith("skipped "))
+    assert line == "skipped locked: Permission denied: locked/SKILL.md"
+
+
+def test_cli_reason_keeps_text_that_contains_the_root(tmp_path: Path, monkeypatch, capsys):
+    _write_skill(tmp_path / "s" / "good", "good", PORT_BODY)
+    (tmp_path / "s" / "SKILL.md").write_text("---\nname: docs/x\n---\nBody.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _run_similar(monkeypatch, "s", "--skip-unloadable")
+    line = next(line for line in capsys.readouterr().err.splitlines() if line.startswith("skipped "))
+    assert line.startswith("skipped .: Skill 'docs/x' (SKILL.md) is missing a 'description'")
+
+
+def test_cli_reason_keeps_its_words_when_the_root_is_the_broken_skill(tmp_path: Path, monkeypatch, capsys):
+    (tmp_path / "skill").mkdir()
+    (tmp_path / "skill" / "SKILL.md").write_text("---\nname: skill\n---\nBody.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        _run_similar(monkeypatch, "skill", "--skip-unloadable")
+    line = capsys.readouterr().err.splitlines()[0]
+    assert "(SKILL.md)" in line and "the skill's trigger hint" in line
+
+
+def test_cli_out_never_replaces_a_skipped_skill_file(tmp_path: Path, monkeypatch):
+    root, out = tmp_path / "catalog", tmp_path / "out"
+    _write_skill(root / "good", "good", PORT_BODY)
+    (root / "broken").mkdir()
+    broken = root / "broken" / "SKILL.md"
+    broken.write_text("no frontmatter\n", encoding="utf-8")
+    out.mkdir()
+    os.link(broken, out / "similar.json")
+    with pytest.raises(SystemExit) as exc:
+        _run_similar(monkeypatch, str(root), "--skip-unloadable", "--out", str(out))
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    assert broken.read_text(encoding="utf-8") == "no frontmatter\n"
+
+
+def test_cli_skip_unloadable_is_bad_input_when_no_skill_loads(tmp_path: Path, monkeypatch, capsys):
+    (tmp_path / "SKILL.md").write_text("no frontmatter\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        _run_similar(monkeypatch, str(tmp_path), "--skip-unloadable")
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    assert "no skill in it loads" in capsys.readouterr().err
+
+
 def test_cli_uses_distinct_labels_for_root_and_child_skills(tmp_path: Path):
     from dokimi.commands.catalog_similar import cmd_catalog_similar
 
@@ -244,7 +348,7 @@ def test_cli_uses_distinct_labels_for_root_and_child_skills(tmp_path: Path):
     _write_skill(root, "port", PORT_BODY)
     _write_skill(root / "port", "port", OTHER_BODY)
     out = tmp_path / "out"
-    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, skip_unloadable=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [(".", "port")]
     assert [(member["label"], member["name"]) for member in payload["clusters"][0]["members"]] == [
@@ -260,7 +364,7 @@ def test_cli_same_domain_uses_the_first_path_segment(tmp_path: Path):
     _write_skill(root / "x" / "child", "child", "Unrelated training progress and validation metrics.")
     _write_skill(root / "y", "two", OTHER_BODY)
     out = tmp_path / "out"
-    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=True, out=str(out)))
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=True, skip_unloadable=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [("x", "x/child")]
 

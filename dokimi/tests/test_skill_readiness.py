@@ -10,7 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cli_inprocess import run_main
 
+from dokimi.commands import skill_readiness
 from scripts import check_skill_readiness as readiness
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -107,6 +109,20 @@ def test_documented_command_checks_working_workspace_without_writing(tmp_path):
     assert sorted(path.name for path in root.iterdir()) == ["brief.md", "evals.json", "skills"]
 
 
+@pytest.mark.parametrize("missing_brief", [False, True])
+def test_installed_readiness_matches_source_entry_point(workspace, missing_brief, capsys):
+    """Exercise the command and exit status described in docs/faq.md."""
+    root, _ = workspace
+    if missing_brief:
+        (root / "brief.md").unlink()
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    expected_code, expected = _run(root, capsys)
+    result = run_main(["skill", "status", "widget-export", "--root", str(root), "--readiness"], cwd=root.parent)
+    assert result.returncode == expected_code == int(missing_brief)
+    assert (result.stdout, result.stderr) == (expected.out, expected.err)
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+
+
 def test_missing_workspace_reports_all_required_paths(tmp_path, capsys):
     exit_code, output = _run(tmp_path / "missing", capsys)
     assert exit_code == 1
@@ -140,7 +156,7 @@ def test_skill_argument_is_a_skill_directory_name(tmp_path, capsys, name):
     (SKILL_TEXT + "\n<!--\nTBD: document recovery steps.\n-->", "replace the draft text"),
     (SKILL_TEXT + "\n- _Pending_", "replace the draft text"),
     (SKILL_TEXT + "\n[fill in]", "replace the draft text"),
-    (SKILL_TEXT + "\n" + "x" * (readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
+    (SKILL_TEXT + "\n" + "x" * (skill_readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
 ])
 def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
     root, _ = workspace
@@ -203,7 +219,7 @@ def test_evals_decoder_recursion_error_reports_a_blocker(workspace, capsys, monk
     def reject_nested_input(*args, **kwargs):
         raise RecursionError("maximum recursion depth exceeded")
 
-    monkeypatch.setattr(readiness, "json", SimpleNamespace(loads=reject_nested_input))
+    monkeypatch.setattr(skill_readiness, "json", SimpleNamespace(loads=reject_nested_input))
     exit_code, output = _run(root, capsys)
     assert exit_code == 1
     assert "evals.json: cannot read evals.json: maximum recursion depth exceeded" in output.err.splitlines()
@@ -344,7 +360,7 @@ def test_readiness_detects_import_loss(workspace, capsys, monkeypatch, change, m
         questions[0]["grading"]["checks"] = []
     else:
         questions[0]["question"] = "Changed question"
-    monkeypatch.setattr(readiness, "import_path", lambda *args, **kwargs: SimpleNamespace(questions=questions))
+    monkeypatch.setattr(skill_readiness, "import_path", lambda *args, **kwargs: SimpleNamespace(questions=questions))
     exit_code, output = _run(root, capsys)
     assert exit_code == 1
     assert message in output.err
