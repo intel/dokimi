@@ -221,6 +221,27 @@ def test_question_cli_exports_decisions_and_keeps_costs_when_one_judge_fails(
     assert json.loads(out.read_text())['results'][0]['primary']['reason'] == SECRET
 
 
+def test_question_review_writes_escaped_judge_reasons_on_resume(question_inputs, tmp_path, monkeypatch, capsys):
+    report, checkpoint, decisions = tmp_path / 'out.json', tmp_path / 'private', tmp_path / 'decisions.jsonl'
+    reason = 'Missing a constraint \ud83d'
+    reply = json.dumps(dict(json.loads(QUESTION_VERDICT), reason=reason))
+    adapter = fake_responder(reply)
+    options = ['--checkpoint', checkpoint, '--export-decisions', decisions]
+    with llm.use_adapter(adapter):
+        assert question_cli(monkeypatch, question_inputs, report, *options) == 0
+        initial_results = json.loads(report.read_text(encoding='utf-8'))['results']
+        initial_decisions = decisions.read_bytes()
+        calls = len(adapter.requests)
+        assert calls == 2
+        assert question_cli(monkeypatch, question_inputs, report, *options, '--resume') == 0
+        assert len(adapter.requests) == calls
+    assert json.loads(report.read_text(encoding='utf-8'))['results'] == initial_results
+    assert decisions.read_bytes() == initial_decisions
+    result = initial_results[0]
+    assert result['primary']['reason'] == result['secondary']['reason'] == reason
+    assert 'Missing a constraint' not in capsys.readouterr().out
+
+
 def test_interrupted_reservation_is_charged_to_call_cap(review_inputs, tmp_path, monkeypatch, capsys):
     out, checkpoint = tmp_path / 'out.json', tmp_path / 'private'
     with llm.use_adapter(llm.FakeAdapter(KeyboardInterrupt())):

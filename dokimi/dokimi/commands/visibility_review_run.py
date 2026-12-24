@@ -26,6 +26,7 @@ from dokimi.files import InputError
 from dokimi.llm import LLM, resolve_model
 from dokimi.llm_pricing import list_cost_usd
 from dokimi.metrics.usage import UsageRecord
+from dokimi.process_io import json_utf8_bytes
 from dokimi.spend import Spend, SpendCap, SpendCapReached
 from dokimi.spend_preview import REVIEW_REPLY_TOKENS
 from dokimi.visibility_score import fingerprint
@@ -341,7 +342,8 @@ def review_questions(args: argparse.Namespace) -> None:
         output['review_run'] = result.metadata
         payload = stamp('visibility_question_review', output)
         validate_artifact('visibility_question_review', payload)
-        write_private(args.output, json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
+        text = json_utf8_bytes(json.dumps(payload, ensure_ascii=False, indent=2) + '\n').decode('utf-8')
+        write_private(args.output, text)
         if args.decisions_out is not None:
             write_private(args.decisions_out, ''.join(json.dumps(row) + '\n' for row in output['decisions']),
                           option='--export-decisions')
