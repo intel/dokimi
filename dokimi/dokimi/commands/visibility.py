@@ -536,7 +536,9 @@ def repair_controls(args: argparse.Namespace) -> None:
         def repair(prompt: str) -> str:
             return _MeteredModel(get_llm(args.provider, args.model), spend).invoke(prompt).content
 
-        if args.audit_model and (args.audit_provider, args.audit_model) == (args.provider, args.model):
+        if args.audit_model and resolve_model(args.audit_model, args.audit_provider) == resolve_model(
+            args.model, args.provider,
+        ):
             raise ValueError('The control auditor must use a different model route from the repair generator')
         originals = bundle['scenarios']
         changed = visibility_workflow.repair_controls(bundle, review_data, repair, discovery=discovery)
