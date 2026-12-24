@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/visibility_split_manifest.v1.json",
+  "title": "Private visibility split manifest",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "visibility_split_manifest.v1"
+    },
+    "algorithm": {
+      "const": "sha256-intent-strata/v1"
+    },
+    "lineage": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "parent_manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dataset_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "semantic_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "split": {
+      "type": "object",
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "market": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "holdout_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        },
+        "split_by_family": {
+          "type": "boolean"
+        },
+        "fixed_weights": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "product",
+        "source",
+        "market",
+        "holdout_percent",
+        "split_by_family",
+        "fixed_weights"
+      ],
+      "additionalProperties": false
+    },
+    "intents": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "annotation_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          },
+          "applicability": {
+            "enum": [
+              "supported",
+              "unsupported"
+            ]
+          },
+          "partition": {
+            "enum": [
+              "development",
+              "reference",
+              "quarantine"
+            ]
+          },
+          "original_weight": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "current_weight": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "boolean"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "annotation_sha256",
+          "applicability",
+          "partition",
+          "original_weight",
+          "current_weight",
+          "missing",
+          "problem"
+        ],
+        "if": {
+          "properties": {"partition": {"const": "reference"}}
+        },
+        "then": {
+          "properties": {"problem": {"type": "string", "pattern": "\\S"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+      }
+    },
+    "reference_comparable": {
+      "type": "boolean"
+    },
+    "weighted_comparable": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "algorithm",
+    "lineage",
+    "revision",
+    "parent_manifest_sha256",
+    "dataset_sha256",
+    "semantic_sha256",
+    "split",
+    "intents",
+    "events",
+    "reference_comparable",
+    "weighted_comparable"
+  ],
+  "additionalProperties": false
+}
