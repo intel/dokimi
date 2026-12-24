@@ -296,7 +296,8 @@ def split_substitutions(text: str) -> tuple[str, list[str]]:
         elif text.startswith("$(", i) or (not in_double and text.startswith(("<(", ">("), i)):
             end = close_of(text, i + 2)
             if end < len(text):  # an unclosed one opens nothing: its text stays literal
-                if text.startswith("$((", i):  # arithmetic runs nothing: its parentheses are no command
+                if text.startswith("$((", i):  # arithmetic runs no command, but a $( inside it does
+                    bodies.extend(split_substitutions(text[i + 2:end])[1])
                     out.append(_SUB_WORD)
                 else:
                     bodies.append(text[i + 2:end])
