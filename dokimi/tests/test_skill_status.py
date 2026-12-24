@@ -131,12 +131,15 @@ def test_status_detects_stale_questions_by_content(workspace):
     status = _status(workspace)
     assert status["data"]["stage"] == "import_questions"
     assert status["data"]["blockers"][0]["code"] == "questions_missing"
-    assert status["next"][0]["argv"][:3] == ["dokimi", "eval", "import"]
+    # docs/faq.md lists the readiness command before importing or piloting.
+    readiness = ["dokimi", "skill", "status", _NAME, "--root", str(workspace), "--readiness"]
+    assert status["next"][0]["argv"] == readiness
+    assert status["next"][1]["argv"][:3] == ["dokimi", "eval", "import"]
     _import(workspace)
     status = _status(workspace)
     assert status["data"]["stage"] == "local_checks"
     assert [step["argv"][1:3] for step in status["next"]] == [
-        ["skill", "check"], ["eval", "leak"], ["skill", "pilot"]
+        ["skill", "status"], ["skill", "check"], ["eval", "leak"], ["skill", "pilot"]
     ]
     _write_evals(workspace, rows=[{"id": 1, "prompt": _PRIVATE, "expectations": ["Explains how to escalate."]}])
     status = _status(workspace)
