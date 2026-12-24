@@ -5,6 +5,7 @@
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from typing import Any, TypeGuard
 
@@ -166,7 +167,7 @@ def audit_control_repairs(bundle: dict[str, Any], originals: list[dict[str, Any]
         'excerpts blocks the candidate and documented alternatives fail. Return only a JSON array with '
         'scenario_id, verdict (confirmed, rejected, unknown), changed_requirement, alternative, '
         'alternative_fit, reason, and optionally evidence_ref {path, start_line, end_line} and quote '
-        '(one verbatim source substring, with wrapped whitespace allowed). '
+        '(one verbatim excerpt of at least three whole words, with wrapped whitespace allowed). '
         'Both citation fields are required for confirmed.\n'
         + json.dumps(dict(product=bundle['product'], candidates=proposed, evidence=bundle['evidence']),
                      ensure_ascii=False)
@@ -196,8 +197,8 @@ def _audit_control_row(row: dict[str, Any], candidate: str, evidence: list[dict[
         result.update(verdict='rejected')
     elif row['verdict'] == 'confirmed':
         if 'quote' not in result:
-            result.update(verdict='unknown', reason='The limitation quote did not match the cited evidence. '
-                          + row['reason'])
+            result.update(verdict='unknown', reason='The limitation quote did not match at least three whole words '
+                          'in the cited evidence. ' + row['reason'])
         elif row['alternative_fit'] != 'blocked':
             result.update(verdict='unknown', reason='An alternative route could not be ruled out. ' + row['reason'])
     return result
@@ -210,11 +211,14 @@ def _valid_limitation_quote(ref: Any, quote: Any, evidence: list[dict[str, Any]]
     if not _text(ref['path']) or type(first) is not int or type(last) is not int or not 1 <= first <= last:
         return False
     normalized = ' '.join(quote.split())
+    if len(re.findall(r'\w+', normalized)) < 3:
+        return False
+    match = re.compile(rf'(?<!\w){re.escape(normalized)}(?!\w)')
     for item in evidence:
         if item['path'] == ref['path'] and item['start_line'] <= first <= last <= item['end_line']:
             offset = item['start_line']
             span = item['text'].split('\n')[first - offset:last - offset + 1]
-            if normalized in ' '.join(' '.join(span).split()):
+            if match.search(' '.join(' '.join(span).split())):
                 return True
     return False
 

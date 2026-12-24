@@ -390,6 +390,9 @@ def test_repair_audit_requires_distinct_resolved_routes(tmp_path, bundle_path, m
 @pytest.mark.parametrize(('case', 'verdict'), [
     ('confirmed', 'confirmed'),
     ('wrong_quote', 'unknown'),
+    ('short_quote', 'unknown'),
+    ('partial_word_at_start', 'unknown'),
+    ('partial_word_at_end', 'unknown'),
     ('wrong_range', 'unknown'),
     ('bad_ref', 'unknown'),
     ('workaround', 'rejected'),
@@ -418,6 +421,9 @@ def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case
                    evidence_ref=EXCERPT, quote='known IDs and a\nnetwork connection.')
         overrides = {
             'wrong_quote': dict(quote='No network is needed'),
+            'short_quote': dict(quote='network connection'),
+            'partial_word_at_start': dict(quote='atch lookups require known IDs'),
+            'partial_word_at_end': dict(quote='known IDs and a network connec'),
             'wrong_range': dict(evidence_ref=dict(EXCERPT, start_line=2, end_line=2)),
             'bad_ref': dict(evidence_ref=['README.md', 1, 1]),
             'workaround': dict(alternative_fit='full'),
@@ -456,4 +462,6 @@ def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case
     assert repair['scenario_ids'] == (['bad'] if verdict == 'confirmed' else [])
     assert after['scenarios'][0] == (dict(before['scenarios'][0], negative_control=candidate)
                                     if verdict == 'confirmed' else before['scenarios'][0])
-    assert ('quote' in audit) == (case not in {'wrong_quote', 'wrong_range', 'bad_ref'})
+    assert ('quote' in audit) == (case not in {
+        'wrong_quote', 'short_quote', 'partial_word_at_start', 'partial_word_at_end', 'wrong_range', 'bad_ref',
+    })
