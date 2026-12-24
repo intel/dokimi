@@ -468,20 +468,6 @@ def test_controlled_coverage_only_maps_verified_tasks_and_prints_source_mix(
     assert "Partial:" not in output and "| unverified |" not in output
 
 
-def test_set_on_a_task_the_controls_exclude_says_so(task, tmp_path, monkeypatch, capsys):
-    from shutil import copytree
-
-    from dokimi import cli
-    from dokimi.llm import FakeAdapter, use_adapter
-
-    copytree(task.path, task.path.parent / "unverified")
-    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--set", "unverified=n1"])
-    with use_adapter(FakeAdapter()) as mapper, pytest.raises(SystemExit) as stop:
-        cli.main()
-    assert stop.value.code == 2 and mapper.requests == []
-    assert "'unverified' is excluded by --controls-report" in capsys.readouterr().err
-
-
 def test_controlled_coverage_prunes_deleted_tasks_but_keeps_unverified_mappings(task, tmp_path, monkeypatch, capsys):
     from shutil import copytree
 
@@ -506,6 +492,26 @@ def test_controlled_coverage_prunes_deleted_tasks_but_keeps_unverified_mappings(
     assert mapper.requests == []
     assert json.loads(capsys.readouterr().out)["data"]["mapper"]["removed_entries"] == 1
     assert {e["id"] for e in read_map(tmp_path / "coverage-map.json").values()} == {task.name, "unverified"}
+
+
+def test_controlled_coverage_saves_explicit_corrections_for_excluded_tasks(task, tmp_path, monkeypatch, capsys):
+    from shutil import copytree
+
+    from dokimi import cli
+    from dokimi.eval_coverage_map import read_map
+
+    copytree(task.path, task.path.parent / "unverified")
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--set", "unverified=n1", "--json"])
+    cli.main()
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["cost"]["calls"] == 1
+    data = payload["data"]
+    assert data["controls"]["excluded"] == 1
+    assert data["mapper"]["user_confirmed"] == 0
+    correction = next(e for e in read_map(tmp_path / "coverage-map.json").values() if e["id"] == "unverified")
+    assert correction["confirmed_by"] == "user"
+    assert correction["nodes"] == ["n1"]
 
 
 @pytest.mark.parametrize("sibling", [False, True])

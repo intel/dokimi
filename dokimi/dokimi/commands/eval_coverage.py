@@ -129,14 +129,11 @@ def _controlled(rows, root: Path, path: str):
     return kept, summary
 
 
-def _resolve_corrections(pairs, rows, graph: dict, available_rows: list[EvalRow]) -> dict[MapKey, list[str]]:
+def _resolve_corrections(pairs, rows, graph: dict) -> dict[MapKey, list[str]]:
     nodes = {n["id"] for n in graph["nodes"]}
     out: dict[MapKey, list[str]] = {}
     for eval_id, chosen in pairs:
         matches = [r for r in rows if r.id == eval_id]
-        if not matches and any(r.id == eval_id for r in available_rows):
-            raise InputError(f"--set: {eval_id!r} is excluded by --controls-report (no passing controls for it); "
-                             "run --set without --controls-report to record the correction")
         if not matches:
             raise InputError(f"--set: no eval or task with id {eval_id!r}")
         if len(matches) > 1:
@@ -255,13 +252,14 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path, *, available_row
         removed = removed_map_keys(Path(args.evals), graph_path, available_rows, (previous, pending), digest)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
-    corrections = _resolve_corrections(args.set or [], rows, graph, available_rows)
+    corrections = _resolve_corrections(args.set or [], available_rows, graph)
     provider, model = args.extract_model
     provider = PROVIDER_ALIASES.get(provider, provider)
     client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
-                  corrections=corrections, pending=pending, removed=removed)
+                  corrections=corrections, pending=pending, removed=removed,
+                  correction_rows=available_rows if corrections else ())
     if built.unassigned_corrections:
         print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path or graph identity. "
               "Reapply them to their intended suite with --set.", file=sys.stderr)

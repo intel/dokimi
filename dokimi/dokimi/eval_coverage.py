@@ -335,8 +335,10 @@ def _removed_legacy_keys(rows: list[EvalRow], saved: tuple[dict[MapKey, dict], .
     row_digests = {key: row.digest for row in rows for key in row.legacy_keys}
     legacy = [(key, entry) for records in saved for key, entry in records.items() if len(key) < 4]
     owned = {_legacy_group(key) for key, entry in legacy
-             if entry.get("row_digest") == row_digests.get(key) and entry.get("graph_digest") == digest}
-    return {key for key, _ in legacy if key not in row_digests and _legacy_group(key) in owned}
+             if entry.get("graph_digest") == digest and entry.get("row_digest") == row_digests.get(key)}
+    # One key can have both a completed mapping and pending draws. Keep both if either cannot be attributed.
+    retained = {key for key, entry in legacy if entry.get("graph_digest") != digest or entry.get("confirmed_by") == "user"}
+    return {key for key, _ in legacy if key not in row_digests and key not in retained and _legacy_group(key) in owned}
 
 
 def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: tuple[dict[MapKey, dict], ...],

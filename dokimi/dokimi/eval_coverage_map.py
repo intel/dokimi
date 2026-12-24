@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Iterator, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -138,7 +138,8 @@ def read_for_graph(path: Path, row: EvalRow | None, digest: str) -> tuple[dict[M
     for group in (entries, pending):
         for key in [key for key in group if len(key) == 4 and key[3] == old_path]:
             entry = {**group.pop(key), "graph_path": row.graph_path}
-            source = old_root / entry["source_path"]
+            # A source may still exist even if the graph's previous parent directory is gone.
+            source = Path(os.path.normpath(old_root / entry["source_path"]))
             if source.exists():
                 entry["source_path"] = relative_map_path(source, new_root)
             group[_entry_key(entry)] = entry
@@ -306,7 +307,8 @@ def _unspent(pending: dict[MapKey, dict], rows: list[EvalRow], run: _Run, droppe
 def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, client: Any,
           model: str, draws: int, corrections: dict[MapKey, list[str]],
           pending: dict[MapKey, dict] | None = None,
-          removed: frozenset[MapKey] = frozenset()) -> Built:
+          removed: frozenset[MapKey] = frozenset(),
+          correction_rows: Sequence[EvalRow] = ()) -> Built:
     """Entries for this run, plus paid mappings and draws for rows outside this run.
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
@@ -314,6 +316,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
     the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Draws made
     with another model or draw count stay there too, until the row is mapped or gets new draws. Any
     other mapper failure is listed in ``failed`` and the run goes on to the next row.
+    Explicit corrections for rows excluded from the report are saved in ``kept``.
     """
     gd = graph_digest(graph)
     order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
@@ -341,9 +344,12 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
             if _resume(pending.get(resume_key), row, gd, model, draws):
                 resumed.add(resume_key)
             run.map_row(client, graph, row, prev, pending.get(resume_key))
-    replaced = keys | removed
-    run.kept = [entry for key, entry in previous.items() if key not in replaced and key not in migrated] + run.kept
-    run.pending = _unspent(pending, rows, run, removed | resumed) + run.pending
+    kept_corrections = {row.map_key: _sorted_entry(_correction(row, gd, corrections[row.map_key]), order)
+                        for row in correction_rows if row.map_key not in keys and row.map_key in corrections}
+    replaced = keys | removed | kept_corrections.keys()
+    run.kept = ([entry for key, entry in previous.items() if key not in replaced and key not in migrated]
+                + run.kept + list(kept_corrections.values()))
+    run.pending = _unspent(pending, rows, run, removed | resumed | kept_corrections.keys()) + run.pending
     current = run.current
     unmapped = len(rows) - len(current)
     model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]
