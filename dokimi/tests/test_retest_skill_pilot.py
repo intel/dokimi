@@ -87,11 +87,11 @@ def test_no_execution_without_budget(revision, fake_llm):
 def test_changed_snapshot_stops_before_spend(revision, tmp_path, fake_llm, capsys):
     path = tmp_path / "first/questions.json"
     snapshot = json.loads(path.read_text(encoding="utf-8"))
-    snapshot["questions"][0]["grading"]["checks"][0]["criterion"] = "A different requirement."
-    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    # The same questions in other bytes: the grading digest still matches, the plan's file hash does not.
+    path.write_text(json.dumps(snapshot, indent=4), encoding="utf-8")
     count = len(fake_llm.requests)
     assert main([*revision, "--execute", "--max-usd", "1"]) == 2
-    assert "snapshot differs" in capsys.readouterr().err
+    assert "differs from the answer plan" in capsys.readouterr().err
     assert len(fake_llm.requests) == count
 
 
