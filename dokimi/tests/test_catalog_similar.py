@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from dokimi.external import similar, similar_copies, similar_render
 from dokimi.external.similar import Unit
@@ -397,3 +398,42 @@ def test_cluster_max_cosine_visits_edges_twice_even_with_many_components():
     clusters = similar._clusters(units, edges, list(range(len(units))), plan, matrix, terms)
     assert [cluster.max_cosine for cluster in clusters] == [0.7, 0.5]
     assert edges.visits == 2 * len(edges)
+
+
+def _chain(cosines: list[list[float]]):
+    """Rows whose pairwise cosines are *cosines* (a positive definite matrix with a unit diagonal)."""
+    return sparse.csr_matrix(np.linalg.cholesky(np.asarray(cosines)))
+
+
+def _cluster_reps(matrix, edges):
+    n = matrix.shape[0]
+    units = [_unit(f"s{i}", "text") for i in range(n)]
+    plan = similar_copies.CopyPlan(tuple(range(n)), ("original",) * n)
+    accepted = [similar.Edge(a, b, float((matrix[a] @ matrix[b].T).toarray()[0, 0]), 0, ()) for a, b in edges]
+    clusters = similar._clusters(units, accepted, list(range(n)), plan, matrix, [""] * matrix.shape[1])
+    return [(c.representatives, round(c.max_cosine, 6)) for c in clusters]
+
+
+def test_average_linkage_splits_a_chain_at_its_weak_link():
+    matrix = _chain([[1, .6, 0, 0], [.6, 1, .3, 0], [0, .3, 1, .6], [0, 0, .6, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (2, 3)]) == [((0, 1), 0.6), ((2, 3), 0.6)]
+
+
+def test_average_linkage_counts_the_cosine_of_pairs_that_were_not_accepted():
+    # A family of four linked only as a chain: every other pair is as close, so it stays one cluster.
+    matrix = _chain([[1, .4, .4, .4], [.4, 1, .4, .4], [.4, .4, 1, .4], [.4, .4, .4, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (2, 3)]) == [((0, 1, 2, 3), 0.4)]
+
+
+def test_average_linkage_drops_a_group_without_an_accepted_pair():
+    # 0 and 2 are the closest pair but were not accepted; 1 links to both too weakly to join them.
+    matrix = _chain([[1, .3, .9], [.3, 1, .1], [.9, .1, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2)]) == []
+
+
+def test_link_min_is_recorded_and_changes_the_split():
+    shared = "Port NumPy arrays to dpnp. Use when migrating NumPy arrays."
+    units = [_unit(f"s/{extra}", f"{shared} {extra}", f"{extra} " * 20) for extra in ("alpha", "beta", "gamma")]
+    joined = similar.similar(units)
+    assert joined.params["link_min"] == similar.LINK_MIN and [len(c.members) for c in joined.clusters] == [3]
+    assert similar.similar(units, link_min=0.999).clusters == ()
