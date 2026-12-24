@@ -61,6 +61,92 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
     assert row["process_points"] == {**dict.fromkeys(PROCESS_POINTS, 0), "speed": 10, "efficiency": 10}
 
 
+def _prepare_usage_task(tmp_path, monkeypatch, case):
+    task = _task(tmp_path / "task")
+    if case == "claude-absolute-read":
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        alias = tmp_path / "alias"
+        try:
+            alias.symlink_to(scratch, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"directory symlinks unavailable: {exc}")
+        monkeypatch.setattr(tempfile, "tempdir", str(alias))
+    config = _observed_process()
+    if case == "no-recovery-policy":
+        del config["recovery_command"]
+    if case == "dot-path":
+        config["docs_file"] = "./guide.md"
+    if case == "exact-recovery-command":
+        config["recovery_command"] = "python audit.py scratch"
+    task.verifier["usage_process"] = config
+    return task, config["docs_url"]
+
+
+def _claude_usage_records(case, docs_url, workspace):
+    read = ("Read", {"file_path": "guide.md"}, False)
+    if case == "claude-absolute-read":
+        read = ("Read", {"file_path": str(Path(workspace).resolve() / "guide.md")}, False)
+    if case == "failed-bash-read":
+        read = ("Bash", {"command": "cat guide.md; false"}, True)
+    if case == "masked-claude-read-error":
+        read = ("Bash", {"command": "cat guide.md || true"}, False)
+    records = []
+    for identifier, tool, args, error in (
+        ("read", *read),
+        ("fail", "Bash", {"command": "python audit.py scratch"}, True),
+        ("retry", "Bash", {"command": "python audit.py scratch"}, False),
+    ):
+        records.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": identifier, "name": tool, "input": args},
+        ]}})
+        if identifier != "read" or case != "unfinished-claude-read":
+            records.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": identifier, "content": "output", "is_error": error},
+            ]}})
+    result = {"type": "result", "result": docs_url + "\nDONE", "usage": {"output_tokens": 500}}
+    if case == "partial-claude-usage":
+        result["modelUsage"] = {"main": {"outputTokens": 500}, "helper": {"inputTokens": 200}}
+    return [*records, result]
+
+
+def _codex_command(text, rc, *, identifier=None, started=False):
+    record = {"type": "item.started" if started else "item.completed",
+              "item": {"type": "command_execution", "command": text, "exit_code": rc, "aggregated_output": "trace output"}}
+    if identifier is not None:
+        record["item"]["id"] = identifier
+    return record
+
+
+def _codex_recovery_records(case):
+    command = "python audit.py scratch"
+    retry = "python audit.py other" if case == "wrong-retry" else command
+    failure = _codex_command(command, 2 if case == "different-failure-code" else 1, identifier="a")
+    success = _codex_command(retry, 0, identifier="b")
+    if case == "overlapping-retries":
+        return [_codex_command(command, None, identifier="a", started=True),
+                _codex_command(command, None, identifier="b", started=True), success, failure]
+    return [failure, success]
+
+
+def _codex_usage_records(case, docs_url):
+    citation = "" if case == "missing-citation" else docs_url
+    read_command = "cat guide.md || true" if case == "masked-codex-read-error" else "cat guide.md"
+    read = _codex_command(read_command, int(case == "failed-read"), started=case == "unfinished-read")
+    records = [_codex_command(read_command, None, started=True)] if case == "pass" else []
+    records.extend([read, *_codex_recovery_records(case),
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": f"{citation}\nDONE"}}])
+    if case != "missing-usage":
+        records.append({"type": "turn.completed", "usage": {
+            "input_tokens": 10, "output_tokens": 8193 if case == "expensive" else 8192,
+        }})
+    if case == "partial-usage":
+        records.append({"type": "turn.completed", "usage": {"input_tokens": 10}})
+    if case == "unfinished-turn":
+        records.append({"type": "turn.started"})
+    return records
+
+
 @pytest.mark.parametrize(("case", "expected"), [
     ("pass", PROCESS_POINTS),
     ("claude", PROCESS_POINTS),
@@ -82,6 +168,7 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
     ("exact-recovery-command", PROCESS_POINTS),
     ("different-failure-code", PROCESS_POINTS),
     ("wrong-retry", {**PROCESS_POINTS, "recovery": 0}),
+    ("overlapping-retries", {**PROCESS_POINTS, "recovery": 0}),
     ("no-recovery-policy", {**PROCESS_POINTS, "recovery": 0}),
     ("bad-exit", {**PROCESS_POINTS, "friction": 0, "speed": 0}),
     ("wrong-result", dict.fromkeys(PROCESS_POINTS, 0)),
@@ -89,80 +176,15 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
 ])
 def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expected):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
-    task = _task(tmp_path / "task")
-    if case == "claude-absolute-read":
-        scratch = tmp_path / "scratch"
-        scratch.mkdir()
-        alias = tmp_path / "alias"
-        try:
-            alias.symlink_to(scratch, target_is_directory=True)
-        except OSError as exc:
-            pytest.skip(f"directory symlinks unavailable: {exc}")
-        monkeypatch.setattr(tempfile, "tempdir", str(alias))
-    config = _observed_process()
-    if case == "no-recovery-policy":
-        del config["recovery_command"]
-    if case == "dot-path":
-        config["docs_file"] = "./guide.md"
-    if case == "exact-recovery-command":
-        config["recovery_command"] = "python audit.py scratch"
-    task.verifier["usage_process"] = config
-
-    def command(text, rc):
-        return {"type": "item.completed", "item": {"type": "command_execution",
-                "command": text, "exit_code": rc, "aggregated_output": "trace output"}}
+    task, docs_url = _prepare_usage_task(tmp_path, monkeypatch, case)
 
     def execute(argv, **kwargs):
         if argv[1:3] == ["-m", "venv"]:
             return _done(argv)
         if argv[0] == "claude":
-            records = []
-            read = ("Read", {"file_path": "guide.md"}, False)
-            if case == "claude-absolute-read":
-                read = ("Read", {"file_path": str(Path(kwargs["cwd"]).resolve() / "guide.md")}, False)
-            if case == "failed-bash-read":
-                read = ("Bash", {"command": "cat guide.md; false"}, True)
-            if case == "masked-claude-read-error":
-                read = ("Bash", {"command": "cat guide.md || true"}, False)
-            for identifier, tool, args, error in (
-                ("read", *read),
-                ("fail", "Bash", {"command": "python audit.py scratch"}, True),
-                ("retry", "Bash", {"command": "python audit.py scratch"}, False),
-            ):
-                records.append({"type": "assistant", "message": {"content": [
-                    {"type": "tool_use", "id": identifier, "name": tool, "input": args},
-                ]}})
-                if identifier != "read" or case != "unfinished-claude-read":
-                    records.append({"type": "user", "message": {"content": [
-                        {"type": "tool_result", "tool_use_id": identifier, "content": "output", "is_error": error},
-                    ]}})
-            result = {"type": "result", "result": config["docs_url"] + "\nDONE", "usage": {"output_tokens": 500}}
-            if case == "partial-claude-usage":
-                result["modelUsage"] = {"main": {"outputTokens": 500}, "helper": {"inputTokens": 200}}
-            records.append(result)
-            return replace(_done(argv, *records), elapsed_sec=240)
+            return replace(_done(argv, *_claude_usage_records(case, docs_url, kwargs["cwd"])), elapsed_sec=240)
         if argv[0] == "codex":
-            citation = "" if case == "missing-citation" else config["docs_url"]
-            retry = "other" if case == "wrong-retry" else "scratch"
-            read_command = "cat guide.md || true" if case == "masked-codex-read-error" else "cat guide.md"
-            read = command(read_command, int(case == "failed-read"))
-            if case == "unfinished-read":
-                read = {"type": "item.started", "item": {"type": "command_execution", "command": "cat guide.md"}}
-            records = [
-                read,
-                command("python audit.py scratch", 2 if case == "different-failure-code" else 1),
-                command(f"python audit.py {retry}", 0),
-                {"type": "item.completed", "item": {"type": "agent_message", "text": f"{citation}\nDONE"}},
-            ]
-            if case != "missing-usage":
-                records.append({"type": "turn.completed", "usage": {
-                    "input_tokens": 10, "output_tokens": 8193 if case == "expensive" else 8192,
-                }})
-            if case == "partial-usage":
-                records.append({"type": "turn.completed", "usage": {"input_tokens": 10}})
-            if case == "unfinished-turn":
-                records.append({"type": "turn.started"})
-            return replace(_done(argv, *records, rc=int(case == "bad-exit")),
+            return replace(_done(argv, *_codex_usage_records(case, docs_url), rc=int(case == "bad-exit")),
                            elapsed_sec=241 if case == "slow" else 240)
         if case == "inconclusive":
             return _done(argv, {"verdict": "INCONCLUSIVE"})
