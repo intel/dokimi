@@ -14,6 +14,7 @@ import pytest
 from dokimi import llm, process
 from dokimi.cli import main
 from dokimi.digest import digest_text
+from dokimi.eval.reference_run import questions_digest
 from dokimi.external import skillopt, skillopt_worker
 from dokimi.files import InputError
 from dokimi.llm_cli import CliCallError
@@ -545,3 +546,55 @@ def test_cli_warns_when_the_optimizer_is_the_judge(inputs, monkeypatch, capsys, 
         main()
     warnings = capsys.readouterr().err.count("optimizer model equals judge model")
     assert warnings == (optimizer == "openai/gpt-6.2-sol")
+
+
+@pytest.mark.parametrize("cause", [None, "implicit path", "changed rubric", "changed text", "changed results", "extra id"])
+def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
+    root, training, out, artifact = inputs
+    snapshot = tmp_path / "questions.json"
+    questions = [
+        {"id": row["question_id"], "question": row["question_text"], "grading": {"checks": [
+            {"type": "judge", "criterion": "Explain how to set up the queue", "weight": 0.1},
+            {"type": "judge", "criterion": "Already covered requirement", "weight": 0.9},
+        ]}}
+        for row in artifact["answers"]
+    ]
+    for i, evaluation in enumerate(artifact["evaluations"]):
+        failed = i == 0
+        evaluation["scores"][ARM] = {
+            "scorer": "reference", "aggregate": 90 if failed else 100, "passed": not failed,
+            "checks": [{"type": "judge", "passed": not failed, "score": 0 if failed else 1, "weight": 0.1},
+                       {"type": "judge", "passed": True, "score": 1, "weight": 0.9}],
+        }
+    artifact["reference_scoring"] = {"questions": str(snapshot), "questions_sha256": questions_digest(questions)}
+    if cause == "changed rubric":
+        questions[0]["grading"]["checks"][0]["criterion"] = "Different requirement"
+    elif cause == "changed text":
+        questions[0]["question"] = "Different question"
+    elif cause == "extra id":
+        questions.append({**questions[0], "id": "private-holdout"})
+    elif cause == "changed results":
+        artifact["evaluations"][0]["scores"][ARM]["checks"].reverse()
+    snapshot.write_text(json.dumps(questions), encoding="utf-8")
+    training.write_text(json.dumps(artifact), encoding="utf-8")
+    calls = _worker(monkeypatch)
+    if cause is not None:
+        messages = {"implicit path": "matching --training-questions", "changed rubric": "grading digest",
+                    "changed text": "exact question IDs and text", "extra id": "exact question IDs and text",
+                    "changed results": "do not align"}
+        with pytest.raises(InputError, match=messages[cause]):
+            _proposal(root, training, out, training_questions=None if cause == "implicit path" else snapshot)
+        assert calls == []
+        assert not out.exists()
+        return
+
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "skill", "propose", str(root), "--training", str(training), "--training-questions", str(snapshot),
+        "--out-dir", str(out), "--skillopt-python", sys.executable, "--model", "openai/gpt-6.1-sol",
+    ])
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")) as fake:
+        main()
+    assert [example["id"] for example in calls[0]["examples"]] == ["first"]
+    assert "Explain how to set up the queue" in fake.prompts[0]
+    assert "Already covered requirement" not in fake.prompts[0]
+    assert "Private full reference" not in fake.prompts[0]

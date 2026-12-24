@@ -36,6 +36,8 @@ def register_propose(sub, positive_int) -> None:
                         help="One SkillOpt proposal, GEPA search, or GEPA search with SkillOpt proposals")
     parser.add_argument("--training", type=Path,
                         help="Training-only judged arms.v1 for the exact seed (skillopt mode)")
+    parser.add_argument("--training-questions", type=Path,
+                        help="Matching reference-scored training question set (skillopt mode)")
     parser.add_argument("--skillopt-python", type=Path,
                         help="Separate SkillOpt interpreter (skillopt and hybrid modes)")
     parser.add_argument("--train-questions", type=Path, help="Training question set (gepa and hybrid modes)")
@@ -103,6 +105,8 @@ def _search(args: argparse.Namespace, model: LLM,
 
     if args.training is not None:
         raise InputError("--training supplies frozen evidence for --engine skillopt. Use --train-questions for search")
+    if args.training_questions is not None:
+        raise InputError("--training-questions applies to --engine skillopt. Use --train-questions for search")
     if not (args.train_questions and args.validation_questions):
         raise InputError("Search needs --train-questions and --validation-questions")
     if args.engine == "gepa" and args.skillopt_python is not None:
@@ -129,7 +133,8 @@ def _generate(args: argparse.Namespace, *,
         raise InputError("--engine skillopt reads its evidence from --training; run a separate held-out assessment")
     return propose(
         args.skill, args.training, args.out_dir, python=args.skillopt_python,
-        model=model, max_examples=args.max_examples, edit_budget=args.max_edits, check_training=check_training,
+        model=model, max_examples=args.max_examples, edit_budget=args.max_edits,
+        training_questions=args.training_questions, check_training=check_training,
     )
 
 
