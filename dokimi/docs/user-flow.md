@@ -258,8 +258,9 @@ and exits 3. Changed annotations, source, market or split settings require a
 new lineage. Use distinct IDs for distinct events.
 
 The manifest records both original and current weights and reports whether
-the result is comparable to the baseline. For a fixed-weight series, start
-the lineage with `--fixed-weights`. The generation plan continues to contain
+the result is comparable to the baseline. With `--json`, the CLI reports the
+revision and comparability in `summary.split`, and `data` matches the saved
+family plan. For a fixed-weight series, start the lineage with `--fixed-weights`. The generation plan continues to contain
 development family names and counts only.
 
 The generation plan contains only supported development family names and their

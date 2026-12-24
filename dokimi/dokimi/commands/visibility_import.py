@@ -82,12 +82,14 @@ def import_queries(args: argparse.Namespace) -> None:
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if args.json:
+        summary = None
         if manifest is not None:
-            saved = {**saved, 'split': {
+            summary = {'split': {
                 'revision': manifest['revision'], 'reference_comparable': manifest['reference_comparable'],
                 'weighted_comparable': manifest['weighted_comparable'], 'reference_available': holdout is not None,
             }}
-        cli_output.emit_leaf(args.cli_kind, saved, status='partial' if holdout is None else 'complete')
+        cli_output.emit_leaf(args.cli_kind, saved, summary=summary,
+                             status='partial' if holdout is None else 'complete')
     else:
         count = len(holdout['intents']) if holdout is not None else 0
         print(f'Saved {len(plan["families"])} development families and {count} held-out intents to {output} '

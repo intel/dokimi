@@ -325,3 +325,15 @@ def test_replay_rejects_frozen_wording_reassigned_to_a_different_intent():
 
     with pytest.raises(ValueError, match='Identical normalized requests'):
         frozen_split(encode(restored), 'demo', 'synthetic', prior=baseline)
+
+
+def test_frozen_import_envelope_preserves_plan_artifact(tmp_path, capsys):
+    requests = tmp_path / 'requests.jsonl'
+    requests.write_bytes(encode(corpus()))
+    output = tmp_path / 'initial'
+    _import_with_manifest(requests, output, '--write-manifest', output / 'split-manifest.json', '--json')
+
+    document = json.loads(capsys.readouterr().out)
+    assert document['data'] == load_artifact('visibility_query_families', output / 'query-families.json')
+    assert document['summary']['split'] == dict(revision=1, reference_comparable=True,
+                                                 weighted_comparable=True, reference_available=True)
