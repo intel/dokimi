@@ -51,7 +51,7 @@ def _record_intents(intents: dict[str, Intent], requests: dict[str, dict[str, st
         old = old_entries.get(key)
         if old is None:
             if not initial and new_intents == 'reject':
-                raise ValueError('New intent requires a declared partition policy')
+                raise ValueError(f'New intent {key!r} is not in the manifest; --new-intents reject refuses it')
             partition = ('reference' if key in starting_holdout else 'development') if initial else new_intents
             old = {'annotation_sha256': annotation, 'applicability': intent.applicability,
                    'partition': partition, 'original_weight': weight,

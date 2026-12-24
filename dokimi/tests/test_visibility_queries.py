@@ -247,7 +247,7 @@ def test_frozen_manifest_cli_rejects_changes_and_preserves_the_baseline(tmp_path
     run('--write-manifest', baseline, '--out-dir', before)
     original = baseline.read_bytes()
     requests.write_bytes(encode(rows + [request('new')]))
-    with pytest.raises(InputError, match='New intent'):
+    with pytest.raises(InputError, match="New intent 'new' is not in the manifest"):
         run('--reuse-manifest', baseline, '--new-intents', 'reject', '--out-dir', after)
     with pytest.raises(InputError, match='new lineage'):
         run('--reuse-manifest', baseline, '--market', 'different', '--out-dir', after)
