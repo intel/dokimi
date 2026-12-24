@@ -208,6 +208,27 @@ python -m scripts.compare_skill_pilots "$workspace/results/pilot" "$workspace/re
 
 Compare revisions under the same skill name. The helper rejects a name mismatch. Review any baseline drift alongside the candidate changes. The [iteration and delivery guide](../../data/skills/dokimi-design-evals/references/skill-iteration.md) walks through regressions, a fresh holdout, installation and [testing discovery](../features/discovery.md) in a clean agent session. Injection alone measures the value of supplied text.
 
+### Retest a reviewed change
+
+Start from a completed, reference-scored **development** pilot. Identify a missed check in `pilot.md` and review the answer with the product owner. For a manual edit, copy the skill bundle and change one verified rule. For an automated draft, follow [Propose edits from failed training answers](../features/skills.md#propose-edits-from-failed-training-answers) with training data only. The optimizer can incur a separate charge. Get approval for its inputs and provider first. Inspect `proposal.md` and `proposal.diff` and reject unsupported guidance. If there is no candidate, stop and review the report.
+
+From the checkout's `dokimi/` directory, point the following command at the reviewed bundle. Replace the workspace path and use the original answer and judge routes.
+
+```bash
+workspace=/path/to/parcelbridge-workspace
+python -m scripts.retest_skill_pilot \
+  --pilot "$workspace/results/pilot" \
+  --skill "$workspace/results/proposal/parcelbridge" \
+  --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
+  --out-dir "$workspace/results/revised"
+```
+
+Keep the entire pilot directory, including `arms/plan.v1.json`. The helper verifies the exact bytes of `questions.json` against the original answer plan so a change to prompt style or question order stops the retest. You can move the directory intact. The helper checks the skill name and model routes, runs the strict skill and leakage checks, then previews the pilot with the original questions and answer token limit. Fix any blocked or inconclusive check before continuing. It makes no model calls by default. Keep the input files unchanged during the run.
+
+After approval, append `--execute --max-usd 1.00` if the owner approved a one-dollar estimate. Retries can increase the bill. The helper runs the pilot and prints the comparison and next decision. You can regenerate it with `scripts.compare_skill_pilots` above. Review regressions, baseline changes and disputed checks before freezing a candidate. Keep the original until the owner accepts the revision.
+
+### Test on unseen requests
+
 Before the holdout run, record what would justify shipping. For example, require more correct purchase recoveries than the baseline, no new incorrect purchase advice on tracking cases, and an acceptable cost. Freeze the candidate, import the holdout as `questions-holdout.json`, and check it for leakage.
 
 Have the reviewer repeat step 5 with `--questions questions-holdout.json` and a fresh `--out-dir results/holdout`. Get separate approval before execution.
