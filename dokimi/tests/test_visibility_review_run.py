@@ -117,8 +117,11 @@ def test_bounded_review_disables_litellm_and_sdk_retries(review_inputs, tmp_path
 
     monkeypatch.setattr(litellm, 'completion', completion)
     monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    assert cli(monkeypatch, 'review', '--help') == 0
+    help_text = ' '.join(capsys.readouterr().out.split())
+    assert '800 output tokens' in help_text and 'disable automatic retries' in help_text
     assert review_cli(monkeypatch, review_inputs, tmp_path / 'out.json', '--max-calls', 1) == 3
-    assert len(requests) == 1
+    assert len(requests) == 1 and requests[0]['max_tokens'] == 800
     assert requests[0]['num_retries'] == requests[0]['max_retries'] == 0
     assert json.loads(capsys.readouterr().out)['cost']['calls'] == 1
 

@@ -439,6 +439,12 @@ settles against spend reported by the provider. An unknown settled charge stops 
 currency-capped run. A call cap also works for unpriced routes. It counts
 each request Dokimi issues. CLI backends manage their own internal requests.
 
+The bounded path limits API responses to 800 output tokens and disables
+automatic retries for requests Dokimi issues. Standalone `review-questions`
+always uses this path. Paired `review` uses it with budget, checkpoint or
+sampling options. Keep these options consistent when comparing reports,
+since an unbounded paired review may retry or receive longer responses.
+
 Use a new `--checkpoint` directory for the first invocation, then repeat
 the same inputs and add `--resume`. The checkpoint binds the content,
 rubric, model routes and sampling settings. Each prior attempt counts
@@ -446,9 +452,8 @@ against the call cap. A priced reservation from an interrupted attempt
 reduces the remaining USD budget while its actual charge stays unknown.
 Older checkpoints without saved estimates use the current list-price
 reservation. Failed and interrupted attempts can be tried again when the
-budget permits. Only valid verdicts are reused. Treat the checkpoint as sensitive: it
-keeps judge explanations in the private file so a resumed report can
-supply them to control repair. The checkpoint fingerprints intent IDs
+budget permits. Only valid verdicts are reused. The private checkpoint is sensitive
+because it keeps judge explanations for control repair after resume. The checkpoint fingerprints intent IDs
 and omits raw prompts and provider error text. To recover explanations
 omitted by an older checkpoint, rerun the review in a new directory. Use
 a different directory after inputs or settings change.
@@ -457,6 +462,8 @@ With a second judge, `--judge-fraction` and `--judge-seed` select a
 deterministic subset by seeded ranking of stable IDs, rounding the number
 selected up. Reports give the total, selected, completed, disputed, failed
 and pending pair counts. Agreement is measured on the selected subset.
+If an older checkpoint selected an extra judge because of rounding,
+start a new checkpoint with the corrected sample.
 
 ### Run discovery and usage trials
 

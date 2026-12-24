@@ -380,6 +380,8 @@ def _judge_fraction(value: str) -> Decimal:
 
 
 def add_options(parser: argparse.ArgumentParser) -> None:
+    parser.epilog = (f'Bounded review requests allow up to {_MAX_TOKENS} output tokens and '
+                     'disable automatic retries in Dokimi and its API transport.')
     cli_flags.add(parser, 'dry_run', '--dry-run', action='store_true', help='Estimate review without model calls')
     cli_flags.add(parser, 'spend', '--max-calls', type=positive_int, help='Cumulative cap on review attempts')
     cli_flags.add(parser, 'spend', '--max-usd', type=positive_usd, help='Cumulative USD budget for priced routes')
