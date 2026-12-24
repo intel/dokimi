@@ -82,7 +82,7 @@ def guard_output(path: Path, inputs: list[Path]) -> None:
 
 def write_private(path: Path, text: str) -> None:
     try:
-        write_text_atomic(path, text, new_mode=0o600)
+        write_text_atomic(path, text, new_mode=0o600, preserve_existing=False)
     except (OSError, ValueError) as exc:
         raise InputError('--out: cannot write output') from exc
 

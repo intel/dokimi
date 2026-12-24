@@ -3,13 +3,15 @@
 
 import copy
 import json
+import os
 import socket
+import stat
 import sys
 from pathlib import Path
 
 import pytest
 
-from dokimi import llm
+from dokimi import atomic_write, llm
 from dokimi.cli import main
 from dokimi.commands import visibility, visibility_review_run
 from dokimi.visibility_question_review import review_questions
@@ -182,6 +184,30 @@ def test_cli_replay_is_provider_free_on_complete_partial_and_invalid(inputs, tmp
         assert SECRET not in captured.out + captured.err
         assert output.read_bytes() == original
     assert list(tmp_path.glob('*.rejected')) == []
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows files do not expose POSIX mode bits')
+def test_restricted_audit_replaces_public_file_privately(inputs, tmp_path, monkeypatch, capsys):
+    questions, reference = [write_json(tmp_path / f'input-{i}.json', data) for i, data in enumerate(inputs)]
+    answers, output = tmp_path / 'decisions.jsonl', tmp_path / 'audit.json'
+    answers.write_text('\n'.join(map(json.dumps, decisions_for(inputs))), encoding='utf-8')
+    output.write_text('previous public contents', encoding='utf-8')
+    output.chmod(0o644)
+    replace = atomic_write.os.replace
+    staged_modes = []
+
+    def observe_replace(source, destination):
+        if destination == output:
+            staged_modes.append(stat.S_IMODE(source.stat().st_mode))
+        replace(source, destination)
+
+    monkeypatch.setattr(atomic_write.os, 'replace', observe_replace)
+    assert invoke(monkeypatch, 'score', '--questions', questions, '--intents', reference,
+                  '--decisions', answers, '--audit', '--out', output, '--json') == 0
+    assert staged_modes == [0o600]
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600 and SECRET in output.read_text()
+    captured = capsys.readouterr()
+    assert SECRET not in captured.out + captured.err
 
 
 def judge_reply(intent='i2', grounding='supported', valid_control=None, realistic=True):
