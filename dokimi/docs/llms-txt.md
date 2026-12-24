@@ -12,13 +12,16 @@ whether a tool fits the task and where to look next. `dokimi docs llms-txt` chec
 statically. It makes no network or model call.
 
 The Dokimi site publishes its own [llms.txt](https://intel.github.io/dokimi/llms.txt).
-The site build copies the Markdown sources for guides and the generated CLI reference.
-The [llms-full.txt](https://intel.github.io/dokimi/llms-full.txt) bundle contains those pages
-with links resolved against the original published pages.
-A guide at `page/` has a `page.md` copy, and a section backed by `README.md` also has an
-`index.md` copy. Links into the source repository point to GitHub in these copies.
-The HTML pages point to `llms.txt` and to their Markdown alternate where available.
-Browse the rendered site for the API reference.
+Use scoped indexes to browse the [CLI reference](https://intel.github.io/dokimi/reference/cli/llms.txt)
+or the [Python API reference](https://intel.github.io/dokimi/reference/api/llms.txt).
+The [llms-full.txt](https://intel.github.io/dokimi/llms-full.txt) bundle includes the guides,
+CLI help and rendered API docstrings in one file.
+
+For an HTML page at `page/`, fetch `page/index.md`, `page/index.html.md` or `page.md`.
+Source URLs such as `section/README.md` also work. Each HTML documentation page
+advertises its Markdown alternate and closest `llms.txt` in its document head.
+Links into the source repository point to GitHub. API symbol links point to their
+rendered anchors on the site. The build generates these files without calling a model.
 
 ```bash
 dokimi docs llms-txt site/llms.txt          # a file
