@@ -6,7 +6,8 @@
 Free and static: no model call and no embedding. Exact and near copies collapse first (a fork is
 not a neighbour); the rest is blocked by TF-IDF cosine of each description, filtered by trigger-word
 overlap (and the same domain with ``--same-domain``), and clustered by average linkage
-within each connected component. The output is a set of candidates to read and to route-test, never a verdict on confusion.
+within each connected component. The output is a set of candidates to read and to route-test,
+never a verdict on confusion.
 
 ``--out DIR`` writes ``similar.json`` (every cluster, edge and copy, with the stage timings) and
 ``similar.md`` (the largest clusters) beside each other.
