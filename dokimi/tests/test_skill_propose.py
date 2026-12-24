@@ -548,7 +548,7 @@ def test_cli_warns_when_the_optimizer_is_the_judge(inputs, monkeypatch, capsys, 
     assert warnings == (optimizer == "openai/gpt-6.2-sol")
 
 
-@pytest.mark.parametrize("cause", [None, "implicit path", "changed rubric", "changed text", "changed results", "extra id", "no digest"])
+@pytest.mark.parametrize("cause", [None, "malformed", "implicit path", "changed rubric", "changed text", "changed results", "extra id", "no digest"])
 def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
     root, training, out, artifact = inputs
     snapshot = tmp_path / "questions.json"
@@ -577,11 +577,11 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
         questions.append({**questions[0], "id": "private-holdout"})
     elif cause == "changed results":
         artifact["evaluations"][0]["scores"][ARM]["checks"].reverse()
-    snapshot.write_text(json.dumps(questions), encoding="utf-8")
+    snapshot.write_text(json.dumps({"questions": None} if cause == "malformed" else questions), encoding="utf-8")
     training.write_text(json.dumps(artifact), encoding="utf-8")
     calls = _worker(monkeypatch)
     if cause is not None:
-        messages = {"implicit path": "matching --training-questions", "changed rubric": "grading digest",
+        messages = {"malformed": "--training-questions", "implicit path": "matching --training-questions", "changed rubric": "grading digest",
                     "changed text": "exact question IDs and text", "extra id": "exact question IDs and text",
                     "changed results": "do not align", "no digest": "grading digest"}
         with pytest.raises(InputError, match=messages[cause]):

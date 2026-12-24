@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from dokimi import process, records
+from dokimi.artifacts import ArtifactValidationError
 from dokimi.digest import digest_text
 from dokimi.eval.question_text import question_text_of
 from dokimi.eval.reference_checks import UNSUPPORTED
@@ -102,7 +103,10 @@ def _example(row: records.Record, arm: str, context_hash: str) -> Example:
 
 
 def _training_gradings(path: Path, run: records.Run) -> dict[str, Mapping[str, Any]]:
-    questions = load_questions(path, flag="--training-questions").questions
+    try:
+        questions = load_questions(path, flag="--training-questions").questions
+    except ArtifactValidationError as exc:
+        raise InputError(f"--training-questions: {exc}") from exc
     if len(run.records) != len(questions) or {row.key: row.question_text for row in run} != {
         str(question["id"]): question_text_of(question) for question in questions
     }:
