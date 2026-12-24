@@ -265,3 +265,22 @@ def test_review_refuses_file_path_ancestry_before_model_calls(
     captured = capsys.readouterr()
     assert json.loads(captured.out)['cost']['calls'] == 0 and SECRET not in captured.out + captured.err
     assert not (tmp_path / 'report').exists()
+
+
+def test_zero_price_is_usable_with_currency_cap(review_inputs, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(visibility_review_run, 'list_cost_usd', lambda *_: 0)
+    adapter = fake_responder(cost=0)
+    with llm.use_adapter(adapter):
+        assert review_cli(monkeypatch, review_inputs, tmp_path / 'out.json', '--max-usd', .01) == 0
+    assert len(adapter.requests) == 20
+    cost = json.loads(capsys.readouterr().out)['cost']
+    assert cost['priced'] and cost['calls'] == 20 and cost['spent_usd'] == 0
+
+
+def test_zero_second_judge_fraction_is_invalid(review_inputs, tmp_path, monkeypatch, capsys):
+    output = tmp_path / 'out.json'
+    adapter = fake_responder()
+    with llm.use_adapter(adapter):
+        assert review_cli(monkeypatch, review_inputs, output, '--judge-fraction', 0) == 2
+    assert adapter.requests == [] and not output.exists()
+    assert json.loads(capsys.readouterr().out)['cost']['calls'] == 0
