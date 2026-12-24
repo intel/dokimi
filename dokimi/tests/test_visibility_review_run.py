@@ -244,3 +244,24 @@ def test_settlement_write_failure_reports_paid_attempt(
     assert SECRET not in captured.out + captured.err and not output.exists()
     journal = json.loads((checkpoint / 'review-checkpoint.json').read_text())
     assert journal['attempts'][0]['status'] == 'reserved'
+
+
+@pytest.mark.parametrize(('question_review', 'flag', 'output_name', 'other_name'), [
+    (False, '--checkpoint', 'report', 'report'),
+    (False, '--checkpoint', 'report', 'report/nested'),
+    (True, '--checkpoint', 'report', 'report'),
+    (True, '--checkpoint', 'report', 'report/nested'),
+    (True, '--export-decisions', 'report', 'report/decisions.jsonl'),
+    (True, '--export-decisions', 'report/report.json', 'report'),
+])
+def test_review_refuses_file_path_ancestry_before_model_calls(
+        question_review, flag, output_name, other_name, review_inputs, question_inputs, tmp_path, monkeypatch, capsys):
+    runner, files, reply = ((question_cli, question_inputs, QUESTION_VERDICT) if question_review else
+                            (review_cli, review_inputs, SCENARIO_VERDICT))
+    adapter = fake_responder(reply)
+    with llm.use_adapter(adapter):
+        assert runner(monkeypatch, files, tmp_path / output_name, flag, tmp_path / other_name) == 2
+    assert adapter.requests == []
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)['cost']['calls'] == 0 and SECRET not in captured.out + captured.err
+    assert not (tmp_path / 'report').exists()

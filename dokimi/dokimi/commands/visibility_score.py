@@ -71,6 +71,10 @@ def _decisions(path: Path) -> list[dict[str, Any]]:
 def guard_output(path: Path, inputs: list[Path]) -> None:
     try:
         protect_inputs(path, inputs, 'visibility')
+        target = path.resolve()
+        peers = (other.resolve() for other in inputs)
+        if any(peer in target.parents or target in peer.parents for peer in peers):
+            raise ValueError('A visibility file path must not contain another file path')
         check_artifact_output(str(path), keep_parents=False, atomic_only=True)
     except (OSError, ValueError) as exc:
         raise InputError('--out: cannot use output path') from exc
