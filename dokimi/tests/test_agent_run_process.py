@@ -83,6 +83,11 @@ def _prepare_usage_task(tmp_path, monkeypatch, case):
     return task, config["docs_url"]
 
 
+def _audit_command(case):
+    command = "python audit.py scratch"
+    return command + "; test -e restored.flag" if case.startswith("compound-") else command
+
+
 def _claude_usage_records(case, docs_url, workspace):
     read = ("Read", {"file_path": "guide.md"}, False)
     if case == "claude-absolute-read":
@@ -94,8 +99,8 @@ def _claude_usage_records(case, docs_url, workspace):
     records = []
     for identifier, tool, args, error in (
         ("read", *read),
-        ("fail", "Bash", {"command": "python audit.py scratch"}, True),
-        ("retry", "Bash", {"command": "python audit.py scratch"}, False),
+        ("fail", "Bash", {"command": _audit_command(case)}, True),
+        ("retry", "Bash", {"command": _audit_command(case)}, False),
     ):
         records.append({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": identifier, "name": tool, "input": args},
@@ -119,7 +124,7 @@ def _codex_command(text, rc, *, identifier=None, started=False):
 
 
 def _codex_recovery_records(case):
-    command = "python audit.py scratch"
+    command = _audit_command(case)
     retry = "python audit.py other" if case == "wrong-retry" else command
     failure = _codex_command(command, 2 if case == "different-failure-code" else 1, identifier="a")
     success = _codex_command(retry, 0, identifier="b")
@@ -169,6 +174,8 @@ def _codex_usage_records(case, docs_url):
     ("different-failure-code", PROCESS_POINTS),
     ("wrong-retry", {**PROCESS_POINTS, "recovery": 0}),
     ("overlapping-retries", {**PROCESS_POINTS, "recovery": 0}),
+    ("compound-claude-retry", {**PROCESS_POINTS, "recovery": 0}),
+    ("compound-codex-retry", {**PROCESS_POINTS, "recovery": 0}),
     ("no-recovery-policy", {**PROCESS_POINTS, "recovery": 0}),
     ("bad-exit", {**PROCESS_POINTS, "friction": 0, "speed": 0}),
     ("wrong-result", dict.fromkeys(PROCESS_POINTS, 0)),

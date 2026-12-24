@@ -30,7 +30,7 @@ from .shell_walk import _HEREDOC as _HEREDOC  # re-exported: the walker is defin
 from .shell_walk import _HEREDOC_DELIMITER as _HEREDOC_DELIMITER
 from .shell_walk import _LONG_VALUE as _LONG_VALUE
 from .shell_walk import Walked as Walked
-from .shell_walk import _ungrouped, _walk_script, dedicated_read, unwrap_shell
+from .shell_walk import _ungrouped, _walk_script, standalone_command, unwrap_shell
 from .shell_walk import shell_reads as shell_reads
 from .shell_walk import shell_reads_moved as shell_reads_moved
 from .shell_walk import shell_walk as shell_walk
@@ -199,7 +199,7 @@ def _codex_command_finished(out: Transcript, item: dict[str, Any], event: dict[s
         out.unknown_reads -= unknown
         dropped = {id(e) for e in derived}
         out.events[:] = [e for e in out.events if id(e) not in dropped]
-    elif derived and event["rc"] == 0 and dedicated_read(str(event["text"])):
+    elif derived and event["rc"] == 0 and standalone_command(str(event["text"])):
         out.completed_read_paths.update(read["path"] for read in derived)
 
 
@@ -208,7 +208,7 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
     """Fallback for item.completed without item.started."""
     walked = shell_walked(script, cwd)
     code = item.get("exit_code")
-    confirmed = bool(walked.reads) and code == 0 and dedicated_read(script)
+    confirmed = bool(walked.reads) and code == 0 and standalone_command(script)
     if not _failed_read(script, code):
         out.unknown_reads += walked.unknown
         for path in walked.reads:

@@ -124,8 +124,8 @@ class Walked(NamedTuple):
     searched: list[str]
 
 
-def dedicated_read(script: str) -> bool:
-    """Whether a printing command's own status is the status of the shell call."""
+def standalone_command(script: str) -> bool:
+    """Whether the shell call runs one foreground command with its own exit status."""
     parts = split_script(script)
     return (len(parts) == 1 and parts[0].after in ("", ";") and not parts[0].in_subshell
             and "|" not in masked(parts[0].text))

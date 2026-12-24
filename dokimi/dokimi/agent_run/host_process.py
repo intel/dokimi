@@ -12,6 +12,7 @@ from typing import Any
 from dokimi.files import InputError
 from dokimi.process import Completed
 from dokimi.repos.event_format import followed_path
+from dokimi.repos.shell_walk import standalone_command
 from dokimi.repos.transcript import Transcript
 
 from .scoring import PROCESS_POINTS
@@ -69,7 +70,7 @@ def _recovered(trace: Transcript, command: str) -> bool:
         if event.get("denied") or not (text == command or text.startswith(command + " ")):
             continue
         code = event.get("rc")
-        if type(code) is not int:
+        if type(code) is not int or not standalone_command(text):
             continue
         if code == 0 and text in failed:
             return True

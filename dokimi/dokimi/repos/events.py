@@ -56,7 +56,7 @@ from dokimi.digest import digest_text
 from dokimi.measure import is_finite
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
-from .shell_walk import dedicated_read
+from .shell_walk import standalone_command
 from .turn_events import claude_events, usage_remainder
 from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path, shown_read
 
@@ -258,7 +258,7 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
     dropped: set[int] = set()
     for call in calls:
         failed = call.result == "error" and _failed_read(call.text, 1)
-        confirmed = bool(call.reads) and call.result == "ok" and dedicated_read(call.text)
+        confirmed = bool(call.reads) and call.result == "ok" and standalone_command(call.text)
         if call.result != "denied":
             out.unknown_reads += 0 if failed else call.unknown
             _note_searched(call, moved)  # it drops a failed one-file search itself, but keeps a failed pipeline's
