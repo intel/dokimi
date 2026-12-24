@@ -51,7 +51,7 @@ repo run | source | docker, and the arm the harness gives only while a manifest 
 scan choice | --context7-index | takes a Context7 path such as org/repo, not a file
 scorecard build | --pilot | takes a pilot archive of a known profile with no other evidence input
 skill propose | --holdout-questions | needs --product and --answerer
-skill propose | --skillopt-python | needs a training artifact with the arm of the seed skill
+skill propose | --skillopt-python | needs complete training answers with the injected skill digest
 skill propose | --train-questions | --engine skillopt reads its evidence from --training only
 skill propose | --validation-questions | --engine skillopt reads its evidence from --training only
 skill routing | --keep-copies-under | refused as an absolute path, and it needs --against

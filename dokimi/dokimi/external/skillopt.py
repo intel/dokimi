@@ -124,6 +124,7 @@ def _failed_checks(score: records.Score, grading: Mapping[str, Any] | None) -> s
     if not isinstance(results, list) or len(results) != len(checks):
         raise InputError("Reference check results do not align with the training grading")
     failures = []
+    # mutation-ok[flip-bool]: the explicit length check above already rejects unequal lists.
     for check, result in zip(checks, results, strict=True):
         weight = check.get("weight", 1)
         if (not isinstance(result, Mapping) or result.get("type") != check["type"]

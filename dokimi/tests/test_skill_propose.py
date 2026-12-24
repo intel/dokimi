@@ -548,7 +548,7 @@ def test_cli_warns_when_the_optimizer_is_the_judge(inputs, monkeypatch, capsys, 
     assert warnings == (optimizer == "openai/gpt-6.2-sol")
 
 
-@pytest.mark.parametrize("cause", [None, "implicit path", "changed rubric", "changed text", "changed results", "extra id"])
+@pytest.mark.parametrize("cause", [None, "implicit path", "changed rubric", "changed text", "changed results", "extra id", "no digest"])
 def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
     root, training, out, artifact = inputs
     snapshot = tmp_path / "questions.json"
@@ -567,7 +567,9 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
                        {"type": "judge", "passed": True, "score": 1, "weight": 0.9}],
         }
     artifact["reference_scoring"] = {"questions": str(snapshot), "questions_sha256": questions_digest(questions)}
-    if cause == "changed rubric":
+    if cause == "no digest":
+        del artifact["reference_scoring"]
+    elif cause == "changed rubric":
         questions[0]["grading"]["checks"][0]["criterion"] = "Different requirement"
     elif cause == "changed text":
         questions[0]["question"] = "Different question"
@@ -581,7 +583,7 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
     if cause is not None:
         messages = {"implicit path": "matching --training-questions", "changed rubric": "grading digest",
                     "changed text": "exact question IDs and text", "extra id": "exact question IDs and text",
-                    "changed results": "do not align"}
+                    "changed results": "do not align", "no digest": "grading digest"}
         with pytest.raises(InputError, match=messages[cause]):
             _proposal(root, training, out, training_questions=None if cause == "implicit path" else snapshot)
         assert calls == []
@@ -598,3 +600,28 @@ def test_reference_feedback(inputs, monkeypatch, tmp_path, cause):
     assert "Explain how to set up the queue" in fake.prompts[0]
     assert "Already covered requirement" not in fake.prompts[0]
     assert "Private full reference" not in fake.prompts[0]
+
+
+@pytest.mark.parametrize("results", [None, [], [{"type": "judge", "passed": False}]])
+def test_failed_pilot_needs_aligned_results(results):
+    """docs/features/skills.md requires the matching reference checks before sending feedback."""
+    grading = {"checks": [{"type": "judge"}, {"type": "judge"}]}
+    score = SimpleNamespace(raw={"checks": results})
+    with pytest.raises(InputError, match="do not align"):
+        skillopt._failed_checks(score, grading)
+
+
+def test_only_counted_failures_enter_pilot_feedback():
+    """Only a failed criterion contributing to the reference verdict belongs in a proposal."""
+    counted = {"type": "judge", "criterion": "Required"}
+    grading = {"checks": [counted, {"type": "judge", "criterion": "Optional", "weight": 0}]}
+    score = SimpleNamespace(raw={"checks": [
+        {"type": "judge", "passed": False, "score": 0},
+        {"type": "judge", "passed": False, "score": 0, "weight": 0},
+    ]})
+    assert json.loads(skillopt._failed_checks(score, grading)) == {
+        "failed_checks": [{"check": counted, "score": 0, "detail": ""}]
+    }
+    score.raw["checks"][0]["passed"] = True
+    with pytest.raises(InputError, match="no failed checks"):
+        skillopt._failed_checks(score, grading)
