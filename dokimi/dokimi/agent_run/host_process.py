@@ -64,10 +64,9 @@ class UsageProcess:
 
 def _recovered(trace: Transcript, command: str) -> bool:
     failed: set[str] = set()
-    for event in trace.events:
+    for event in trace.command_results:
         text = event.get("text", "").strip()
-        if (event.get("kind") != "command" or event.get("denied")
-                or not (text == command or text.startswith(command + " "))):
+        if event.get("denied") or not (text == command or text.startswith(command + " ")):
             continue
         code = event.get("rc")
         if type(code) is not int:

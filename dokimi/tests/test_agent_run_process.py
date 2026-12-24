@@ -44,7 +44,7 @@ def test_runner_refuses_invalid_process_configuration(tmp_path, config):
 
 
 @pytest.mark.parametrize("retry_changes", [
-    {"kind": "read"}, {"denied": True}, {"rc": 1}, {"rc": None}, {"text": "python audit.py something-else"},
+    {"denied": True}, {"rc": 1}, {"rc": None}, {"text": "python audit.py something-else"},
 ])
 def test_process_checks_completed_commands_before_awarding_recovery(retry_changes):
     rule = UsageProcess.load("audit", {"usage_process": {
@@ -53,7 +53,7 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
     assert rule is not None
     completed = replace(process.Completed(("claude",), 0, b"", b""), elapsed_sec=1)
     failed = {"kind": "command", "text": "python audit.py scratch", "rc": 1}
-    trace = Transcript(events=[failed, {**failed, "rc": 0, **retry_changes}], is_error=True, output_tokens=1,
+    trace = Transcript(command_results=[failed, {**failed, "rc": 0, **retry_changes}], is_error=True, output_tokens=1,
                        output_tokens_complete=True)
     row = rule.apply({"verdict": "PASS", "result_points": 50}, completed, trace)
     assert row["process_points"] == {**dict.fromkeys(PROCESS_POINTS, 0), "speed": 10, "efficiency": 10}
@@ -74,6 +74,8 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
     ("unfinished-read", {**PROCESS_POINTS, "docs": 0}),
     ("unfinished-claude-read", {**PROCESS_POINTS, "docs": 0}),
     ("failed-bash-read", {**PROCESS_POINTS, "docs": 0}),
+    ("masked-claude-read-error", {**PROCESS_POINTS, "docs": 0}),
+    ("masked-codex-read-error", {**PROCESS_POINTS, "docs": 0}),
     ("exact-recovery-command", PROCESS_POINTS),
     ("different-failure-code", PROCESS_POINTS),
     ("wrong-retry", {**PROCESS_POINTS, "recovery": 0}),
@@ -103,8 +105,11 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
             return _done(argv)
         if argv[0] == "claude":
             records = []
-            read = ("Bash", {"command": "cat guide.md; false"}, True) if case == "failed-bash-read" else (
-                "Read", {"file_path": "guide.md"}, False)
+            read = ("Read", {"file_path": "guide.md"}, False)
+            if case == "failed-bash-read":
+                read = ("Bash", {"command": "cat guide.md; false"}, True)
+            if case == "masked-claude-read-error":
+                read = ("Bash", {"command": "cat guide.md || true"}, False)
             for identifier, tool, args, error in (
                 ("read", *read),
                 ("fail", "Bash", {"command": "python audit.py scratch"}, True),
@@ -125,7 +130,8 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
         if argv[0] == "codex":
             citation = "" if case == "missing-citation" else config["docs_url"]
             retry = "other" if case == "wrong-retry" else "scratch"
-            read = command("cat guide.md", int(case == "failed-read"))
+            read_command = "cat guide.md || true" if case == "masked-codex-read-error" else "cat guide.md"
+            read = command(read_command, int(case == "failed-read"))
             if case == "unfinished-read":
                 read = {"type": "item.started", "item": {"type": "command_execution", "command": "cat guide.md"}}
             records = [

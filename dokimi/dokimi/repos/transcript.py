@@ -61,6 +61,7 @@ class Transcript:
     stop_reasons: list[str] = field(default_factory=list)  # ``stop_reason`` of each main-thread reply that carried one
     output_tokens_complete: bool = False  # every turn or model contributing to the reported total has a count
     completed_read_paths: set[str] = field(default_factory=set)  # tools with an observed successful result
+    command_results: list[dict[str, Any]] = field(default_factory=list)  # in result order, which can differ from start order
 
     def model_resolved(self) -> str | list[str] | None:
         """The model that answered: one name, a sorted list when several did, ``None`` when the trace cannot tell.

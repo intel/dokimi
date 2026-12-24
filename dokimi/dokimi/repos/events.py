@@ -56,6 +56,7 @@ from dokimi.digest import digest_text
 from dokimi.measure import is_finite
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
+from .shell_walk import dedicated_read
 from .turn_events import claude_events, usage_remainder
 from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path, shown_read
 
@@ -175,6 +176,8 @@ def _apply_result(out: Transcript, block: dict[str, Any], stream: _Stream) -> No
         call.result = "error" if block.get("is_error") else "ok"
         call.silent = output == ""
     _record_result(result_of, output, bool(block.get("is_error")), denied)
+    if result_of["kind"] == "command":
+        out.command_results.append(result_of)
 
 
 def _record_result(event: dict[str, Any], output: str | None, failed: bool, denied: bool) -> None:
@@ -244,8 +247,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
       ``cd``: :func:`~dokimi.repos.cli_traces._failed_read`) drops its reads;
     - after a call that was not denied and may have moved its shell, only absolute reads are known, in
       every agent: a subagent may share the parent's shell;
-    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``). Only a
-      successful call's reads are recorded as confirmed for strict scoring.
+    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``). A successful,
+      dedicated call's reads are recorded as confirmed for strict scoring.
 
     ``out.unknown_reads`` counts the relative reads of the calls neither denied nor failed as above whose directory
     was not known: dropped after a move, or after a directory change in the call that the walker could not follow
@@ -255,6 +258,7 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
     dropped: set[int] = set()
     for call in calls:
         failed = call.result == "error" and _failed_read(call.text, 1)
+        confirmed = bool(call.reads) and call.result == "ok" and dedicated_read(call.text)
         if call.result != "denied":
             out.unknown_reads += 0 if failed else call.unknown
             _note_searched(call, moved)  # it drops a failed one-file search itself, but keeps a failed pipeline's
@@ -267,7 +271,7 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
                 out.unknown_reads += not failed  # dropped as its directory was not known, not as it failed
             elif call.result:
                 read["rc"] = 0
-                if call.result == "ok":
+                if confirmed:
                     out.completed_read_paths.add(read["path"])
         moved |= call.moves and call.result != "denied"
     if dropped:

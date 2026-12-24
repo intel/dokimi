@@ -742,6 +742,7 @@ def test_codex_overlapping_commands_are_matched_by_item_id():
                  cmd("item.completed", "a", exit_code=0, aggregated_output="ok"))
     events = convert("codex-json", raw, None).events
     assert [(e["rc"], e["output"]) for e in events] == [(0, "ok"), (1, "bad")]  # in start order
+    assert [e["rc"] for e in convert("codex-json", raw).command_results] == [1, 0]  # in completion order
 
 
 def test_codex_turn_failed_is_not_cleared_by_a_later_error():

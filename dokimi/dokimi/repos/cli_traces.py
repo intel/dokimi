@@ -30,7 +30,7 @@ from .shell_walk import _HEREDOC as _HEREDOC  # re-exported: the walker is defin
 from .shell_walk import _HEREDOC_DELIMITER as _HEREDOC_DELIMITER
 from .shell_walk import _LONG_VALUE as _LONG_VALUE
 from .shell_walk import Walked as Walked
-from .shell_walk import _ungrouped, _walk_script, unwrap_shell
+from .shell_walk import _ungrouped, _walk_script, dedicated_read, unwrap_shell
 from .shell_walk import shell_reads as shell_reads
 from .shell_walk import shell_reads_moved as shell_reads_moved
 from .shell_walk import shell_walk as shell_walk
@@ -189,6 +189,7 @@ def _codex_command_finished(out: Transcript, item: dict[str, Any], event: dict[s
                             event_reads: dict[int, _Derived]) -> None:
     """Update the event from item.started with completion data."""
     event["rc"] = item.get("exit_code")
+    out.command_results.append(event)
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
     elif item.get("aggregated_output") == "":
@@ -198,7 +199,7 @@ def _codex_command_finished(out: Transcript, item: dict[str, Any], event: dict[s
         out.unknown_reads -= unknown
         dropped = {id(e) for e in derived}
         out.events[:] = [e for e in out.events if id(e) not in dropped]
-    elif event["rc"] == 0:
+    elif derived and event["rc"] == 0 and dedicated_read(str(event["text"])):
         out.completed_read_paths.update(read["path"] for read in derived)
 
 
@@ -207,12 +208,13 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
     """Fallback for item.completed without item.started."""
     walked = shell_walked(script, cwd)
     code = item.get("exit_code")
+    confirmed = bool(walked.reads) and code == 0 and dedicated_read(script)
     if not _failed_read(script, code):
         out.unknown_reads += walked.unknown
         for path in walked.reads:
             relative = relative_path(path, workdir)
             out.events.append({"t": None, "kind": "read", "path": relative})
-            if code == 0:
+            if confirmed:
                 out.completed_read_paths.add(relative)
     printed = item.get("aggregated_output") != ""  # an empty output: no search of it showed a line
     event = {"t": None, "kind": "command", "text": script, "rc": code,
@@ -220,6 +222,7 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
     out.events.append(event)
+    out.command_results.append(event)
 
 
 _Derived = tuple[list[dict[str, Any]], int]  # a command's read events, and how many files it named at a directory not known
