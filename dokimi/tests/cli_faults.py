@@ -171,6 +171,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("content novelty ground", "--header"): "file-reader",
     ("visibility generate", "repo"): "dir-reader",
     **cli_visibility_faults.ROLES,
+    ("visibility import-queries", "--write-manifest"): "file-writer",
 }
 
 _RUNNABLE_MANIFEST = (
@@ -358,6 +359,7 @@ GOOD_CONTENT.update({
     ("visibility repair-controls", "--discovery"): _VISIBILITY_FIT,
     ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
     **cli_visibility_faults.GOOD_CONTENT,
+    ("visibility import-queries", "--reuse-manifest"): _artifact("visibility_split_manifest.v1.json"),
     ("visibility qualify", "--oracle"): _visibility_run("skill"),
     ("visibility qualify", "--negative"): _visibility_run("noskill"),
     ("visibility report", "discovery"): _VISIBILITY_DISCOVERY,

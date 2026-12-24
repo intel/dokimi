@@ -13,7 +13,6 @@ from dataclasses import replace
 from functools import partial
 from itertools import islice
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from dokimi import cli_flags, cli_output, visibility, visibility_workflow
@@ -22,6 +21,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi.commands import visibility_review_run, visibility_score
 from dokimi.commands._output import check_artifact_output, task_run_cost
 from dokimi.commands.tasks_checkpoint import locked_run
+from dokimi.commands.visibility_import import HOLDOUT_INTENTS, SPLIT_MANIFEST, import_queries
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError, read_json_input_bytes
@@ -32,10 +32,6 @@ from dokimi.spend import Spend, SpendCap
 if TYPE_CHECKING:
     from dokimi.harnesses.tasks import TaskSpec
     from dokimi.scorecard.web import WebAnswer
-
-
-_QUERY_FAMILIES = 'query-families.json'
-_HOLDOUT_INTENTS = 'holdout-intents.json'
 
 
 def _publish(args: argparse.Namespace, payload: Any, *, failed: bool = False,
@@ -86,43 +82,20 @@ def _collect(args: argparse.Namespace) -> dict[str, Any]:
     return data
 
 
-def import_queries(args: argparse.Namespace) -> None:
-    from dokimi.visibility_queries import prepare_queries
-
-    try:
-        plan, holdout = prepare_queries(args.requests.read_bytes(), args.product, args.source, args.holdout_percent,
-                                        split_by_family=args.split_by_family)
-        output = args.out_dir.resolve()
-        if output.exists():
-            raise ValueError('--out-dir must be a new directory')
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix='.visibility-import-', dir=output.parent) as tmp:
-            staged = Path(tmp) / output.name
-            staged.mkdir(mode=0o700)
-            saved = save_artifact('visibility_query_families', plan, staged / _QUERY_FAMILIES)
-            save_artifact('visibility_intents', holdout, staged / _HOLDOUT_INTENTS)
-            staged.rename(output)
-    except (OSError, ValueError) as exc:
-        raise InputError(str(exc)) from exc
-    if args.json:
-        _publish(args, saved)
-    else:
-        print(f'Saved {len(plan["families"])} development families and '
-              f'{len(holdout["intents"])} held-out intents to {output} '
-              f'({plan["actual_holdout_percent"]:.1f}% held out, requested {plan["holdout_percent"]}%)')
-
-
 def _generation_families(args: argparse.Namespace) -> tuple[list[str], str | None]:
     if args.query_families is None:
         return args.family, None
     path = args.query_families.resolve()
-    if args.output.resolve() in {path, (path.parent / _HOLDOUT_INTENTS).resolve()}:
-        raise ValueError('Output must differ from the query family plan and its holdout')
+    artifacts = {path, (path.parent / HOLDOUT_INTENTS).resolve(), (path.parent / SPLIT_MANIFEST).resolve()}
+    if args.output.resolve() in artifacts:
+        raise ValueError('Output must differ from the query family plan, holdout and split manifest')
     if args.documents and path.is_relative_to(args.documents.resolve()):
         raise ValueError('Keep query artifacts outside the input documents')
     plan = load_artifact('visibility_query_families', path)
     if plan['product'] != args.product:
         raise ValueError('Query family plan and scenario products must match')
+    if not plan['families']:
+        raise ValueError('Query family plan has no development families')
     ranked = sorted(plan['families'], key=lambda family: (-family['requests'], family['name']))
     return [family['name'] for family in ranked[:args.count]], hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -648,9 +621,17 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
     import_parser.add_argument('requests', type=Path, help='JSONL of anonymized and annotated user requests')
     import_parser.add_argument('--product', required=True, help='Product name')
     import_parser.add_argument('--source', required=True, help='Non-sensitive source label for the export')
-    import_parser.add_argument('--holdout-percent', type=positive_int, default=30, help='Approximate percentage of intents to hold out')
-    import_parser.add_argument('--split-by-family', action='store_true',
+    import_parser.add_argument('--holdout-percent', type=positive_int, help='Approximate percentage of intents to hold out (default 30 for a new split)')
+    import_parser.add_argument('--split-by-family', action='store_true', default=None,
                                help='Keep each supported family with two or more intents in both splits')
+    import_parser.add_argument('--write-manifest', type=Path, help='Publish a private immutable split manifest')
+    import_parser.add_argument('--reuse-manifest', type=Path, help='Replay the split from a private manifest')
+    import_parser.add_argument('--new-intents', choices=('quarantine', 'development', 'reject'),
+                               help='Partition policy for new intents during replay (default quarantine)')
+    import_parser.add_argument('--market', help='Market identifier bound to the split lineage')
+    import_parser.add_argument('--lineage', help='Explicit identifier for a new split lineage')
+    import_parser.add_argument('--fixed-weights', action='store_true', default=None,
+                               help='Use baseline weights on all reference revisions')
     import_parser.add_argument('--out-dir', required=True, type=Path, help='New directory for both artifacts')
     _leaf(import_parser, 'import-queries', import_queries)
 

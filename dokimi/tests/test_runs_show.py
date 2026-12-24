@@ -90,6 +90,7 @@ CONTENTS = {
     "visibility_score.v1": {},
     "visibility_question_review.v1": {"decisions": 1, "results": 1},
     "visibility_review_checkpoint.v1": {"attempts": 1},
+    "visibility_split_manifest.v1": {},
     "tool_preference.v1": {"items": 16, "results": 16},
     "ragas.v1": {},
     "grounding.v1": {"per_question": 1},

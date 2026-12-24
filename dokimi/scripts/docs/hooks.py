@@ -22,7 +22,8 @@ item that differs, which fails ``--strict``.
 
 The generated ``reference/*/SUMMARY.md`` nav files are kept out of the built site.
 Published guides and CLI reference pages are copied as Markdown beside the HTML,
-with repository links rewritten to GitHub in both formats.
+with repository links rewritten to GitHub in both formats. The text bundle
+includes those pages with links resolved against their published Markdown URLs.
 """
 
 from __future__ import annotations
@@ -180,7 +181,7 @@ _FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\r?\n.*?\n---[ \t]*(?:\r?\n|$)", 
 _DESTINATION_START = re.compile(r"\](?:\(|:)[ \t]*(?:\r?\n[> \t]*)*")
 
 
-def _mark_destinations(source: str) -> tuple[str, dict[str, tuple[int, int, str]]]:
+def _mark_destinations(source: str, *, rebase_links: bool) -> tuple[str, dict[str, tuple[int, int, str]]]:
     # Inline tokens lack source offsets. Mark candidate destinations so the parser
     # can identify which spans are links while leaving code and other text intact.
     prefix = "dokimi-link-"
@@ -194,7 +195,7 @@ def _mark_destinations(source: str) -> tuple[str, dict[str, tuple[int, int, str]
         start = match.end()
         dest = _COMMONMARK.helpers.parseLinkDestination(source, start, len(source))
         path = dest.str.partition("#")[0].partition("?")[0]
-        if not dest.ok or ".." not in unquote(path).split("/"):
+        if not dest.ok or (not rebase_links and ".." not in unquote(path).split("/")):
             continue
         marker = f"{prefix}{len(spans)}"
         offset = start + source.startswith("<", start)
@@ -239,8 +240,8 @@ def _published_destinations(source: str):
         yield destination
 
 
-def _rewrite_markdown(source: str, config, page_uri: str) -> str:
-    marked, spans = _mark_destinations(source)
+def _rewrite_markdown(source: str, config, page_uri: str, *, page_url: str | None = None) -> str:
+    marked, spans = _mark_destinations(source, rebase_links=page_url is not None)
     if not spans:
         return source
     links, images = _markdown_targets(_FRONT_MATTER.sub("", marked, count=1))
@@ -249,6 +250,8 @@ def _rewrite_markdown(source: str, config, page_uri: str) -> str:
         if marker not in links and marker not in images:
             continue
         url = rewrite(target, image=marker in images)
+        if page_url is not None:
+            url = urljoin(page_url, url)
         if url == target:
             continue
         if source[start] == "<" or "(" in url or ")" in url:
@@ -290,19 +293,24 @@ def _has_markdown_copy(file) -> bool:
     return not (file.generated_by and file.src_uri.startswith("reference/api/"))
 
 
+def _markdown_uri(uri: str) -> str:
+    if posixpath.basename(uri) == "README.md":
+        return posixpath.join(posixpath.dirname(uri), "index.md")
+    return uri
+
+
 def on_page_context(context, page, config, nav):
     if _has_markdown_copy(page.file):
-        uri = page.file.src_uri
-        if posixpath.basename(uri) == "README.md":
-            uri = posixpath.join(posixpath.dirname(uri), "index.md")
+        uri = _markdown_uri(page.file.src_uri)
         context["markdown_alternate"] = urljoin(config["site_url"], quote(uri))
     return context
 
 
 def on_env(env, config, files):
-    """Publish Markdown and its entry point using the final set of included pages."""
+    """Publish the Markdown copies, agent index and complete text bundle."""
     site = Path(config["site_dir"])
-    for file in files.documentation_pages():
+    bundle = ["# Dokimi documentation\n"]
+    for file in sorted(files.documentation_pages(), key=lambda page: _markdown_uri(page.src_uri)):
         if not _has_markdown_copy(file):
             continue
         target = site / file.src_uri
@@ -312,7 +320,11 @@ def on_env(env, config, files):
         target.write_bytes(content)
         if target.name == "README.md":
             target.with_name("index.md").write_bytes(content)
+        page_url = urljoin(config["site_url"], quote(_markdown_uri(file.src_uri)))
+        body = _rewrite_markdown(_FRONT_MATTER.sub("", source, count=1), config, file.src_uri, page_url=page_url)
+        bundle.append(f"---\n\n[Published page]({page_url})\n\n{body.rstrip()}\n")
 
+    (site / "llms-full.txt").write_text("\n".join(bundle), encoding="utf-8")
     base = config["site_url"].rstrip("/")
     (site / "llms.txt").write_text(
         f"""# Dokimi
@@ -341,6 +353,7 @@ Use your project's test runner for a direct correctness check of a patch. Dokimi
 - [External content]({base}/external-content.md): Supply skills, question sets, repositories and executable tasks.
 - [CLI commands]({base}/reference/cli/index.md): Read usage and find help for individual subcommands.
 - [API reference]({base}/reference/api/dokimi/): Browse Python modules and their rendered docstrings.
+- [Full documentation]({base}/llms-full.txt): Read the published Markdown guides and CLI reference in one file.
 """,
         encoding="utf-8",
     )
@@ -353,7 +366,7 @@ def on_post_build(config):
     site_url = config["site_url"]
     base = urlsplit(site_url)
     root = unquote(base.path)
-    for file in sorted([*site.rglob("*.md"), site / "llms.txt"]):
+    for file in sorted([*site.rglob("*.md"), site / "llms-full.txt", site / "llms.txt"]):
         uri = file.relative_to(site).as_posix()
         page_url = urljoin(site_url, quote(uri))
         for destination in sorted(set(_published_destinations(file.read_text(encoding="utf-8")))):

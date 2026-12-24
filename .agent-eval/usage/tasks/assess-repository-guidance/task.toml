@@ -14,3 +14,10 @@ timeout_sec = 300
 [verifier]
 timeout_sec = 120
 host_command = ["{python}", "{checker}", "{workspace}"]
+
+[verifier.usage_process]
+max_seconds = 240
+max_output_tokens = 8192
+docs_file = "dokimi-guide.md"
+docs_url = "https://intel.github.io/dokimi/start/repositories/"
+recovery_command = "python audit.py"
