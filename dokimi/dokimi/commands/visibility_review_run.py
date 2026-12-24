@@ -239,7 +239,7 @@ def _run(budget: SpendCap, plan: ReviewPlan, target: Path | None,
         if accepted:
             intent_id = verdict['intent_id']
             row['verdict'] = {
-                **verdict, 'reason': 'Explanation omitted from the checkpoint.',
+                **verdict,
                 'intent_id': None if intent_id is None else fingerprint([plan.identity, intent_id]),
             }
         try:

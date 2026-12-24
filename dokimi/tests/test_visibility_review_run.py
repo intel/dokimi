@@ -17,6 +17,7 @@ from dokimi.visibility_workflow import artifact_digest
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'artifacts'
 SECRET = 'PRIVATE-review-756b'
+PROMPT = 'PRIVATE-prompt-064c'
 SCENARIO_VERDICT = json.dumps(dict(intent_id='cluster', realistic=True, grounded=True, valid_control=True,
                                    measurable_usage=True, reason=SECRET))
 QUESTION_VERDICT = json.dumps(dict(intent_id='cluster', realistic=True, grounding='supported',
@@ -29,7 +30,7 @@ def review_inputs(tmp_path, monkeypatch):
     reference = json.loads((FIXTURES / 'visibility_intents.v1.json').read_text())
     reference['product'] = scenarios['product']
     scenarios['scenarios'] = [
-        dict(scenarios['scenarios'][0], scenario_id=f'scenario-{i}', discovery_prompt=f'Prompt {i} {SECRET}')
+        dict(scenarios['scenarios'][0], scenario_id=f'scenario-{i}', discovery_prompt=f'Prompt {i} {PROMPT}')
         for i in range(10)
     ]
     scenarios_file = tmp_path / 'scenarios.json'
@@ -96,10 +97,12 @@ def test_twenty_attempts_across_resumes(review_inputs, tmp_path, monkeypatch, ca
         assert final['cost']['calls'] == 20 and final['cost']['spent_usd'] == .20
         assert final['data']['review_run']['completed'] == 10
         assert final['data']['summary']['coverage'] == 1
+        reused = json.loads(out.read_text())['results'][:6]
+        assert all(row['reason'] == row['second_review']['reason'] == SECRET for row in reused)
         assert final['data']['scenarios_sha256'] == artifact_digest(json.loads(review_inputs[0].read_text()))
     journal = json.loads((checkpoint / 'review-checkpoint.json').read_text())
     contents = json.dumps(journal)
-    assert len(journal['attempts']) == 20 and SECRET not in contents and 'cluster' not in contents
+    assert len(journal['attempts']) == 20 and PROMPT not in contents and 'cluster' not in contents
     assert {row['status'] for row in journal['attempts']} == {'complete'}
 
 
