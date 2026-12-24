@@ -95,6 +95,27 @@ def test_a_config_with_no_readable_hook_fails_both_forms(tmp_path, capsys, confi
     assert _hooks(capsys, root) == (1, [("check-toml", "fail", GONE)] * 2)
 
 
+@pytest.mark.parametrize(("text", "hook"), [
+    ("`pre-commit run check-toml`", "check-toml"),
+    ("the `check-toml` hook", "check-toml"),
+    ("the `pylint` hook", "pylint"),  # one word: the reason is the file, not another tool
+    ("`pre-commit run commit-msg`, not the `commit-msg` hook", "commit-msg"),  # git's own: a claim in the command only
+])
+def test_a_config_that_was_not_read_fails_no_hook(tmp_path, capsys, text, hook):
+    config = HEAD + "".join(f"      - id: {h}\n" for h in ("check-toml", "pylint", "commit-msg"))
+    root = write_tree(tmp_path / "r", {"AGENTS.md": text + "\n", CONFIG: config + "# \0\n"})
+    assert _hooks(capsys, root) == (0, [(hook, "unresolved", f"{CONFIG} was not read (binary (a NUL byte))")])
+
+
+def test_a_config_that_is_no_longer_read_regresses_against_the_baseline(tmp_path, capsys):
+    root = write_tree(tmp_path / "r", {"AGENTS.md": ISSUE, CONFIG: BOTH})
+    base = str(tmp_path / "base.json")
+    assert _hooks(capsys, root, "--out", base)[0] == 0
+    write_tree(root, {CONFIG: BOTH + "# \0\n"})
+    code, claims = _hooks(capsys, root, "--baseline", base)
+    assert (code, [s for _, s, _ in claims]) == (1, ["fail_regressed"] * 2)
+
+
 def test_the_manifest_decides_whether_a_prose_hook_is_checked(tmp_path, capsys):
     root = write_tree(tmp_path / "r", {"AGENTS.md": "The `check-toml` hook runs.\n", ".github/dokimi/repo.yaml": MANIFEST % "pre-commit"})
     flags = ("--manifest", ".github/dokimi/repo.yaml")

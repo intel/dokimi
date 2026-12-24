@@ -328,7 +328,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             continue
         _nest(items, line, n, out)
         out.prose.append((n, paragraphs.get(n - 1, n - 1) + 1, seen, line))
-        prose =_SPAN_RE.sub("", seen)  # not in code
+        prose = _SPAN_RE.sub("", seen)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
         name = _add_strong(out, para, n, line, seen, body, depth, root_files)

@@ -49,7 +49,9 @@ def _hooks(scan: Scan) -> dict[str, int] | None:
 
 
 def verdict(scan: Scan, hook: str) -> tuple[str, str]:
-    """``(status, why)`` of the hook a ``pre-commit run <hook>`` names."""
+    """``(status, why)`` of the hook a ``pre-commit run <hook>`` names; ``unresolved`` when the config is there and was not read."""
+    if unread := scan.unread_reason(PRE_COMMIT):
+        return "unresolved", f"{PRE_COMMIT} was not read ({unread})"
     hooks = _hooks(scan)
     if hooks is None:
         return "fail", f"the repository has no {PRE_COMMIT}"
@@ -61,15 +63,15 @@ def verdict(scan: Scan, hook: str) -> tuple[str, str]:
 def check(scan: Scan, file: str, spans: list[Placed]) -> None:
     """A claim for each code span next to the word ``hook`` with the shape of a hook id, when the pre-commit adapter is on.
 
-    A name of git's own hooks that the config lacks is no claim, and neither is a snake_case one, which is an ``identifier``
-    claim already (``pytest_configure``). One word that the config lacks is ``unresolved``: as likely a hook of another tool."""
+    A name of git's own hooks is no claim unless the config is read and has it, and neither is a snake_case one, which is an
+    ``identifier`` claim already (``pytest_configure``). One word that the config lacks is ``unresolved``: as likely a hook of another tool."""
     if "pre-commit" not in scan.adapters:
         return
     for s in spans:
         if "hook" not in s.words or s.text in _NOT_HOOKS or not _SHAPE.fullmatch(s.text) or is_identifier(s.text):
             continue
         status, why = verdict(scan, s.text)
-        if status == "fail" and s.text in _GIT_HOOKS:
+        if status != "ok" and s.text in _GIT_HOOKS:
             continue
         if status == "fail" and s.text.isalnum():
             status, why = "unresolved", f"{why}; one word may name a hook of another tool"
