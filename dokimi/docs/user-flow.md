@@ -252,10 +252,12 @@ Reordering preserves semantic identity. New intents are quarantined by
 default, or can be placed in development or rejected with `--new-intents`.
 Known intents retain their partition. Held-out intents also retain their
 representative wording, which replay refuses under another intent ID.
-Missing IDs are recorded without a replacement. If no supported reference remains,
-the command writes the manifest and family plan, omits the reference file
-and exits 3. Changed annotations, source, market or split settings require a
-new lineage. Use distinct IDs for distinct events.
+Missing IDs are recorded without a replacement, even when replaying an
+empty export. If no supported reference remains, the command writes the
+manifest and family plan, omits the reference file and exits 3. Replay can
+write an empty development plan. Generation refuses an empty plan. Changed
+annotations, source, market or split settings require a new lineage. Use
+distinct IDs for distinct events.
 
 The manifest records both original and current weights and reports whether
 the result is comparable to the baseline. With `--json`, the CLI reports the

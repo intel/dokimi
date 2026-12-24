@@ -53,7 +53,7 @@
     },
     "families": {
       "type": "array",
-      "minItems": 1,
+      "description": "Empty when replay has no supported development intents.",
       "items": {
         "type": "object",
         "properties": {

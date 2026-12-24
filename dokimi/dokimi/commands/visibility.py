@@ -93,6 +93,8 @@ def _generation_families(args: argparse.Namespace) -> tuple[list[str], str | Non
     plan = load_artifact('visibility_query_families', path)
     if plan['product'] != args.product:
         raise ValueError('Query family plan and scenario products must match')
+    if not plan['families']:
+        raise ValueError('Query family plan has no development families')
     ranked = sorted(plan['families'], key=lambda family: (-family['requests'], family['name']))
     return [family['name'] for family in ranked[:args.count]], hashlib.sha256(path.read_bytes()).hexdigest()
 

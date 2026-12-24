@@ -355,3 +355,64 @@ def test_reuse_rejects_manifest_without_reference_wording(tmp_path, problem):
     with pytest.raises(InputError, match='bad-manifest.json is not a valid visibility_split_manifest artifact'):
         _import_with_manifest(requests, tmp_path / 'revision', '--reuse-manifest', bad_manifest)
     assert not (tmp_path / 'revision').exists()
+
+
+def test_replay_publishes_surviving_reference_with_empty_development_plan(tmp_path):
+    rows = corpus()
+    requests = tmp_path / 'requests.jsonl'
+    requests.write_bytes(encode(rows))
+    initial = tmp_path / 'initial'
+    manifest_path = initial / 'split-manifest.json'
+    _import_with_manifest(requests, initial, '--write-manifest', manifest_path)
+    baseline = load_artifact('visibility_split_manifest', manifest_path)
+    reference_ids = {key for key, row in baseline['intents'].items() if row['partition'] == 'reference'}
+    requests.write_bytes(encode(row for row in rows if row['intent_id'] in reference_ids))
+
+    revision = tmp_path / 'revision'
+    _import_with_manifest(requests, revision, '--reuse-manifest', manifest_path)
+    family_path = revision / 'query-families.json'
+    assert load_artifact('visibility_query_families', family_path)['families'] == []
+    assert load_artifact('visibility_split_manifest', revision / 'split-manifest.json')['reference_comparable']
+    holdout = load_artifact('visibility_intents', revision / 'holdout-intents.json')
+    assert {row['id'] for row in holdout['intents']} == reference_ids
+
+    docs = tmp_path / 'docs'
+    docs.mkdir()
+    (docs / 'README.md').write_text('# Records\nGet records in JSON.\n', encoding='utf-8')
+    with pytest.raises(InputError, match='has no development families'):
+        _visibility_command('generate', '--documents', docs, '--query-families', family_path, '--product', 'Demo',
+                            '--evidence-only', '--out', tmp_path / 'scenarios.json')
+
+
+@pytest.mark.parametrize('current', [b'', b' \n\t\n', encode([request('new')])])
+def test_replay_without_development_or_reference_publishes_missing_diagnostics(tmp_path, capsys, current):
+    requests = tmp_path / 'requests.jsonl'
+    requests.write_bytes(encode(corpus()))
+    initial = tmp_path / 'initial'
+    manifest_path = initial / 'split-manifest.json'
+    _import_with_manifest(requests, initial, '--write-manifest', manifest_path)
+    baseline = load_artifact('visibility_split_manifest', manifest_path)
+    capsys.readouterr()
+    requests.write_bytes(current)
+    if not current.strip():
+        with pytest.raises(InputError, match='At least one annotated request'):
+            _import_with_manifest(requests, tmp_path / 'empty-initial', '--write-manifest', tmp_path / 'empty.json')
+
+    revision = tmp_path / 'revision'
+    with pytest.raises(SystemExit) as exited:
+        _import_with_manifest(requests, revision, '--reuse-manifest', manifest_path, '--json')
+    assert exited.value.code == 3
+    manifest = load_artifact('visibility_split_manifest', revision / 'split-manifest.json')
+    assert manifest['revision'] == 2
+    assert not manifest['reference_comparable']
+    assert all(manifest['intents'][key]['missing'] and manifest['intents'][key]['current_weight'] == 0
+               for key in baseline['intents'])
+    assert not (revision / 'holdout-intents.json').exists()
+    plan = load_artifact('visibility_query_families', revision / 'query-families.json')
+    assert plan['families'] == []
+    assert plan['actual_holdout_percent'] == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document['status'] == 'partial'
+    assert document['data'] == plan
+    assert document['summary']['split'] == dict(revision=2, reference_comparable=False,
+                                                 weighted_comparable=False, reference_available=False)
