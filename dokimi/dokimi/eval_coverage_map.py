@@ -290,6 +290,18 @@ class _Run:
                                  "draws": self.draws, "sets": [sorted(s) for s in sets]})
 
 
+def _unspent(pending: dict[MapKey, dict], rows: list[EvalRow], run: _Run, dropped: set[MapKey]) -> list[dict]:
+    """The earlier paid draws this run leaves in the map: those of other inputs, and those of a row it did not finish.
+
+    A row this run did finish, or paid new draws for, needs its older draws no more. Draws made for another text of
+    the eval or another graph can never be resumed.
+    """
+    digests = {row.map_key: row.digest for row in rows}
+    dropped = dropped | {_entry_key(record) for record in run.current + run.pending}
+    return [record for key, record in pending.items() if key not in dropped and (
+        key not in digests or (record["row_digest"], record["graph_digest"]) == (digests[key], run.gd))]
+
+
 def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, client: Any,
           model: str, draws: int, corrections: dict[MapKey, list[str]],
           pending: dict[MapKey, dict] | None = None,
@@ -298,7 +310,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
     have no current entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
-    the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Any
+    the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Draws made
+    with another model or draw count stay there too, until the row is mapped or gets new draws. Any
     other mapper failure is listed in ``failed`` and the run goes on to the next row.
     """
     gd = graph_digest(graph)
@@ -329,7 +342,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, cli
             run.map_row(client, graph, row, prev, pending.get(resume_key))
     replaced = keys | removed
     run.kept = [entry for key, entry in previous.items() if key not in replaced and key not in migrated] + run.kept
-    run.pending = [entry for key, entry in pending.items() if key not in replaced and key not in resumed] + run.pending
+    run.pending = _unspent(pending, rows, run, removed | resumed) + run.pending
     current = run.current
     unmapped = len(rows) - len(current)
     model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]

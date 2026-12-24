@@ -46,6 +46,11 @@ _VERIFIER_TEXT_LIMIT = MAPPER_TEXT_LIMIT // 2
 _VERIFIER_TEXT_EXTENSIONS = {".sh", ".bat", ".ps1", ".py", ".js", ".ts", ".rb", ".json", ".yaml", ".yml", ".toml"}
 _EXPECTATION_KEYS = ("expectations", "assertions", "checks")
 
+#: Measured for issue #331 by building the graph of the same skill again and mapping the same evals to it.
+GRAPH_NOISE_NOTE = ("These figures hold for this graph only: rebuilding the graph of the same skill moved weighted coverage "
+                    "by about 0.08 (mean range over 5 skills, 3 builds each) and named other gaps. Compare suites on "
+                    "one saved graph.")
+
 MapKey = tuple[str, str] | tuple[str, str, str] | tuple[str, str, str, str]
 
 
@@ -128,6 +133,17 @@ def read_evals_rows(path: Path) -> list[Any]:
     if not isinstance(rows, list):
         raise ValueError(f"{path}: \"evals\" is not a list")
     return rows
+
+
+def unread_evals_notes(root: Path) -> list[str]:
+    """One line for each ``evals.json`` under ``root`` with no ``evals`` key: its rows, under any other key, are not read."""
+    notes = []
+    for path in _evals_files(root):
+        data = json.loads(path.read_text(encoding="utf-8"))  # read_evals_rows refused an unreadable file before this
+        if "evals" not in data:
+            keys = ", ".join(sorted(map(repr, data))[:5]) or "none"
+            notes.append(f'{path} has no "evals" list (top-level keys: {keys}), so no eval was read from it')
+    return notes
 
 
 def _evals_files(root: Path) -> list[Path]:
@@ -461,6 +477,8 @@ def render_markdown(report: dict) -> str:
         f"{_pct(c['core_rare_critical'])}; rare_critical {_pct(c['rare_critical'])}. "
         f"{g['hypotheses']} of {g['nodes']} nodes are unconfirmed hypotheses.",
         "",
+        GRAPH_NOISE_NOTE,
+        "",
         f"Mapper: {m['draws']} draw(s), agreement {_pct(m['mean_agreement'])}, "
         f"{len(m['split_evals'])} eval(s) split between draws, noise {_pct(m['noise'])}, "
         f"{m['user_confirmed']} confirmed by a person. Orphan evals: {len(report['orphans'])}.",
@@ -491,7 +509,7 @@ def render_markdown(report: dict) -> str:
     ]
     lines += [f"| {_cell(e['id'])} | {_cell(e['source'])} | {_cell(', '.join(e['nodes']) or '-')} | "
               f"{e['relevance']} | {e['confirmed_by']} |" for e in report["evals"]]
-    lines += ["", "Gaps (core and rare_critical nodes no eval grades):"]
+    lines += ["", "Gaps (core and rare_critical nodes no eval grades; hints to check by hand, not confirmed gaps):"]
     lines += [f"- {n['id']} [{n['path_class']}, {n['confirmed_by']}] {n['text']}"
               for n in report["gaps"]] or ["- none"]
     return "\n".join(lines) + "\n"

@@ -96,7 +96,7 @@ def control_check(args: Namespace) -> None:
 
 def _propose(args: Namespace) -> None:
     from dokimi.agent_run.authoring import propose
-    from dokimi.eval_coverage import load_graph, read_eval_rows
+    from dokimi.eval_coverage import load_graph, read_eval_rows, unread_evals_notes
     from dokimi.eval_coverage_map import covered_nodes, default_map_path
 
     if args.map and not args.evals:
@@ -109,6 +109,8 @@ def _propose(args: Namespace) -> None:
                 raise FileNotFoundError(args.evals)
             map_path = args.map or default_map_path(args.graph)
             eval_rows = read_eval_rows(args.evals, graph_path=args.graph, map_path=map_path)
+            for note in unread_evals_notes(args.evals):
+                print(f"Warning: {note}", file=sys.stderr)
             covered = covered_nodes(graph, eval_rows, map_path)
         rows = propose(graph, covered, args.out_dir, args.group)
     except (OSError, ValueError) as exc:

@@ -468,6 +468,20 @@ def test_controlled_coverage_only_maps_verified_tasks_and_prints_source_mix(
     assert "Partial:" not in output and "| unverified |" not in output
 
 
+def test_set_on_a_task_the_controls_exclude_says_so(task, tmp_path, monkeypatch, capsys):
+    from shutil import copytree
+
+    from dokimi import cli
+    from dokimi.llm import FakeAdapter, use_adapter
+
+    copytree(task.path, task.path.parent / "unverified")
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--set", "unverified=n1"])
+    with use_adapter(FakeAdapter()) as mapper, pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2 and mapper.requests == []
+    assert "'unverified' is excluded by --controls-report" in capsys.readouterr().err
+
+
 def test_controlled_coverage_prunes_deleted_tasks_but_keeps_unverified_mappings(task, tmp_path, monkeypatch, capsys):
     from shutil import copytree
 

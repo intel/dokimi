@@ -293,3 +293,28 @@ def test_interrupted_refresh_keeps_the_preceding_model_entries(tmp_path, graph, 
     with use_adapter(FakeAdapter()) as mapper:
         assert _run(monkeypatch, graph, suite) == 0
     assert mapper.requests == []
+
+
+@pytest.mark.parametrize("change", ["model", "draws"])
+def test_a_capped_rerun_with_other_settings_keeps_the_paid_draws_of_rows_it_never_reaches(tmp_path, graph, monkeypatch, change):
+    suite = _suite(tmp_path / "evals.json", "first", "second")
+    other = ("--draws", "3", "--extract-model", "amazon-bedrock/other-model") if change == "model" else ("--draws", "5")
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
+        assert _run(monkeypatch, graph, suite, "--draws", "3", "--max-calls", "5") == 3  # second holds two paid draws
+        assert _run(monkeypatch, graph, suite, *other, "--max-calls", "1") == 3  # stops on first
+        assert [len(r["sets"]) for r in read_pending(default_map_path(graph)).values()] == [2, 1]
+        before = len(mapper.requests)
+
+        assert _run(monkeypatch, graph, suite, "--draws", "3") == 0
+
+    assert len(mapper.requests) == before + 1 and "second" in mapper.prompts[-1]
+    assert read_pending(default_map_path(graph)) == {}
+
+
+def test_paid_draws_of_an_edited_eval_are_dropped(tmp_path, graph, monkeypatch):
+    suite = _suite(tmp_path / "evals.json", "first", "second")
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)):
+        assert _run(monkeypatch, graph, suite, "--draws", "3", "--max-calls", "5") == 3
+        suite.write_text(json.dumps({"evals": [{"id": "first", "prompt": "new"}, {"id": "second", "prompt": "new"}]}))
+        assert _run(monkeypatch, graph, suite, "--draws", "3", "--max-calls", "1") == 3
+    assert [r["id"] for r in read_pending(default_map_path(graph)).values()] == ["first"]

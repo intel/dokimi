@@ -113,13 +113,15 @@ the command attempts to save a recovery map and prints its path. Pass that path
 to `--map` to resume. A spend stop keeps completed mappings and draws. The
 scorecard keeps Action 5 open while mapping is incomplete or stopped.
 
-**Result:** Coverage gaps within the declared need-space model, not all possible user work.
+**Result:** Coverage gaps within the declared need-space model, not all possible user work. The listed gaps are hints to check by hand, and the figures hold for one saved graph: rebuilding the graph of the same skill moved weighted coverage by about 0.08 (mean range over 5 skills, 3 builds each) and named other gaps.
+
+An `evals.json` with no `evals` list (for example, rows under `cases`) is named in a warning, since no eval is read from it. When nothing else is found, the command exits 2.
 
 **Next step:** Run `eval coverage` with your frozen graph; the mapping goes to `coverage-map.json`, not your eval files. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
 
 The map keeps entries by graph path, source path and row ID. It records the graph path relative to the map and the evals file or task directory relative to the graph when possible. Suites can share one map even when they use separate copies of the same graph or their manifests link to the same file. Copying or moving a suite together with its graph and map preserves their mappings when those relative paths stay the same. An external map can also follow an unchanged graph moved with its suite on the same filesystem. Older maps without source or graph paths can reuse model results and paid draws when the saved inputs and settings match. Reapply older corrections with `eval coverage --set` to attach them to the intended suite.
 
-A coverage run removes saved mappings and pending draws for deleted rows in the suite it reads. Its `removed_entries` count reports how many completed mappings were removed. Tasks filtered by `--controls-report` keep their saved map entries.
+A coverage run removes saved mappings and pending draws for deleted rows in the suite it reads. Its `removed_entries` count reports how many completed mappings were removed. Tasks filtered by `--controls-report` keep their saved map entries, and `--set` refuses them. A stopped rerun with another model or draw count keeps the paid draws of rows it did not reach.
 
 [Coverage command reference](https://intel.github.io/dokimi/reference/cli/eval/) · [Implementation](../../dokimi/commands/eval_coverage.py) · [Back to feature tree](README.md)
 

@@ -129,11 +129,14 @@ def _controlled(rows, root: Path, path: str):
     return kept, summary
 
 
-def _resolve_corrections(pairs, rows, graph: dict) -> dict[MapKey, list[str]]:
+def _resolve_corrections(pairs, rows, graph: dict, available_rows: list[EvalRow]) -> dict[MapKey, list[str]]:
     nodes = {n["id"] for n in graph["nodes"]}
     out: dict[MapKey, list[str]] = {}
     for eval_id, chosen in pairs:
         matches = [r for r in rows if r.id == eval_id]
+        if not matches and any(r.id == eval_id for r in available_rows):
+            raise InputError(f"--set: {eval_id!r} is excluded by --controls-report (no passing controls for it); "
+                             "run --set without --controls-report to record the correction")
         if not matches:
             raise InputError(f"--set: no eval or task with id {eval_id!r}")
         if len(matches) > 1:
@@ -147,7 +150,7 @@ def _resolve_corrections(pairs, rows, graph: dict) -> dict[MapKey, list[str]]:
 
 def _inputs(args: argparse.Namespace):
     """The evals root, graph, rows and map path, checked: an unreadable or duplicated input is an input error."""
-    from dokimi.eval_coverage import load_graph, read_eval_rows
+    from dokimi.eval_coverage import load_graph, read_eval_rows, unread_evals_notes
     from dokimi.eval_coverage_map import default_map_path
 
     root = Path(args.evals)
@@ -162,10 +165,13 @@ def _inputs(args: argparse.Namespace):
         graph = load_graph(graph_path)
         map_path = Path(args.map) if args.map else default_map_path(graph_path)
         rows = read_eval_rows(root, graph_path=graph_path, map_path=map_path)
+        unread = unread_evals_notes(root)
     except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if not rows:
-        raise InputError(f"no evals.json rows or tasks under {root}")
+        raise InputError("; ".join([f"no evals.json rows or tasks under {root}", *unread]))
+    for note in unread:
+        print(f"Warning: {note}", file=sys.stderr)
     keys = [(r.source, r.id) for r in rows]
     dupes = sorted({k[1] for k in keys if keys.count(k) > 1})
     if dupes:
@@ -249,7 +255,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path, *, available_row
         removed = removed_map_keys(Path(args.evals), graph_path, available_rows, (previous, pending), digest)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
-    corrections = _resolve_corrections(args.set or [], rows, graph)
+    corrections = _resolve_corrections(args.set or [], rows, graph, available_rows)
     provider, model = args.extract_model
     provider = PROVIDER_ALIASES.get(provider, provider)
     client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
