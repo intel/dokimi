@@ -24,6 +24,11 @@ OUTPUT_LIMIT = 8192
 OUTPUT_KEEP = 4096
 
 
+# Converter and runner notices that do not indicate discarded trace lines.
+TRACE_NOTICES = ("process metrics failed", "probe matching failed", "choice matching failed",
+                 "turn.failed: ", "error: ", "result num_turns ")
+
+
 @dataclass
 class Transcript:
     """What one harness run produced, in harness-independent form."""

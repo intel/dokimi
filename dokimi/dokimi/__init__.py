@@ -33,6 +33,7 @@ Tracks and the tools beside them:
 - Content novelty: [`novelty`][dokimi.novelty]. Repositories as subjects:
   [`repos`][dokimi.repos]. Subject scorecards, one per run:
   [`subjects`][dokimi.subjects].
+- [`tool_study`][dokimi.tool_study] compares graded CLI and MCP trials.
 - Exploration quality: [`explore`][dokimi.explore]. Tool choice:
   [`tool_preference`][dokimi.tool_preference]. External catalogs:
   [`external`][dokimi.external]. Dataset export:

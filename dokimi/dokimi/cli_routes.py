@@ -216,6 +216,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "skill-coverage"), PAID),
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
+    *(Leaf(("tools", name), FREE) for name in (
+        "inspect", "collect", "benchmark", "diagnose", "suggest", "compare", "optimize",
+    )),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
         "event", "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
@@ -223,12 +226,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
-    Leaf(("runs", "list"), FREE),
-    Leaf(("runs", "show"), FREE),
-    Leaf(("runs", "rm"), FREE),
-    Leaf(("runs", "gc"), FREE),
-    Leaf(("runs", "export"), FREE),
-    Leaf(("runs", "import"), FREE),
+    *(Leaf(("runs", name), FREE) for name in ("list", "show", "rm", "gc", "export", "import")),
     Leaf(("runs", "baseline", "save"), FREE),
     Leaf(("runs", "baseline", "list"), FREE),
     Leaf(("runs", "baseline", "rm"), FREE),
