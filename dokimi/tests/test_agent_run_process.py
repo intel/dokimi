@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -62,6 +64,7 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
 @pytest.mark.parametrize(("case", "expected"), [
     ("pass", PROCESS_POINTS),
     ("claude", PROCESS_POINTS),
+    ("claude-absolute-read", PROCESS_POINTS),
     ("dot-path", PROCESS_POINTS),
     ("slow", {**PROCESS_POINTS, "speed": 0}),
     ("expensive", {**PROCESS_POINTS, "efficiency": 0}),
@@ -87,6 +90,15 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
 def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expected):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
     task = _task(tmp_path / "task")
+    if case == "claude-absolute-read":
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        alias = tmp_path / "alias"
+        try:
+            alias.symlink_to(scratch, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"directory symlinks unavailable: {exc}")
+        monkeypatch.setattr(tempfile, "tempdir", str(alias))
     config = _observed_process()
     if case == "no-recovery-policy":
         del config["recovery_command"]
@@ -106,6 +118,8 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
         if argv[0] == "claude":
             records = []
             read = ("Read", {"file_path": "guide.md"}, False)
+            if case == "claude-absolute-read":
+                read = ("Read", {"file_path": str(Path(kwargs["cwd"]).resolve() / "guide.md")}, False)
             if case == "failed-bash-read":
                 read = ("Bash", {"command": "cat guide.md; false"}, True)
             if case == "masked-claude-read-error":

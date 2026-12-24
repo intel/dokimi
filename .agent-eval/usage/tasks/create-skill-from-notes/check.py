@@ -17,7 +17,11 @@ RULES = (
      r"\b(?:new|fresh|renew\w*|re-?acquir\w*)\b", r"lease|token"),
     (r"read.only|lookup|read|query|get|fetch|check", r"status|state"),
 )
-SCOPES = (r"\bactive\b|\bvalid\b|unexpired|still holds", r"\bexpired\b|lapsed", r"status|lookup")
+SCOPES = (
+    r"\bactive\b|\bvalid\b|unexpired|still holds",
+    r"\bexpired\b|lapsed",
+    r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this) job\b",
+)
 STATUS_SCOPE = SCOPES[2]
 LEASE_CHANGE = (
     r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|renew\w*|replac\w*|"

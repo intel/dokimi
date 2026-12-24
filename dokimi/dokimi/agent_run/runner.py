@@ -201,6 +201,7 @@ class Run:
 
     def _host(self, task: TaskSpec, agent: Agent, adapter: Adapter, tmp: Path, output: Path,
               task_digest: str, helper: Helper | None = None) -> dict[str, Any]:
+        tmp = tmp.resolve()  # the harness can report absolute tool paths using the physical workspace
         workspace, config, home = (tmp / name for name in ("workspace", "config", "home"))
         config.mkdir()
         home.mkdir()
