@@ -12,7 +12,7 @@ from dokimi.cli import build_parser
 from dokimi.commands import visibility as command
 from dokimi.files import InputError
 from dokimi.report.visibility_report import render_visibility_report
-from dokimi.visibility_workflow import artifact_digest, parse_requests
+from dokimi.visibility_workflow import artifact_digest, audit_control_repairs, parse_requests
 
 
 EXCERPT = dict(path='README.md', start_line=1, end_line=1)
@@ -469,3 +469,37 @@ def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case
     assert ('quote' in audit) == (case not in {
         'wrong_quote', 'short_quote', 'partial_word_at_start', 'partial_word_at_end', 'wrong_range', 'bad_ref',
     })
+
+
+@pytest.mark.parametrize('bad_ref', [
+    dict(path='LOCAL.md', start_line=41, end_line=41),
+    dict(path='README.md', start_line=40, end_line=40),
+], ids=['wrong_path', 'adjacent_line'])
+def test_repair_audit_uses_cited_lines_and_restores_only_held_controls(bundle_path, bad_ref):
+    bundle = load_artifact('visibility_scenarios', bundle_path)
+    quote = 'Lookups require a network connection.'
+    bundle['evidence'] = [
+        dict(path='README.md', start_line=40, end_line=41, text=f'Batch lookups are supported.\n{quote}'),
+        dict(path='LOCAL.md', start_line=40, end_line=41, text='Local records are supported.\nA batch can use local IDs.'),
+    ]
+    originals = bundle['scenarios']
+    candidates = [
+        dict(originals[0], negative_control='Which endpoint fetches two IDs without a network connection?'),
+        dict(originals[1], negative_control='Which CLI queries remote records without a network connection?'),
+    ]
+    bundle['scenarios'] = candidates
+    verdict = dict(
+        verdict='confirmed', changed_requirement='Offline operation', alternative='Batch lookup',
+        alternative_fit='blocked', reason='The documented route needs a connection', quote=quote,
+    )
+    judgments = [
+        dict(verdict, scenario_id='bad', evidence_ref=bad_ref),
+        dict(verdict, scenario_id='good', evidence_ref=dict(path='README.md', start_line=41, end_line=41)),
+    ]
+
+    confirmed, held = audit_control_repairs(bundle, originals, ['good', 'bad'], lambda _: json.dumps(judgments))
+
+    assert (confirmed['scenario_id'], confirmed['verdict'], confirmed['quote']) == ('good', 'confirmed', quote)
+    assert (held['scenario_id'], held['verdict']) == ('bad', 'unknown')
+    assert 'quote' not in held
+    assert bundle['scenarios'] == [originals[0], candidates[1]]
