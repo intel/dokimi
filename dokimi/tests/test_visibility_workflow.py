@@ -396,6 +396,7 @@ def test_repair_audit_requires_distinct_resolved_routes(tmp_path, bundle_path, m
     ('wrong_range', 'unknown'),
     ('bad_ref', 'unknown'),
     ('workaround', 'rejected'),
+    ('uncertain_with_workaround', 'rejected'),
     ('unknown_route', 'unknown'),
     ('rejected', 'rejected'),
     ('invalid_judgment', None),
@@ -427,6 +428,7 @@ def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case
             'wrong_range': dict(evidence_ref=dict(EXCERPT, start_line=2, end_line=2)),
             'bad_ref': dict(evidence_ref=['README.md', 1, 1]),
             'workaround': dict(alternative_fit='full'),
+            'uncertain_with_workaround': dict(verdict='unknown', alternative_fit='full', reason='Could not tell'),
             'unknown_route': dict(alternative_fit='unknown'),
             'rejected': dict(verdict='rejected'),
         }
@@ -459,6 +461,8 @@ def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case
     audit, = repair['audit']['results']
     assert audit['candidate'] == candidate
     assert audit['verdict'] == verdict
+    if case == 'uncertain_with_workaround':
+        assert audit['reason'] == 'A documented alternative meets every requirement. Could not tell'
     assert repair['scenario_ids'] == (['bad'] if verdict == 'confirmed' else [])
     assert after['scenarios'][0] == (dict(before['scenarios'][0], negative_control=candidate)
                                     if verdict == 'confirmed' else before['scenarios'][0])

@@ -193,8 +193,8 @@ def _audit_control_row(row: dict[str, Any], candidate: str, evidence: list[dict[
     result['candidate'] = candidate
     if _valid_limitation_quote(row.get('evidence_ref'), row.get('quote'), evidence):
         result.update(evidence_ref=row['evidence_ref'], quote=row['quote'])
-    if row['alternative_fit'] == 'full':
-        result.update(verdict='rejected')
+    if row['alternative_fit'] == 'full' and row['verdict'] != 'rejected':
+        result.update(verdict='rejected', reason='A documented alternative meets every requirement. ' + row['reason'])
     elif row['verdict'] == 'confirmed':
         if 'quote' not in result:
             result.update(verdict='unknown', reason='The limitation quote did not match at least three whole words '
