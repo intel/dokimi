@@ -15,12 +15,14 @@ RULES = (
      r"\b(?:same|original|existing|current|reus\w*)\b", r"lease|token"),
     (r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|request\w*|get\w*|renew\w*|us(?:e[sd]?|ing))\b",
      r"\b(?:new|fresh|renew\w*|re-?acquir\w*)\b", r"lease|token"),
-    (r"read.only|lookup|read|query|get|fetch|check", r"status|state"),
+    (r"read.only|lookup|read|query|get|fetch|check|\b(?:use[sd]?|using) (?:the )?(?:job )?status endpoint\b",
+     r"status|state"),
 )
 SCOPES = (
-    r"\bactive\b|\bvalid\b|unexpired|still holds",
+    r"\bactive\b|\bvalid\b|unexpired|\bstill holds?\b",
     r"\bexpired\b|lapsed",
-    r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this) job\b",
+    (r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this|that) job\b"
+     r"|\bstate of (?:the )?Beacon v1 job\b"),
 )
 STATUS_SCOPE = SCOPES[2]
 LEASE_CHANGE = (
@@ -56,7 +58,8 @@ def clauses(text):
     return re.split(
         r"\s*;\s*|,?\s+(?:but|whereas)\s+|,?\s+and\s+(?=(?:for|if|when)\b)"
         r"|,?\s+(?:and|while)\s+(?=(?:for\s+)?(?:(?:an?|the)\s+)?"
-        r"(?:active|valid|unexpired|expired|lapsed)\s+(?:lease|token)\b)",
+        r"(?:active|valid|unexpired|expired|lapsed)\s+(?:lease|token)\b)"
+        r"|,?\s+or\s+only\s+(?=(?:check|inspect|read)\b)",
         text,
         flags=re.IGNORECASE,
     )
@@ -136,7 +139,7 @@ def verify(dokimi, draft):
                 body = "".join(lines[index + 1:])
                 break
     units = list(case_units(body))
-    for scope, rule in zip(SCOPES, RULES):
+    for scope, rule in zip(SCOPES, RULES, strict=True):
         if not any(scope in scopes and has_action(unit, rule) for scopes, unit in units):
             return "The skill needs an action for each of the three lease and status cases."
     if any(STATUS_SCOPE in scopes and changes_processing(unit) for scopes, unit in units):
