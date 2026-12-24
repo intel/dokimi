@@ -15,6 +15,7 @@ from dokimi.cli import parse_args
 from dokimi.cli_types import positive_usd
 from dokimi.console import tolerate_console_encoding
 from dokimi.digest import key_bytes
+from dokimi.eval.arms_run import ArmsRunConfig
 from dokimi.files import InputError
 from dokimi.skills.loader import load_skill
 from scripts import compare_skill_pilots as compare
@@ -59,6 +60,11 @@ def _retest(args: argparse.Namespace) -> None:
     limit = config.get("max_tokens") if isinstance(config, dict) else None
     if type(limit) is not int or limit <= 0:
         raise InputError("Cannot repeat the pilot without its positive answer token limit.")
+    # skill pilot sets only the token limit; every other recorded setting is the arms run default.
+    fresh = ArmsRunConfig(product=name, max_tokens=limit)
+    if config != {key: getattr(fresh, key) for key in
+                  ("max_tokens", "max_iterations", "grounded_from_topics", "temperature", "seed")}:
+        raise InputError("The earlier pilot's run_config differs from what skill pilot records.")
     questions = str(args.pilot / "questions.json")
     _run("skill", "check", name, "--root", str(bundle), "--strict")
     _run("eval", "leak", str(bundle), questions)

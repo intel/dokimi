@@ -126,3 +126,15 @@ def test_foreign_plan_stops_before_spend(revision, tmp_path, fake_llm, capsys):
     assert main([*revision, "--execute", "--max-usd", "1"]) == 2
     assert "answer plan" in capsys.readouterr().err
     assert len(fake_llm.requests) == count
+
+
+@pytest.mark.parametrize("change", [{"max_iterations": 3}, {"temperature": 0.0}, {"session_turns": 2}])
+def test_changed_run_config_stops_before_spend(revision, tmp_path, fake_llm, capsys, change):
+    path = tmp_path / "first/reference-scored.arms.v1.json"
+    run = json.loads(path.read_text(encoding="utf-8"))
+    run["run_config"].update(change)
+    path.write_text(json.dumps(run), encoding="utf-8")
+    count = len(fake_llm.requests)
+    assert main([*revision, "--execute", "--max-usd", "1"]) == 2
+    assert "run_config differs" in capsys.readouterr().err
+    assert len(fake_llm.requests) == count
