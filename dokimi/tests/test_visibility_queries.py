@@ -416,3 +416,11 @@ def test_replay_without_development_or_reference_publishes_missing_diagnostics(t
     assert document['data'] == plan
     assert document['summary']['split'] == dict(revision=2, reference_comparable=False,
                                                  weighted_comparable=False, reference_available=False)
+
+
+@pytest.mark.parametrize('percent', [1, 99])
+def test_frozen_manifest_accepts_inclusive_holdout_limits(percent):
+    from dokimi.visibility_split import frozen_split
+
+    plan, reference, manifest = frozen_split(encode(corpus()), 'demo', 'synthetic', holdout_percent=percent)
+    assert plan['holdout_percent'] == reference['holdout_percent'] == manifest['split']['holdout_percent'] == percent

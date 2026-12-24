@@ -245,8 +245,8 @@ dokimi visibility import-queries next.jsonl --product demo --source synthetic \
   --out-dir v2 --reuse-manifest private/split.json --new-intents quarantine
 ```
 
-Each import writes a private `split-manifest.json` into its new output
-directory. `--write-manifest` also publishes an immutable copy at the
+A manifest-enabled import writes a private `split-manifest.json` into its
+new output directory. `--write-manifest` also publishes an immutable copy at the
 requested path. Use each revised manifest as the parent for the next revision.
 Reordering preserves semantic identity. New intents are quarantined by
 default, or can be placed in development or rejected with `--new-intents`.
@@ -262,8 +262,9 @@ distinct IDs for distinct events.
 The manifest records both original and current weights and reports whether
 the result is comparable to the baseline. With `--json`, the CLI reports the
 revision and comparability in `summary.split`, and `data` matches the saved
-family plan. For a fixed-weight series, start the lineage with `--fixed-weights`. The generation plan continues to contain
-development family names and counts only.
+family plan. For a fixed-weight series, start the lineage with
+`--fixed-weights`. The generation plan continues to contain development
+family names and counts only.
 
 The generation plan contains only supported development family names and their
 request counts. Generation takes the most frequent families up to the scenario
