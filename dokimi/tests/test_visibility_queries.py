@@ -323,6 +323,20 @@ def test_quarantined_intents_do_not_change_the_observed_holdout_share():
     assert manifest['intents']['new-a']['partition'] == 'quarantine'
     assert replay['actual_holdout_percent'] == plan['actual_holdout_percent'] == 40
 
+
+def test_frozen_manifest_strips_market_and_lineage():
+    from dokimi.visibility_split import frozen_split
+
+    rows = encode(corpus())
+    for option in ('market', 'lineage'):
+        with pytest.raises(ValueError, match='must be nonempty'):
+            frozen_split(rows, 'demo', 'synthetic', **{option: ' \t'})
+    _, _, baseline = frozen_split(rows, 'demo', 'synthetic', market='us ', lineage=' main')
+    assert baseline['split']['market'] == 'us' and baseline['lineage'] == 'main'
+    _, _, revision = frozen_split(rows, 'demo', 'synthetic', prior=baseline, market='us', lineage='main')
+    assert revision['revision'] == 2
+
+
 def test_replay_rejects_frozen_wording_reassigned_to_a_different_intent():
     from dokimi.visibility_split import frozen_split
 

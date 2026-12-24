@@ -67,6 +67,7 @@ def frozen_split(raw: bytes, product: str, source: str, *, holdout_percent: int 
                  prior: dict[str, Any] | None = None, new_intents: str = 'quarantine',
                  fixed_weights: bool | None = None) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
     product, source = product.strip(), source.strip()
+    market, lineage = (None if value is None else value.strip() for value in (market, lineage))
     if not product or not source or market == '' or lineage == '':
         raise ValueError('Product, source and any market or lineage must be nonempty')
     if new_intents not in ('quarantine', 'development', 'reject'):
