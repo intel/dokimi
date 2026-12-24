@@ -241,8 +241,14 @@ def prompt(product: str, aliases: list[str], count: int, evidence: dict[str, Any
     )
 
 
-def _normalized(value: str) -> str:
+def normalized_question(value: str) -> str:
     return re.sub(r'[^\w]+|_', '', value.casefold())
+
+
+def validate_aliases(aliases: list[str]) -> None:
+    for alias in aliases:
+        if not any(char.isalnum() for char in alias):
+            raise ValueError('Provide product names and aliases containing letters or digits')
 
 
 def _alias_pattern(aliases: list[str]) -> re.Pattern[str]:
@@ -268,8 +274,8 @@ def parse_scenarios(raw: str, aliases: list[str], paths: set[str], count: int) -
         for field in ('role', 'discovery_prompt', 'negative_control', 'usage_task', 'acceptance'):
             if not isinstance(scenario.get(field), str) or not scenario[field].strip():
                 raise ValueError(f'Missing scenario text: {field}')
-        discovery = _normalized(scenario['discovery_prompt'])
-        control = _normalized(scenario['negative_control'])
+        discovery = normalized_question(scenario['discovery_prompt'])
+        control = normalized_question(scenario['negative_control'])
         if not discovery or not control or discovery in seen or discovery == control:
             raise ValueError('Discovery prompts must be unique and differ from their controls')
         seen.add(discovery)
@@ -291,14 +297,18 @@ def validate_family_allocation(scenarios: list[Any], quotas: dict[str, int]) -> 
         raise ValueError('Generated scenarios must match the requested family counts')
 
 
+def reference_in_evidence(ref: dict[str, Any], evidence: list[dict[str, Any]]) -> bool:
+    return any(
+        item['path'] == ref['path'] and
+        item['start_line'] <= ref['start_line'] <= ref['end_line'] <= item['end_line']
+        for item in evidence
+    )
+
+
 def validate_evidence_refs(data: dict[str, Any]) -> None:
     for scenario in data['scenarios']:
         for ref in scenario.get('evidence_refs', []):
-            if ref['path'] not in scenario['evidence_paths'] or not any(
-                item['path'] == ref['path'] and
-                item['start_line'] <= ref['start_line'] <= ref['end_line'] <= item['end_line']
-                for item in data['evidence']
-            ):
+            if ref['path'] not in scenario['evidence_paths'] or not reference_in_evidence(ref, data['evidence']):
                 raise ValueError('Evidence reference must fall within a cited excerpt')
 
 

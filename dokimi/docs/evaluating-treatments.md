@@ -11,7 +11,8 @@ depends_on:
   - dokimi/dokimi/eval/agent_runner.py
   - dokimi/dokimi/mcp/factory.py
   - dokimi/scripts/sync_skilltext_profile.py
-  - dokimi/scripts/run_skill_pilot.py
+  - dokimi/dokimi/commands/skill_pilot.py
+  - dokimi/dokimi/commands/skill_pilot_run.py
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -362,7 +363,7 @@ questions="$content_checkout/questions.json"
 ../.venv/bin/python cli.py eval import "$content_checkout/evals.json" --out "$questions"
 ../.venv/bin/python cli.py eval leak "$skill" "$questions"
 
-../.venv/bin/python -m scripts.run_skill_pilot \
+../.venv/bin/python cli.py skill pilot \
   --skill "$skill" --questions "$questions" \
   --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
   --out-dir results/skill-pilot-v1
@@ -373,17 +374,27 @@ left out. In the leak report, inspect matches and checks too short to assess.
 Then review the candidate for paraphrased expectations and near-duplicate
 cases. [Leak and split-lock details](#leak-gate-and-split-lock-is-the-candidate-skill-carrying-the-answers)
 
-By default the script plans offline using the locally installed list-price
+If you installed the package, use the `dokimi skill pilot` console command.
+
+By default the command plans offline using the locally installed list-price
 map. It makes no provider requests and writes no files. For each case the
 plan counts two answer requests and four reference judge requests per judged
 expectation. Each arm's expectation is asked in two polarities. Deterministic
 checks make no judge calls. The estimate prices answers at the configured
 `--max-output-tokens` limit and assumes 256 tokens per judge reply. Tokenization
 is approximate, and formatting redraws and transport retries can add requests.
+Add `--json` to read the plan and estimate as a `cli_output.v1` document.
+On execution the document also gives the paths to the saved evidence.
+If a write fails or you interrupt scoring with Ctrl+C, check `cost` and
+`artifacts` before retrying. When `cost.priced` is false, the subtotal
+excludes requests without a known price. Check your provider’s records.
+When the final answers could not be saved, `artifacts.partial_answers` can
+point to a checkpoint. Review it for completed work. Scoring requires the
+finished answers file.
 
 Review the data sent, model routes and estimate before paying. Use a different
 model as your judge. Add `--execute --max-usd 1.00` to the same pilot command to
-run it, choosing an amount appropriate for your budget. The script refuses a
+run it, choosing an amount appropriate for your budget. The command refuses a
 run whose estimate is unknown or over that amount, before any provider call.
 The flag gates the estimate before the run and provider billing can exceed it.
 With `--execute`, the pilot copies `SKILL.md` to a temporary directory. The
@@ -415,8 +426,11 @@ scorer details, including any scores on partial text, are in
 `reference-scored.arms.v1.json`. The original
 `arms/arms.v1.json` and `arms/arms.v1.md` are kept alongside the question
 snapshot. The original arms report contains the recorded answer usage and
-available answer cost. Reconcile judge requests and retries against provider
-usage. If answer generation stops after writing an arms artifact, the pilot
+available answer cost. For execution with `--json`, the cost block counts
+answer and judge provider attempts, including retries and failed attempts.
+Response cache hits are excluded. It reports the known cost subtotal and marks
+pricing incomplete if any attempt returned no price. The preflight budget is
+shown separately in the plan data. Reconcile the subtotal against provider usage. If answer generation stops after writing an arms artifact, the pilot
 report shows the saved answers and unresolved checks without starting
 reference scoring.
 

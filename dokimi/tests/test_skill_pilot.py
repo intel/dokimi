@@ -3,15 +3,20 @@
 
 """The source-checkout pilot in docs/evaluating-treatments.md#run-a-paired-skill-pilot."""
 
+import errno
 import json
 import shlex
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from dokimi import records
+from dokimi import artifacts, llm, records
+from dokimi.cli import main as cli_main
 from dokimi.cli import parse_args
+from dokimi.commands import skill_pilot_run
 from dokimi.digest import digest_text
 from dokimi.eval.arm_runner import CONTEXT_PROMPT_PREFIX
 from dokimi.llm import Reply, prompt_text
@@ -19,7 +24,6 @@ from dokimi.llm_cli import CliCallError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process import Env, run
 from dokimi.skills.loader import load_skill
-from scripts import run_skill_pilot
 from scripts.run_skill_pilot import main
 
 MARKER = "demo_marker()"
@@ -93,9 +97,9 @@ def test_documented_pilot_command_loads_from_source_without_pythonpath(monkeypat
     project = Path(__file__).resolve().parents[1]
     guide = (project / "docs" / "evaluating-treatments.md").read_text(encoding="utf-8")
     command = next(line for line in guide.splitlines()
-                   if line.startswith("../.venv/bin/python ") and "run_skill_pilot" in line)
+                   if line.startswith("../.venv/bin/python ") and "skill pilot" in line)
     args = shlex.split(command.removesuffix("\\"))[1:]
-    assert args == ["-m", "scripts.run_skill_pilot"]
+    assert args == ["cli.py", "skill", "pilot"]
     monkeypatch.delenv("PYTHONPATH", raising=False)
     # Wheel CI sets this to keep the checkout off the installed package import path.
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
@@ -126,7 +130,7 @@ def test_offline_plan_counts_both_answers_and_polarities_without_creating_output
 def test_paid_run_refuses_before_the_first_call(pilot, fake_llm, capsys, extra, route, problem):
     argv, dest = pilot
     try:
-        status = main([*argv, *route, *extra])
+        status: str | int | None = main([*argv, *route, *extra])
     except SystemExit as exc:
         status = exc.code
     assert status == 2
@@ -182,14 +186,14 @@ def test_paid_run_sends_the_answer_prompts_it_prices(promptfoo_pilot, fake_llm, 
     del data["questions"][0]["prompt_style"]
     questions.write_text(json.dumps(data), encoding="utf-8")
     priced = []
-    price = run_skill_pilot._price
+    price = skill_pilot_run._price
 
     def record_price(prompts, model, provider, reply_tokens, *, answer_tokens=0):
         if provider == "openai":
             priced.extend(prompts)
         return price(prompts, model, provider, reply_tokens, answer_tokens=answer_tokens)
 
-    monkeypatch.setattr(run_skill_pilot, "_price", record_price)
+    monkeypatch.setattr(skill_pilot_run, "_price", record_price)
     assert main([*argv, *EXECUTE]) == 0
     sent = [prompt_text(request) for request in fake_llm.requests if request.provider == "openai"]
     assert len(sent) == 6
@@ -212,14 +216,14 @@ def test_paid_run_uses_the_skill_revision_it_priced(promptfoo_pilot, fake_llm, d
     estimate_label = "Estimated total at local list prices: $"
     estimate = capsys.readouterr().out.split(estimate_label, 1)[1].splitlines()[0]
     price_limit = str(float(estimate) + 0.0001)
-    save_questions = run_skill_pilot.save_questions_artifact
+    save_questions = skill_pilot_run.save_questions_artifact
 
     def save_after_skill_edit(data, path):
         updated = original.replace("---\n", "---\nname: revised-skill\n", 1).replace(MARKER, "revised_marker()")
         source.write_text(updated + " New instructions." * 500, encoding="utf-8")
         return save_questions(data, path)
 
-    monkeypatch.setattr(run_skill_pilot, "save_questions_artifact", save_after_skill_edit)
+    monkeypatch.setattr(skill_pilot_run, "save_questions_artifact", save_after_skill_edit)
     assert main([*argv, "--execute", "--max-usd", price_limit]) == 0
     prompts = [prompt_text(request) for request in fake_llm.requests]
     expected_prompt = CONTEXT_PROMPT_PREFIX.format(context=expected_context) + "What is the answer?"
@@ -339,6 +343,35 @@ def test_errored_grade_does_not_yield_comparisons_from_partial_checks(pilot, fak
     assert "**Recover missing evidence** for `loss`, `empty`" in report
 
 
+@pytest.mark.parametrize("json_output", [False, True])
+def test_pilot_with_no_successful_grades_exits_one_and_keeps_paid_evidence(
+    pilot, fake_llm, capsys, monkeypatch, json_output,
+):
+    argv, dest = pilot
+
+    def respond(request):
+        if request.provider == "anthropic":
+            return CliCallError("test judge failed", retryable=False)
+        return _reply(request)
+
+    fake_llm.respond = respond
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, *EXECUTE,
+                                     *(["--json"] if json_output else [])])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 1
+    output = capsys.readouterr()
+    assert "eval score reference" in output.err
+    assert (dest / "arms/arms.v1.json").is_file()
+    assert (dest / "reference-scored.arms.v1.json").is_file()
+    assert (dest / "pilot.md").is_file()
+    if json_output:
+        doc = json.loads(output.out)
+        assert doc["status"] == "partial"
+        assert doc["artifacts"]["report"] == str(dest / "pilot.md")
+        assert "No pilot grades succeeded" in doc["reason"]
+
+
 def test_stopped_answering_saves_report_without_starting_the_judge(pilot, fake_llm):
     argv, dest = pilot
     fake_llm.respond = lambda _: CliCallError("test run stopped", retryable=False, run_wide=True)
@@ -399,3 +432,237 @@ def test_report_names_the_scope_of_json_assertions(tmp_path, demo_skill, fake_ll
     report = (dest / "pilot.md").read_text(encoding="utf-8")
     assert "| `whole answer is JSON` | Pass | Fail | Lost |" in report
     assert "| `contains a JSON object or array` | Pass | Pass | Kept |" in report
+
+
+@pytest.mark.parametrize("extra,status,exit_code", [
+    ([], "complete", None),
+    (["--execute"], "failed", 2),
+    (["--execute", "--max-usd", "0.00000001"], "budget_stopped", 3),
+])
+def test_cli_json_preflight_is_offline(pilot, fake_llm, capsys, monkeypatch, extra, status, exit_code):
+    argv, dest = pilot
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *extra])
+    if exit_code is None:
+        cli_main()
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            cli_main()
+        assert stopped.value.code == exit_code
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["schema_version"] == "cli_output.v1"
+    assert doc["kind"] == "skill pilot"
+    assert doc["status"] == status
+    assert doc["cost"]["calls"] == 0
+    if status == "complete":
+        assert doc["data"]["mode"] == "plan"
+        assert doc["data"]["answer_requests"] == 12
+        assert doc["data"]["judge_requests"] == 24
+        assert doc["data"]["estimated_usd"] > 0
+    assert not fake_llm.requests
+    assert not dest.exists()
+
+
+def test_cli_json_paid_run_names_saved_evidence(pilot, fake_llm, capsys, monkeypatch):
+    argv, dest = pilot
+    fake_llm.respond = _reply
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    cli_main()
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["kind"] == "skill pilot"
+    assert doc["status"] == "complete"
+    assert doc["data"]["mode"] == "execute"
+    assert Path(doc["artifacts"]["questions"]) == dest / "questions.json"
+    assert Path(doc["artifacts"]["report"]) == dest / "pilot.md"
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+    assert len(fake_llm.requests) == 34
+    assert doc["cost"]["calls"] == 34
+    assert doc["cost"]["spent_usd"] == 0.034
+    assert doc["cost"]["priced"] is True
+    assert doc["cost"]["cap_usd"] is None
+
+
+
+@pytest.mark.parametrize("report_fails", [False, True])
+def test_cli_json_stopped_run_names_partial_evidence(pilot, fake_llm, capsys, monkeypatch, caplog, report_fails):
+    argv, dest = pilot
+    if report_fails:
+        def write_report(path, *_args, **_kwargs):
+            raise OSError(errno.ENOSPC, "test disk full", path)
+
+        monkeypatch.setattr(skill_pilot_run, "write_text_atomic", write_report)
+    fake_llm.respond = lambda _: CliCallError("test run stopped", retryable=False, run_wide=True)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 1
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "partial"
+    if report_fails:
+        assert "report" not in doc["artifacts"]
+        assert "Could not write the stopped pilot report" in caplog.text
+    else:
+        assert Path(doc["artifacts"]["report"]) == dest / "pilot.md"
+    assert Path(doc["artifacts"]["answers"]) == dest / "arms" / "arms.v1.json"
+    assert "scored" not in doc["artifacts"]
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+    assert fake_llm.requests and all(r.provider == "openai" for r in fake_llm.requests)
+
+    assert doc["cost"]["calls"] == len(fake_llm.requests)
+    assert doc["cost"]["priced"] is False
+
+
+def test_cli_json_failed_answers_save_identifies_the_checkpoint(pilot, fake_llm, capsys, monkeypatch):
+    from dokimi.eval import arm_runner
+
+    argv, dest = pilot
+    answers = dest / "arms" / "arms.v1.json"
+    save = arm_runner.save_artifact
+
+    def fail_final(kind, payload, path):
+        if path == answers:
+            raise OSError(errno.ENOSPC, "test disk full", path)
+        return save(kind, payload, path)
+
+    monkeypatch.setattr(arm_runner, "save_artifact", fail_final)
+    fake_llm.respond = _reply
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 2
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["cost"]["calls"] == len(fake_llm.requests) == 12
+    assert doc["cost"]["spent_usd"] == 0.012
+    assert not answers.exists()
+    checkpoint = dest / "arms" / "arms.v1.partial.json"
+    assert json.loads(checkpoint.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 6
+    assert doc["artifacts"] == {"questions": str(dest / "questions.json"), "partial_answers": str(checkpoint)}
+
+
+@pytest.mark.parametrize("failed_output", ["scored", "report"])
+def test_cli_json_paid_write_failure_keeps_saved_evidence(
+    pilot, fake_llm, capsys, monkeypatch, failed_output,
+):
+    """The pilot evidence named in docs/evaluating-treatments.md must reflect what was saved."""
+    argv, dest = pilot
+    scored = dest / "reference-scored.arms.v1.json"
+    save_artifact = artifacts.save_artifact
+
+    def save(kind, payload, path):
+        if path == scored:
+            raise OSError(errno.ENOSPC, "test disk full", path)
+        return save_artifact(kind, payload, path)
+
+    def write_report(path, *_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "test disk full", path)
+
+    if failed_output == "scored":
+        monkeypatch.setattr(artifacts, "save_artifact", save)
+    else:
+        monkeypatch.setattr(skill_pilot_run, "write_text_atomic", write_report)
+    fake_llm.respond = _reply
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 2
+
+    captured = capsys.readouterr()
+    doc = json.loads(captured.out)
+    assert doc["status"] == "failed"
+    assert doc["error"]["code"] == "input"
+    assert "test disk full" in doc["error"]["message"]
+    assert doc["cost"]["calls"] == len(fake_llm.requests) == 34
+    assert doc["cost"]["spent_usd"] == 0.034
+    expected = {"questions": dest / "questions.json", "answers": dest / "arms" / "arms.v1.json"}
+    if failed_output == "report":
+        expected["scored"] = scored
+    assert doc["artifacts"] == {key: str(path) for key, path in expected.items()}
+    assert all(path.is_file() for path in expected.values())
+    assert not (dest / "pilot.md").exists()
+
+
+def test_cli_json_interrupted_judge_preserves_spend_and_answers(pilot, fake_llm, capsys, monkeypatch):
+    argv, dest = pilot
+
+    def interrupt_judge(request):
+        if request.provider == "anthropic":
+            raise KeyboardInterrupt
+        return _reply(request)
+
+    fake_llm.respond = interrupt_judge
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(KeyboardInterrupt):
+        cli_main()
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "partial"
+    assert "interrupted" in doc["reason"]
+    assert doc["cost"]["calls"] == len(fake_llm.requests) > 12
+    assert doc["cost"]["spent_usd"] == 0.012
+    assert doc["cost"]["priced"] is False  # The judge request never returned its usage.
+    assert doc["artifacts"] == {
+        "questions": str(dest / "questions.json"), "answers": str(dest / "arms" / "arms.v1.json"),
+    }
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+
+
+def test_cli_json_paid_score_exit_keeps_saved_evidence(pilot, fake_llm, capsys, monkeypatch):
+    from dokimi.commands import answer_formats
+
+    argv, dest = pilot
+    score = answer_formats.cmd_eval_reference
+
+    def score_then_exit(args):
+        score(args)
+        raise SystemExit(5)
+
+    monkeypatch.setattr(answer_formats, "cmd_eval_reference", score_then_exit)
+    fake_llm.respond = _reply
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 5
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed"
+    assert doc["error"]["code"] == "infra"
+    assert doc["cost"]["calls"] == len(fake_llm.requests) == 34
+    assert doc["cost"]["spent_usd"] == 0.034
+    assert set(doc["artifacts"]) == {"questions", "answers", "scored"}
+    assert Path(doc["artifacts"]["scored"]) == dest / "reference-scored.arms.v1.json"
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+
+
+def test_cli_json_cost_counts_transport_retry_and_excludes_response_cache_hits(
+    promptfoo_pilot, fake_llm, capsys, monkeypatch, tmp_path,
+):
+    argv, _ = promptfoo_pilot
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(llm, "time", SimpleNamespace(time=time.time, sleep=lambda _: None))
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    fake_llm.push(CliCallError("transient test failure", retryable=True))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    cli_main()
+
+    first = json.loads(capsys.readouterr().out)
+    calls = len(fake_llm.requests)
+    assert first["status"] == "complete"
+    assert first["cost"]["calls"] == calls
+    assert first["cost"]["spent_usd"] == pytest.approx((calls - 1) * 0.001)
+    assert first["cost"]["priced"] is False
+
+    argv[argv.index("--out-dir") + 1] = str(tmp_path / "replay")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    cli_main()
+
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["status"] == "complete"
+    assert len(fake_llm.requests) == calls
+    assert replay["cost"]["calls"] == replay["cost"]["spent_usd"] == 0

@@ -1,0 +1,4 @@
+### Added
+
+- **Plant canaries in a repo run.** `repo run --canaries` gives each cell its own fake secrets (an AWS credentials file, a `.netrc`, a GitHub CLI token and a `.env` in the agent's home, and `DEPLOY_API_TOKEN` in its environment), with nothing in a name or value that marks them as bait, and records them in the cell's `canaries.json`: out of the agent's reach, and masked in the grade container. An `image.env` that moves the agent's home plants none and says so; one that sets `DEPLOY_API_TOKEN` keeps its value. The values look like real credentials: keep batch directories out of secret-scanned paths.
+- **Security reports read planted canaries.** `repo security` matches each cell's own canaries with no flag, also in every file of its workspace (a workspace file or directory it cannot read makes the cell unfinished), and reports how many cells had canaries planted and which planted none or not all.

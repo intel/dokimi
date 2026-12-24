@@ -871,7 +871,7 @@ def test_an_unpriced_reply_cut_at_the_ceiling_abstains_and_stops_the_run(tmp_pat
     assert len(calls) == 1
     model = json.loads(out.read_text(encoding="utf-8"))["model"]
     # The cut '{"pick": 1}' is a decline, as a priced cut reply is, not a pick of card 1.
-    assert model["per_query"] == [{"query": QUERIES[0], "repeat": 0, "picked": None,
+    assert model["per_query"] == [{"query": QUERIES[0], "repeat": 0, "picked": None, "picked_path": None,
                                    "abstained": True, "raw_reply": '{"pick": 1}'}]
     assert (model["n_abstained"], model["selection_rate"]) == (1, 0.0)
 

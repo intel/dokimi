@@ -57,6 +57,7 @@ from dokimi.docker_cmd import CALL_TIMEOUT_S as DOCKER_CALL_TIMEOUT_S  # noqa: F
 
 RUN_DIR = "/eval/run"
 WORKSPACE = f"{RUN_DIR}/workspace"
+AGENT_GIT = "agent-git"  # where grading preserves the workspace's Git config and hooks
 CONTENT_DIR = "/eval/content"
 SOURCE_DIR = "/eval/source"
 HARNESS_DIR = "/eval/harness"
@@ -149,7 +150,7 @@ class DockerError(ContainerError):
 
 
 class EgressNotImplemented(ContainerError):
-    """A run needs per-host egress (contract §2), which needs the proxy the framework does not have yet."""
+    """The requested network cannot provide the per-host egress a run needs (contract §2)."""
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,8 @@ class ContainerSpec:
     network: str = "none"
     name: str | None = None
     user: str | None = None
+    # ``network`` is a per-run network the caller created (the egress sidecar's internal one), not one of NETWORKS.
+    own_network: bool = False
     survives_halt: bool = False  # a grading container: a Ctrl-C lets it finish, and it may start during the halt
 
 
@@ -207,6 +210,10 @@ class ContainerRunner(Protocol):
               timeout_s: float = BUILD_TIMEOUT_S) -> None: ...
 
     def image_exists(self, tag: str) -> bool: ...
+
+    def docker_call(self, args: list[str], log, *, check: bool = True) -> process.Completed:
+        """One ``docker`` subcommand (the sidecar's network and container steps); its output goes to *log*."""
+        ...
 
 
 def host_user() -> str | None:
@@ -260,7 +267,7 @@ class DockerRunner:
         self.cpus = cpus  # docker --cpus: caps each container's CPU time, so a shared host is not starved
 
     def argv(self, spec: ContainerSpec, *, detach: bool = False) -> list[str]:
-        if spec.network not in NETWORKS:
+        if spec.network not in NETWORKS and not spec.own_network:
             raise ContainerError(f"unknown network {spec.network!r} (known: {', '.join(NETWORKS)})")
         policy = repo_container_policy(spec.network, cpus=self.cpus)
         user = spec.user or host_user()
@@ -302,6 +309,20 @@ class DockerRunner:
             tail = stderr.read_text(encoding="utf-8", errors="replace").strip()[-500:]
             raise DockerError(f"docker run failed: {tail}")
         return result
+
+    def docker_call(self, args: list[str], log, *, check: bool = True) -> process.Completed:
+        """One ``docker`` subcommand; a failure (exit or timeout) is a :class:`DockerError` when *check*."""
+        from dokimi.harnesses.network_policy import redact
+
+        timeout = docker_cmd.STEP_TIMEOUT_S if args[:1] == ["create"] else docker_cmd.CALL_TIMEOUT_S
+        proc = self.runner([self.docker, *args], timeout=timeout, env=process.Env.inherit())
+        log.write(f"$ docker {' '.join(args)}\n")
+        log.write(redact(proc.stdout) + redact(proc.stderr))
+        if check and (proc.timed_out or proc.returncode != 0):
+            tail = redact(proc.stderr or proc.stdout).strip()[-300:]
+            why = f"timed out after {timeout:g}s" if proc.timed_out else f"exit {proc.returncode}"
+            raise DockerError(f"docker {args[0]} failed ({why}): {tail}")
+        return proc
 
     def _kill(self, name: str) -> None:
         try:
@@ -440,6 +461,5 @@ def docker_network(network: str, egress: tuple[str, ...] = ()) -> str:
         raise ContainerError(f"unknown image.network {network!r}")
     if egress:
         raise EgressNotImplemented(
-            "egress proxy not implemented: this run needs " + ", ".join(egress)
-            + " through the contract §2 proxy; it is refused rather than given the full network")
+            "per-host egress is unavailable for graders and task checks: this task needs " + ", ".join(egress))
     return "none"

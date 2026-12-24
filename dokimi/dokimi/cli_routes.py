@@ -1,12 +1,10 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CLI route table: where each root and leaf is listed in ``dokimi --help``, whether it
-can spend money, and which old paths are tombstones.
+"""CLI help placement, spending labels, and tombstones for command routes.
 
-``dokimi.cli`` reads the table to build the sectioned help and the ``[free]``/``[paid]``
-labels, and ``dokimi data schema show cli_routes`` prints it. Help text stays with each
-command's parser; the table gives a one-line help only for a route whose parser has none.
+This table drives sectioned help and ``[free]``/``[paid]`` labels and appears in ``dokimi data schema show cli_routes``.
+Each parser owns its help text, with a one-line fallback from the table.
 
 A ``paid`` route can call a model or agent harness with some flags. A ``free`` route never does.
 A root is ``paid`` if any of its leaves is paid. The sections follow issue #94 §2.1.
@@ -150,8 +148,11 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("content", "shorten"), PAID),
     Leaf(("skill", "capture-help"), FREE),
     Leaf(("skill", "init"), FREE),
+    Leaf(("skill", "create"), FREE),
+    Leaf(("skill", "status"), FREE),
     Leaf(("skill", "check"), FREE),
     Leaf(("skill", "drift"), FREE),
+    Leaf(("skill", "pilot"), PAID),
     Leaf(("skill", "routing"), PAID),
     Leaf(("skill", "sensitivity"), PAID),
     Leaf(("catalog", "routing"), PAID),
@@ -161,12 +162,13 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "scan"), FREE),
     Leaf(("release", "check"), FREE),
     Leaf(("scan", "choice"), PAID),
-    *(Leaf(("visibility", name), PAID) for name in ("generate", "review", "run", "usage")),
+    *(Leaf(("visibility", name), PAID) for name in ("generate", "repair-controls", "review", "run", "usage")),
     *(Leaf(("visibility", name), FREE) for name in ("import-queries", "qualify", "report")),
     *(Leaf(("scan", name), FREE) for name in ("review", "replay")),
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
     Leaf(("scorecard", "findings"), FREE),
+    Leaf(("scorecard", "import-sandbox"), FREE),
     Leaf(("recheck",), PAID),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),
@@ -214,6 +216,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "skill-coverage"), PAID),
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
+    *(Leaf(("tools", name), FREE) for name in (
+        "inspect", "collect", "benchmark", "diagnose", "suggest", "compare", "optimize",
+    )),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
         "event", "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
@@ -221,12 +226,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
-    Leaf(("runs", "list"), FREE),
-    Leaf(("runs", "show"), FREE),
-    Leaf(("runs", "rm"), FREE),
-    Leaf(("runs", "gc"), FREE),
-    Leaf(("runs", "export"), FREE),
-    Leaf(("runs", "import"), FREE),
+    *(Leaf(("runs", name), FREE) for name in ("list", "show", "rm", "gc", "export", "import")),
     Leaf(("runs", "baseline", "save"), FREE),
     Leaf(("runs", "baseline", "list"), FREE),
     Leaf(("runs", "baseline", "rm"), FREE),

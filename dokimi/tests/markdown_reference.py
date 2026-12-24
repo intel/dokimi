@@ -24,17 +24,44 @@ from markdown_it import MarkdownIt
 DATA = Path(__file__).resolve().parent / "data" / "markdown_reference_baseline.txt"
 
 # The baseline only shrinks: a row added, deleted or swapped changes this count or digest, so review sees it.
-BASELINE_ROWS = 490
-BASELINE_DIGEST = "262247867eca"
+BASELINE_ROWS = 385
+BASELINE_DIGEST = "a2db0a95cbc7"
 
 Place = int | str
 Discrepancy = tuple[str, Place]
+
+# Documents with a line break that one reader counts and another may not: a lone CR (markdown-it ends a line there,
+# `split("\n")` does not), and the form feed, vertical tab, U+001C, U+0085 and U+2028 that `str.splitlines` takes.
+LINE_BREAK_DOCUMENTS = {
+    "cr-headings": "# A\r# B\r",
+    "cr-heading-and-fence": "x\r## Alpha beta\r\r```\rc\r```\r",
+    "cr-then-fence": "a\rb\n```\nx\n```\n## Alpha beta\n",
+    "cr-in-fence": "```\nx\ry\n```\n# A\n",
+    "cr-comment": "<!--\rc\r-->\r    code\r",
+    "form-feed": "a\x0cb\n```\nx\n```\n## Alpha beta\n",
+    "vertical-tab": "a\x0bb\n```\nx\n```\n## Alpha beta\n",
+    "file-separator": "a\x1cb\n> ```\n> x\n> ```\n## Alpha beta\n",
+    "next-line": "a\x85b\n~~~\nx\n~~~\n## Alpha beta\n",
+    "line-separator": "a\u2028b\n\n```\nx\u2028y\n```\n## Alpha beta\n",
+}
 
 # The generated documents that are not compared, with the reason.
 SKIPPED_DOCUMENTS = {"top:thematic_dashes": "it opens with a `---` line, which dokimi reads as front matter by design"}
 
 _MD = MarkdownIt("commonmark")
 _CLOSING = re.compile(r"[ \t]+#+[ \t]*$")
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def md_lines(text: str) -> list[str]:
+    """The lines of `text` as markdown-it counts them, whose numbers `reference()` gives: it ends a line at CR LF,
+    CR or LF, where `text.split("\\n")` ends one at LF only."""
+    return _LINE_END.split(text)
+
+
+def md_line_starts(text: str) -> list[int]:
+    """The offset of each line of `md_lines(text)` in `text`."""
+    return [0, *(m.end() for m in _LINE_END.finditer(text))]
 
 
 def _code_lines(lines: list[str], span: range) -> set[int]:
@@ -48,7 +75,7 @@ def reference(text: str) -> dict[str, Any]:
     `heading_any` and `comment` (non-blank lines of an HTML block that starts with `<!--`)."""
     ref: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "fence_any": set(),
                            "headings": {}, "heading_any": set(), "comment": set()}
-    lines = text.split("\n")
+    lines = md_lines(text)
     tokens = _MD.parse(text)
     for i, tok in enumerate(tokens):
         if tok.map:
@@ -103,11 +130,11 @@ def lines_of(start: int, end: int, starts: list[int]) -> range:
 
 def _segment_labels(text: str) -> dict[int, str]:
     """The label of each non-blank line: what the span that holds it says (a line two spans share keeps the
-    more specific one)."""
+    more specific one). Lines are those of `md_lines`, as in `reference()`."""
     from dokimi.novelty import spans
 
-    starts = line_starts(text)
-    src = text.split("\n")
+    starts = md_line_starts(text)
+    src = md_lines(text)
     label: dict[int, str] = {}
     for span in spans.segment(text):
         kind = span.kind if span.kind in ("code", "heading", "comment") else "text"
@@ -142,7 +169,7 @@ def _extra_rows(label: dict[int, str], ref: dict[str, Any]) -> list[tuple[str, i
 
 def check_segment(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     label = _segment_labels(text)
-    src = text.split("\n")
+    src = md_lines(text)
     rows = _code_rows(label, ref) + _extra_rows(label, ref)
     rows += [(f"heading-read-as-{label.get(k) or 'nothing'}", k) for k in sorted(ref["heading_any"])
              if src[k].strip() and label.get(k) != "heading"]
@@ -193,7 +220,7 @@ def check_blocks(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     from dokimi import markdown_blocks
 
     blocks = markdown_blocks.read(text)
-    lines = text.split("\n")
+    lines = md_lines(text)
     body = {k for f in blocks.fences for k in f.body}
     code = markdown_blocks.fenced_lines(blocks.fences) | {k for r in blocks.indented for k in r}
     heads = {k for h in blocks.headings for k in range(h.start, h.end)}
@@ -228,7 +255,6 @@ def check_fenced_view(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
 
 
 _CANONICAL_HEADING = re.compile(r"#{1,6} \S[^\r]*")
-_LINE_END = re.compile(r"\r\n|\r|\n")
 _SECTION = re.compile(r'<section level="[1-6]" title="[^"]*">')
 
 
@@ -263,7 +289,7 @@ def check_guidance_format(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
         return []
     # markdown-it ends a line at CR, LF or CRLF, the reader only at LF: both sides go to markdown-it's lines
     lf_lines = text.split("\n")
-    starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
+    starts = md_line_starts(text)
     atx = [k for k in sorted(ref["headings"]) if k + 1 not in ref["heading_any"] or k + 1 in ref["headings"]]
     # a heading after a lone CR sits inside an LF-terminated line that holds that CR, which is no canonical heading
     canonical = {k for k in atx if _CANONICAL_HEADING.fullmatch(lf_lines[text.count("\n", 0, starts[k])])}

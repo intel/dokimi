@@ -35,7 +35,7 @@ BY_NAME = {c.name: c for c in COMMANDS}
 
 BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
 #: The rows of the baseline file: cells the doc does not decide and cells that fail a decided one. It only shrinks.
-BASELINE_ROWS = 16
+BASELINE_ROWS = 0
 UNDECIDED_REASON = "the doc does not decide"
 DEFECT_REASONS = ("#", "defect: ")
 
@@ -47,6 +47,7 @@ NO_ROW: dict[str, str] = {
     "memory recall": "needs matched full and scoped plans; cap refusal is covered in tests/test_memory_dream_cli.py",
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
     "eval coverage": "maps evals with one call each: its cap stop is covered in tests/test_eval_coverage.py",
+    "skill pilot": "uses a preflight estimate: budget and unpriced route refusals are covered in tests/test_skill_pilot.py",
 }
 
 CELLS = [pytest.param(c, s, id=f"{c.name.replace(' ', '-').replace(':', '')}-{s.id}")

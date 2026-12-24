@@ -432,6 +432,13 @@ def _scorecard_authority(rank: float, _: float | None) -> Outcome:
     return of_flag(status == "PASS")
 
 
+def _input_saving(value: float, threshold: float | None) -> Outcome:
+    from dokimi.tool_study.compare import saves_input
+
+    assert threshold is not None
+    return "pass" if saves_input(value, threshold) else "fail"
+
+
 def _entries() -> list[Entry]:
     refuse = (InputError,)
     plus_inf_value = {"value:+inf": _PLUS_INF_FLOOR}
@@ -580,7 +587,9 @@ def _entries() -> list[Entry]:
     ]
     score = Entry("score_gate.min_score", "dokimi.gate.score_gate.check_gate (future.hard_gate.min_score)", "floor",
                   _score_gate, 0.9, 0.3, 0.5, refuses=refuse, infinity=plus_inf_value, checks=("score",))
-    return [score, *drop_gates, *bands, *trust, *novelty, *elsewhere]
+    saving = Entry("tool_study.input", "dokimi.tool_study.compare.saves_input", "ceiling",
+                   _input_saving, passing=50, failing=150, threshold=100)
+    return [score, saving, *drop_gates, *bands, *trust, *novelty, *elsewhere]
 
 
 #: Checks under gate/ that compare no number with a threshold, each with the reason.

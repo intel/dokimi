@@ -137,17 +137,23 @@ def list_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, str]:
     The nearest item above that has a code span decides: its one directory (a span of a directory of the tree, with or
     without a trailing ``/``), none when it names no directory or two. The spans of an item are those of its first line and
     of the lines that continue it; only the first of them is the name the item lists, a later one is read as outside a list.
+    A bold name at the head of the item (``pieces.strong``) is one such name, and the first code span is another, also when
+    it is a repeat of the bold name left out of ``spans`` (``pieces.dropped``): the span after it is then not the first.
     """
     spans: dict[int, list[str]] = {}
     for n, span, _ in pieces.spans:
         spans.setdefault(pieces.item_of.get(n, n), []).append(span)
     found: dict[int, str] = {}
-    seen: set[int] = set()
+    seen: set[tuple[int, bool]] = set()
+    for pos, n in pieces.dropped:  # a code span that repeated the bold name was the first one: no later span is
+        item = pieces.item_of.get(n, n)
+        if not any(pieces.item_of.get(m, m) == item and j not in pieces.strong for j, (m, _, _) in enumerate(pieces.spans[:pos])):
+            seen.add((item, False))
     for i, (n, _, _) in enumerate(pieces.spans):
         item = pieces.item_of.get(n, n)
-        if item in seen:
+        if (item, i in pieces.strong) in seen:  # the bold name at the head and the first code span each get the directory
             continue
-        seen.add(item)
+        seen.add((item, i in pieces.strong))
         for parent in pieces.parents.get(n, []):
             if parent in spans:
                 dirs = {d for s in spans[parent] if (d := _span_dir(scan, s, bases))}

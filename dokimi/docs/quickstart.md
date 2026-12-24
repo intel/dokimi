@@ -274,6 +274,10 @@ The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT
 
 `repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir`, and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
 
+`trace inspect --summary --json` writes the full comparison under `data` and
+exits 1 when any trace is `invalid`, `partial` or `no_usage`. Conflicting flags
+exit 2. See [Context trace comparisons](context-window.md#compare-prompt-tokens-across-traces).
+
 A command that validates its input and then runs exits 2 for the first and 1
 for the second. Not every command follows this yet: `repo run` and
 `eval check` exit 2 for a source that does not parse, a pinned local path inside a repository, a `--cache-dir` (or `$DOKIMI_REPO_CACHE`) that is not a usable directory or a `--cache-root` or `--cache NAME=DIR` that is not one (and, with `--schema-only` only, a task `setup_patch` or `review_patch` link that a run would refuse because it leaves the repository or the task directory),
@@ -296,8 +300,10 @@ it or a draft call fails and the run goes on. Drafting never runs on an unmapped
 A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,
 after the result is written with its `judge2.stopped` (the result is kept, not a partial file).
 `skill sensitivity` exits 1 once it has saved its result when a model call failed and the run went on, as `skill routing` does.
+`eval score pointwise`, `eval score pairwise`, `eval score checklist`, `eval judge wording`, `eval judge agreement` and `eval questions refine` exit 1 once they have saved their report and printed its "saved" line when a model call was lost and the run went on (a judge or gap-fill call that failed, or a reply that did not parse after the retries), with the count of lost calls and the report's path on stderr; `eval judge agreement --strict` exits 1, not 3 or 4, when a call was lost.
 `eval triggers generate --rewrite` exits 1, with the stop reason on stderr and no set written, when a permanent provider error (an invalid key, an unknown model) stops its rewrite calls; a cap stop exits 1 the same way.
 `eval skill-coverage` exits 1, with the stop reason on stderr and no map written, when a permanent provider error stops its two calls.
+`eval skill-coverage` exits 1 too, with the stop reason on stderr and no map written, when `--max-usd` stops it mid-run, after its first call; a `--max-usd` below its estimate, or a `--max-calls` below its two calls, exits 3 before the first call.
 A call with no price is a budget stop (row 3): when the very first call of `content novelty atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3, and the stop writes its partial file, which is kept even when the file holds nothing or one answer.
 `eval personas discover` prices its one call from the price list before it is made, so a reply with no price is no stop for it: it writes its personas and exits 0.
 `eval questions analyze` and `eval questions review` take a call with no price, the first or a later one, as a mid-run budget stop: `analyze` exits 1, and `review` exits 3 when the stop leaves a checkpoint from this run and 1 when no complete review was saved.
@@ -316,7 +322,7 @@ After saving a report with failed model calls, either command exits 1. With `--j
 `eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
 every judge call fails, a missing provider credential included.
 
-`trace inspect`, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
+`trace inspect` in detailed mode, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
 
 ## Troubleshooting
 

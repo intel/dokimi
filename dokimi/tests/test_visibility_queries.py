@@ -153,3 +153,42 @@ def test_import_generate_and_review_keep_the_holdout_out_of_generation(tmp_path,
     with pytest.raises(InputError, match='outside the input documents'):
         run('generate', '--documents', tmp_path, '--query-families', family_path, '--product', 'Demo',
             '--out', tmp_path.parent / 'scenarios.json')
+
+
+def test_family_split_holds_out_supported_intents_and_keeps_singletons_in_development(tmp_path):
+    rows = [
+        request('lookup-a'), request('lookup-b'), request('search-a', 'Search'), request('search-b', 'Search'),
+        request('geometry', 'Geometry'), request('offline', 'Offline', applicability='unsupported'),
+        request('lookup-a', request_id='lookup-second', query='An alternate way to look this up'),
+    ]
+    data = tmp_path / 'requests.jsonl'
+    data.write_bytes(encode(rows))
+    output = tmp_path / 'split'
+    args = build_parser().parse_args([
+        'visibility', 'import-queries', str(data), '--product', 'Demo', '--source', 'Example',
+        '--split-by-family', '--out-dir', str(output),
+    ])
+    args.func(args)
+    plan = load_artifact('visibility_query_families', output / 'query-families.json')
+    reference = load_artifact('visibility_intents', output / 'holdout-intents.json')
+    assert plan['split_by_family'] is reference['split_by_family'] is True
+    supported = [item for item in reference['intents'] if item['applicability'] == 'supported']
+    assert sorted(item['family'] for item in supported) == ['Lookup', 'Search']
+    assert {item['name'] for item in plan['families']} == {'Lookup', 'Search', 'Geometry'}
+    assert sum(item['weight'] for item in reference['intents']) + sum(
+        item['requests'] for item in plan['families']
+    ) == len(rows)
+    assert 'offline' in {item['id'] for item in reference['intents']}
+
+    with pytest.raises(ValueError, match='one family with two supported intents'):
+        prepare_queries(encode([request('a'), request('b', 'Another')]), 'Demo', 'Example', 30,
+                        split_by_family=True)
+
+
+def test_family_split_records_requested_and_observed_holdout_share():
+    rows = [request(f'{family}-{index}', f'Family {family}') for family in range(10) for index in range(2)]
+    plan, reference = prepare_queries(encode(rows), 'Demo', 'Example', 10, split_by_family=True)
+    assert len(reference['intents']) == 10
+    for artifact in (plan, reference):
+        assert artifact['holdout_percent'] == 10
+        assert artifact['actual_holdout_percent'] == 50

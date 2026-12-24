@@ -1,0 +1,61 @@
+{
+  "schema_version": "questions.v2",
+  "questions": [
+    {
+      "id": "retry",
+      "question": "The lease is active after a timeout. Choose reuse or renew.",
+      "grading": {
+        "checks": [
+          {
+            "type": "exact",
+            "values": [
+              "reuse"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "expired",
+      "question": "The lease expired. Choose reuse or renew.",
+      "grading": {
+        "checks": [
+          {
+            "type": "exact",
+            "values": [
+              "renew"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "status",
+      "question": "The request only asks for status. Choose read or retry.",
+      "grading": {
+        "checks": [
+          {
+            "type": "exact",
+            "values": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "completion",
+      "question": "The job is completed. Choose stop or retry.",
+      "grading": {
+        "checks": [
+          {
+            "type": "exact",
+            "values": [
+              "stop"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

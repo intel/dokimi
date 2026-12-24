@@ -337,8 +337,11 @@ def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
 
 
 def register(sub: argparse._SubParsersAction, positive_int) -> None:
-    tools_p = sub.add_parser("tools", help="How a model chooses among the tools it is offered")
+    tools_p = sub.add_parser("tools", help="Inspect, benchmark and improve CLI and MCP tools")
     tools_sub = tools_p.add_subparsers(dest="tools_command", required=True)
+    from . import tool_study
+
+    tool_study.register(tools_sub)
 
     pref_p = tools_sub.add_parser(
         "preference",

@@ -16,6 +16,7 @@ from dokimi.files import InputError
 from dokimi import process, visibility
 from dokimi.cli import build_parser
 from dokimi.commands import visibility as command
+from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.metrics.usage import UsageRecord
 
 
@@ -550,6 +551,7 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     partial = json.loads(output.read_text())['summary']
     assert partial['errors'] == 1
     assert partial['coverage'] is None
+    assert partial['intent_match_coverage'] is None
     assert partial['weighted_coverage'] is None
     assert partial['missing_intents'] is None
     assert 'by_family' not in partial
@@ -567,6 +569,7 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
 @pytest.mark.parametrize(('second_verdict', 'question_disputes', 'usage_disputes', 'coverage', 'usage', 'errors'), [
     ({}, 0, 0, 1, 1, 0),
     ({'intent_id': None}, 1, 0, 0, 0, 0),
+    ({'grounded': False}, 1, 0, 0, 0, 0),
     ({'valid_control': False}, 1, 0, 0, 0, 0),
     ({'measurable_usage': False}, 0, 1, 1, 0, 0),
     (None, 0, 0, None, 0, 1),
@@ -618,6 +621,11 @@ def test_review_uses_second_judge_for_confirmed_coverage(
     assert summary['disputed_questions'] == question_disputes
     assert summary['disputed_usage'] == usage_disputes
     assert summary['coverage'] == coverage
+    expected_match = None if second_verdict is None else int(
+        not {'intent_id', 'grounded'} & second_verdict.keys()
+    )
+    assert summary['intent_match_coverage'] == expected_match
+    assert summary['matched_intents'] == (['cluster'] if expected_match else [])
     assert summary['usage_draft_pass'] == usage
     assert summary['errors'] == errors
     assert saved['results'][0]['intent_id'] == 'cluster'
@@ -751,3 +759,72 @@ def test_discovery_matches_and_guards_the_canonical_product_name():
     scenario['discovery_prompt'] = 'Does Demo Library run on CPU?'
     with pytest.raises(ValueError, match='Product alias'):
         visibility.run_discovery(bundle, None, model, 5)
+
+
+def test_usage_journey_records_observed_flags_and_rejects_a_missing_record(tmp_path):
+    root = tmp_path / 'tasks'
+    task = root / 'demo'
+    task.mkdir(parents=True)
+    (task / 'task.toml').write_text('version = "1.0"\n')
+    (task / 'instruction.md').write_text('Recover two matching objects.\n')
+    (task / 'environment').mkdir()
+    (task / 'tests').mkdir()
+    (task / 'tests' / 'test.sh').write_text('#!/bin/sh\nexit 0\n')
+    scenario = dict(scenario_id='demo', usage_task_id='demo', role='Analyst',
+                    discovery_prompt='Which service can look up two objects?',
+                    negative_control='Which service can look up unknown objects?',
+                    usage_task='Recover two matching objects', acceptance='Match both IDs', evidence_paths=['README.md'])
+    source = tmp_path / 'scenario.json'
+    from dokimi.artifacts import load_artifact, save_artifact
+    save_artifact('visibility_scenarios', dict(product='Demo', aliases=['Demo'], commit='a' * 40, edges=[],
+                  evidence=[dict(path='README.md', start_line=1, end_line=1, text='Objects')], scenarios=[scenario]), source)
+    script = tmp_path / 'verifier.py'
+    script.write_text("import sys\nfrom pathlib import Path\n"
+                      "Path(sys.argv[1], 'visibility-journey.json').write_text("
+                      "'{\"schema_version\": \"visibility_journey.v1\", \"retrieved\": false, \"used\": true}')\n")
+    output = tmp_path / 'run.json'
+    base = ['visibility', 'usage', str(source), '--tasks-root', str(root), '--journey', '--out', str(output)]
+    parser = build_parser()
+    good = parser.parse_args([*base, '--harness', f'command:"{sys.executable}" "{script}" "{{output_dir}}"'])
+    good.func(good)
+    data = load_artifact('task_runs', output)
+    assert data['visibility']['journey'] is True
+    assert data['results'][0]['metrics']['visibility_journey'] == {'retrieved': False, 'used': True}
+    assert data['results'][0]['passed'] is True
+    report = output.with_suffix('.md').read_text()
+    assert 'target retrieved 0/1, target used 1/1, pass after target use 1/1' in report
+    assert 'discover, use and pass 0/1' in report
+
+    script.write_text('pass\n')
+    with locked_run(tmp_path / 'run.json.work'), pytest.raises(InputError, match='visibility output is in use'):
+        good.func(good)
+    assert load_artifact('task_runs', output) == data
+    assert output.with_suffix('.md').read_text() == report
+    with pytest.raises(SystemExit, match='journey record'):
+        good.func(good)
+    data = load_artifact('task_runs', output)
+    assert 'Invalid visibility journey record' in data['results'][0]['metrics']['error']
+    assert data['results'][0]['passed'] is False
+
+    script.write_text("import sys\nfrom pathlib import Path\n"
+                      "Path(sys.argv[1], 'visibility-journey.json').write_text("
+                      "'{\"schema_version\": \"visibility_journey.v1\", \"retrieved\": true, \"used\": 1}')\n")
+    with pytest.raises(SystemExit, match='journey record'):
+        good.func(good)
+    data = load_artifact('task_runs', output)
+    assert 'not a valid visibility_journey artifact' in data['results'][0]['metrics']['error']
+
+    script.write_text('raise SystemExit(1)\n')
+    good.func(good)
+    data = load_artifact('task_runs', output)
+    trial = data['results'][0]
+    assert trial['reward'] == 0 and trial['passed'] is False
+    assert 'visibility_journey_error' in trial['metrics']
+    assert 'error' not in trial['metrics']
+    assert 'journey unobserved 1' in output.with_suffix('.md').read_text()
+    assert sorted(tmp_path.glob('run.json.work*')) == [tmp_path / 'run.json.work']
+    assert not list((tmp_path / 'run.json.work').rglob('visibility-journey.json'))
+
+    invalid = parser.parse_args([*base, '--harness', 'codex'])
+    with pytest.raises(InputError, match='requires a command harness'):
+        invalid.func(invalid)

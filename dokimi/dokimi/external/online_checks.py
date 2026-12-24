@@ -17,13 +17,11 @@ the HEAD answer is not a 2xx or 3xx.
 
 from __future__ import annotations
 
-import html
 import ipaddress
 import re
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from html.entities import html5
 from typing import TYPE_CHECKING, Iterator, Optional, Sequence
 from urllib.parse import quote, urlsplit
 from urllib.request import getproxies, proxy_bypass
@@ -35,6 +33,7 @@ from dokimi.external.skill_markdown import outside_fences
 from dokimi.external.validate import Finding, SkillReview
 from dokimi.process_io import joined_pairs
 from dokimi.files import InputError
+from dokimi.markdown_escapes import decoded
 
 if TYPE_CHECKING:
     from dokimi.skills import Skill
@@ -107,8 +106,6 @@ _LITERAL_START_RE = re.compile(r"\]\(|^[ \t]*\[(?!\^)[^\]\n]*\]:[ \t]*", re.MULT
 _ANGLE_REST_RE = re.compile(
     r"((?:\\[!-/:-@\[-`{-~]|[^<>\n\\]|\\(?![!-/:-@\[-`{-~]))*)>(?=\s*\)|\s+[\"'(]|[ \t]*(?:\n|\Z))")
 _ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")  # a backslash escape of ASCII punctuation, as CommonMark reads it
-# An escape or a character reference of a destination, in one pass so that "\&amp;" is the text "&amp;".
-_DECODE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 _SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
 _TEMPLATE_RE = re.compile(r"[{}$]")  # a template variable, such as ``{id}`` or ``${VERSION}``
 _LINK_TEMPLATE_RE = re.compile(r"[{}$<]")  # as _TEMPLATE_RE, and ``<id>``: a destination holds the whole template
@@ -387,16 +384,6 @@ def _mask_escapes(raw: str, decode: bool) -> str:
     return _ESCAPE_RE.sub("\0\0", raw) if decode else raw
 
 
-def _decode(match: re.Match[str]) -> str:
-    """The character of a backslash escape, or the text of a character reference (``&amp;`` is ``&``); an unknown
-    name stays as written."""
-    if match.group(1):
-        return match.group(1)
-    text = match.group()
-    # html.unescape also takes legacy names without a ";" ("&not" in "&notanentity;"): only a name with one counts
-    return html.unescape(text) if text[1] == "#" or text[1:] in html5 else text
-
-
 def _clean_url(raw: str, literal: bool = False, decode: bool = False, delimited: bool = False,
                table_row: bool = False) -> Optional[str]:
     """``raw`` without what a sentence, a table cell, emphasis or a markdown link puts after it: the URL ends before
@@ -428,7 +415,7 @@ def _clean_url(raw: str, literal: bool = False, decode: bool = False, delimited:
             brackets -= 1
     url = raw[:end]
     if decode:
-        url = _DECODE_RE.sub(_decode, url)
+        url = decoded(url)
     if literal:
         return url or None
     url = url.rstrip(".,;:!?*")

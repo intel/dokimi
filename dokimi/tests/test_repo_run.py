@@ -401,7 +401,7 @@ def test_score_only_task_and_missing_cells(setup, monkeypatch, capsys):
     args = cli_parser().parse_args(["repo", "report", str(batch)])
     args.func(args)
     text = capsys.readouterr().out
-    assert "fix_add" in text and "3/3 pass" in text and "score 1.00" in text and "instead of the egress proxy" in text
+    assert "fix_add" in text and "3/3 pass" in text and "score 1.00" in text and "use --egress-proxy" in text
 
 
 def test_agent_timeout_is_killed_and_still_graded(setup, monkeypatch, capsys):
@@ -419,7 +419,7 @@ def test_run_refuses_to_open_the_network_silently(setup, capsys):
     with pytest.raises(SystemExit) as exc:
         _run(setup, "--arm", "guidance:raw", network=False)
     assert exc.value.code == 1
-    assert "egress proxy not implemented" in capsys.readouterr().err
+    assert "Pass --egress-proxy" in capsys.readouterr().err
     assert not list((setup["out"] / "b1").glob("*/meta.json"))
 
 
@@ -432,8 +432,17 @@ def test_run_refuses_an_egress_task_before_any_cell(tmp_path, monkeypatch, capsy
     s = {"root": root, "exe": exe, "profile": profile, "out": tmp_path / "runs"}
     with pytest.raises(SystemExit) as exc:
         _run(s, "--arm", "guidance:raw", "--task", "fix_pip")  # --agent-network host does not open grading
-    assert exc.value.code == 1 and "egress proxy not implemented" in capsys.readouterr().err
+    assert exc.value.code == 1 and "per-host egress is unavailable" in capsys.readouterr().err
     assert not list((s["out"] / "b1").glob("*/meta.json"))
+
+
+def test_report_does_not_warn_about_proxied_egress(setup):
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--egress-proxy", network=False)
+
+    summary = _report(setup)
+    assert summary["cells"] == 1
+    assert summary["unproxied_network"] == []
+    assert "could reach any host" not in format_report(summary)
 
 
 @pytest.mark.outcome("cjm-repo-run-egress")
@@ -446,7 +455,7 @@ def test_an_egress_task_refuses_a_batch_that_also_holds_ordinary_tasks(tmp_path,
     s = {"root": root, "exe": exe, "profile": profile, "out": tmp_path / "runs"}
     with pytest.raises(SystemExit) as exc:
         _run(s, "--arm", "guidance:raw")  # no --task: fix_add and review_add run unless the batch is refused first
-    assert exc.value.code == 1 and "egress proxy not implemented" in capsys.readouterr().err
+    assert exc.value.code == 1 and "per-host egress is unavailable" in capsys.readouterr().err
     assert not runner.specs  # no ordinary cell started, so none spent
     assert not [p for p in (s["out"] / "b1").glob("*") if p.name != "_eval"]  # only the batch's eval snapshot
 
@@ -695,7 +704,7 @@ def test_the_agent_container_never_mounts_a_host_directory_for_a_hostile_env_val
 def test_every_entry_a_cell_leaves_in_its_run_dir_is_reserved_or_mounted(setup):
     from dokimi.repos.manifest import RESERVED_RUN_ENTRIES
 
-    _run(setup, "--arm", "guidance:raw", "--task", "fix_add")
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--canaries")  # canaries.json too
     rd = setup["out"] / "b1/fix_add__guidance-raw__m-1__r1"
     mounted = {"workspace", "home", "config", "state"}  # state: the fixture's image.env scratch dir
     assert {p.name for p in rd.iterdir()} <= RESERVED_RUN_ENTRIES | mounted
