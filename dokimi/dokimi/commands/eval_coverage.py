@@ -249,13 +249,14 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path, *, available_row
         removed = removed_map_keys(Path(args.evals), graph_path, available_rows, (previous, pending), digest)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
-    corrections = _resolve_corrections(args.set or [], rows, graph)
+    corrections = _resolve_corrections(args.set or [], available_rows, graph)
     provider, model = args.extract_model
     provider = PROVIDER_ALIASES.get(provider, provider)
     client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
-                  corrections=corrections, pending=pending, removed=removed)
+                  corrections=corrections, pending=pending, removed=removed,
+                  correction_rows=available_rows if corrections else ())
     if built.unassigned_corrections:
         print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path or graph identity. "
               "Reapply them to their intended suite with --set.", file=sys.stderr)

@@ -178,6 +178,20 @@ def test_pathless_map_preserves_records_written_for_another_graph(tmp_path, grap
     }
 
 
+def test_pathless_map_keeps_a_legacy_correction_when_another_suite_shares_a_row(tmp_path, graph, monkeypatch):
+    first = _suite(tmp_path / "first" / "evals.json", "1", "2")
+    second = _suite(tmp_path / "second" / "evals.json", "1")
+    map_path = default_map_path(graph)
+    with use_adapter(FakeAdapter(_REPLY)):
+        assert _run(monkeypatch, graph, first, "--set", "2=") == 0
+    _strip_paths(map_path)
+
+    with use_adapter(FakeAdapter()) as mapper:
+        assert _run(monkeypatch, graph, second) == 0
+    assert mapper.requests == []
+    assert read_map(map_path)[("evals.json", "2")]["confirmed_by"] == "user"
+
+
 def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(tmp_path, graph, monkeypatch):
     first = _suite(tmp_path / "first" / "evals" / "evals.json", "1", "2")
     second = _suite(tmp_path / "second" / "evals" / "evals.json", "1", "2")
@@ -245,6 +259,26 @@ def test_moving_only_the_graph_does_not_transfer_a_suite_correction(tmp_path, gr
     assert {(e["source_path"], e["confirmed_by"]) for e in entries} == {
         ("../first/evals.json", "user"), ("evals.json", "model"),
     }
+
+
+def test_moving_a_graph_preserves_its_correction_when_the_old_directory_is_removed(tmp_path, graph, monkeypatch):
+    suite = _suite(tmp_path / "suite" / "evals.json", "1")
+    old_dir = tmp_path / "graphs"
+    old_dir.mkdir()
+    old_graph = graph.rename(old_dir / graph.name)
+    map_path = tmp_path / "results" / "shared.json"
+    map_path.parent.mkdir()
+    options = ("--map", str(map_path))
+    with use_adapter(FakeAdapter()):
+        assert _run(monkeypatch, old_graph, suite, *options, "--set", "1=") == 0
+    moved_graph = old_graph.rename(tmp_path / graph.name)
+    old_dir.rmdir()
+
+    with use_adapter(FakeAdapter(_REPLY)) as mapper:
+        assert _run(monkeypatch, moved_graph, suite, *options) == 0
+    assert mapper.requests == []
+    entry, = read_map(map_path).values()
+    assert entry["confirmed_by"] == "user"
 
 
 def test_shared_map_prunes_deleted_rows_and_draws_only_from_the_suite_read(tmp_path, graph, monkeypatch, capsys):

@@ -317,10 +317,12 @@ def _legacy_group(key: MapKey) -> tuple[str, ...]:
 def _removed_legacy_keys(rows: list[EvalRow], saved: tuple[dict[MapKey, dict], ...], digest: str) -> set[MapKey]:
     """Legacy records of a source that is this input's (a row still matches one by digest) whose eval is gone."""
     row_digests = {key: row.digest for row in rows for key in row.legacy_keys}
-    legacy = [(key, entry) for records in saved for key, entry in records.items()
-              if len(key) < 4 and entry.get("graph_digest") == digest]
-    owned = {_legacy_group(key) for key, entry in legacy if entry.get("row_digest") == row_digests.get(key)}
-    return {key for key, _ in legacy if key not in row_digests and _legacy_group(key) in owned}
+    legacy = [(key, entry) for records in saved for key, entry in records.items() if len(key) < 4]
+    owned = {_legacy_group(key) for key, entry in legacy
+             if entry.get("graph_digest") == digest and entry.get("row_digest") == row_digests.get(key)}
+    # One key can have both a completed mapping and pending draws. Keep both if either cannot be attributed.
+    retained = {key for key, entry in legacy if entry.get("graph_digest") != digest or entry.get("confirmed_by") == "user"}
+    return {key for key, _ in legacy if key not in row_digests and key not in retained and _legacy_group(key) in owned}
 
 
 def removed_map_keys(root: Path, graph_path: Path, rows: list[EvalRow], saved: tuple[dict[MapKey, dict], ...],
