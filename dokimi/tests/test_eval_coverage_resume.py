@@ -153,6 +153,31 @@ def test_pathless_map_keeps_records_another_suite_does_not_match(tmp_path, graph
     assert {("evals.json", "1"), ("evals.json", "2")} <= set(read_map(map_path))
 
 
+def test_pathless_map_preserves_records_written_for_another_graph(tmp_path, graph, monkeypatch, capsys):
+    first = _suite(tmp_path / "first" / "evals.json", "keep")
+    second = _suite(tmp_path / "second" / "evals.json", "other")
+    second_graph = tmp_path / "other-graph.json"
+    graph_doc = json.loads(graph.read_text())
+    graph_doc["nodes"][0]["text"] = "a different need"
+    second_graph.write_text(json.dumps(graph_doc))
+    map_path = default_map_path(graph)
+    options = ("--map", str(map_path))
+    with use_adapter(FakeAdapter(_REPLY, _REPLY)):
+        assert _run(monkeypatch, graph, first, *options) == 0
+        assert _run(monkeypatch, second_graph, second, *options) == 0
+    _strip_paths(map_path)
+
+    capsys.readouterr()
+    with use_adapter(FakeAdapter()) as mapper:
+        assert _run(monkeypatch, graph, first, *options, "--json") == 0
+    assert mapper.requests == []
+    assert json.loads(capsys.readouterr().out)["data"]["mapper"]["removed_entries"] == 0
+    assert set(read_map(map_path)) == {
+        ("evals.json", "keep", "first/evals.json", graph.name),
+        ("evals.json", "other"),
+    }
+
+
 def test_shared_map_keeps_corrections_and_draws_for_separate_copies_of_a_graph(tmp_path, graph, monkeypatch):
     first = _suite(tmp_path / "first" / "evals" / "evals.json", "1", "2")
     second = _suite(tmp_path / "second" / "evals" / "evals.json", "1", "2")

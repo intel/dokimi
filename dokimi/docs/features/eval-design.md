@@ -119,7 +119,7 @@ scorecard keeps Action 5 open while mapping is incomplete or stopped.
 
 The map keeps entries by graph path, source path and row ID. It records the graph path relative to the map and the evals file or task directory relative to the graph when possible. Suites can share one map even when they use separate copies of the same graph or their manifests link to the same file. Copying or moving a suite together with its graph and map preserves their mappings when those relative paths stay the same. An external map can also follow an unchanged graph moved with its suite on the same filesystem. Older maps without source or graph paths can reuse model results and paid draws when the saved inputs and settings match. Reapply older corrections with `eval coverage --set` to attach them to the intended suite.
 
-A coverage run removes saved mappings and pending draws for deleted rows in the suite it reads. Its `removed_entries` count reports how many completed mappings were removed. Tasks filtered by `--controls-report` keep their saved map entries.
+A coverage run removes saved mappings and pending draws for deleted rows in the suite it reads. For entries without paths, cleanup requires a matching graph digest and a surviving row that matches a saved entry from the same source. Its `removed_entries` count reports how many completed mappings were removed. Tasks filtered by `--controls-report` keep their saved map entries.
 
 [Coverage command reference](https://intel.github.io/dokimi/reference/cli/eval/) · [Implementation](../../dokimi/commands/eval_coverage.py) · [Back to feature tree](README.md)
 
