@@ -223,7 +223,7 @@ python -m scripts.retest_skill_pilot \
   --out-dir "$workspace/results/revised"
 ```
 
-The helper checks the saved question snapshot, skill name and model routes, runs the strict skill and leakage checks, then previews the pilot with the original questions and answer token limit. Fix any blocked or inconclusive check before continuing. It makes no model calls by default. Keep the input files unchanged during the run.
+Keep the entire pilot directory, including `arms/plan.v1.json`. The helper verifies the exact bytes of `questions.json` against the original answer plan so a change to prompt style or question order stops the retest. You can move the directory intact. The helper checks the skill name and model routes, runs the strict skill and leakage checks, then previews the pilot with the original questions and answer token limit. Fix any blocked or inconclusive check before continuing. It makes no model calls by default. Keep the input files unchanged during the run.
 
 After approval, append `--execute --max-usd 1.00` if the owner approved a one-dollar estimate. Retries can increase the bill. The helper runs the pilot and prints the comparison and next decision. You can regenerate it with `scripts.compare_skill_pilots` above. Review regressions, baseline changes and disputed checks before freezing a candidate. Keep the original until the owner accepts the revision.
 

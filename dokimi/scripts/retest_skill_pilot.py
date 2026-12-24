@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
+from dokimi.artifacts import load_artifact
 from dokimi.cli import parse_args
 from dokimi.cli_types import positive_usd
 from dokimi.console import tolerate_console_encoding
+from dokimi.digest import key_bytes
 from dokimi.files import InputError
 from dokimi.skills.loader import load_skill
 from scripts import compare_skill_pilots as compare
@@ -22,12 +25,27 @@ def _run(*argv: str) -> None:
     command.func(command)
 
 
+def _verify_snapshot(pilot: compare.Pilot, original: object) -> None:
+    """Match the arms plan's suite fingerprint, including prompt style and question order."""
+    plan = load_artifact("plan", pilot.path / "arms/plan.v1.json")
+    if not isinstance(original, str) or not plan.get("run_id") or plan["run_id"] != pilot.run.meta.get("run_id"):
+        raise InputError("The earlier pilot needs its matching answer plan and question metadata.")
+    # arms_plan hashes the original path label and the file bytes via scorecard._digest_values.
+    # Treat that label strictly as data so a copied pilot can never direct us to another file.
+    label = hashlib.sha256(key_bytes(original)).digest()
+    contents = hashlib.sha256((pilot.path / "questions.json").read_bytes()).digest()
+    fingerprint = "sha256:" + hashlib.sha256(label + b"f" + contents).hexdigest()
+    if [suite["hash"] for suite in plan["suites"]] != [fingerprint]:
+        raise InputError("Question snapshot differs from the answer plan. Restore the original questions.json.")
+
+
 def _retest(args: argparse.Namespace) -> None:
     older = compare._load(args.pilot)
     meta = older.run.meta
     reference = meta.get("reference_scoring")
     if not isinstance(reference, dict) or not reference.get("questions_sha256"):
         raise InputError("Choose a reference-scored pilot with a verified question snapshot.")
+    _verify_snapshot(older, reference.get("questions"))
     bundle = args.skill.resolve()
     name = load_skill(bundle).name
     if older.candidate != f"skill:{name}":

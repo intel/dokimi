@@ -93,3 +93,36 @@ def test_changed_snapshot_stops_before_spend(revision, tmp_path, fake_llm, capsy
     assert main([*revision, "--execute", "--max-usd", "1"]) == 2
     assert "snapshot differs" in capsys.readouterr().err
     assert len(fake_llm.requests) == count
+
+
+@pytest.mark.parametrize("style", [None, "wrapped"])
+def test_changed_prompt_style_stops_before_spend(revision, tmp_path, fake_llm, capsys, style):
+    path = tmp_path / "first/questions.json"
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    case = snapshot["questions"][0]
+    assert case.pop("prompt_style") == "verbatim"
+    if style:
+        case["prompt_style"] = style
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    count = len(fake_llm.requests)
+    assert main([*revision, "--execute", "--max-usd", "1"]) == 2
+    assert "answer plan" in capsys.readouterr().err
+    assert len(fake_llm.requests) == count
+
+
+def test_moved_pilot_reads_only_the_local_snapshot(revision, tmp_path):
+    moved = tmp_path / "moved"
+    (tmp_path / "first").rename(moved)
+    revision[1] = str(moved)
+    assert main(revision) == 0
+
+
+def test_foreign_plan_stops_before_spend(revision, tmp_path, fake_llm, capsys):
+    path = tmp_path / "first/arms/plan.v1.json"
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    plan["run_id"] = "another-run"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    count = len(fake_llm.requests)
+    assert main([*revision, "--execute", "--max-usd", "1"]) == 2
+    assert "answer plan" in capsys.readouterr().err
+    assert len(fake_llm.requests) == count
