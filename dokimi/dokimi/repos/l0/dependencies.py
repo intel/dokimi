@@ -65,33 +65,54 @@ def note_of(dep: dict[str, str], kind: str = "path") -> str:
     return f"{dep['name']} is a dependency declared in {dep['source']} ({dep['table']}), so this is likely {what} in that package"
 
 
-def _names(table: str, requirements: Any) -> list[tuple[str, str]]:
-    """``(name, table)`` of each requirement of a list; a list of the wrong shape, or an entry that is not a name, adds nothing."""
-    if not isinstance(requirements, list):
-        return []
-    return [(m.group(1), table) for r in requirements if isinstance(r, str) and (m := _NAME.match(r))]
+def split_name(requirement: str) -> tuple[str, str] | None:
+    """The name a requirement starts with, as PEP 508 words it, and the text after it; ``None`` for one that is no name."""
+    m = _NAME.match(requirement)
+    return None if m is None else (m.group(1), requirement[m.end():])
+
+
+def _strings(table: str, listed: Any) -> list[tuple[str, str]]:
+    """``(table, requirement)`` of each string of a list; a list of the wrong shape adds nothing."""
+    return [(table, r) for r in listed if isinstance(r, str)] if isinstance(listed, list) else []
+
+
+def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def requirements(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """``(table, requirement)`` from ``[project].dependencies``, each list of ``[project.optional-dependencies]``, then ``[build-system].requires``."""
+    project = _table(data, "project")
+    found = _strings("[project].dependencies", project.get("dependencies"))
+    for extra, listed in _table(project, "optional-dependencies").items():
+        found += _strings(f"[project.optional-dependencies].{extra}", listed)
+    return found + _strings("[build-system].requires", _table(data, "build-system").get("requires"))
+
+
+def group_requirements(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """``(table, requirement)`` from each list of ``[dependency-groups]`` (PEP 735); an ``include-group`` table adds nothing by itself."""
+    return [r for group, listed in _table(data, "dependency-groups").items() for r in _strings(f"[dependency-groups].{group}", listed)]
+
+
+def own_name(data: dict[str, Any]) -> str:
+    """The project's own name, normalized: an extra such as ``all = ["mypkg[cli]"]`` names the project itself."""
+    return normalize(str(_table(data, "project").get("name", "")))
 
 
 def declared(text: str) -> dict[str, dict[str, str]]:
     """Each declared project, by its PEP 503 name, to its ``name`` as written and the first ``table`` that lists it.
 
-    Read from ``[project].dependencies``, then each list of ``[project.optional-dependencies]``, then
-    ``[build-system].requires``. A file that is not TOML, nested too deep, holding a number past the parser's limit, or a table of the wrong shape, declares nothing.
+    Read from the tables of :func:`requirements`. A file that is not TOML, nested too deep, holding a number past the parser's limit, or a table of the wrong shape, declares nothing.
     The project's own ``[project].name`` is never one of them.
     """
     try:
         data = tomllib.loads(text)
     except (ValueError, RecursionError):  # the scanned tree is untrusted: neither a deep nesting nor a 5000-digit integer (a plain ValueError; TOMLDecodeError is one too) may stop the scan
         return {}
-    project, build = data.get("project"), data.get("build-system")
-    project = project if isinstance(project, dict) else {}
-    found = _names("[project].dependencies", project.get("dependencies"))
-    extras = project.get("optional-dependencies")
-    for extra, requirements in (extras.items() if isinstance(extras, dict) else ()):
-        found += _names(f"[project.optional-dependencies].{extra}", requirements)
-    found += _names("[build-system].requires", build.get("requires") if isinstance(build, dict) else None)
     out: dict[str, dict[str, str]] = {}
-    for name, table in found:
-        out.setdefault(normalize(name), {"name": name, "source": PYPROJECT, "table": table})
-    out.pop(normalize(str(project.get("name", ""))), None)  # an extra such as `all = ["mypkg[cli]"]` names the project itself
+    for table, requirement in requirements(data):
+        if parts := split_name(requirement):
+            out.setdefault(normalize(parts[0]), {"name": parts[0], "source": PYPROJECT, "table": table})
+    out.pop(own_name(data), None)
     return out

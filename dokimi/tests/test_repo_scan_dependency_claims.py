@@ -1,0 +1,264 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#2089, with #2090 folded in: ``repo scan`` checks a dependency the guidance names, such as ``cmake`` or ``cython>=3.1.0``.
+
+Contract: repo-evaluation-contract.md §8, the paragraph that starts "A code span that is a requirement".
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.scan_toml_helpers import by_claim, scan, write_tree
+
+PYPROJECT = ('[build-system]\nrequires = ["meson-python>=0.13.0", "Cython>=3.1.0", "cmake"]\n\n'
+             '[project]\nname = "toy"\nversion = "0.1"\ndependencies = ["numpy>=1.26"]\n')
+AGENTS = "- Build deps (`pyproject.toml`): `meson-python`, `cython>=3.1.0`, `cmake`\n- Runtime deps: `numpy`\n"
+BUILD, RUNTIME = "[build-system].requires", "[project].dependencies"
+DEEP = "x = " + "[" * sys.getrecursionlimit() + "]" * sys.getrecursionlimit() + "\n"
+LONG = "x = " + "1" * 5000 + "\n"
+
+
+def deps(data: dict[str, Any]) -> dict[str, str]:
+    return {c["claim"]: c["status"] for c in data["claims"] if c["kind"] == "dependency"}
+
+
+def one(capsys, root: Path, line: str, pyproject: str = PYPROJECT, **files: str) -> dict[str, Any]:
+    """The dependency claims of a scan of ``line``, by text."""
+    data = scan(capsys, write_tree(root, {"AGENTS.md": f"{line}\n", "pyproject.toml": pyproject} | files), None)[1]["data"]
+    return by_claim({"claims": [c for c in data["claims"] if c["kind"] == "dependency"]})
+
+
+class Repo:
+    """A tree scanned once as the baseline, then again after an edit."""
+
+    def __init__(self, capsys, tmp_path: Path, agents: str = AGENTS, pyproject: str = PYPROJECT) -> None:
+        self.capsys, self.root, self.base = capsys, tmp_path / "r", tmp_path / "base.json"
+        write_tree(self.root, {"AGENTS.md": agents, "pyproject.toml": pyproject})
+        self.first = scan(capsys, self.root, None, "--fail-on", "fail", "--out", str(self.base))
+
+    def again(self, pyproject: str | None = None, *flags: str, agents: str | None = None) -> tuple[int, dict[str, Any]]:
+        write_tree(self.root, {k: v for k, v in (("pyproject.toml", pyproject), ("AGENTS.md", agents)) if v is not None})
+        code, doc = scan(self.capsys, self.root, None, "--fail-on", "fail", *(flags or ("--baseline", str(self.base))))
+        return code, doc["data"]
+
+
+def test_a_dropped_dependency_and_a_raised_floor_fail_the_gate(tmp_path, capsys):
+    # #2090's reproduction: four claims `ok`; then `cython>=3.1.0` is `fail`, `cmake` is `fail_regressed` and the scan exits 1
+    repo = Repo(capsys, tmp_path)
+    code, doc = repo.first
+    claims = by_claim({"claims": [c for c in doc["data"]["claims"] if c["kind"] == "dependency"]})
+    assert code == 0
+    assert {k: (c["status"], c["why"], c["dependency"]) for k, c in claims.items()} == {
+        "meson-python": ("ok", f"pyproject.toml declares meson-python ({BUILD})", {"name": "meson-python", "source": "pyproject.toml", "table": BUILD}),
+        "cython>=3.1.0": ("ok", f"pyproject.toml requires Cython>=3.1.0 ({BUILD})", {"name": "Cython", "source": "pyproject.toml", "table": BUILD}),
+        "cmake": ("ok", f"pyproject.toml declares cmake ({BUILD})", {"name": "cmake", "source": "pyproject.toml", "table": BUILD}),
+        "numpy": ("ok", f"pyproject.toml declares numpy ({RUNTIME})", {"name": "numpy", "source": "pyproject.toml", "table": RUNTIME})}
+
+    changed = PYPROJECT.replace('"Cython>=3.1.0", "cmake"', '"Cython>=3.2"')
+    code, data = repo.again(changed)
+    assert (code, data["baseline"]["new"]) == (1, 2)
+    assert deps(data) == {"meson-python": "ok", "cython>=3.1.0": "fail", "cmake": "fail_regressed", "numpy": "ok"}
+    got = by_claim(data)
+    assert got["cython>=3.1.0"]["why"] == f"pyproject.toml requires Cython>=3.2 ({BUILD})"
+    assert got["cython>=3.1.0"]["dependency"] == {"name": "Cython", "source": "pyproject.toml", "table": BUILD}
+    assert "pyproject.toml declares no cmake" in got["cmake"]["why"] and "dependency" not in got["cmake"]
+
+    code, data = repo.again(None, "--out", str(tmp_path / "plain.json"))  # no baseline: nothing says `cmake` was one
+    assert (code, deps(data)) == (1, {"meson-python": "ok", "cython>=3.1.0": "fail", "numpy": "ok"})
+
+
+def test_a_regressed_dependency_stays_known_until_it_is_back(tmp_path, capsys):
+    # contract: "a name the baseline report resolved in the same file, or holds as `fail_regressed`"
+    repo = Repo(capsys, tmp_path)
+    dropped = PYPROJECT.replace(', "cmake"', "")
+    second = tmp_path / "second.json"
+    assert repo.again(dropped, "--baseline", str(repo.base), "--out", str(second))[0] == 1
+    code, data = repo.again(None, "--baseline", str(second))
+    assert (code, deps(data)["cmake"], data["baseline"]["known"], data["baseline"]["new"]) == (0, "fail_regressed", 1, 0)
+    code, data = repo.again(PYPROJECT, "--baseline", str(second))
+    assert (code, deps(data)["cmake"], data["baseline"]["fixed"]) == (0, "ok", 1)
+
+
+def test_a_new_mention_of_an_undeclared_name_is_no_claim_under_a_baseline(tmp_path, capsys):
+    # contract: "a bare one is no claim, since it may be a tool (`git`, `docker`)"
+    repo = Repo(capsys, tmp_path)
+    code, data = repo.again(agents=AGENTS + "- Dev deps: `git`, `docker`\n")
+    assert code == 0 and set(deps(data)) == {"meson-python", "cython>=3.1.0", "cmake", "numpy"}
+
+
+def test_a_dropped_requirement_with_a_version_regresses_on_any_line(tmp_path, capsys):
+    # contract: "a bare one where the text says dependency and one with a clause on any line"
+    repo = Repo(capsys, tmp_path, "Tested with `numpy>=1.26`, `n>0`.\n")
+    assert deps(repo.first[1]["data"]) == {"numpy>=1.26": "ok"}
+    dropped = PYPROJECT.replace('"numpy>=1.26"', "")
+    code, data = repo.again(dropped)
+    assert (code, deps(data)) == (1, {"numpy>=1.26": "fail_regressed"})
+    code, data = repo.again(None, "--out", str(tmp_path / "plain.json"))
+    assert (code, deps(data)) == (0, {})
+
+
+def test_a_line_reworded_to_be_about_no_dependency_does_not_regress(tmp_path, capsys):
+    # contract: "a bare one where the text says dependency"
+    repo = Repo(capsys, tmp_path, "- Build deps: `cmake`\n")
+    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""), agents="- Run `cmake`\n")
+    assert (code, deps(data)) == (0, {})
+
+
+@pytest.mark.parametrize("line", [
+    "list each one in the `cmake` group of `dependabot.yml`", "Don't edit the leftover `numpy` branches in `setup`",
+    "run `cmake` with the environment active", "see requirements.txt and `numpy`", "[x](docs/deps) `numpy`", "set no_deps for `numpy`",
+    "`requires` lists `numpy`", "``requires`` lists `numpy`", "an independent `numpy`", "`n>0` and `Py_REFCNT > 2`"])
+def test_a_name_in_prose_about_something_else_is_no_claim(tmp_path, capsys, line):
+    # contract: "A bare name, and a name with a clause that no table declares, is one only where the text says dependency"
+    assert one(capsys, tmp_path, line) == {}
+
+
+@pytest.mark.parametrize("word", ["dep", "Deps", "dependency", "DEPENDENCIES", "require", "requires", "required", "requirement", "requirements"])
+def test_each_dependency_word_makes_a_bare_name_a_claim(tmp_path, capsys, word):
+    # contract: the list of the words, "whole words, in any case, outside code spans"
+    assert set(one(capsys, tmp_path, f"build-{word}: `numpy`")) == {"numpy"}
+
+
+def test_the_word_may_be_on_the_item_the_line_continues_or_is_nested_in(tmp_path, capsys):
+    # contract: "on its line, on the opening line of the list item it continues, or on the opening line of an item that one is nested in"
+    text = ("- Build deps:\n  `cmake`\n  - nested\n    - deeper: `meson-python`\n      `Cython`\n"
+            "- Other:\n  `numpy`\n  - `cmake`\n\nThe deps.\n\n`cmake`\n")
+    data = scan(capsys, write_tree(tmp_path, {"AGENTS.md": text, "pyproject.toml": PYPROJECT}), None)[1]["data"]
+    assert [(c["line"], c["claim"]) for c in data["claims"] if c["kind"] == "dependency"] == [(2, "cmake"), (4, "meson-python"), (5, "Cython")]
+
+
+@pytest.mark.parametrize("span, declared, status, why", [
+    ("numpy", "numpy>=1.26", "ok", "declares numpy"), ("Numpy", "numpy", "ok", "declares numpy"),
+    ("ruamel-yaml", "ruamel.yaml", "ok", "declares ruamel.yaml"),
+    ("numpy[x]", "numpy", "ok", "declares numpy"),
+    ("numpy >= 1.26", "numpy>=1.26", "ok", "requires numpy>=1.26"), ("numpy>=1.26", "numpy (>=1.26)", "ok", "requires numpy>=1.26"),
+    ("numpy<3,>=1.26", "numpy >=1.26, <3", "ok", "requires numpy>=1.26,<3"),
+    ("numpy>=1.26", "numpy[x]>=1.26; python_version > '3'", "ok", "requires numpy>=1.26"),
+    ("numpy (>=1.26)", "numpy>=1.26", "ok", "requires numpy>=1.26"),
+    ("numpy>=1.26", "numpy>=2", "fail", "requires numpy>=2"), ("numpy>=1.26", "numpy", "fail", "requires numpy with no version"),
+    ("numpy>=1.26", "numpy>=1.26,<3", "fail", "requires numpy>=1.26,<3"), ("numpy>=2.0", "numpy>=2", "fail", "requires numpy>=2"),
+    ("numpy==1.*", "numpy==1.*", "ok", "requires numpy==1.*"), ("numpy===1a", "numpy===1a", "ok", "requires numpy===1a"),
+    ("numpy~=1.2", "numpy~=1.2", "ok", "requires numpy~=1.2"), ("numpy!=1", "numpy!=1", "ok", "requires numpy!=1"),
+    ("numpy<=1", "numpy<1", "fail", "requires numpy<1"), ("numpy>1", "numpy>1", "ok", "requires numpy>1"),
+])
+def test_the_verdict_of_a_declared_name(tmp_path, capsys, span, declared, status, why):
+    # contract: "compared as text, not as versions: blanks dropped, the clauses in any order, extras and markers left out"
+    claims = one(capsys, tmp_path, f"Deps: `{span}`", f'[project]\ndependencies = ["{declared}"]\n')
+    assert {k: (c["status"], c["why"]) for k, c in claims.items()} == {span: (status, f"pyproject.toml {why} ({RUNTIME})")}
+
+
+def test_any_declaration_of_the_name_may_match(tmp_path, capsys):
+    # contract: "it is `ok` when it equals that of any declaration of the name, naming that table, else `fail`, naming what is declared"
+    toml = '[project]\ndependencies = ["numpy>=1.26"]\n[build-system]\nrequires = ["numpy>=2"]\n'
+    claims = one(capsys, tmp_path, "`numpy>=2`, `numpy>=3`", toml)
+    assert {k: (c["status"], c["why"], c["dependency"]["table"]) for k, c in claims.items()} == {
+        "numpy>=2": ("ok", f"pyproject.toml requires numpy>=2 ({BUILD})", BUILD),
+        "numpy>=3": ("fail", f"pyproject.toml requires numpy>=1.26 ({RUNTIME}), numpy>=2 ({BUILD})", RUNTIME)}
+
+
+@pytest.mark.parametrize("url", ["numpy @ https://example.invalid/n.whl", "numpy >= $x"])
+def test_a_declaration_with_no_version_to_compare_is_unresolved(tmp_path, capsys, url):
+    # contract: "A name declared only by a URL ... has no version to compare: `unresolved`, with no `dependency` field"
+    claims = one(capsys, tmp_path, "Deps: `numpy`, `numpy>=1`", f'[project]\ndependencies = ["{url}"]\n')
+    assert {k: (c["status"], c["why"], "dependency" in c) for k, c in claims.items()} == {
+        "numpy": ("ok", f"pyproject.toml declares numpy ({RUNTIME})", True),
+        "numpy>=1": ("unresolved", f"pyproject.toml declares numpy with no version to compare ({RUNTIME})", False)}
+    both = one(capsys, tmp_path, "`numpy>=1`", f'[project]\ndependencies = ["{url}", "numpy>=2"]\n')
+    assert (both["numpy>=1"]["status"], both["numpy>=1"]["why"]) == ("fail", f"pyproject.toml requires numpy>=2 ({RUNTIME})")
+
+
+def test_an_undeclared_name_with_a_version_is_unresolved_on_a_dependency_line(tmp_path, capsys):
+    # contract: "with a clause it is `unresolved` there (`pyproject.toml declares no foo`)"
+    claims = one(capsys, tmp_path, "Deps: `foo>=1`, `foo`, `git`")
+    assert {k: (c["status"], c["why"]) for k, c in claims.items()} == {"foo>=1": ("unresolved", "pyproject.toml declares no foo")}
+
+
+@pytest.mark.parametrize("span", ["python", "Python>=3.9", "toy", "TOY>=1", "a=1", "KEY=VALUE", "numpy; x", "numpy @ https://x.invalid/a",
+                                  "numpy>=", "numpy>=x", "numpy (", "numpy (>=1", "numpy >=1)", "numpy scipy", "numpy>=1 scipy", "-numpy", "vector<int>"])
+def test_a_span_that_is_no_dependency_gives_no_claim(tmp_path, capsys, span):
+    # contract: "a requirement and nothing else", and "No claim: `python` ... and the project's own name"
+    toml = '[project]\nname = "toy"\ndependencies = ["numpy>=1", "python", "toy[x]>=1"]\n'
+    assert one(capsys, tmp_path, f"Deps: `{span}`", toml) == {}
+
+
+def test_a_span_that_gave_another_claim_gives_no_second(tmp_path, capsys):
+    # contract: "No claim: ... a span that already gave a claim (an identifier such as `mkl_devel` or `PyYAML`, a path such as `ruamel.yaml`)"
+    data = scan(capsys, write_tree(tmp_path, {"AGENTS.md": "Deps: `mkl_devel`, `ruamel.yaml`, `cmake`\n- **a.sh** needs deps\n", "a.sh": "",
+                                              "pyproject.toml": '[project]\ndependencies = ["mkl_devel", "ruamel.yaml", "cmake", "a.sh"]\n'}), None)[1]["data"]
+    assert [(c["kind"], c["claim"]) for c in data["claims"]] == [
+        ("identifier", "mkl_devel"), ("path", "ruamel.yaml"), ("dependency", "cmake"), ("path", "a.sh")]
+
+
+@pytest.mark.parametrize("dynamic, claimed", [("dependencies", False), ("optional-dependencies", False), ("version", True)])
+def test_a_dynamic_dependency_list_leaves_an_undeclared_name_unclaimed(tmp_path, capsys, dynamic, claimed):
+    # contract: "when `[project].dynamic` lists `dependencies` or `optional-dependencies`, a name the file does not declare, under `--baseline` too"
+    repo = Repo(capsys, tmp_path, "Deps: `cmake`, `foo>=1`\n")
+    code, data = repo.again(f'[project]\ndynamic = ["{dynamic}"]\n')
+    assert (code, deps(data)) == ((1, {"cmake": "fail_regressed", "foo>=1": "unresolved"}) if claimed else (0, {}))
+
+
+def test_a_dependency_moved_to_a_group_or_an_extra_stays_ok(tmp_path, capsys):
+    # contract: "then each list of `[dependency-groups]` ... named `[dependency-groups].<group>`"
+    repo = Repo(capsys, tmp_path, "Test deps: `ruff`\n", '[project.optional-dependencies]\ntest = ["ruff"]\n')
+    code, data = repo.again('[dependency-groups]\nall = [{include-group = "test"}]\ntest = ["ruff>=1"]\n')
+    assert (code, deps(data)) == (0, {"ruff": "ok"})
+    assert by_claim(data)["ruff"]["dependency"] == {"name": "ruff", "source": "pyproject.toml", "table": "[dependency-groups].test"}
+
+
+def test_a_group_changes_no_path_note(tmp_path, capsys):
+    # contract: "the note on a path or a dotted name does not read the groups"
+    files = {"AGENTS.md": "`numpy/random` and `numpy.random.x`\n", "pyproject.toml": '[dependency-groups]\na = ["numpy"]\n'}
+    [claim] = scan(capsys, write_tree(tmp_path, files), None)[1]["data"]["claims"]
+    assert (claim["claim"], claim["why"]) == ("numpy/random", "tried numpy/random") and "dependency" not in claim
+
+
+@pytest.mark.parametrize("toml, reason", [("[x", "pyproject.toml is not valid TOML"), (LONG, "pyproject.toml cannot be parsed"), (DEEP, "pyproject.toml ")])
+def test_a_pyproject_that_cannot_be_parsed_declares_nothing(tmp_path, capsys, toml, reason):
+    # contract: "declares nothing either, and the reason of an `unresolved` name is then that"
+    repo = Repo(capsys, tmp_path, "Deps: `cmake`, `git`, `numpy>=1.26`\n")
+    code, data = repo.again(toml, "--out", str(tmp_path / "plain.json"))
+    assert (code, deps(data)) == (0, {"numpy>=1.26": "unresolved"})
+    assert by_claim(data)["numpy>=1.26"]["why"].startswith(reason)
+    code, data = repo.again()
+    assert (code, deps(data)) == (1, {"cmake": "fail_regressed", "numpy>=1.26": "fail_regressed"})
+    assert reason in by_claim(data)["cmake"]["why"] and "declares no" not in by_claim(data)["cmake"]["why"]
+
+
+def test_a_missing_pyproject_makes_a_claim_only_of_what_the_baseline_resolved(tmp_path, capsys):
+    # contract: "a tree with no root `pyproject.toml` gives no claim but for a name the baseline resolved"
+    repo = Repo(capsys, tmp_path, "Deps: `cmake`, `foo>=1`\n")
+    (repo.root / "pyproject.toml").rename(tmp_path / "gone.toml")
+    code, data = repo.again(None, "--out", str(tmp_path / "plain.json"))
+    assert (code, deps(data)) == (0, {})
+    code, data = repo.again()
+    assert (code, deps(data)) == (1, {"cmake": "fail_regressed"})
+    assert "the tree has no pyproject.toml" in by_claim(data)["cmake"]["why"]
+
+
+def test_only_the_root_pyproject_is_read(tmp_path, capsys):
+    # contract: "against the root `pyproject.toml`"
+    assert one(capsys, tmp_path, "Deps: `numpy`", "", **{"sub/pyproject.toml": PYPROJECT, "sub/AGENTS.md": "Deps: `numpy`\n"}) == {}
+
+
+@pytest.mark.parametrize("toml", [
+    "[build-system]\nrequires = 'numpy'\n[project]\ndependencies = {numpy = 1}\ndynamic = 'dependencies'\n[dependency-groups]\na = 'numpy'\n",
+    "project = 1\nbuild-system = []\ndependency-groups = ['numpy']\n", "[project]\ndependencies = [1, ['numpy'], '$numpy']\noptional-dependencies = ['numpy']\n",
+    "[dependency-groups]\na = [1, {include-group = 'numpy'}]\n"])
+def test_a_table_of_the_wrong_shape_declares_nothing(tmp_path, capsys, toml):
+    # contract: "A table or a list of the wrong shape declares nothing"
+    claims = one(capsys, tmp_path, "Deps: `numpy`, `numpy>=1`", toml)
+    assert {k: c["why"] for k, c in claims.items()} == {"numpy>=1": "pyproject.toml declares no numpy"}
+
+
+def test_an_ignore_entry_settles_a_failed_dependency(tmp_path, capsys):
+    # contract: "An `[[ignore]]` entry of `scan.toml` ... turns a matching claim that is not `ok` ... into `unresolved_ignored`"
+    root = write_tree(tmp_path, {"AGENTS.md": "`numpy>=2`\n", "pyproject.toml": PYPROJECT})
+    toml = '[[ignore]]\nkind = "dependency"\npattern = "numpy*"\nreason = "the next release"\n'
+    assert deps(scan(capsys, root, None)[1]["data"]) == {"numpy>=2": "fail"}
+    assert deps(scan(capsys, root, toml)[1]["data"]) == {"numpy>=2": "unresolved_ignored"}

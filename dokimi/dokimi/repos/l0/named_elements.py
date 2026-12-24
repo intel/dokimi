@@ -8,7 +8,7 @@ from __future__ import annotations
 from itertools import takewhile
 from typing import TYPE_CHECKING
 
-from . import toml_tables
+from . import dependency_claims, toml_tables
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -19,3 +19,4 @@ def check(scan: Scan, file: str, pieces: Pieces, bases: list[str]) -> None:
     """Add the named-element claims of ``file``, whose own claims are the last of the scan; ``bases`` are its directory and those above."""
     claims = list(takewhile(lambda c: c.file == file, reversed(scan.claims)))[::-1]
     toml_tables.check(scan, file, pieces, bases, claims)
+    dependency_claims.check(scan, file, pieces, claims)

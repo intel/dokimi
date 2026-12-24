@@ -1,0 +1,135 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The ``dependency`` claim of a code span such as ``cmake`` or ``cython>=3.1.0``: the root ``pyproject.toml`` requires it so (#2089), contract §8."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import cache
+from typing import TYPE_CHECKING, Any
+
+from .dependencies import PYPROJECT, group_requirements, normalize, own_name, requirements, split_name
+from .resolved_before import was_resolved
+from .toml_tables import read
+
+if TYPE_CHECKING:
+    from .claim import Claim
+    from .core import Scan
+    from .markdown import Pieces
+
+_CLAUSE = r"(?:=== ?[^ ,;()]+|(?:==|~=|!=|<=|>=|<|>) ?[vV]?\d[A-Za-z0-9._*+!-]*)"
+_CLAUSES = rf"{_CLAUSE}(?: ?, ?{_CLAUSE})*"
+_REST = re.compile(rf"(?:\[[A-Za-z0-9._, -]*\] ?)?(?:({_CLAUSES})|\( ?({_CLAUSES}) ?\))?")  # after the name: extras and a version
+_CODE = re.compile(r"`+[^`]*`+")
+_SAYS = re.compile(r"(?<![\w./])(?:deps?|dependenc(?:y|ies)|require[ds]?|requirements?)(?!\w|\.\w)", re.IGNORECASE)  # not `requirements.txt`
+
+
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a Declaration; frozen only guards it against edits
+class Declaration:
+    """One requirement of the file: its name as written, its table and its version clauses, ``None`` for a URL or one that is not read."""
+
+    name: str
+    table: str
+    clauses: tuple[str, ...] | None
+
+    def shown(self) -> str:
+        version = "" if self.clauses else " with no version"
+        return f"{self.name}{','.join(self.clauses or ())}{version} ({self.table})"
+
+    def recorded(self) -> dict[str, str]:
+        return {"name": self.name, "source": PYPROJECT, "table": self.table}
+
+
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a Facts; frozen only guards it against edits
+class Facts:
+    """What the root ``pyproject.toml`` declares, by normalized name, and the ``problem`` of one that declares nothing it could show."""
+
+    known: dict[str, list[Declaration]] = field(default_factory=dict)
+    own: str = ""
+    dynamic: bool = False  # a build backend computes some of it, so a name the file lacks may still be declared
+    missing: bool = False
+    problem: str = ""
+
+
+Verdict = tuple[str, str, dict[str, str] | None]
+
+
+def _clauses(rest: str) -> tuple[str, ...] | None:
+    """The version clauses after a name, blanks dropped (none: an empty tuple); ``None`` when ``rest`` is anything else."""
+    m = _REST.fullmatch(" ".join(rest.split()))  # one blank for each run of them, so no run is matched twice
+    if m is None:
+        return None
+    return tuple(c.replace(" ", "") for c in re.findall(_CLAUSE, m[1] or m[2] or ""))
+
+
+def _facts(scan: Scan) -> Facts:
+    if PYPROJECT not in scan.file_set:
+        return Facts(missing=True, problem=f"the tree has no {PYPROJECT}")
+    toml = read(scan, PYPROJECT)
+    known: dict[str, list[Declaration]] = {}
+    for table, requirement in [*requirements(toml.data), *group_requirements(toml.data)]:
+        if parts := split_name(requirement):
+            known.setdefault(normalize(parts[0]), []).append(Declaration(parts[0], table, _clauses(parts[1].partition(";")[0])))
+    project: Any = toml.data.get("project")
+    dynamic = project.get("dynamic") if isinstance(project, dict) else None
+    computed = isinstance(dynamic, list) and any(k in dynamic for k in ("dependencies", "optional-dependencies"))
+    return Facts(known, own_name(toml.data), computed, problem=toml.problem)
+
+
+def _declared(found: list[Declaration], clauses: tuple[str, ...]) -> Verdict:
+    """The verdict of a name the file declares; versions are compared as text, clause by clause in any order."""
+    if not clauses:
+        return "ok", f"{PYPROJECT} declares {found[0].name} ({found[0].table})", found[0].recorded()
+    versioned = [d for d in found if d.clauses is not None]
+    if not versioned:
+        return "unresolved", f"{PYPROJECT} declares {found[0].name} with no version to compare ({found[0].table})", None
+    if same := next((d for d in versioned if set(d.clauses or ()) == set(clauses)), None):
+        return "ok", f"{PYPROJECT} requires {same.shown()}", same.recorded()
+    return "fail", f"{PYPROJECT} requires {', '.join(d.shown() for d in versioned)}", versioned[0].recorded()
+
+
+def _verdict(facts: Facts, name: str, clauses: tuple[str, ...], says: bool, before: bool) -> Verdict | None:
+    """The verdict of one requirement, or ``None`` when it is no claim.
+
+    ``says``: the text there speaks of dependencies, without which a bare name is prose. ``before``: the baseline resolved the claim."""
+    key = normalize(name)
+    if key in ("python", facts.own):
+        return None
+    if found := facts.known.get(key):
+        return _declared(found, clauses) if clauses or says else None
+    if clauses:
+        claimed = before or says and not facts.missing
+    else:
+        claimed = before and says
+    if facts.dynamic or not claimed:
+        return None
+    return "unresolved", facts.problem or f"{PYPROJECT} declares no {name}", None
+
+
+def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int], bool]:
+    """Whether a line, the opening line of the list item it continues or an item that one is nested in says dependency, outside code."""
+    lines = re.split(r"\r\n|\r|\n", scan.text(file))
+
+    @cache
+    def one(n: int) -> bool:
+        return _SAYS.search(_CODE.sub(" ", lines[n - 1])) is not None
+
+    return lambda n: any(one(at) for at in (n, pieces.item_of.get(n, n), *pieces.parents.get(n, ())))
+
+
+def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
+    """Add the ``dependency`` claims of ``file``; a span that gave one of ``claims`` (an identifier such as ``mkl_devel``) gives no second."""
+    taken = {(c.line, c.claim) for c in claims}
+    speaks = _speaks(scan, file, pieces)
+    for n, span, ctx in pieces.spans:
+        parts = split_name(span)
+        if parts is None or (n, span) in taken or (clauses := _clauses(parts[1])) is None:
+            continue
+        facts = scan.cached("dependency_facts", lambda: _facts(scan))
+        got = _verdict(facts, parts[0], clauses, speaks(n), was_resolved(scan, file, "dependency", span))
+        if got:
+            scan.add(file, n, "dependency", span, got[0], got[1], ctx)
+            scan.claims[-1].dependency = got[2]
