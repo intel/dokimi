@@ -354,6 +354,30 @@ def test_export_parquet(tmp_path):
     assert primary.exists()
 
 
+@pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
+@pytest.mark.parametrize("fmt", ["parquet", "hf"])
+@pytest.mark.parametrize("categories", [(None, "usage", None), ("usage", None, "setup")])
+def test_export_sparse_question_columns(tmp_path, fmt, categories):
+    """#2330: docs/architecture.md:522-524 exports must retain fields listed on the card."""
+    from datasets import load_from_disk
+    from pyarrow.parquet import read_table
+
+    questions = [{"id": f"q{i}", "text": "x"} for i in range(len(categories))]
+    for question, category in zip(questions, categories, strict=True):
+        if category is not None:
+            question["category"] = category
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps({"schema_version": "questions.v1", "questions": questions}))
+    out = tmp_path / "out"
+    path = export_artifact("questions", src, out, fmt=fmt)
+    rows = read_table(path).to_pylist() if fmt == "parquet" else list(load_from_disk(str(path)))
+
+    assert "- `category`" in (out / "README.md").read_text()
+    assert [(row["id"], row["category"]) for row in rows] == [
+        (question["id"], question.get("category")) for question in questions
+    ]
+
+
 def test_flatten_task_runs_lifts_metrics_to_columns():
     data = {
         "schema_version": "task_runs.v1",
