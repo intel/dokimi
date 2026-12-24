@@ -437,3 +437,12 @@ def test_link_min_is_recorded_and_changes_the_split():
     joined = similar.similar(units)
     assert joined.params["link_min"] == similar.LINK_MIN and [len(c.members) for c in joined.clusters] == [3]
     assert similar.similar(units, link_min=0.999).clusters == ()
+
+
+def test_a_file_saved_before_link_min_still_validates():
+    from dokimi.artifacts import validate_artifact
+
+    fixture = Path(__file__).parent / "fixtures" / "artifacts" / "catalog_similar.v1.json"
+    old = json.loads(fixture.read_text(encoding="utf-8"))
+    del old["params"]["link_min"]
+    validate_artifact("catalog_similar", old)
