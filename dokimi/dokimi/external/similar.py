@@ -231,13 +231,16 @@ def _clusters(units: Sequence[Unit], edges: Sequence[Edge], rep_ids: list[int], 
               for g in _average_link(members, matrix, link_min)]
     group_of = {i: k for k, members in enumerate(groups) for i in members}
     max_cosine: dict[int, float] = {}
+    linked: set[int] = set()
     for edge in edges:
         k = group_of.get(edge.a)
         if k is not None and k == group_of.get(edge.b):
             max_cosine[k] = max(max_cosine.get(k, 0.0), edge.cosine)
-    # A group with no accepted pair inside is held together only by pairs the filters rejected: drop it.
-    for k in sorted(max_cosine, key=lambda k: units[rep_ids[groups[k][0]]].label):
-        members = groups[k]
+            linked.update((edge.a, edge.b))
+    # Only keep representatives with an accepted edge to another member of the same group.
+    kept = {k: [i for i in groups[k] if i in linked] for k in max_cosine}
+    for k in sorted(kept, key=lambda k: units[rep_ids[kept[k][0]]].label):
+        members = kept[k]
         representatives = tuple(rep_ids[i] for i in members)
         all_members = tuple(sorted(i for r in representatives for i in members_of[r]))
         top = _top_terms(members, matrix, terms)

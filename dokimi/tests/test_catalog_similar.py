@@ -535,6 +535,17 @@ def test_average_linkage_drops_a_group_without_an_accepted_pair():
     assert _cluster_reps(matrix, [(0, 1), (1, 2)]) == []
 
 
+def test_average_linkage_keeps_only_members_with_an_accepted_pair_in_the_group():
+    matrix = _chain([
+        [1, .6, .6, .5, .3],
+        [.6, 1, .6, .5, 0],
+        [.6, .6, 1, .5, 0],
+        [.5, .5, .5, 1, .3],
+        [.3, 0, 0, .3, 1],
+    ])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (3, 4), (0, 4)]) == [((0, 1, 2), 0.6)]
+
+
 def test_link_min_is_recorded_and_changes_the_split():
     shared = "Port NumPy arrays to dpnp. Use when migrating NumPy arrays."
     units = [_unit(f"s/{extra}", f"{shared} {extra}", f"{extra} " * 20) for extra in ("alpha", "beta", "gamma")]
