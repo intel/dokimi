@@ -28,10 +28,13 @@ Extract the archive outside the Dokimi checkout, open a terminal in the
 dokimi skill check --root . parcelbridge --strict
 dokimi eval import evals.json --out questions.json
 dokimi eval leak skills/parcelbridge questions.json
+
+dokimi skill pilot --skill skills/parcelbridge --questions questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --out-dir results/pilot
 ```
 
 The import writes three questions with six judge criteria to `questions.json`.
-These commands make no model calls.
+The pilot plans six answers and 24 judge requests. These commands make no
+model calls. The preview leaves `results/pilot` unused.
 """
 
 
