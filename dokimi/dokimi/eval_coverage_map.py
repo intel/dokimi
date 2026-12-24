@@ -294,7 +294,8 @@ def _unspent(pending: dict[MapKey, dict], rows: list[EvalRow], run: _Run, droppe
     """The earlier paid draws this run leaves in the map: those of other inputs, and those of a row it did not finish.
 
     A row this run did finish, or paid new draws for, needs its older draws no more. Draws made for another text of
-    the eval or another graph can never be resumed.
+    the eval or another graph can never be resumed. A record of an older map that lacks a source or graph path may
+    belong to another suite, so it stays until a row resumes it.
     """
     digests = {row.map_key: row.digest for row in rows}
     dropped = dropped | {_entry_key(record) for record in run.current + run.pending}

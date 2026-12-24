@@ -311,10 +311,32 @@ def test_a_capped_rerun_with_other_settings_keeps_the_paid_draws_of_rows_it_neve
     assert read_pending(default_map_path(graph)) == {}
 
 
-def test_paid_draws_of_an_edited_eval_are_dropped(tmp_path, graph, monkeypatch):
+@pytest.mark.parametrize("edited", ["eval", "graph"])
+def test_paid_draws_for_an_edited_eval_or_graph_are_dropped(tmp_path, graph, monkeypatch, edited):
     suite = _suite(tmp_path / "evals.json", "first", "second")
     with use_adapter(FakeAdapter(respond=lambda request: _REPLY)):
         assert _run(monkeypatch, graph, suite, "--draws", "3", "--max-calls", "5") == 3
-        suite.write_text(json.dumps({"evals": [{"id": "first", "prompt": "new"}, {"id": "second", "prompt": "new"}]}))
+        if edited == "eval":
+            suite.write_text(json.dumps({"evals": [{"id": name, "prompt": "new"} for name in ("first", "second")]}))
+        else:
+            graph.write_text(graph.read_text().replace('"text": "a"', '"text": "b"'))
         assert _run(monkeypatch, graph, suite, "--draws", "3", "--max-calls", "1") == 3
     assert [r["id"] for r in read_pending(default_map_path(graph)).values()] == ["first"]
+
+
+def test_propose_and_skill_coverage_name_an_evals_file_without_an_evals_key(tmp_path, graph, monkeypatch, capsys):
+    suite = tmp_path / "evals.json"
+    suite.write_text(json.dumps({"cases": [{"id": "a", "prompt": "a"}]}))
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("---\nname: s\ndescription: d\n---\nAlways run the tests.\n")
+
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "propose", "--graph", str(graph), "--evals", str(suite),
+                                     "--out-dir", str(tmp_path / "drafts")])
+    main()
+    assert "Warning: " in (err := capsys.readouterr().err) and "'cases'" in err
+
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "skill-coverage", str(skill), str(suite)])
+    with use_adapter(FakeAdapter()) as mapper, pytest.raises(SystemExit) as stop:
+        main()
+    assert stop.value.code == 2 and mapper.requests == []
+    assert "'cases'" in capsys.readouterr().err
