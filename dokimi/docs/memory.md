@@ -385,7 +385,13 @@ rollback as review steps in that workflow. Dokimi exits 1 for a rejected
 proposal or a conflicting snapshot, 2 for invalid input or a filesystem error, and 3 when the Dream
 price estimate exceeds the configured cap or is unavailable.
 
-For an on-demand Dream from Hermes, copy the [Dokimi Hermes Dream skill](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/dokimi-hermes-dream) into the active profile’s `skills/` directory. Keep its `scripts/` subdirectory. The helper uses the installed Dokimi CLI to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki.
+Install the on-demand Dream skill with Hermes Skills Hub:
+
+```bash
+hermes skills install intel/dokimi/dokimi/data/skills/dokimi-hermes-dream
+```
+
+The hub installs the helper alongside the instructions. On Linux or macOS, use Python 3.11+ and the Dokimi CLI to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki. [Skill source](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/dokimi-hermes-dream)
 
 ## Review an OpenClaw daily note
 

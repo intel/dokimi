@@ -1,6 +1,10 @@
 ---
 name: dokimi-hermes-dream
-description: Use when updating Hermes memory from new evidence or estimating the cost of a Dream pass with Dokimi.
+description: Preview costs and propose Hermes memory updates with Dokimi.
+platforms: [linux, macos]
+metadata:
+  hermes:
+    tags: [memory, dreaming, cost, dokimi]
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -9,8 +13,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Propose a Hermes memory update
 
-Install this entire directory under the active Hermes profile's `skills/`. Set
-`HELPER` to the installed [scripts/dream.py](scripts/dream.py). Use POSIX and
+Set `HELPER` to the installed [scripts/dream.py](scripts/dream.py). Use POSIX and
 Python 3.11+ with Dokimi on PATH, or set `DOKIMI_CLI` to its checkout's cli.py.
 Use a private working directory (`RUN`) outside the profile. Snapshots and
 proposals contain memory contents.
