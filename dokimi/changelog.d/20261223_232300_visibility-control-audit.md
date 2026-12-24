@@ -1,1 +1,3 @@
-Add optional independent audit to visibility control repair. Confirmed replacements carry a checked limitation citation and a documented alternative assessment. Unconfirmed proposals are saved with their verdict while the original controls stay active.
+### Added
+
+- **Audit negative control repairs.** Use `visibility repair-controls --judge` to check a limitation quote and documented alternatives before applying a replacement. The output records the checked quote, alternative assessment, and verdict for each proposal.
