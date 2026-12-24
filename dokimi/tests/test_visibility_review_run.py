@@ -19,6 +19,8 @@ FIXTURES = Path(__file__).parent / 'fixtures' / 'artifacts'
 SECRET = 'PRIVATE-review-756b'
 SCENARIO_VERDICT = json.dumps(dict(intent_id='cluster', realistic=True, grounded=True, valid_control=True,
                                    measurable_usage=True, reason=SECRET))
+QUESTION_VERDICT = json.dumps(dict(intent_id='cluster', realistic=True, grounding='supported',
+                                   valid_control=None, reason=SECRET))
 
 
 @pytest.fixture
@@ -38,6 +40,16 @@ def review_inputs(tmp_path, monkeypatch):
     return scenarios_file, reference_file
 
 
+@pytest.fixture
+def question_inputs(tmp_path):
+    questions = tmp_path / 'questions.json'
+    reference = tmp_path / 'question-reference.json'
+    questions.write_bytes((FIXTURES / 'visibility_questions.v1.json').read_bytes())
+    catalog = json.loads((FIXTURES / 'visibility_intents.v1.json').read_text())
+    reference.write_text(json.dumps(dict(catalog, product='demo')), encoding='utf-8')
+    return questions, reference
+
+
 def cli(monkeypatch, *argv):
     monkeypatch.setattr(sys, 'argv', ['dokimi', 'visibility', *map(str, argv)])
     try:
@@ -49,6 +61,11 @@ def cli(monkeypatch, *argv):
 
 def review_cli(monkeypatch, files, out, *options):
     return cli(monkeypatch, 'review', files[0], '--intents', files[1], '--out', out, '--json',
+               '--model', 'openai/fake-first', '--judge', 'openai/fake-second', *options)
+
+
+def question_cli(monkeypatch, files, out, *options):
+    return cli(monkeypatch, 'review-questions', files[0], '--intents', files[1], '--out', out, '--json',
                '--model', 'openai/fake-first', '--judge', 'openai/fake-second', *options)
 
 
@@ -166,22 +183,12 @@ def test_retry_invalid_verdict_and_refuse_changed_run_or_other_writer(review_inp
     assert history[0]['key'] == history[1]['key'] and history[1]['status'] == 'complete'
 
 
-def test_question_cli_exports_decisions_and_keeps_costs_when_one_judge_fails(tmp_path, monkeypatch, capsys):
-    questions = tmp_path / 'questions.json'
-    reference = tmp_path / 'reference.json'
+def test_question_cli_exports_decisions_and_keeps_costs_when_one_judge_fails(
+        question_inputs, tmp_path, monkeypatch, capsys):
     out, decisions = tmp_path / 'out.json', tmp_path / 'decisions.jsonl'
-    questions.write_bytes((FIXTURES / 'visibility_questions.v1.json').read_bytes())
-    catalog = json.loads((FIXTURES / 'visibility_intents.v1.json').read_text())
-    catalog['product'] = 'demo'
-    reference.write_text(json.dumps(catalog), encoding='utf-8')
-    model_reply = json.dumps(dict(intent_id=catalog['intents'][0]['id'], realistic=True, grounding='supported',
-                                  valid_control=None, reason=SECRET))
-    adapter = llm.FakeAdapter(llm.Reply(model_reply, UsageRecord(cost_usd=.01)), RuntimeError(SECRET))
-    monkeypatch.setattr(visibility_review_run, 'list_cost_usd', lambda *_: .02)
+    adapter = llm.FakeAdapter(llm.Reply(QUESTION_VERDICT, UsageRecord(cost_usd=.01)), RuntimeError(SECRET))
     with llm.use_adapter(adapter):
-        assert cli(monkeypatch, 'review-questions', questions, '--intents', reference, '--out', out,
-                   '--export-decisions', decisions, '--model', 'openai/fake-first', '--judge', 'openai/fake-second',
-                   '--json') == 1
+        assert question_cli(monkeypatch, question_inputs, out, '--export-decisions', decisions) == 1
     captured = capsys.readouterr()
     report = json.loads(captured.out)
     assert SECRET not in captured.out + captured.err
@@ -208,3 +215,32 @@ def test_interrupted_reservation_is_charged_to_call_cap(review_inputs, tmp_path,
     summary = json.loads(capsys.readouterr().out)
     assert summary['cost']['calls'] == 1 and not summary['cost']['priced']
     assert summary['data']['review_run']['unknown_cost_calls'] == 1
+
+
+@pytest.mark.parametrize('question_review', [False, True])
+def test_settlement_write_failure_reports_paid_attempt(
+        question_review, review_inputs, question_inputs, tmp_path, monkeypatch, capsys):
+    runner, files, reply = ((question_cli, question_inputs, QUESTION_VERDICT) if question_review else
+                            (review_cli, review_inputs, SCENARIO_VERDICT))
+    checkpoint = tmp_path / 'checkpoint'
+    output = tmp_path / 'report.json'
+    persist = visibility_review_run.write_private
+    writes = []
+
+    def fail_settlement(path, text):
+        writes.append(path)
+        if len(writes) == 2:
+            raise OSError('disk full')
+        persist(path, text)
+
+    monkeypatch.setattr(visibility_review_run, 'write_private', fail_settlement)
+    adapter = fake_responder(reply)
+    with llm.use_adapter(adapter):
+        assert runner(monkeypatch, files, output, '--checkpoint', checkpoint, '--max-usd', .04) == 2
+    assert len(adapter.requests) == 1 and len(writes) == 2
+    captured = capsys.readouterr()
+    cost = json.loads(captured.out)['cost']
+    assert cost['calls'] == 1 and cost['spent_usd'] == .01 and cost['cap_usd'] == .04
+    assert SECRET not in captured.out + captured.err and not output.exists()
+    journal = json.loads((checkpoint / 'review-checkpoint.json').read_text())
+    assert journal['attempts'][0]['status'] == 'reserved'

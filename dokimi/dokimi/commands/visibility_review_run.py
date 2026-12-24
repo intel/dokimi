@@ -192,13 +192,11 @@ def _attempt(client: LLM, trial: Trial) -> tuple[dict[str, Any], UsageRecord | N
         return {'error': 'malformed_verdict'}, response.usage
 
 
-def _run(args: argparse.Namespace, plan: ReviewPlan, target: Path | None,
+def _run(budget: SpendCap, plan: ReviewPlan, target: Path | None,
          records: list[dict[str, Any]], completed: dict[str, dict[str, Any]]) -> ReviewResult:
-    prior = Spend()
     for prior_attempt in records:
-        prior.add_call(UsageRecord(cost_usd=prior_attempt['cost_usd']))
-    budget = SpendCap(args.max_usd, prior.spent_usd, prior.calls, max_calls=args.max_calls,
-                      unpriced_calls=prior.unpriced_calls)
+        budget.add_call(UsageRecord(cost_usd=prior_attempt['cost_usd']))
+    budget.started_calls = budget.calls
     clients: dict[int, LLM] = {}
     outcomes = {
         row['key']: {'error': row['status'] if row['status'] != 'reserved' else 'interrupted'}
@@ -234,12 +232,13 @@ def _run(args: argparse.Namespace, plan: ReviewPlan, target: Path | None,
                 **verdict, 'reason': 'Explanation omitted from the checkpoint.',
                 'intent_id': None if intent_id is None else fingerprint([plan.identity, intent_id]),
             }
-        _persist(target, plan, records)
         try:
             budget.record(usage, route.model, reserve_usd=attempt.price or 0)
         except SpendCapReached as exc:
             stop = exc.reason
             break
+        finally:
+            _persist(target, plan, records)
 
     by_slot = {(attempt.trial[0], attempt.slot): outcomes.get(attempt.key, {'error': 'not_run'})
                for attempt in plan.attempts}
@@ -257,7 +256,8 @@ def _run(args: argparse.Namespace, plan: ReviewPlan, target: Path | None,
     }, stop)
 
 
-def run_review(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInputs, paths: list[Path]) -> ReviewResult | None:
+def run_review(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInputs, paths: list[Path],
+               budget: SpendCap) -> ReviewResult | None:
     if args.resume and args.checkpoint is None:
         raise InputError('--resume requires --checkpoint')
     target = args.checkpoint / 'review-checkpoint.json' if args.checkpoint is not None else None
@@ -283,7 +283,7 @@ def run_review(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInpu
     lock = locked_run(args.checkpoint, description='visibility review checkpoint') if target is not None else nullcontext()
     with lock:
         records, completed = _load_records(plan, target, args.resume)
-        return _run(args, plan, target, records, completed)
+        return _run(budget, plan, target, records, completed)
 
 
 def bounded(args: argparse.Namespace) -> bool:
@@ -317,13 +317,12 @@ def review_questions(args: argparse.Namespace) -> None:
     guard_output(args.output, inputs)
     bundle = load_data('visibility_questions', args.questions, 'questions')
     reference = load_data('visibility_intents', args.intents, '--intents')
-    spend = Spend()
+    spend = SpendCap(args.max_usd, max_calls=args.max_calls)
     try:
         bindings, trials = question_review_inputs(bundle, reference)
-        result = run_review(args, trials, (bundle, reference), [*inputs, args.output])
+        result = run_review(args, trials, (bundle, reference), [*inputs, args.output], spend)
         if result is None:
             return
-        spend = result.spend
         output = question_review_report(
             bundle, reference, bindings, result.verdicts, f'{args.provider}/{args.model}',
             f'{args.second_provider}/{args.second_model}' if args.second_model is not None else None, spend.calls)

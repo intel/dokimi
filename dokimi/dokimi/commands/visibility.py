@@ -26,7 +26,7 @@ from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError, read_json_input_bytes
 from dokimi.llm import CALLER_CHOICES, ChatModel, ChatResponse, Invoker, LLM, resolve_model
-from dokimi.spend import Spend
+from dokimi.spend import Spend, SpendCap
 
 
 if TYPE_CHECKING:
@@ -509,8 +509,8 @@ def _second_judge(args: argparse.Namespace, spend: Spend) -> ChatModel | None:
     return _MeteredModel(get_llm(args.second_provider, args.second_model), spend)
 
 
-def _bounded_scenario_review(args: argparse.Namespace, bundle: dict[str, Any], reference: dict[str, Any]
-                             ) -> tuple[dict[str, Any], visibility_review_run.ReviewResult] | None:
+def _bounded_scenario_review(args: argparse.Namespace, bundle: dict[str, Any], reference: dict[str, Any],
+                             spend: SpendCap) -> tuple[dict[str, Any], visibility_review_run.ReviewResult] | None:
     from dokimi.visibility_review import (
         combine_scenario_reviews, parse_scenario_review, scenario_review_inputs, scenario_review_report,
     )
@@ -520,7 +520,7 @@ def _bounded_scenario_review(args: argparse.Namespace, bundle: dict[str, Any], r
     intents, supported, prompts = scenario_review_inputs(bundle, reference)
     parse = partial(parse_scenario_review, intent_ids=set(intents))
     trials: list[visibility_review_run.Trial] = [(key, prompt, parse) for key, prompt in prompts]
-    result = visibility_review_run.run_review(args, trials, (bundle, reference), [*paths, args.output])
+    result = visibility_review_run.run_review(args, trials, (bundle, reference), [*paths, args.output], spend)
     if result is None:
         return None
     rows = [dict(scenario_id=key, **(combine_scenario_reviews(first, other) if other is not None else first))
@@ -543,7 +543,7 @@ def _save_scenario_review(args: argparse.Namespace, output: dict[str, Any], refe
 def review(args: argparse.Namespace) -> None:
     from dokimi.visibility_review import review_scenarios
 
-    spend = Spend()
+    spend = SpendCap(args.max_usd, max_calls=args.max_calls)
     try:
         if args.output.resolve() in {args.scenarios.resolve(), args.intents.resolve()}:
             raise ValueError('Review output must differ from its inputs')
@@ -554,11 +554,10 @@ def review(args: argparse.Namespace) -> None:
         validate_artifact('visibility_intents', reference)
         result = None
         if visibility_review_run.bounded(args):
-            bounded = _bounded_scenario_review(args, bundle, reference)
+            bounded = _bounded_scenario_review(args, bundle, reference, spend)
             if bounded is None:
                 return
             output, result = bounded
-            spend = result.spend
         else:
             check_artifact_output(str(args.output))
             second = _second_judge(args, spend)
@@ -567,7 +566,7 @@ def review(args: argparse.Namespace) -> None:
         saved = _save_scenario_review(args, output, reference_raw, bundle)
     except (OSError, ValueError) as exc:
         error = InputError(str(exc))
-        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend))
+        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend, cap_usd=args.max_usd))
         raise error from exc
     summary = output['summary']
     if result is not None:
