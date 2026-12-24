@@ -35,6 +35,21 @@ def _unit(skill, root: Path):
                 body=skill.body, domain=domain)
 
 
+def _relative_reason(exc: BaseException, skill_file: Path, root: Path, label: str) -> str:
+    """Why ``skill_file`` does not load, with its paths relative to ``root``, as every label: the
+    reason goes into similar.json. ``str()`` of an ``OSError`` shows its filename with ``repr()``
+    (doubled backslashes on Windows), so that one is rebuilt from its parts."""
+    if isinstance(exc, OSError) and exc.strerror and exc.filename is not None:
+        filename = Path(os.fsdecode(exc.filename))
+        try:
+            shown = filename.relative_to(root).as_posix()
+        except ValueError:
+            shown = filename.name
+        return f"{exc.strerror}: {shown}"
+    return (str(exc) or type(exc).__name__).replace(
+        str(skill_file), "SKILL.md" if label == "." else f"{label}/SKILL.md")
+
+
 def _load_skills(root: Path, skip_unloadable: bool) -> tuple[list, list[tuple[str, str]]]:
     """The skills under ``root``, and (label, reason) of each one left out because it does not load."""
     from dokimi.files import InputError
@@ -46,9 +61,7 @@ def _load_skills(root: Path, skip_unloadable: bool) -> tuple[list, list[tuple[st
             skills.append(load_skill(skill_file))
         except (OSError, ValueError, RecursionError) as exc:
             label = skill_file.parent.relative_to(root).as_posix()
-            # relative, as every label: the reason goes into similar.json
-            reason = (str(exc) or type(exc).__name__).replace(
-                f"{skill_file.parent}{os.sep}", "" if label == "." else f"{label}/")
+            reason = _relative_reason(exc, skill_file, root, label)
             if not skip_unloadable:
                 raise InputError(f"cannot read the catalog under {root}: {label}: {reason}\n"
                                  "--skip-unloadable leaves out the skills that do not load") from exc

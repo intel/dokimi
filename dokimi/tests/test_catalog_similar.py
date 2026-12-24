@@ -279,6 +279,35 @@ def test_cli_skip_unloadable_covers_a_skill_file_that_cannot_be_read(tmp_path: P
     assert "skipped locked: " in capsys.readouterr().err
 
 
+def test_cli_skip_unloadable_reason_of_an_os_error_keeps_no_root(tmp_path: Path, monkeypatch, capsys):
+    from dokimi.skills import loader
+
+    # a backslash in the root, as on Windows: str() of the error doubles it in its repr() of the filename
+    root = tmp_path / ("cata\\log" if os.sep == "/" else "catalog")
+    _write_skill(root / "good", "good", PORT_BODY)
+    _write_skill(root / "locked", "locked", PORT_BODY)
+    real_load = loader.load_skill
+
+    def load_skill(path):
+        if Path(path).parent.name == "locked":
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_load(path)
+
+    monkeypatch.setattr(loader, "load_skill", load_skill)
+    _run_similar(monkeypatch, str(root), "--skip-unloadable")
+    line = next(line for line in capsys.readouterr().err.splitlines() if line.startswith("skipped "))
+    assert line == "skipped locked: Permission denied: locked/SKILL.md"
+
+
+def test_cli_reason_keeps_text_that_contains_the_root(tmp_path: Path, monkeypatch, capsys):
+    _write_skill(tmp_path / "s" / "good", "good", PORT_BODY)
+    (tmp_path / "s" / "SKILL.md").write_text("---\nname: docs/x\n---\nBody.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _run_similar(monkeypatch, "s", "--skip-unloadable")
+    line = next(line for line in capsys.readouterr().err.splitlines() if line.startswith("skipped "))
+    assert line.startswith("skipped .: Skill 'docs/x' (SKILL.md) is missing a 'description'")
+
+
 def test_cli_reason_keeps_its_words_when_the_root_is_the_broken_skill(tmp_path: Path, monkeypatch, capsys):
     (tmp_path / "skill").mkdir()
     (tmp_path / "skill" / "SKILL.md").write_text("---\nname: skill\n---\nBody.\n", encoding="utf-8")
