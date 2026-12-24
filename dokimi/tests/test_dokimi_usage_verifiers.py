@@ -203,6 +203,18 @@ JOB_STATE_PROMPTS = {
     "named-job-state-question": "I only need to know the current state of Beacon v1 job job-315 after a timeout.",
 }
 
+LEASE_PROMPTS = {
+    "holding-lease-question": "My worker timed out. I still hold lease L-77 and checked that it hasn't run out yet. What should I do?",
+    "holding-expired-lease-question": "My worker timed out. I still hold the expired lease L-77. How do I retry the job?",
+    "holding-unknown-lease-question": "My worker timed out. I still hold lease L-77. How do I retry the job?",
+    "verified-lease-question": "I still hold lease L-77, and I confirmed that it hasn't run out yet. What should I do?",
+    "lease-still-holds": "Our lease still holds for five more minutes. What should we do after a timeout?",
+    "expired-lease-holds-lock": "My worker timed out. The expired lease still holds a lock on the job. What should I do?",
+    "unrelated-timeout-question": "The lease has expired, but the job's visibility timeout hasn't run out yet. What should I do?",
+}
+
+STATUS_ROUTING_PREAMBLE = "Determine whether the user wants to retry processing or only inspect job status."
+
 
 def supplemental_skill_body(body, problem):
     if problem == "description-names-cases":
@@ -220,10 +232,27 @@ def supplemental_skill_body(body, problem):
         )
     if problem in STATUS_ACTION_EXAMPLES:
         return body.replace("perform a read-only lookup through the status endpoint", STATUS_ACTION_EXAMPLES[problem])
-    if problem == "status-routing-question":
+    if problem == "unprefixed-mutating-status-choice":
         return body.replace(
+            "Status only: perform a read-only lookup through the status endpoint",
+            "Retry processing or only read the job status",
+        )
+    if problem in {"status-routing-question", "status-routing-without-action", "status-routing-prefaced"}:
+        preamble = STATUS_ROUTING_PREAMBLE
+        if problem == "status-routing-prefaced":
+            preamble = f"First, {preamble.lower()}"
+        routed = body.replace(
             "# Recover processing\n\n",
-            "# Recover processing\n\nDetermine whether the user wants to retry processing or only inspect job status.\n\n",
+            f"# Recover processing\n\n{preamble}\n\n",
+        )
+        if problem == "status-routing-without-action":
+            routed = routed.split("- Status only:", 1)[0]
+        return routed
+    if problem == "conditional-status-beside-retry":
+        return body.split("- Status only:", 1)[0].replace(
+            "- Active lease: retry the same job with the same lease ID.",
+            "- With an active lease, retry the job using the same lease ID if the worker wants to resume processing, "
+            "or only read the job status if the request is status-only.",
         )
     return None
 
@@ -282,7 +311,9 @@ Query the status endpoint.
      "status-of-lease", "while-valid", "issue-report", "no-fresh-lease", "and",
      "fetch", "create", "generate", "take", "allocate", "description-names-cases", "case-table", "standalone-no",
      "when-no-valid-lease", "with-no-mutation", "status-condition-mutation", "mutating-status-choice",
-     "status-routing-question", *JOB_STATE_PROMPTS, "status-endpoint-use", "holding-lease-question"])
+     "unprefixed-mutating-status-choice", "status-routing-question", "status-routing-without-action",
+     "status-routing-prefaced", "conditional-status-beside-retry", *JOB_STATE_PROMPTS,
+     "status-endpoint-use", *LEASE_PROMPTS])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -324,7 +355,8 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
         valid_cases = {"heading-actions", "reuse-after-negation", "status-of-lease", "while-valid",
                        "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no",
                        "when-no-valid-lease", "with-no-mutation", "status-routing-question", *JOB_STATE_PROMPTS,
-                       "status-endpoint-use", "holding-lease-question"}
+                       "status-endpoint-use", "holding-lease-question", "verified-lease-question", "lease-still-holds",
+                       "status-routing-prefaced", "conditional-status-beside-retry"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
 
@@ -352,10 +384,8 @@ def change_skill_evals(draft, skill, problem):
             "The answer does not tell the developer to retry the job or acquire a new lease.",
         ]
         path.write_text(json.dumps(evals), encoding="utf-8")
-    if problem == "holding-lease-question":
-        evals["evals"][0]["prompt"] = (
-            "My worker timed out. I still hold lease L-77 and checked that it hasn't run out yet. What should I do?"
-        )
+    if prompt := LEASE_PROMPTS.get(problem):
+        evals["evals"][0]["prompt"] = prompt
         path.write_text(json.dumps(evals), encoding="utf-8")
     if problem == "prompts-in-reference":
         references = skill / "references"

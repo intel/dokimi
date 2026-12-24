@@ -19,12 +19,19 @@ RULES = (
      r"status|state"),
 )
 SCOPES = (
-    r"\bactive\b|\bvalid\b|unexpired|\bstill holds?\b",
+    (r"\bactive\b|\bvalid\b|unexpired|\b(?:lease|token) still holds(?= (?:for|until)\b|[.?!]|$)"
+     r"|\b(?:lease|token)(?: [\w-]*\d[\w-]*)?(?:,? and (?:I )?(?:checked|confirmed|verified) that it)?"
+     r" has(?: not|n['’]t) (?:yet )?run out\b"),
     r"\bexpired\b|lapsed",
     (r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this|that) job\b"
      r"|\bstate of (?:the )?Beacon v1 job\b"),
 )
 STATUS_SCOPE = SCOPES[2]
+STATUS_ROUTING = re.compile(
+    r"(?:(?:[-+*]|\d+[.)])\s+)?(?:first,?\s+)?(?:determine|ask|clarify) whether the (?:user|worker) wants to "
+    r"retry (?:processing|the job) or only (?:check|inspect|read) (?:the )?job status[.?!]?",
+    flags=re.IGNORECASE,
+)
 LEASE_CHANGE = (
     r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|renew\w*|replac\w*|"
     r"releas\w*|reus\w*|chang\w*|reset\w*|mutat\w*)\b[^.!?;]*\b(?:lease|token)\b"
@@ -59,7 +66,8 @@ def clauses(text):
         r"\s*;\s*|,?\s+(?:but|whereas)\s+|,?\s+and\s+(?=(?:for|if|when)\b)"
         r"|,?\s+(?:and|while)\s+(?=(?:for\s+)?(?:(?:an?|the)\s+)?"
         r"(?:active|valid|unexpired|expired|lapsed)\s+(?:lease|token)\b)"
-        r"|,?\s+or\s+only\s+(?=(?:check|inspect|read)\b)",
+        r"|\s+if the (?:user|worker) wants to (?:resume|retry) (?:processing|the job),?\s+or only\s+"
+        r"(?=(?:check|inspect|read) (?:the )?job status if the request is status[- ]only\b)",
         text,
         flags=re.IGNORECASE,
     )
@@ -89,6 +97,8 @@ def case_units(text):
             heading, _, block = block.partition("\n")
         scopes = tuple(scope for scope in SCOPES if has_rule(heading, (scope,)))
         for sentence in sentences(block):
+            if STATUS_ROUTING.fullmatch(sentence):
+                continue
             for unit in clauses(sentence):
                 explicit = tuple(scope for scope in SCOPES if has_rule(affirmative_part(unit), (scope,)))
                 scopes = explicit or scopes
