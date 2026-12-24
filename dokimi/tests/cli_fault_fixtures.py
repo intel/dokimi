@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 # `eval tasks generate` reads --threads only with `--from replay` and --prs only with `--from prs`, and refuses any
 # other flag of a source it does not read.
 _FROM_REPLAY: dict[str, list[str] | None] = {"--from": ["replay"], "--threads": None}
@@ -16,7 +18,14 @@ _SOURCE_HERE: dict[str, list[str] | None] = {"source": ["."]}
 
 def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set, fillers: dict) -> None:
     """Add the entries to the tables of ``tests/cli_faults.py``."""
+    study = (Path(__file__).parent / "fixtures/artifacts/tool_study.v1.json").read_text(encoding="utf-8")
+    candidate = study.replace('"stock"', '"candidate"')
     good_content.update({
+        ("tools inspect", "--mcp"): '{"tools":[]}',
+        ("tools optimize", "--baseline"): study,
+        ("tools optimize", "--candidate"): candidate,
+        ("tools compare", "--baseline"): study,
+        ("tools compare", "--candidate"): candidate,
         ("eval tasks generate", "--threads"): '[{"number": 1, "reviewThreads": []}]',
         ("eval tasks generate", "--prs"): '[{"number": 1, "mergeCommit": null}]',
         ("scorecard import-sandbox", "scan"):
