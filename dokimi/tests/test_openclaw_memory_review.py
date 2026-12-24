@@ -319,6 +319,21 @@ def test_owner_rejection_survives_scheduler_retries(workspace):
         command(root, "reject", ticket=new["id"])
 
 
+def test_owner_rejection_ignores_notes_outside_the_review(workspace):
+    """README: the rejection covers the sources the model reviewed, not every changed note."""
+    root, command, transport = workspace
+    (root / "memory/2026-12-21.md").write_text("Unrelated meeting.")
+    (root / "memory/2026-12-04.md").write_text("Finance now authorizes TSV.")
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    first = command(root, "prepare", DAY)["id"]
+    assert command(root, "reject", ticket=first) == {"status": "rejected"}
+    (root / "memory/2026-12-21.md").write_text("Unrelated meeting, moved.")
+    assert command(root, "prepare", DAY) == {"status": "rejected"}
+    assert transport.call_count == 1
+    assert command(root, "prepare", DAY, context_dates=["2026-12-04"])["status"] == "pending"
+    assert transport.call_count == 2
+
+
 def test_reject_pre_upgrade_ticket(workspace, tmp_path):
     """README: pre-0.1.2 tickets retain the full source inventory."""
     import hashlib

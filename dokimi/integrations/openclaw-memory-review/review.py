@@ -169,7 +169,7 @@ def propose(notes, previous, day, model, context_dates):
     return dict(
         report,
         status="pending",
-        source_paths=sorted(brief["notes"]),
+        source_paths=scope,
         before=memory,
         after="".join(updated),
         evidence=quote,
