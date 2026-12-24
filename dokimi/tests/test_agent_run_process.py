@@ -90,17 +90,21 @@ def _audit_command(case):
 
 def _claude_usage_records(case, docs_url, workspace):
     read = ("Read", {"file_path": "guide.md"}, False)
+    retry = {"command": _audit_command(case)}
     if case == "claude-absolute-read":
         read = ("Read", {"file_path": str(Path(workspace).resolve() / "guide.md")}, False)
     if case == "failed-bash-read":
         read = ("Bash", {"command": "cat guide.md; false"}, True)
     if case == "masked-claude-read-error":
         read = ("Bash", {"command": "cat guide.md || true"}, False)
+    if case == "background-claude":
+        read = ("Bash", {"command": "cat guide.md", "run_in_background": True}, False)
+        retry["run_in_background"] = True
     records = []
     for identifier, tool, args, error in (
         ("read", *read),
         ("fail", "Bash", {"command": _audit_command(case)}, True),
-        ("retry", "Bash", {"command": _audit_command(case)}, False),
+        ("retry", "Bash", retry, False),
     ):
         records.append({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": identifier, "name": tool, "input": args},
@@ -170,6 +174,7 @@ def _codex_usage_records(case, docs_url):
     ("failed-bash-read", {**PROCESS_POINTS, "docs": 0}),
     ("masked-claude-read-error", {**PROCESS_POINTS, "docs": 0}),
     ("masked-codex-read-error", {**PROCESS_POINTS, "docs": 0}),
+    ("background-claude", {**PROCESS_POINTS, "docs": 0, "recovery": 0}),
     ("exact-recovery-command", PROCESS_POINTS),
     ("different-failure-code", PROCESS_POINTS),
     ("wrong-retry", {**PROCESS_POINTS, "recovery": 0}),
