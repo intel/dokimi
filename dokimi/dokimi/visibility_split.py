@@ -77,11 +77,12 @@ def frozen_split(raw: bytes, product: str, source: str, *, holdout_percent: int 
     percent = config['holdout_percent']
     if not 1 <= percent <= 99:
         raise ValueError('--holdout-percent must be between 1 and 99')
-    intents, requests = _group_requests(raw)
+    old_entries = prior['intents'] if prior is not None else {}
+    frozen_problems = ((key, row['problem']) for key, row in old_entries.items() if row['partition'] == 'reference')
+    intents, requests = _group_requests(raw, frozen_problems=frozen_problems)
     if not intents:
         raise ValueError('At least one annotated request is required')
 
-    old_entries = prior['intents'] if prior is not None else {}
     old_events = prior['events'] if prior is not None else {}
     entries, events = _record_intents(intents, requests, config, old_entries, old_events, initial=prior is None,
                                       new_intents=new_intents)

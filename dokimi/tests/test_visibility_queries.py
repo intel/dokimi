@@ -309,3 +309,19 @@ def test_new_intent_policy_keeps_existing_quarantine_partition():
     assert revision['intents']['quarantined']['partition'] == 'quarantine'
     assert revision['intents']['added']['partition'] == 'development'
     assert {row['name'] for row in plan_with_new['families']} == {row['name'] for row in plan['families']} | {'Added'}
+
+
+def test_replay_rejects_frozen_wording_reassigned_to_a_different_intent():
+    from dokimi.visibility_split import frozen_split
+
+    rows = corpus()
+    _, reference, baseline = frozen_split(encode(rows), 'demo', 'synthetic')
+    held = next(row for row in reference['intents'] if row['applicability'] == 'supported')
+    restored = [row for row in rows if row['query'] != held['problem']]
+    restored.append(request(held['id'], held['family'], request_id='remaining', query='The same need in other words.'))
+    imitator = next(row for row in rows if baseline['intents'][row['intent_id']]['partition'] == 'development')
+    reused = '  '.join(held['problem'].upper().split())
+    restored.append(request(imitator['intent_id'], imitator['family'], request_id='reassigned', query=reused))
+
+    with pytest.raises(ValueError, match='Identical normalized requests'):
+        frozen_split(encode(restored), 'demo', 'synthetic', prior=baseline)

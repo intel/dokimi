@@ -250,8 +250,9 @@ directory. `--write-manifest` also publishes an immutable copy at the
 requested path. Use each revised manifest as the parent for the next revision.
 Reordering preserves semantic identity. New intents are quarantined by
 default, or can be placed in development or rejected with `--new-intents`.
-Old held-out IDs retain their partition and representative wording. Missing
-IDs are recorded without a replacement. If no supported reference remains,
+Known intents retain their partition. Held-out intents also retain their
+representative wording, which replay refuses under another intent ID.
+Missing IDs are recorded without a replacement. If no supported reference remains,
 the command writes the manifest and family plan, omits the reference file
 and exits 3. Changed annotations, source, market or split settings require a
 new lineage. Use distinct IDs for distinct events.

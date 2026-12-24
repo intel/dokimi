@@ -7,6 +7,7 @@ import hashlib
 import json
 import unicodedata
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -45,11 +46,12 @@ def _parse_line(line: str) -> tuple[str, str, str, Intent]:
     return row['id'], row['query'], row['intent_id'], intent
 
 
-def _group_requests(raw: bytes) -> tuple[dict[str, Intent], dict[str, dict[str, str]]]:
+def _group_requests(raw: bytes, *, frozen_problems: Iterable[tuple[str, str]] = ()
+                    ) -> tuple[dict[str, Intent], dict[str, dict[str, str]]]:
     intents: dict[str, Intent] = {}
     requests: dict[str, dict[str, str]] = defaultdict(dict)
     seen_ids: set[str] = set()
-    query_intents: dict[str, str] = {}
+    query_intents = {_normalize(problem): key for key, problem in frozen_problems}
     family_names: dict[str, str] = {}
     for number, line in enumerate(raw.decode('utf-8-sig').split('\n'), start=1):
         if not line.strip():
