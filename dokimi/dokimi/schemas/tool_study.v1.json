@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/tool_study.v1.json",
+  "title": "Independently graded tool trials for one interface variant",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "protocol", "interface", "variant", "rows"],
+  "properties": {
+    "schema_version": {"const": "tool_study.v1"},
+    "protocol": {"$ref": "#/$defs/name"},
+    "interface": {"enum": ["cli", "mcp"]},
+    "intervention": {"$ref": "#/$defs/name"},
+    "variant": {"$ref": "#/$defs/name"},
+    "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/row"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "\\S"},
+    "count": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991},
+    "quantity": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000000000},
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "model", "rep", "split", "control", "passed", "calls"],
+      "properties": {
+        "task": {"$ref": "#/$defs/name"},
+        "model": {"$ref": "#/$defs/name"},
+        "rep": {"type": "integer", "minimum": 0},
+        "split": {"enum": ["train", "holdout"]},
+        "control": {"type": "boolean"},
+        "family": {"$ref": "#/$defs/name"},
+        "cohort": {"$ref": "#/$defs/name"},
+        "policy": {"enum": ["on_not_found", "forbidden"]},
+        "invalid_reason": {"$ref": "#/$defs/name"},
+        "available": {"type": ["boolean", "null"]},
+        "exposed": {"type": ["boolean", "null"]},
+        "turns": {"$ref": "#/$defs/count"},
+        "skipped_shell_commands": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "passed": {"type": ["boolean", "null"]},
+        "tokens": {"$ref": "#/$defs/count"},
+        "peak": {"$ref": "#/$defs/count"},
+        "output": {"$ref": "#/$defs/count"},
+        "seconds": {"$ref": "#/$defs/quantity"},
+        "cost_usd": {"$ref": "#/$defs/quantity"},
+        "calls": {"type": "array", "items": {"$ref": "#/$defs/call"}}
+      }
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ok"],
+      "properties": {
+        "kind": {"enum": ["target", "help", "other", "invalid", "preview", "write"]},
+        "ok": {"type": ["boolean", "null"]},
+        "turn": {"type": "integer", "minimum": 0},
+        "scope": {"enum": ["root", "operation", "inventory"]},
+        "role": {"enum": ["requested", "fallback", "other"]},
+        "exit_code": {"type": "integer"},
+        "error": {"$ref": "#/$defs/name"},
+        "chars": {"$ref": "#/$defs/count"}
+      }
+    }
+  }
+}
