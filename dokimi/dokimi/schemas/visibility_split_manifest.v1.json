@@ -125,6 +125,12 @@
           "missing",
           "problem"
         ],
+        "if": {
+          "properties": {"partition": {"const": "reference"}}
+        },
+        "then": {
+          "properties": {"problem": {"type": "string", "pattern": "\\S"}}
+        },
         "additionalProperties": false
       }
     },

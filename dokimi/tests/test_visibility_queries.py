@@ -337,3 +337,21 @@ def test_frozen_import_envelope_preserves_plan_artifact(tmp_path, capsys):
     assert document['data'] == load_artifact('visibility_query_families', output / 'query-families.json')
     assert document['summary']['split'] == dict(revision=1, reference_comparable=True,
                                                  weighted_comparable=True, reference_available=True)
+
+
+@pytest.mark.parametrize('problem', [None, '', '   \t'])
+def test_reuse_rejects_manifest_without_reference_wording(tmp_path, problem):
+    requests = tmp_path / 'requests.jsonl'
+    requests.write_bytes(encode(corpus()))
+    output = tmp_path / 'initial'
+    manifest_path = output / 'split-manifest.json'
+    _import_with_manifest(requests, output, '--write-manifest', manifest_path)
+    manifest = load_artifact('visibility_split_manifest', manifest_path)
+    entry = next(row for row in manifest['intents'].values() if row['partition'] == 'reference')
+    entry['problem'] = problem
+    bad_manifest = tmp_path / 'bad-manifest.json'
+    bad_manifest.write_text(json.dumps(manifest), encoding='utf-8')
+
+    with pytest.raises(InputError, match='bad-manifest.json is not a valid visibility_split_manifest artifact'):
+        _import_with_manifest(requests, tmp_path / 'revision', '--reuse-manifest', bad_manifest)
+    assert not (tmp_path / 'revision').exists()
