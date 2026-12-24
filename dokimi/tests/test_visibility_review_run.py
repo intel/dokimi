@@ -9,7 +9,7 @@ import pytest
 
 from dokimi import llm
 from dokimi.cli import main
-from dokimi.commands import visibility_review_run
+from dokimi.commands import visibility_review_run, visibility_score
 from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.metrics.usage import UsageRecord
 from dokimi.visibility_workflow import artifact_digest
@@ -275,16 +275,16 @@ def test_settlement_write_failure_reports_paid_attempt(
                             (review_cli, review_inputs, SCENARIO_VERDICT))
     checkpoint = tmp_path / 'checkpoint'
     output = tmp_path / 'report.json'
-    persist = visibility_review_run.write_private
+    persist = visibility_score.write_text_atomic
     writes = []
 
-    def fail_settlement(path, text):
+    def fail_settlement(path, text, **kwargs):
         writes.append(path)
         if len(writes) == 2:
             raise OSError('disk full')
-        persist(path, text)
+        persist(path, text, **kwargs)
 
-    monkeypatch.setattr(visibility_review_run, 'write_private', fail_settlement)
+    monkeypatch.setattr(visibility_score, 'write_text_atomic', fail_settlement)
     adapter = fake_responder(reply)
     with llm.use_adapter(adapter):
         assert runner(monkeypatch, files, output, '--checkpoint', checkpoint, '--max-usd', .04) == 2
@@ -292,6 +292,7 @@ def test_settlement_write_failure_reports_paid_attempt(
     captured = capsys.readouterr()
     cost = json.loads(captured.out)['cost']
     assert cost['calls'] == 1 and cost['spent_usd'] == .01 and cost['cap_usd'] == .04
+    assert '--checkpoint: cannot write output' in captured.out + captured.err
     assert SECRET not in captured.out + captured.err and not output.exists()
     journal = json.loads((checkpoint / 'review-checkpoint.json').read_text())
     assert journal['attempts'][0]['status'] == 'reserved'
@@ -316,6 +317,21 @@ def test_review_refuses_file_path_ancestry_before_model_calls(
     captured = capsys.readouterr()
     assert json.loads(captured.out)['cost']['calls'] == 0 and SECRET not in captured.out + captured.err
     assert not (tmp_path / 'report').exists()
+
+
+@pytest.mark.parametrize('flag', ['--checkpoint', '--export-decisions'])
+def test_bad_question_review_path_names_the_option(flag, question_inputs, tmp_path, monkeypatch, capsys):
+    blocked = tmp_path / 'blocked'
+    if flag == '--checkpoint':
+        blocked.touch()
+    else:
+        blocked.mkdir()
+    adapter = fake_responder(QUESTION_VERDICT)
+    with llm.use_adapter(adapter):
+        assert question_cli(monkeypatch, question_inputs, tmp_path / 'out.json', flag, blocked) == 2
+    captured = capsys.readouterr()
+    assert f'{flag}: cannot use output path' in captured.out + captured.err
+    assert adapter.requests == []
 
 
 def test_zero_price_is_usable_with_currency_cap(review_inputs, tmp_path, monkeypatch, capsys):

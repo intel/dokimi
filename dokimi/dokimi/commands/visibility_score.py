@@ -68,7 +68,7 @@ def _decisions(path: Path) -> list[dict[str, Any]]:
         raise InputError('--decisions: unreadable or invalid decision JSONL') from exc
 
 
-def guard_output(path: Path, inputs: list[Path]) -> None:
+def guard_output(path: Path, inputs: list[Path], *, option: str = '--out') -> None:
     try:
         protect_inputs(path, inputs, 'visibility')
         target = path.resolve()
@@ -77,14 +77,14 @@ def guard_output(path: Path, inputs: list[Path]) -> None:
             raise ValueError('A visibility file path must not contain another file path')
         check_artifact_output(str(path), keep_parents=False, atomic_only=True)
     except (OSError, ValueError) as exc:
-        raise InputError('--out: cannot use output path') from exc
+        raise InputError(f'{option}: cannot use output path') from exc
 
 
-def write_private(path: Path, text: str) -> None:
+def write_private(path: Path, text: str, *, option: str = '--out') -> None:
     try:
         write_text_atomic(path, text, new_mode=0o600, preserve_existing=False)
     except (OSError, ValueError) as exc:
-        raise InputError('--out: cannot write output') from exc
+        raise InputError(f'{option}: cannot write output') from exc
 
 
 def score(args: argparse.Namespace) -> None:

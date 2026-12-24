@@ -178,7 +178,8 @@ def _load_records(plan: ReviewPlan, target: Path | None, resume: bool
 def _persist(target: Path | None, plan: ReviewPlan, records: list[dict[str, Any]]) -> None:
     if target is not None:
         journal = {'schema_version': _VERSION, 'run_sha256': plan.identity, 'attempts': records}
-        write_private(target, json.dumps(journal, ensure_ascii=True, allow_nan=False, indent=2) + '\n')
+        write_private(target, json.dumps(journal, ensure_ascii=True, allow_nan=False, indent=2) + '\n',
+                      option='--checkpoint')
 
 
 def _attempt(client: LLM, trial: Trial) -> tuple[dict[str, Any], UsageRecord | None]:
@@ -273,8 +274,8 @@ def run_review(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInpu
         raise InputError('--resume requires --checkpoint')
     target = args.checkpoint / 'review-checkpoint.json' if args.checkpoint is not None else None
     if target is not None:
-        guard_output(target, paths)
-        guard_output(args.checkpoint / '.task-run.lock', paths)
+        guard_output(target, paths, option='--checkpoint')
+        guard_output(args.checkpoint / '.task-run.lock', paths, option='--checkpoint')
     plan = _plan(args, trials, inputs)
     if args.max_usd is not None and any(attempt.price is None for attempt in plan.attempts) and not args.dry_run:
         message = '--max-usd requires a priced route for every selected judge.'
@@ -323,7 +324,7 @@ def review_questions(args: argparse.Namespace) -> None:
 
     inputs = [args.questions, args.intents]
     if args.decisions_out is not None:
-        guard_output(args.decisions_out, [*inputs, args.output])
+        guard_output(args.decisions_out, [*inputs, args.output], option='--export-decisions')
         inputs.append(args.decisions_out)
     guard_output(args.output, inputs)
     bundle = load_data('visibility_questions', args.questions, 'questions')
@@ -342,10 +343,11 @@ def review_questions(args: argparse.Namespace) -> None:
         validate_artifact('visibility_question_review', payload)
         write_private(args.output, json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
         if args.decisions_out is not None:
-            write_private(args.decisions_out,
-                                           ''.join(json.dumps(row) + '\n' for row in output['decisions']))
+            write_private(args.decisions_out, ''.join(json.dumps(row) + '\n' for row in output['decisions']),
+                          option='--export-decisions')
     except (OSError, ValueError, RecursionError, OverflowError) as exc:
-        error = InputError('Could not validate, review or save visibility questions')
+        message = str(exc) if isinstance(exc, InputError) else 'Could not validate, review or save visibility questions'
+        error = InputError(message)
         if args.json and spend.calls:
             cost = cli_output.cost_from_spend(spend, cap_usd=args.max_usd)
             cli_output.emit(cli_output.write_failure_document(
