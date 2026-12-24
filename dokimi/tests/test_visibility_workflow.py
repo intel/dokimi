@@ -403,18 +403,15 @@ def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case
                    alternative='Batch lookup over the network', alternative_fit='blocked',
                    reason='The alternate route needs a connection',
                    evidence_ref=EXCERPT, quote='known IDs and a\nnetwork connection.')
-        if case == 'wrong_quote':
-            row['quote'] = 'No network is needed'
-        if case == 'wrong_range':
-            row['evidence_ref'] = dict(EXCERPT, start_line=2, end_line=2)
-        if case == 'bad_ref':
-            row['evidence_ref'] = ['README.md', 1, 1]
-        if case == 'workaround':
-            row['alternative_fit'] = 'full'
-        if case == 'unknown_route':
-            row['alternative_fit'] = 'unknown'
-        if case == 'rejected':
-            row['verdict'] = 'rejected'
+        overrides = {
+            'wrong_quote': dict(quote='No network is needed'),
+            'wrong_range': dict(evidence_ref=dict(EXCERPT, start_line=2, end_line=2)),
+            'bad_ref': dict(evidence_ref=['README.md', 1, 1]),
+            'workaround': dict(alternative_fit='full'),
+            'unknown_route': dict(alternative_fit='unknown'),
+            'rejected': dict(verdict='rejected'),
+        }
+        row.update(overrides.get(case, {}))
         if case == 'invalid_judgment':
             del row['reason']
         return [row]

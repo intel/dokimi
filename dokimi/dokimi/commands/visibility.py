@@ -588,9 +588,13 @@ def repair_controls(args: argparse.Namespace) -> None:
     if args.json:
         _publish(args, saved, cost=cli_output.cost_from_spend(spend))
     else:
-        print(f'Saved {len(changed)} repaired control(s) to {args.output}')
-        if audit is not None:
-            print(f'Audit held {len(audit) - len(changed)} proposed replacement(s)')
+        _print_control_repairs(args.output, len(changed), audit)
+
+
+def _print_control_repairs(output: Path, confirmed: int, audit: list[dict[str, Any]] | None) -> None:
+    print(f'Saved {confirmed} repaired control(s) to {output}')
+    if audit is not None:
+        print(f'Audit held {len(audit) - confirmed} proposed replacement(s)')
 
 
 def qualify(args: argparse.Namespace) -> None:
