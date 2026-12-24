@@ -623,6 +623,17 @@ def test_failed_pilot_needs_aligned_results(results):
         skillopt._failed_checks(score, grading)
 
 
+@pytest.mark.parametrize(("check", "expected"), [
+    ({"type": "judge", "criterion": "Tells the user to reopen immediately", "negate": True},
+     {"type": "judge", "criterion": "Tells the user to reopen immediately", "negate": True}),
+    ({"type": "judge", "criterion": "Private expected output", "native": "expected_output"}, {"type": "judge"}),
+])
+def test_reference_feedback_keeps_polarity_and_omits_imported_answers(check, expected):
+    score = SimpleNamespace(raw={"checks": [{"type": "judge", "passed": False, "score": 0}]})
+    feedback = json.loads(skillopt._failed_checks(score, {"checks": [check]}))
+    assert feedback["failed_checks"][0]["check"] == expected
+
+
 def test_only_counted_failures_enter_pilot_feedback():
     """Only a failed criterion contributing to the reference verdict belongs in a proposal."""
     counted = {"type": "judge", "criterion": "Required"}

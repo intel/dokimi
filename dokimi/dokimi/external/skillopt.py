@@ -135,7 +135,10 @@ def _failed_checks(score: records.Score, grading: Mapping[str, Any] | None) -> s
                 or result.get("weight", 1) != weight):
             raise InputError("Reference check results do not align with the training grading")
         if result.get("passed") is False and weight > 0 and check["type"] != UNSUPPORTED:
-            feedback_check = {key: check[key] for key in ("type", "criterion") if key in check}
+            feedback_check = {key: check[key] for key in ("type", "negate") if key in check}
+            # The skill-creator importer's fallback criterion is the expected answer.
+            if "criterion" in check and check.get("native") != "expected_output":
+                feedback_check["criterion"] = check["criterion"]
             failures.append({"check": feedback_check, "score": result.get("score"), "detail": result.get("detail", "")})
     if not failures:
         raise InputError("Failed reference verdict has no failed checks")
