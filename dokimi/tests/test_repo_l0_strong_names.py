@@ -17,7 +17,7 @@ from markdown_it import MarkdownIt
 
 from dokimi.cli import build_parser
 from dokimi.quote_marks import strip_quote_marks
-from dokimi.repos.l0 import braces, strong_names
+from dokimi.repos.l0 import braces, markdown, markdown_masks, strong_names
 from dokimi.repos.l0.core import ROOT_FILES
 from dokimi.repos.l0.markdown import _close_items, split
 from tests.growth_timing import GROWTH_LIMIT, growth
@@ -53,9 +53,18 @@ def _why(data: dict, name: str, file: str = "AGENTS.md") -> str | None:
     return next((c["why"] for c in data["claims"] if c["file"] == file and c["claim"] == name), None)
 
 
-def _strong(text: str) -> list[str]:
+def _names(text: str) -> list[str]:
     pieces = split(text, ROOT_FILES)
     return [pieces.spans[i][1] for i in sorted(pieces.strong)]
+
+
+def _strong(text: str) -> list[str]:
+    """The names ``split`` reads, which the item tracking gives alone too: it also decides which names are missed, so the lines where markdown-it-py starts a paragraph must not cover for it."""
+    names = _names(text)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(markdown, "read", lambda source: (*markdown_masks.read(source)[:2], markdown_masks.read(source)[1]))
+        assert _names(text) == names
+    return names
 
 
 @pytest.mark.parametrize("name", ["meta.yaml", "build.sh", "bld.bat", "coverity.yml", "actions/conda-python-matrix/", "test_mkl_service.py", "Node.js"])
@@ -716,6 +725,18 @@ TASK_AND_QUOTED = [
     "- - a\n***\n    x\n2. **build.sh**\n",
     "- - a\n```\nx\n```\n    x\n2. **build.sh**\n",
     "-   ***\n    - **build.sh**\n",
+    "- > x\n=\ny\n2. **build.sh**\n",  # `=` outside the quote is text of its paragraph, no underline, and so is y
+    "> x\n# H\n> 2. **build.sh**\n",  # a heading, an HTML block or a break outside the quote ends it
+    "- > x\n    # H\n  > 2. **build.sh**\n",
+    "- a\n# H\n2. **build.sh**\n",
+    "Title\n-\n2. **build.sh**\n",  # one `-` below a paragraph underlines it
+    " - a\n   > - b\n   > > x\n\n     - **build.sh**\n",  # an item one column in stays open around its quotes, whichever of their items ends
+    " - a\n   - b\n   > x\n\n     - **build.sh**\n",
+    " - a\n   > x\n   > # H\n\n     - **build.sh**\n",
+    "> x\n<!-- c -->\n> 2. **build.sh**\n",
+    "- > x\n    ---\n  > 2. **build.sh**\n",
+    "[a]: b\n2. **build.sh**\n",  # a reference definition is no paragraph for 2. to continue
+    "-\n>     x\n[a]: b\n2. **build.sh**\n",
 ]
 NO_TASK_OR_QUOTED = [
     "- [ ]**build.sh**\n",
@@ -743,6 +764,22 @@ NO_TASK_OR_QUOTED = [
     "- > ```\n  > - **build.sh**\n  > ```\n",  # a fence opened in a quote on an item's own line
     "> <div>\n> - **build.sh**\n> </div>\n",
     "- a\n>   x\n    - **build.sh**\n",  # the marker ended the item, so the line continues the quote's paragraph
+    "> x\n=\n> 2. **build.sh**\n",  # `=` continues the quote's paragraph, and so does 2.
+    "> - x\n    # H\n>   2. **build.sh**\n",  # four columns in, `# H` is text of the quote's paragraph
+    "> - x\n    - **build.sh**\n",
+    "- a\n  - > x\n  # H\n  y\n       - **build.sh**\n",  # the heading ended the inner item, so the name is text four columns past the outer one's
+    "- a\n  - > - c\n  >   y\n  >     - **build.sh**\n",  # the item in the first quote ended with it
+    "> - a\n\n>   x\n>     - **build.sh**\n",
+    "- a\n```\nx\n```\n  y\n    - **build.sh**\n",  # the fence ended the item
+    "* * *\n  x\n    - **build.sh**\n",  # a thematic break, no item
+    "- > x\n---\n  y\n    - **build.sh**\n",  # the break ended the item, so the name continues y
+    "> [a]: b\nx\n2. > - **build.sh**\n",
+]
+STARTS_NO_PARAGRAPH = [  # the item tracking reads a name in these: only the lines where markdown-it-py starts a paragraph rule it out
+    "- **build.sh**\n  ---\n",  # a setext heading
+    "- [ ] **build.sh**\n  =\n",
+    "> - **build.sh**\n>   ---\n",
+    "2. <div>\nx\n2. [ ] **build.sh**\n",  # the HTML block ended with its item, so 2. continues x
 ]
 
 
@@ -761,14 +798,28 @@ def test_a_bold_name_in_a_task_list_or_a_block_quote_is_collected_where_markdown
     assert _strong(text) == names
 
 
+@pytest.mark.parametrize("text", STARTS_NO_PARAGRAPH)
+def test_a_name_on_a_line_where_markdown_it_starts_no_paragraph_is_not_collected(text):
+    assert _names(text) == _markdown_it_names(text) == []
+
+
+# Not in the tables above: for `>\t>\t- ` markdown-it-py opens the item and leaves `- ` in its text. CommonMark counts a
+# tab as the columns to its stop, and with those columns written as spaces markdown-it-py reads the name.
+@pytest.mark.parametrize("text", [">\t>\t- **a/b.sh**\n", ">\t> - **a/b.sh**\n", "> >\t- **a/b.sh**\n"])
+def test_a_tab_after_a_quote_marker_reads_as_the_spaces_to_its_stop(text):
+    spaces = text.expandtabs(4)
+    assert _strong(text) == _strong(spaces) == _markdown_it_names(spaces) == ["a/b.sh"]
+
+
 @pytest.mark.parametrize("label", ["Linux:", "CI/CD"])
 def test_a_bold_label_after_a_checkbox_or_in_a_quoted_item_is_not_collected(label):
     assert _strong(f"- [ ] **{label}** x\n> - **{label}** x\n") == []
 
 
+@pytest.mark.parametrize("tail", ["build", "build with `recipe/build.sh`"])
 @pytest.mark.parametrize("head", ["- [ ] ", "> - "])
-def test_a_deleted_file_named_in_bold_in_a_task_list_or_a_quoted_list_fails_the_scan(tmp_path, capsys, head):
-    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": f"{head}**recipe/build.sh** - build with `recipe/build.sh`\n"})
+def test_a_deleted_file_named_in_bold_in_a_task_list_or_a_quoted_list_fails_the_scan(tmp_path, capsys, head, tail):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": f"{head}**recipe/build.sh** - {tail}\n"})
     base = tmp_path / "base.json"
     code, data = _scan(capsys, root, "--fail-on", "fail", "--out", str(base))
     assert (code, [(c["claim"], c["status"], c["match"]) for c in data["claims"]]) == (0, [("recipe/build.sh", "ok", "recipe/build.sh")])

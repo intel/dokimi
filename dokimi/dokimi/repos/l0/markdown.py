@@ -85,11 +85,15 @@ class _Paragraph:
         self.depth = 0  # the block-quote depth of the last line read
         self.fence: tuple[str, str, int] | None = None  # the run, language and column of a fence the last line opened on an item's opening line, set by ``feed``
 
-    def _scope(self, item: re.Match[str] | None, marks: list[int]) -> None:
-        """Leave the block quotes a line with the quote ``marks`` is outside of: the items read inside them end. ``item`` is what ``_ITEM_RE`` matched on it.
+    def _base(self, depth: int, indent: int) -> int:
+        """The content column of the innermost item at quote ``depth`` that a line at column ``indent`` reaches, 0 for none."""
+        return max((col for (d, _), (_, col) in self.kinds.items() if d == depth and col <= indent), default=0)
 
-        A line that is no item, with a paragraph open, stays in the quote (a heading or a break only leaves no paragraph open
-        for the next line); markdown-it ends the quote at a blank line and at any item.
+    def _scope(self, text: str, marks: list[int], lazy: bool) -> None:
+        """Leave the block quotes a line with the quote ``marks`` is outside of: the items read inside them end.
+
+        A ``lazy`` line (text, and no item) with a paragraph open stays in the quote, unless it is a heading; markdown-it ends
+        the quote at any other line.
         A line in a deeper quote opens it, which ends the paragraph outside. A marker short of an open item's content ends that
         item, with the quotes in it: the line opens another quote.
         """
@@ -99,7 +103,7 @@ class _Paragraph:
             self.kinds = {at: kind for at, kind in self.kinds.items() if at[0] < left or (at[0] == left and kind[1] <= marks[left])}
             self.depth = left
         # mutation-ok[shift-boundary]: at the depth of the last line there is no quote to leave, so the return changes nothing
-        if depth < self.depth and self.open and item is None and not self.blank:
+        if depth < self.depth and self.open and lazy and not _HEADING_RE.match(text[self._base(depth, len(text) - len(text.lstrip())):]):
             return
         if depth > self.depth:
             self.open = False
@@ -112,8 +116,10 @@ class _Paragraph:
         """End the items of the quote whose content a line at column ``indent`` of it does not reach."""
         self.kinds = {at: kind for at, kind in self.kinds.items() if at[0] < self.depth or kind[1] <= indent}
 
-    def feed(self, text: str, marks: list[int]) -> None:
+    def feed(self, text: str, marks: list[int], prose: bool) -> None:
         """Read a line outside a fence, its tabs expanded and its block-quote markers (at the columns ``marks``) removed: set ``opens``, and track the list items in ``kinds``.
+
+        A line that markdown-it reads as no text (not ``prose``: an HTML block, a reference definition) leaves no paragraph open.
 
         Only the items of the line's own quote are compared with its columns, which are counted from the quote's content.
         A heading, a thematic break and a setext underline are read relative to the content column of the open item the line reaches.
@@ -122,15 +128,18 @@ class _Paragraph:
         item = _ITEM_RE.match(text)
         if item is not None and len(item[1]) > 3 and not any(d == len(marks) and col <= len(item[1]) < col + 4 for (d, _), (_, col) in self.kinds.items()):
             item = None  # indented text: it opens no item
-        self._scope(item, marks)
+        self._scope(text, marks, prose and item is None)
+        if len(marks) < self.depth:  # text of the quote's paragraph, so `=` or `--` is no underline
+            self.opens = False
+            return
         indent = len(text) - len(text.lstrip())
         here = {i: kind for (d, i), kind in self.kinds.items() if d == self.depth}
-        base = max((col for _, col in here.values() if col <= indent), default=0)
+        base = self._base(self.depth, indent)
         block = text[base:]
         # a setext underline needs a paragraph above it; short of the content column of the innermost open item it is a lazy line
         underline = _UNDERLINE_RE.fullmatch(block) and self.open and indent >= max((col for _, col in here.values()), default=0)
         was_open, self.open, self.opens = self.open, False, False
-        if not text.strip() or _HEADING_RE.match(block) or _BREAK_RE.fullmatch(block) or underline:
+        if _HEADING_RE.match(block) or _BREAK_RE.fullmatch(block) or underline or (item is None and not prose):
             if text.strip():  # the items whose content the line does not reach end with the paragraph
                 self._reach(indent)
             return
@@ -160,7 +169,7 @@ class _Paragraph:
         """End the paragraph at the opening fence ``line``: the items whose content it does not reach end, the others stay open."""
         text, marks = _quoted(line)
         self.open, self.blank = False, True
-        self._scope(None, marks)
+        self._scope(text, marks, False)  # mutation-ok[flip-bool]: no paragraph is open here for the line to continue
         self._reach(len(text) - len(text.lstrip()))
 
 
@@ -259,17 +268,18 @@ def _reached(stack: list[tuple[int, int, int]], kept: int, depth: int, indent: f
     return kept
 
 
-def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, seen: str, prose: bool, root_files: Container[str]) -> str | None:
+def _add_strong(pieces: Pieces, para: _Paragraph, n: int, line: str, seen: str, prose: bool, heads: frozenset[int], root_files: Container[str]) -> str | None:
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
     A line that opens no item (indented code, a paragraph's continuation) has no name, and neither has one of an HTML
     block: the name is read in ``seen``, the masked line, which keeps the markers of a block quote where they are.
-    Nor has one that markdown-it reads as no text (``prose``), as in a fence opened in a quote on an item's own line.
+    Nor has one on a line where markdown-it starts no paragraph (``heads``): a setext heading, or a fence opened in a quote on
+    an item's own line.
     A code span of the line that repeats the name is left out of ``spans``, so the line gives one claim, the
     name, which keeps the directory its parent item names; it goes to ``notation``, since it still anchors a workflow.
     """
-    para.feed(*_quoted(line))
-    name = strong_names.head(_quoted(seen)[0], root_files) if para.opens and prose else None
+    para.feed(*_quoted(line), prose)
+    name = strong_names.head(_quoted(seen)[0], root_files) if para.opens and n - 1 in heads else None
     if name is not None:
         pieces.strong.add(len(pieces.spans))
         pieces.spans.append((n, name, line))
@@ -330,7 +340,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     para = _Paragraph()
     repeats: list[int] = []  # the indexes in ``spans`` of the code spans that repeat the bold name of their line
     next_line = 1
-    mask, paragraphs = read(text)
+    mask, paragraphs, heads = read(text)
     starts = True  # the piece starts a line of the file: after a Unicode separator it does not, and markdown-it reads no fence there
     # mutation-ok[flip-bool]: masked keeps every line end in place, so the two splits have as many pieces
     for chunk, shown in zip(text.splitlines(keepends=True), mask.splitlines(keepends=True), strict=True):
@@ -370,7 +380,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         prose = _SPAN_RE.sub("", seen)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        name = _add_strong(out, para, n, line, seen, n - 1 in paragraphs, root_files)
+        name = _add_strong(out, para, n, line, seen, n - 1 in paragraphs, heads, root_files)
         _add_spans(out, repeats, n, line, seen, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
         fence, marker, hold = _item_fence(para, n, seen, (fence, marker, hold))
