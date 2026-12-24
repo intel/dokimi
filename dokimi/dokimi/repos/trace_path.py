@@ -262,7 +262,7 @@ _SUB_WORD = f" {_SUB_MARK} "
 PREFIX = re.compile(rf"""\s*(?:{_SUB_MARK}|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*)(?:\s+|$)""")  # leading NAME=value sets a variable, a run's output names no tool
 
 
-def split_substitutions(text: str) -> tuple[str, list[str]]:
+def split_substitutions(text: str, *, procs: bool = True) -> tuple[str, list[str]]:
     """``text`` with each command substitution replaced by ``SUB``, and the bodies of those commands.
 
     ``$(...)``, backticks and ``<(...)``/``>(...)`` run their command, so each body is labelled as a command of
@@ -293,11 +293,11 @@ def split_substitutions(text: str) -> tuple[str, list[str]]:
             out.append(_SUB_WORD)
             i = end + 1
             continue
-        elif text.startswith("$(", i) or (not in_double and text.startswith(("<(", ">("), i)):
+        elif text.startswith("$(", i) or (procs and not in_double and text.startswith(("<(", ">("), i)):
             end = close_of(text, i + 2)
             if end < len(text):  # an unclosed one opens nothing: its text stays literal
                 if text.startswith("$((", i):  # arithmetic runs no command, but a $( inside it does
-                    bodies.extend(split_substitutions(text[i + 2:end])[1])
+                    bodies.extend(split_substitutions(text[i + 2:end], procs=False)[1])  # bash rejects <( in $(( ))
                     out.append(_SUB_WORD)
                 else:
                     bodies.append(text[i + 2:end])

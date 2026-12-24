@@ -514,6 +514,7 @@ def test_a_task_the_candidate_never_ran_does_not_refuse_the_gate():
     ('GREP_OPTS="-r pytest" grep x f', ["inspect"]),
     ("x=1 pytest -q", ["test"]),
     ("echo $(( $(pytest -q) + 1 ))", ["test"]),                # a substitution inside arithmetic still runs
+    ("echo $(( <(pytest -q) ))", []),                          # bash rejects <( inside arithmetic: nothing runs
 ])
 def test_quotes_and_arithmetic_do_not_hide_or_invent_steps(text, labels):
     assert command_labels(text) == labels
