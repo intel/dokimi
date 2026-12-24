@@ -650,7 +650,7 @@ class Scan:
         self._cd, self._cd_stack = None, []
 
     def check_file(self, file: str) -> None:
-        from . import versions
+        from . import ci_claims
 
         text = self.text(file)
         pieces, found = split(text, ROOT_FILES), read_references(text)
@@ -664,7 +664,7 @@ class Scan:
             self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
         for fence in pieces.fences:
             self.check_fence(file, fence)
-        versions.check(self, file, pieces)
+        ci_claims.check(self, file, pieces)
 
 
 def ancestors(file: str) -> list[str]:

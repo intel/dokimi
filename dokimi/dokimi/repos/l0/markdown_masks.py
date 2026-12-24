@@ -102,14 +102,14 @@ def blanked(shown: str) -> bool:
     return not shown.strip(_BLANK)
 
 
-def read(text: str) -> tuple[str, frozenset[int]]:
-    """:func:`masked` text, and the 0-based lines that markdown-it reads as paragraph or heading text: a ``` four columns in
-    after a paragraph line is one of them, and opens no fence."""
+def read(text: str) -> tuple[str, dict[int, int]]:
+    """:func:`masked` text, and the 0-based lines that markdown-it reads as paragraph or heading text, each with the first
+    line of its paragraph or heading: a ``` four columns in after a paragraph line is one of them, and opens no fence."""
     lines = markdown_blocks.lines(text)
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
     chars = list(text)
     env: dict[str, Any] = {}
-    prose: set[int] = set()
+    prose: dict[int, int] = {}
     for tok in _PARSER.parse(text, env):
         if tok.map is None:
             continue  # mutation-ok[delete-statement]: every token blanked below has a map; this only keeps the type checker sure
@@ -117,10 +117,10 @@ def read(text: str) -> tuple[str, frozenset[int]]:
             for k in range(*tok.map):
                 _blank(chars, range(starts[k], starts[k] + len(lines[k])))
         elif tok.type == "inline":
-            prose.update(range(*tok.map))
+            prose.update(dict.fromkeys(range(*tok.map), tok.map[0]))
             env["dokimi_blanks"] = []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
             at = _offsets(tok.content, tok.map[0], lines, starts)
             for start, end in env["dokimi_blanks"]:
                 _blank(chars, [i for i in at[start:end] if i is not None])
-    return "".join(chars), frozenset(prose)
+    return "".join(chars), prose
