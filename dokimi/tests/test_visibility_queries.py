@@ -267,3 +267,30 @@ def test_frozen_manifest_cli_rejects_changes_and_preserves_the_baseline(tmp_path
     manifest = load_artifact('visibility_split_manifest', after / 'split-manifest.json')
     assert manifest['intents']['new']['partition'] == 'development'
     assert capsys.readouterr().out
+
+
+def _visibility_command(*args):
+    parsed = build_parser().parse_args(['visibility', *map(str, args)])
+    parsed.func(parsed)
+
+
+def _import_with_manifest(requests, output, *args):
+    _visibility_command('import-queries', requests, '--product', 'Demo', '--source', 'Sample',
+                        '--out-dir', output, *args)
+
+
+def test_generation_refuses_overwriting_the_private_manifest(tmp_path):
+    requests = tmp_path / 'requests.jsonl'
+    requests.write_bytes(encode(corpus()))
+    output = tmp_path / 'output'
+    manifest = output / 'split-manifest.json'
+    _import_with_manifest(requests, output, '--write-manifest', manifest)
+    original = manifest.read_bytes()
+    docs = tmp_path / 'docs'
+    docs.mkdir()
+    (docs / 'README.md').write_text('# Records\nGet records in JSON.\n', encoding='utf-8')
+
+    with pytest.raises(InputError, match='differ from the query family plan'):
+        _visibility_command('generate', '--documents', docs, '--query-families', output / 'query-families.json',
+                            '--product', 'Demo', '--evidence-only', '--out', manifest)
+    assert manifest.read_bytes() == original
