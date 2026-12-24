@@ -50,6 +50,12 @@
       "maxProperties": 3,
       "additionalProperties": {"type": "number", "minimum": 0}
     },
+    "skipped": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/skipped"},
+      "description": "The skills --skip-unloadable left out because they do not load. Absent when there is none."
+    },
     "duplicate_groups": {"type": "array", "items": {"$ref": "#/$defs/duplicate_group"}},
     "clusters": {"type": "array", "items": {"$ref": "#/$defs/cluster"}},
     "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
@@ -58,6 +64,15 @@
     "count": {"type": "integer", "minimum": 0},
     "rate": {"type": "number", "minimum": 0, "maximum": 1},
     "label": {"type": "string", "minLength": 1},
+    "skipped": {
+      "type": "object",
+      "required": ["label", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"$ref": "#/$defs/label"},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
     "words": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "duplicate_group": {
       "type": "object",

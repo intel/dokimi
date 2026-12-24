@@ -114,7 +114,7 @@ def test_a_bash_suffix_file_bash_rejects_is_a_warning(tmp_path, no_linters):
     assert review.findings[0].message.startswith("lib.bash does not parse as shell: ")
 
 
-def test_bash_n_gets_the_script_on_stdin_with_no_environment(tmp_path):
+def test_bash_n_gets_the_script_on_stdin_with_a_placeholder_home_only(tmp_path):
     skill = _bundle(tmp_path, {"run.sh": b"if true; then\n"})
     runner = process.FakeRunner(lambda call: process.reply(stderr="bash: line 2: syntax error\n", returncode=2))
 
@@ -124,7 +124,7 @@ def test_bash_n_gets_the_script_on_stdin_with_no_environment(tmp_path):
     [call] = runner.calls
     assert call.argv == ("/usr/bin/bash", "-n")  # the script is never a file argument
     assert call.input == b"if true; then\n"
-    assert call.env == {}  # no BASH_ENV, no PATH: nothing the script could source
+    assert call.env == {"HOME": "/nonexistent"}  # no BASH_ENV, no PATH: nothing the script could source
 
 
 def test_a_crlf_shell_script_is_reported_once_and_not_passed_to_bash(tmp_path):
@@ -151,7 +151,8 @@ def test_ruff_and_shellcheck_counts_go_in_one_script_lint_note(tmp_path):
     ruff_call = next(c for c in runner.calls if c.argv[0].endswith("ruff"))
     assert "--isolated" in ruff_call.argv and "--no-cache" in ruff_call.argv
     assert ruff_call.argv[ruff_call.argv.index("--select") + 1] == "S,E9,F63,F7,F82"
-    assert all(c.env == {} for c in runner.calls if c.argv[0].endswith(("ruff", "shellcheck")))
+    # HOME alone: ruff without it asks the passwd database, seconds per start on a host that uses NIS
+    assert all(c.env == {"HOME": "/nonexistent"} for c in runner.calls)
 
 
 def test_shellcheck_json_wrapped_in_an_object_is_read_too(tmp_path):
