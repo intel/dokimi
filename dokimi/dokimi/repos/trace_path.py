@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
-from dokimi.repos.shell_split import split_script
+from dokimi.repos.shell_split import close_of, split_script
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
@@ -259,26 +259,7 @@ def pipeline_labels(stages: list[tuple[str | None, str]]) -> list[str]:
 
 _SUB_MARK = "__dokimi_sub__"  # what a command substitution leaves in the command it sits in: an argument, not a run
 _SUB_WORD = f" {_SUB_MARK} "
-PREFIX = re.compile(rf"\s*(?:{_SUB_MARK}|[A-Za-z_]\w*=\S*)(?:\s+|$)")  # leading NAME=value sets a variable, a run's output names no tool
-
-
-def _close_paren(text: str, start: int) -> tuple[str, int] | None:
-    """The text up to the ``)`` that closes an open ``(`` before ``start``, and the index after it; None if none closes."""
-    depth = 1
-    i = start
-    while i < len(text):
-        ch = text[i]
-        if ch == "\\":
-            i += 2
-            continue
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[start:i], i + 1
-        i += 1
-    return None
+PREFIX = re.compile(rf"""\s*(?:{_SUB_MARK}|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*)(?:\s+|$)""")  # leading NAME=value sets a variable, a run's output names no tool
 
 
 def split_substitutions(text: str) -> tuple[str, list[str]]:
@@ -313,11 +294,14 @@ def split_substitutions(text: str) -> tuple[str, list[str]]:
             i = end + 1
             continue
         elif text.startswith("$(", i) or (not in_double and text.startswith(("<(", ">("), i)):
-            closed = _close_paren(text, i + 2)
-            if closed is not None:  # an unclosed one opens nothing: its text stays literal
-                body, i = closed
-                bodies.append(body)
-                out.append(_SUB_WORD)
+            end = close_of(text, i + 2)
+            if end < len(text):  # an unclosed one opens nothing: its text stays literal
+                if text.startswith("$((", i):  # arithmetic runs nothing: its parentheses are no command
+                    out.append(_SUB_WORD)
+                else:
+                    bodies.append(text[i + 2:end])
+                    out.append(_SUB_WORD)
+                i = end + 1
                 continue
         out.append(ch)
         i += 1
