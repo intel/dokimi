@@ -97,7 +97,7 @@ dokimi skill propose "$SEED" --training results/train.json \
 
 For numeric judgments, the engine samples the lowest aggregates below 80 (up to six by default). The optimizer provider receives the skill body, selected training questions, answers and judge feedback. Use training data approved for that provider. Proposal generation takes judged single-turn Q&A from an injected skill arm. The input artifact must identify the exact injected seed and confirm answers completed within their token budgets. Review the diff before applying a draft.
 
-For reference-scored training from `dokimi skill pilot run`, pass the pilot's
+For reference-scored training from `dokimi skill pilot`, pass the pilot's
 scored artifact and its question snapshot together.
 
 ```bash
