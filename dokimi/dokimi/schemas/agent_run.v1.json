@@ -74,6 +74,7 @@
         "reason": {"description": "Why the session has no points (INCONCLUSIVE), or what the checker found when it failed the session (FAIL; at most 1000 characters, redacted like the transcript). A PASS has none."},
         "cost_usd": {"type": ["number", "null"], "minimum": 0},
         "wall_s": {"type": ["number", "null"], "minimum": 0},
+        "agent_wall_s": {"type": "number", "minimum": 0, "description": "Host agent elapsed seconds, excluding workspace setup and verification."},
         "tokens_in": {"type": ["integer", "null"], "minimum": 0},
         "tokens_out": {"type": ["integer", "null"], "minimum": 0}
       }

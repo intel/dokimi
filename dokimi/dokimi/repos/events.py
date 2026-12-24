@@ -56,8 +56,9 @@ from dokimi.digest import digest_text
 from dokimi.measure import is_finite
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
+from .shell_walk import standalone_command
 from .turn_events import claude_events, usage_remainder
-from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path
+from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path, shown_read
 
 TRACE_FORMATS = ("claude-stream-json", "codex-json", "copilot-json", "text")
 
@@ -92,6 +93,7 @@ class _BashCall:
 
     text: str
     event: dict[str, Any]  # its command event
+    background: bool = False  # the tool result acknowledges launch instead of waiting for completion
     named: list[str] = field(default_factory=list)  # the files its command prints, from the start directory
     reads: list[dict[str, Any]] = field(default_factory=list)  # their read events, put before the command event
     moves: bool = False  # the command may leave its shell in another directory
@@ -140,6 +142,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
         except (AttributeError, TypeError) as exc:  # valid JSON of an unexpected shape
             out.dropped_lines += 1
             out.errors.append(f"line {n}: unexpected shape ({exc})")
+    out.completed_read_paths.update(e["path"] for e in out.events if shown_read(e) and e.get("rc") == 0 and e.get("path"))
     _walk_bash(out, stream)
     _settle_bash(out, stream.bash.values())
     _settle_grep(out, stream)
@@ -150,6 +153,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
     if out.usage_scope:  # the result's totals, closed against the turns of the same scope
         from dokimi.harnesses.claude_json import reported_counts
         reported = reported_counts(out.final_record or {})
+        out.output_tokens_complete = "output" in reported
         totals = {"input": out.input_tokens, "output": out.output_tokens,
                   "cache_read": out.cache_read_tokens, "cache_write": out.cache_write_tokens}
         totals = {field: total if field in reported else None for field, total in totals.items()}  # an omitted total is unknown
@@ -167,12 +171,15 @@ def _apply_result(out: Transcript, block: dict[str, Any], stream: _Stream) -> No
     # A PreToolUse hook that refuses the call (exit 2) comes back as an error result
     # naming the hook; the command never ran, so it has no rc.
     denied = bool(block.get("is_error")) and bool(_HOOK_DENIAL.match(output or ""))
+    call = stream.bash.get(id(result_of))
     if denied:
         _deny(stream, tool_id)
-    elif (call := stream.bash.get(id(result_of))) is not None:
+    elif call is not None:
         call.result = "error" if block.get("is_error") else "ok"
         call.silent = output == ""
     _record_result(result_of, output, bool(block.get("is_error")), denied)
+    if result_of["kind"] == "command" and (call is None or not call.background):
+        out.command_results.append(result_of)
 
 
 def _record_result(event: dict[str, Any], output: str | None, failed: bool, denied: bool) -> None:
@@ -242,7 +249,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
       ``cd``: :func:`~dokimi.repos.cli_traces._failed_read`) drops its reads;
     - after a call that was not denied and may have moved its shell, only absolute reads are known, in
       every agent: a subagent may share the parent's shell;
-    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``).
+    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``). A successful,
+      dedicated foreground call's reads are recorded as confirmed for strict scoring.
 
     ``out.unknown_reads`` counts the relative reads of the calls neither denied nor failed as above whose directory
     was not known: dropped after a move, or after a directory change in the call that the walker could not follow
@@ -252,6 +260,7 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
     dropped: set[int] = set()
     for call in calls:
         failed = call.result == "error" and _failed_read(call.text, 1)
+        confirmed = bool(call.reads) and call.result == "ok" and not call.background and standalone_command(call.text)
         if call.result != "denied":
             out.unknown_reads += 0 if failed else call.unknown
             _note_searched(call, moved)  # it drops a failed one-file search itself, but keeps a failed pipeline's
@@ -264,6 +273,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
                 out.unknown_reads += not failed  # dropped as its directory was not known, not as it failed
             elif call.result:
                 read["rc"] = 0
+                if confirmed:
+                    out.completed_read_paths.add(read["path"])
         moved |= call.moves and call.result != "denied"
     if dropped:
         out.events[:] = [e for e in out.events if id(e) not in dropped]
@@ -326,7 +337,9 @@ def _tool_use(out: Transcript, block: dict[str, Any], t: float | None, agent: st
     if agent:
         event["agent"] = agent
     if block.get("name") == _SHELL_TOOL:
-        stream.bash[id(event)] = _BashCall(str(event["text"]), event)
+        args = block.get("input")
+        background = isinstance(args, dict) and args.get("run_in_background") is True
+        stream.bash[id(event)] = _BashCall(str(event["text"]), event, background=background)
     elif event.get("searched") and not _absolute(str(block["input"].get("path"))):
         stream.relative_greps.add(id(event))
     if block.get("name") in _AGENT_TOOLS:

@@ -26,7 +26,11 @@ suite="$(cd ../.agent-eval/usage && pwd)"
 dokimi eval check "$suite/tasks" --controls --mode host \
     --out-dir results/usage-controls --json
 dokimi eval coverage "$suite/tasks" --graph "$suite/need-graph.json" \
-    --controls-report results/usage-controls/eval-controls.json --min 0.7 --json
+    --controls-report results/usage-controls/eval-controls.json --min 0.7 \
+    --set create-skill-from-notes=create-skill-from-notes \
+    --set assess-repository-guidance=assess-repository-guidance \
+    --set compare-skill-results=compare-skill-results \
+    --map results/usage-coverage-map.json --out results/usage-coverage.json --json
 ```
 
 The positive controls complete the workflows. The negative controls swap the
@@ -35,8 +39,18 @@ guidance, or recommend shipping despite a regression when the comparison
 script is replayed. The six control runs work offline
 with the installed CLI. In the repository task, the reach report is a dry-run
 plan. In the comparison task, the saved answers are scored with deterministic
-checks. The checkers grade the submitted outcomes and award zero process
-points. Coverage measures the three needs in this suite's graph.
+checks. The three explicit mappings keep coverage checks offline and write the
+map and report under `results/`.
+
+On passing live sessions, the harness awards process points for unattended
+completion, completion within 240 seconds, a complete output count of up to
+8,192 tokens, and a successful read and citation of the supplied CLI reference.
+The repository audit also earns recovery points when the same audit command
+first fails on the planted missing file and succeeds after restoration. The
+instructions request separate tool calls so the log records each outcome.
+The other tasks have no planted recovery case. The speed budget uses agent
+completion as the upper bound on time to a checker-verified result. The
+initial budgets are fixed so both agents run under the same rubric.
 
 To measure agent performance through a LiteLLM route, install the Claude Code
 and Codex CLIs and set `LITELLM_KEY`, `MODEL_ENDPOINT`, `CLAUDE_MODEL` and

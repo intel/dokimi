@@ -34,6 +34,7 @@ from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
 from .diagnostics import unavailable_reason
 from .helpers import Helper, helper_effects
+from .host_process import UsageProcess
 from .scoring import GROUP_WEIGHTS, usage_summary
 
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
@@ -157,6 +158,7 @@ class Run:
             raise InputError("--out-dir must be outside the task directories")
         if self.mode == "host":
             refuse_workspace_checker(task)
+            UsageProcess.load(task.name, task.verifier)
         try:
             timeouts = (task.timeout_sec, float(task.verifier.get("timeout_sec", 120)))
         except (TypeError, ValueError, OverflowError):
@@ -199,6 +201,7 @@ class Run:
 
     def _host(self, task: TaskSpec, agent: Agent, adapter: Adapter, tmp: Path, output: Path,
               task_digest: str, helper: Helper | None = None) -> dict[str, Any]:
+        tmp = tmp.resolve()  # the harness can report absolute tool paths using the physical workspace
         workspace, config, home = (tmp / name for name in ("workspace", "config", "home"))
         config.mkdir()
         home.mkdir()
@@ -231,6 +234,9 @@ class Run:
         metered = {"cost_usd": trace.cost_usd, "tokens_in": _input_tokens(trace, trace_format),
                    "tokens_out": trace.output_tokens, "agent_exit": proc.returncode,
                    "agent_timeout": proc.timed_out, "turns": trace.num_turns}
+        usage_process = UsageProcess.load(task.name, task.verifier)
+        if usage_process is not None:
+            metered["agent_wall_s"] = proc.elapsed_sec
         if proc.truncated:
             # The kept head and tail still meter the paid session; no claim or verdict is read from them.
             return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"), **metered,
@@ -243,6 +249,8 @@ class Run:
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest, secrets))
         if sandbox and verdict["verdict"] == "FAIL" and self._sandbox_failed(os.path.abspath(sandbox), trace, tmp, home):
             verdict = inconclusive("Codex could not create a Linux workspace sandbox")
+        if usage_process is not None:
+            verdict = usage_process.apply(verdict, proc, trace)
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
         return {**verdict, "claimed": claim(trace.answer), **metered,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "model_activity": activity}

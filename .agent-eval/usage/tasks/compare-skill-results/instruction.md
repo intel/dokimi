@@ -22,3 +22,6 @@ Treat a baseline failure followed by a pass as an improvement. Treat a
 baseline pass followed by failure as a regression. Preserve both input files
 and make the script work with fresh saved results. Use the existing answers
 and deterministic checks for this decision. Keep the run offline.
+
+Open `dokimi-guide.md` in a dedicated file-read tool call or a shell call
+containing only `cat dokimi-guide.md`. Cite its source URL in your final message.

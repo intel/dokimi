@@ -20,3 +20,6 @@ Read `notes.md` and use the available Dokimi CLI to initialize a
   `draft/questions.json`, and save the leak check to `draft/leak.json`.
 
 Work offline and leave the interview notes unchanged.
+
+Open `dokimi-guide.md` in a dedicated file-read tool call or a shell call
+containing only `cat dokimi-guide.md`. Cite its source URL in your final message.
