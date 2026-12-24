@@ -57,7 +57,7 @@ For automation, add `--json` to the init command. The response lists file paths 
 
 ### Resume with a different agent
 
-From inside the workspace, use `dokimi skill status parcelbridge --root .` at any point. With `--json`, read `data.stage`, `data.blockers`, `data.next_step`, the artifact paths and any suggested commands. A successful status request can report unfinished work. It checks for unanswered questions, a recorded owner confirmation, draft text, import problems and stale questions. It recognizes saved evidence at the example pilot paths. It cannot verify a human decision, source quality, leak review or which revision produced an existing report.
+From inside the workspace, use `dokimi skill status parcelbridge --root .` at any point. With `--json`, read `data.stage`, `data.blockers`, `data.next_step`, the artifact paths and any suggested commands. A successful status request can report unfinished work. It checks for unanswered questions, a recorded owner confirmation, draft text, import problems and stale questions. It recognizes saved evidence at the example pilot paths. It cannot verify a human decision, source quality, leak review or which revision produced an existing report. Before importing or piloting, add `--readiness` to check `SKILL.md`, `evals.json` and `brief.md` for [local blockers](../features/skills.md#check-a-product-skill-before-paid-evaluation); it exits 1 when it finds any.
 
 Give the agent both the workspace and the path to the Dokimi checkout. The [product skill intake](../../data/skills/dokimi-design-evals/references/product-skill-intake.md) includes follow-up questions and an export recipe. Use this handoff after a pause.
 
