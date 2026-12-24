@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -290,7 +290,7 @@ class _Run:
                                  "draws": self.draws, "sets": [sorted(s) for s in sets]})
 
 
-def _unspent(pending: dict[MapKey, dict], rows: list[EvalRow], run: _Run, dropped: set[MapKey]) -> list[dict]:
+def _unspent(pending: dict[MapKey, dict], rows: list[EvalRow], run: _Run, dropped: Set[MapKey]) -> list[dict]:
     """The earlier paid draws this run leaves in the map: those of other inputs, and those of a row it did not finish.
 
     A row this run did finish, or paid new draws for, needs its older draws no more. Draws made for another text of

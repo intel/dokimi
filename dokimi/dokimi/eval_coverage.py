@@ -136,12 +136,12 @@ def read_evals_rows(path: Path) -> list[Any]:
 
 
 def unread_evals_notes(root: Path) -> list[str]:
-    """One line for each ``evals.json`` under ``root`` with no ``evals`` key: its rows, under any other key, are not read."""
+    """One line for each ``evals.json`` under ``root`` that has keys but no ``evals``: rows under another key are not read."""
     notes = []
     for path in _evals_files(root):
         data = json.loads(path.read_text(encoding="utf-8"))  # read_evals_rows refused an unreadable file before this
-        if "evals" not in data:
-            keys = ", ".join(sorted(map(repr, data))[:5]) or "none"
+        if data and "evals" not in data:
+            keys = ", ".join(sorted(map(repr, data))[:5])
             notes.append(f'{path} has no "evals" list (top-level keys: {keys}), so no eval was read from it')
     return notes
 
