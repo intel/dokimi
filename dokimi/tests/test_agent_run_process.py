@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,7 @@ from dokimi.agent_run.adapters import Route
 from dokimi.agent_run.host_process import UsageProcess
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.agent_run.scoring import PROCESS_POINTS
-from dokimi.artifacts import save_artifact
+from dokimi.artifacts import ArtifactValidationError, save_artifact, validate_artifact
 from dokimi.files import InputError
 from dokimi.repos.transcript import Transcript
 
@@ -43,6 +44,15 @@ def test_runner_refuses_invalid_process_configuration(tmp_path, config):
     with pytest.raises(InputError, match="verifier.usage_process"):
         run.validate()
     assert not run.output.exists()
+
+
+@pytest.mark.parametrize("value", [-1, "240", None])
+def test_agent_run_schema_rejects_invalid_agent_wall_time(value):
+    fixture = Path(__file__).parent / "fixtures" / "artifacts" / "agent_run.v1.json"
+    data = json.loads(fixture.read_text(encoding="utf-8"))
+    data["sessions"][0]["agent_wall_s"] = value
+    with pytest.raises(ArtifactValidationError, match="agent_wall_s"):
+        validate_artifact("agent_run", data)
 
 
 @pytest.mark.parametrize("retry_changes", [
