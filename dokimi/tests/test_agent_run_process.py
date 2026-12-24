@@ -7,11 +7,14 @@ from dataclasses import replace
 
 import pytest
 
+from dokimi import process
 from dokimi.agent_run.adapters import Route
+from dokimi.agent_run.host_process import UsageProcess
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.agent_run.scoring import PROCESS_POINTS
 from dokimi.artifacts import save_artifact
 from dokimi.files import InputError
+from dokimi.repos.transcript import Transcript
 
 from tests._agent_run_fixtures import _done, _task
 from tests._agent_run_fixtures import _posix_agent_launch as _posix_agent_launch
@@ -28,7 +31,8 @@ def _observed_process():
 
 @pytest.mark.parametrize("config", [
     None, {}, {"max_seconds": False}, {"max_seconds": float("nan")},
-    {"max_output_tokens": -1}, {"docs_file": 3}, {"docs_url": ""}, {"recovery_command": ""},
+    {"max_seconds": "240"}, {"max_seconds": 0}, {"max_output_tokens": -1}, {"max_output_tokens": 0},
+    {"docs_file": 3}, {"docs_url": ""}, {"recovery_command": ""},
 ])
 def test_runner_refuses_invalid_process_configuration(tmp_path, config):
     task = _task(tmp_path / "task")
@@ -37,6 +41,21 @@ def test_runner_refuses_invalid_process_configuration(tmp_path, config):
     with pytest.raises(InputError, match="verifier.usage_process"):
         run.validate()
     assert not run.output.exists()
+
+
+@pytest.mark.parametrize("retry_changes", [
+    {"kind": "read"}, {"denied": True}, {"rc": 1}, {"text": "python audit.py something-else"},
+])
+def test_process_checks_completed_commands_before_awarding_recovery(retry_changes):
+    rule = UsageProcess.load("audit", {"usage_process": {
+        **_observed_process(), "max_seconds": 1.5, "max_output_tokens": 1,
+    }})
+    assert rule is not None
+    completed = replace(process.Completed(("claude",), 0, b"", b""), elapsed_sec=1)
+    failed = {"kind": "command", "text": "python audit.py scratch", "rc": 1}
+    trace = Transcript(events=[failed, {**failed, "rc": 0, **retry_changes}], is_error=True, output_tokens=1)
+    row = rule.apply({"verdict": "PASS", "result_points": 50}, completed, trace)
+    assert row["process_points"] == {**dict.fromkeys(PROCESS_POINTS, 0), "speed": 10, "efficiency": 10}
 
 
 @pytest.mark.parametrize(("case", "expected"), [
