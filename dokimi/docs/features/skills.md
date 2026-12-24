@@ -212,9 +212,16 @@ Run the existing skill/catalog validation before paid evaluation; structural war
 
 ## Check a product skill before paid evaluation
 
-Use the offline readiness helper in a Dokimi source checkout to review a draft
-before sending eval prompts to a model. After running `make dev` from the
-checkout root, run this from the `dokimi/` project directory.
+Run the offline readiness check to review a draft before sending eval prompts
+to a model. It exits 0 when it finds no local blockers, or 1 with findings on
+stderr. A `--root` it cannot open is an input error (exit 2).
+
+```bash
+dokimi skill status widget-export --root /path/to/workspace --readiness
+```
+
+In a Dokimi source checkout, the same check is a script. After running
+`make dev` from the checkout root, run this from the `dokimi/` project directory.
 
 ```bash
 ../.venv/bin/python scripts/check_skill_readiness.py /path/to/workspace widget-export
