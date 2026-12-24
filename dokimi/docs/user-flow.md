@@ -309,10 +309,22 @@ requirement and makes the product unsuitable as stated.
 
 ### Replay external reviews of standalone questions
 
-Use a `visibility_questions.v1` file with `product`, `locale`, and a
-`questions` array of objects containing `id`, `text`, and optional
-`evidence_ids` and `negative_control`. The optional `evidence` array
-contains objects with `id`, `text`, and optional `source` and `version`.
+Save the questions as JSON with this structure.
+
+```json
+{
+  "schema_version": "visibility_questions.v1",
+  "product": "demo",
+  "locale": "en-US",
+  "questions": [
+    {"id": "q0", "text": "Who offers leak detection today?"}
+  ]
+}
+```
+
+A question can also have `evidence_ids` and `negative_control`. The optional
+`evidence` array contains objects with `id`, `text`, and optional `source`
+and `version`.
 A question with no cited evidence has unknown grounding. A question with no
 control has no control verdict. These reviews have no executable usage trials.
 
