@@ -171,7 +171,7 @@ class SpendCap(Spend):
     #: What the refusal suggests besides a higher ``--max-usd``: the leaf's own flags, if it has any.
     measure_less: str = "measure less"
     started_calls: int = field(default=0, init=False)
-    #: The list-price estimates of the calls in flight: a call's estimate is held until it finishes.
+    #: List-price estimates for calls in flight and unresolved interrupted calls.
     _reserved_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
     _spent_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
     _reserved_unpriced_calls: int = field(default=0, init=False, repr=False)
@@ -233,7 +233,7 @@ class SpendCap(Spend):
                 return
             # Convert estimates before adding them so decimal-dollar equality stays admissible.
             estimate = Decimal(str(reserve_usd)) if reserve_usd > 0 and self.limit_usd is not None else Decimal(0)
-            if self.limit_usd is not None and (
+            if (estimate or self._reserved_usd) and self.limit_usd is not None and (
                     self._settled_usd() + self._reserved_usd + estimate > Decimal(str(self.limit_usd))):
                 raise SpendCapReached(
                     f"spend cap would be passed: ${self.spent_usd:.2f} spent and ${self.reserved_usd:.2f} "

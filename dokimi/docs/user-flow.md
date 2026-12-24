@@ -452,11 +452,13 @@ against the call cap. A priced reservation from an interrupted attempt
 reduces the remaining USD budget while its actual charge stays unknown.
 Older checkpoints without saved estimates use the current list-price
 reservation. Failed and interrupted attempts can be tried again when the
-budget permits. Only valid verdicts are reused. The private checkpoint is sensitive
-because it keeps judge explanations for control repair after resume. The checkpoint fingerprints intent IDs
-and omits raw prompts and provider error text. To recover explanations
-omitted by an older checkpoint, rerun the review in a new directory. Use
-a different directory after inputs or settings change.
+budget permits. Only valid verdicts are reused. The private checkpoint
+keeps judge explanations for control repair after resume. These
+explanations may quote sensitive inputs. The checkpoint fingerprints
+intent IDs and omits the raw request and provider error records. To
+recover explanations omitted by an older checkpoint, rerun the review
+in a new directory. Use a different directory after inputs or settings
+change.
 
 With a second judge, `--judge-fraction` and `--judge-seed` select a
 deterministic subset by seeded ranking of stable IDs, rounding the number
