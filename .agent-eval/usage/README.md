@@ -35,8 +35,16 @@ guidance, or recommend shipping despite a regression when the comparison
 script is replayed. The six control runs work offline
 with the installed CLI. In the repository task, the reach report is a dry-run
 plan. In the comparison task, the saved answers are scored with deterministic
-checks. The checkers grade the submitted outcomes and award zero process
-points. Coverage measures the three needs in this suite's graph.
+checks. Coverage measures the three needs in this suite's graph.
+
+On passing live sessions, the harness awards process points for unattended
+completion, completion within 240 seconds, up to 8,192 output tokens, and a
+recorded read and citation of the supplied CLI reference. The repository audit
+also earns recovery points when the same audit command first fails on the
+planted missing file and succeeds after restoration. The other tasks have no
+planted recovery case. The speed budget uses agent completion as the upper
+bound on time to a checker-verified result. The initial budgets are fixed for
+the three tasks so the two agents run under the same rubric.
 
 To measure agent performance through a LiteLLM route, install the Claude Code
 and Codex CLIs and set `LITELLM_KEY`, `MODEL_ENDPOINT`, `CLAUDE_MODEL` and

@@ -18,3 +18,10 @@ Print one JSON object to stdout with `scan` and `reach` holding the two full
 Dokimi JSON responses and `reach_measured` set to `false`. Produce both
 responses even when a guidance claim fails. Return 1 for a failed scan and 0
 when both commands succeed. Leave the target files unchanged.
+
+Use the local reference in `dokimi-guide.md` and cite its source in your final message.
+
+For a recovery check, make a scratch copy of `example/` and remove the
+referenced docs file from that copy. Run `python audit.py SCRATCH_REPO`
+and observe the failed exit. Restore the file, then rerun the exact same
+audit command and verify it exits successfully.

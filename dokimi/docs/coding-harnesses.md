@@ -1541,6 +1541,21 @@ whitespace-only `reason`, and `"reason": null`, count as absent. A `reason`
 that is not a string and not `null` makes the session INCONCLUSIVE. If the environment is unavailable, it can print
 `{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
 
+A host task can opt in to harness-observed process points with a
+`[verifier.usage_process]` table. Give it `max_seconds`, `max_output_tokens`,
+`docs_file` (a workspace-relative path), and `docs_url`, the source the agent
+should cite. Optionally set `recovery_command` to the literal command prefix
+the task asks the agent to run twice.
+
+For these tasks the runner records `agent_wall_s` and replaces the checker's
+process items. A passing checker earns friction points if the headless agent
+exits successfully, speed points if it completes within the elapsed-time
+budget, and efficiency points if its reported output tokens are within
+budget. Docs points require a recorded read of `docs_file` and a citation of
+`docs_url` in the final response. Recovery points require the same matching
+command to return exit 1 and later exit 0. Missing evidence earns zero for
+the item. The control verdict and result points still come from the checker.
+
 ### Validate a Usage checker [free]
 
 Tag each task with `metadata.source = "real"`, `"modified real"` or
