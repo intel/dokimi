@@ -8,7 +8,8 @@ over the deltas not within their tie width of 0 (:data:`EPS`, or :func:`tie_widt
 :func:`min_sign_flip_p` is the floor it cannot go below over k changed deltas, ``2 / 2**k`` exact.
 
 ``p(theta)`` is the two-sided sign-flip p of the shifted deltas ``d - theta`` over every delta, as
-:func:`sign_flip_p` computes it on them (that one adds the deltas as exact integers; this one, below, in floats where the shifted deltas span 40 binary orders or fewer, and as exact integers above that, so its p can differ from that one's by float rounding in the float path): a shifted delta within the tie width of its pair (:func:`tie_widths`, kept
+:func:`sign_flip_p` computes it on them (that one adds the deltas as exact integers; this one uses floats unless
+the shifted deltas span over 40 binary orders or the rounding allowance reaches the tie width during enumeration): a shifted delta within the tie width of its pair (:func:`tie_widths`, kept
 from the original deltas) of 0 is a tie, so a delta tied at 0 counts again once ``theta`` moves off 0. Exact, a sign
 pattern counts when its sum falls short of the observed one by at most the rounding error of adding the deltas summed (:func:`_sum_slack`; :data:`EPS` at most, and no more than the
 largest tie width among them),
@@ -155,9 +156,11 @@ def _observed(ints: list[int], cap: int) -> int:
     return abs(sum(ints)) - min(cap, (len(ints) * sum(map(abs, ints))) >> 52)
 
 
-def _enumerated_p(d: list[float], cap_eps: float) -> float:
-    """The exact p over every sign pattern of ``d``, whose sums are integers: a small delta is not lost against a large one."""
-    ints, cap = _as_integers(d, cap_eps)
+def _enumerated_p(d: list[float], cap_eps: float, theta: float = 0.0) -> float:
+    """Subtract the shift and sum each sign pattern in integer units so even a shift below one ulp survives."""
+    ints, cap = _as_integers([*d, theta], cap_eps)
+    shift = ints.pop()
+    ints = [value - shift for value in ints]
     observed = _observed(ints, cap)
     sums = [0]
     for x in ints:
@@ -220,13 +223,14 @@ def _draws(seed: int, changed: int, n: int, n_resamples: int) -> np.ndarray:
 
 
 class ShiftTest:
-    """The sign-flip p of ``deltas - theta`` over every delta at any ``theta``, unrounded; at 0 it is
-    :func:`sign_flip_p` of ``deltas``, Monte Carlo draws included, up to rounding. From deltas of about 1e6
-    on, a sign pattern whose sum ties the observed one in exact arithmetic (magnitudes that repeat, such as 1e9 + 0.1)
-    can round to one side of it in the product and to the other in the exact sums of :func:`sign_flip_p`, so ``p(0)`` can differ there: the
-    row's own p, not ``p(0)``, places 0 (:func:`sign_flip_interval`). Up to :data:`EXACT_MAX` shifted deltas that span more than
-    40 binary orders of magnitude are summed exactly too, as floats lose the small ones there; so are the Monte Carlo
-    resamples of more of them (:func:`_exact_hits`), whose p then follows :func:`sign_flip_p`'s integer sums."""
+    """The sign-flip p of ``deltas - theta`` over every delta, unrounded.
+
+    When summation error can exceed the tie width, enumerate with exact integer shifts and sums:
+    subtracting a small shift from a large delta in floats can erase the shift before summing.
+    A spread over 40 binary orders also calls for exact sums, including Monte Carlo resamples
+    (:func:`_exact_hits`). Monte Carlo draws still depend on input order. The row's own p places
+    zero in the interval (:func:`sign_flip_interval`).
+    """
 
     def __init__(self, deltas: list[float], seed: int = 0, n_resamples: int = N_RESAMPLES, *,
                  eps: float | Sequence[float] = EPS) -> None:
@@ -250,9 +254,10 @@ class ShiftTest:
         if not moved.size:
             return None
         spread = math.frexp(float(np.abs(moved).max()))[1] - math.frexp(float(np.abs(moved).min()))[1]  # in binary orders
-        if moved.size <= EXACT_MAX and spread > 40:
-            return _enumerated_p(moved.tolist(), float(self.widths[~tied].max()))  # floats lose the small deltas
-        eps = _sum_slack(moved.tolist(), float(self.widths[~tied].max()))
+        cap = float(self.widths[~tied].max())
+        eps = _sum_slack(moved.tolist(), cap)
+        if moved.size <= EXACT_MAX and (spread > 40 or eps == cap):
+            return _enumerated_p(self.d[~tied].tolist(), cap, theta)
         observed = abs(math.fsum(moved.tolist()))  # exactly rounded: sum() rounds differently before 3.12
         if moved.size <= EXACT_MAX:
             sums = np.abs(_patterns(moved.size) @ moved)  # rows 0 and -1: the observed signs and their mirror
@@ -260,7 +265,7 @@ class ShiftTest:
             return int(np.count_nonzero(sums >= least - eps)) / 2 ** moved.size
         signs = _draws(self.seed, self.changed, self.d.size, self.n_resamples)
         if spread > 40:  # floats lose the small deltas: count the resamples on exact integer sums
-            return (_exact_hits(signs[:, ~tied], x[~tied].tolist(), float(self.widths[~tied].max())) + 1) / (self.n_resamples + 1)
+            return (_exact_hits(signs[:, ~tied], x[~tied].tolist(), cap) + 1) / (self.n_resamples + 1)
         return (int(np.count_nonzero(np.abs(signs @ x) >= observed - eps)) + 1) / (self.n_resamples + 1)
 
 
