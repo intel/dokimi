@@ -435,15 +435,18 @@ Both `visibility review` and `visibility review-questions` support
 Dry-run shows the planned and remaining calls, largest request in bytes,
 token estimates and route pricing. A USD budget requires priced routes. Its
 reservation uses a conservative prompt estimate and an output ceiling, and
-settles against spend reported by the provider. An unknown charge stops a
+settles against spend reported by the provider. An unknown settled charge stops a
 currency-capped run. A call cap also works for unpriced routes. It counts
 each request Dokimi issues. CLI backends manage their own internal requests.
 
 Use a new `--checkpoint` directory for the first invocation, then repeat
 the same inputs and add `--resume`. The checkpoint binds the content,
-rubric, model routes and sampling settings, and charges prior reservations
-against the cap even if their spend is unknown. Failed and interrupted
-attempts can be tried again when the budget permits. Only valid verdicts are
+rubric, model routes and sampling settings. Each prior attempt counts
+against the call cap. A priced reservation from an interrupted attempt
+reduces the remaining USD budget while its actual charge stays unknown.
+Older checkpoints without saved estimates use the current list-price
+reservation. Failed and interrupted attempts can be tried again when the
+budget permits. Only valid verdicts are
 reused. The checkpoint fingerprints intent IDs and omits explanations and
 provider error text. Use a different directory to start a new run after
 inputs or settings change.

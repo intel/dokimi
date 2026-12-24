@@ -174,6 +174,7 @@ class SpendCap(Spend):
     #: The list-price estimates of the calls in flight: a call's estimate is held until it finishes.
     _reserved_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
     _spent_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
+    _reserved_unpriced_calls: int = field(default=0, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
@@ -186,6 +187,7 @@ class SpendCap(Spend):
         self.started_calls = calls
         self._reserved_usd = Decimal(0)
         self._spent_usd = Decimal(str(spent_usd))
+        self._reserved_unpriced_calls = 0
         self._lock = threading.Lock()
 
     def _add_cost(self, cost: float) -> None:
@@ -195,6 +197,15 @@ class SpendCap(Spend):
     def _settled_usd(self) -> Decimal:
         # Keep the float field available to callers, including callers who set it directly.
         return self._spent_usd if self.spent_usd == float(self._spent_usd) else Decimal(str(self.spent_usd))
+
+    def restore_interrupted(self, reserve_usd: float | None) -> None:
+        """Count an interrupted request, holding its estimate for the rest of this run."""
+        with self._lock:
+            self.add_call(None)
+            self.started_calls += 1
+            if reserve_usd is not None:
+                self._reserved_usd += Decimal(str(reserve_usd))
+                self._reserved_unpriced_calls += 1
 
     def before_call(self, model: str, *, reserve: bool = True, reserve_usd: float = 0.0) -> None:
         """Refuse a call the limits forbid; with ``reserve`` (the default) take its call slot too.
@@ -206,7 +217,7 @@ class SpendCap(Spend):
         """
         with self._lock:
             # An unpriced call stops every worker, not just the one whose call raised.
-            if self.limit_usd is not None and self.unpriced_calls:
+            if self.limit_usd is not None and self.unpriced_calls > self._reserved_unpriced_calls:
                 raise SpendCapReached(
                     f"the run stopped on a call with no known price; not calling {model}. "
                     "Cap it with --max-calls, or drop --max-usd to run unmetered",
@@ -222,7 +233,7 @@ class SpendCap(Spend):
                 return
             # Convert estimates before adding them so decimal-dollar equality stays admissible.
             estimate = Decimal(str(reserve_usd)) if reserve_usd > 0 and self.limit_usd is not None else Decimal(0)
-            if estimate and self.limit_usd is not None and (
+            if self.limit_usd is not None and (
                     self._settled_usd() + self._reserved_usd + estimate > Decimal(str(self.limit_usd))):
                 raise SpendCapReached(
                     f"spend cap would be passed: ${self.spent_usd:.2f} spent and ${self.reserved_usd:.2f} "

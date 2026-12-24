@@ -217,6 +217,36 @@ def test_interrupted_reservation_is_charged_to_call_cap(review_inputs, tmp_path,
     assert summary['data']['review_run']['unknown_cost_calls'] == 1
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+def test_interrupted_reservation_can_resume_with_remaining_usd(
+        legacy, review_inputs, tmp_path, monkeypatch, capsys):
+    out, checkpoint = tmp_path / 'out.json', tmp_path / 'private'
+    options = ['--checkpoint', checkpoint]
+    with llm.use_adapter(llm.FakeAdapter(KeyboardInterrupt())):
+        with pytest.raises(KeyboardInterrupt):
+            review_cli(monkeypatch, review_inputs, out, *options, '--max-usd', .04)
+    journal_path = checkpoint / 'review-checkpoint.json'
+    journal = json.loads(journal_path.read_text())
+    if legacy:
+        journal['attempts'][0].pop('reserved_usd', None)
+        journal_path.write_text(json.dumps(journal), encoding='utf-8')
+    else:
+        # The preceding attempt keeps its original reservation if the price changes.
+        monkeypatch.setattr(visibility_review_run, 'list_cost_usd', lambda *_: .015)
+
+    adapter = fake_responder()
+    with llm.use_adapter(adapter):
+        assert review_cli(monkeypatch, review_inputs, out, *options, '--resume', '--max-usd', .03) == 3
+        assert adapter.requests == []
+        blocked = json.loads(capsys.readouterr().out)
+        assert 'reached its currency cap' in blocked['limits'][0]['text']
+        assert review_cli(monkeypatch, review_inputs, out, *options, '--resume', '--max-usd', .04) == 3
+        assert len(adapter.requests) == 1
+    resumed = json.loads(capsys.readouterr().out)
+    assert resumed['cost']['calls'] == 2 and resumed['cost']['spent_usd'] == .01
+    assert not resumed['cost']['priced'] and resumed['data']['review_run']['unknown_cost_calls'] == 1
+
+
 @pytest.mark.parametrize('question_review', [False, True])
 def test_settlement_write_failure_reports_paid_attempt(
         question_review, review_inputs, question_inputs, tmp_path, monkeypatch, capsys):

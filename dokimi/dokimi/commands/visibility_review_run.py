@@ -121,21 +121,22 @@ def _plan(args: argparse.Namespace, trials: list[Trial], inputs: ReviewInputs) -
         'selection': [_SELECTION, fraction, seed, sorted(selected)],
     })
     attempts = []
+    price_attempts = args.dry_run or args.max_usd is not None or args.checkpoint is not None
     for trial in trials:
         key, prompt, _ = trial
         size = len(prompt.encode('utf-8', errors='strict'))
         # Reserve at one token per UTF-8 byte plus message framing on a currency-capped run.
         tokens = size + 128
         for slot in range(2 if key in selected else 1):
-            price = routes[slot].price(tokens) if args.dry_run or args.max_usd is not None else None
+            price = routes[slot].price(tokens) if price_attempts else None
             attempts.append(Attempt(trial, slot, fingerprint([identity, key, slot]), tokens, size, price))
     intent_ids = {fingerprint([identity, intent['id']]): intent['id'] for intent in inputs[1]['intents']}
     return ReviewPlan(trials, routes, selected, seed, identity, intent_ids, attempts)
 
 
 def _restore_attempt(row: dict[str, Any], attempt: Attempt, plan: ReviewPlan) -> dict[str, Any] | None:
-    cost = row['cost_usd']
-    if cost is not None and not math.isfinite(cost):
+    costs = (row['cost_usd'], row.get('reserved_usd'))
+    if any(cost is not None and not math.isfinite(cost) for cost in costs):
         raise ValueError('Non-finite cost')
     if row['status'] != 'complete':
         return None
@@ -192,11 +193,19 @@ def _attempt(client: LLM, trial: Trial) -> tuple[dict[str, Any], UsageRecord | N
         return {'error': 'malformed_verdict'}, response.usage
 
 
+def _restore_spend(budget: SpendCap, plan: ReviewPlan, records: list[dict[str, Any]]) -> None:
+    prices = {attempt.key: attempt.price for attempt in plan.attempts}
+    for row in records:
+        if row['status'] == 'reserved':
+            budget.restore_interrupted(row.get('reserved_usd', prices[row['key']]))
+        else:
+            budget.add_call(UsageRecord(cost_usd=row['cost_usd']))
+    budget.started_calls = budget.calls
+
+
 def _run(budget: SpendCap, plan: ReviewPlan, target: Path | None,
          records: list[dict[str, Any]], completed: dict[str, dict[str, Any]]) -> ReviewResult:
-    for prior_attempt in records:
-        budget.add_call(UsageRecord(cost_usd=prior_attempt['cost_usd']))
-    budget.started_calls = budget.calls
+    _restore_spend(budget, plan, records)
     clients: dict[int, LLM] = {}
     outcomes = {
         row['key']: {'error': row['status'] if row['status'] != 'reserved' else 'interrupted'}
@@ -216,7 +225,8 @@ def _run(budget: SpendCap, plan: ReviewPlan, target: Path | None,
         if attempt.slot not in clients:
             clients[attempt.slot] = LLM(route.model, provider=route.provider, max_retries=0,
                                         max_tokens=_MAX_TOKENS, disable_transport_retries=True)
-        row: dict[str, Any] = {'key': attempt.key, 'status': 'reserved', 'cost_usd': None, 'verdict': None}
+        row: dict[str, Any] = {'key': attempt.key, 'status': 'reserved', 'reserved_usd': attempt.price,
+                               'cost_usd': None, 'verdict': None}
         records.append(row)
         _persist(target, plan, records)
         verdict, usage = _attempt(clients[attempt.slot], attempt.trial)

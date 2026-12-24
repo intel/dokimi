@@ -28,6 +28,13 @@
               "malformed_verdict"
             ]
           },
+          "reserved_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
           "cost_usd": {
             "type": [
               "number",
