@@ -254,14 +254,14 @@ def cmd_skill_status(args: argparse.Namespace) -> None:
     validate_name(name)
     if str(root).startswith("-"):
         root = root.absolute()
-    if args.readiness:
-        _run_readiness(root, name)
-        return
     try:
         with os.scandir(root):
             pass
     except OSError as exc:
         raise InputError(f"Cannot open workspace at {root}. Check --root. {exc}") from exc
+    if args.readiness:
+        _run_readiness(root, name)
+        return
     paths = _workspace_paths(root, name)
     progress = _progress(name, root, paths)
     artifacts = {key: str(path) for key, path in paths.items()}

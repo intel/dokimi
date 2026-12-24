@@ -204,6 +204,13 @@ def test_status_refuses_non_workspace_directory(tmp_path):
     assert json.loads(result.stdout)["error"]["code"] == "input"
 
 
+def test_readiness_refuses_non_workspace_directory(tmp_path):
+    # docs/faq.md keeps exit 1 for readiness blockers; a mistyped --root is an input error.
+    result = run_main(["skill", "status", _NAME, "--root", "missing", "--readiness"], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "Check --root" in result.stderr
+
+
 def test_status_does_not_suggest_import_over_a_questions_symlink(workspace):
     _finish_interview(workspace)
     _draft(workspace)
