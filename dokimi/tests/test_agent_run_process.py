@@ -44,7 +44,7 @@ def test_runner_refuses_invalid_process_configuration(tmp_path, config):
 
 
 @pytest.mark.parametrize("retry_changes", [
-    {"kind": "read"}, {"denied": True}, {"rc": 1}, {"text": "python audit.py something-else"},
+    {"kind": "read"}, {"denied": True}, {"rc": 1}, {"rc": None}, {"text": "python audit.py something-else"},
 ])
 def test_process_checks_completed_commands_before_awarding_recovery(retry_changes):
     rule = UsageProcess.load("audit", {"usage_process": {
@@ -53,7 +53,8 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
     assert rule is not None
     completed = replace(process.Completed(("claude",), 0, b"", b""), elapsed_sec=1)
     failed = {"kind": "command", "text": "python audit.py scratch", "rc": 1}
-    trace = Transcript(events=[failed, {**failed, "rc": 0, **retry_changes}], is_error=True, output_tokens=1)
+    trace = Transcript(events=[failed, {**failed, "rc": 0, **retry_changes}], is_error=True, output_tokens=1,
+                       output_tokens_complete=True)
     row = rule.apply({"verdict": "PASS", "result_points": 50}, completed, trace)
     assert row["process_points"] == {**dict.fromkeys(PROCESS_POINTS, 0), "speed": 10, "efficiency": 10}
 
@@ -61,11 +62,20 @@ def test_process_checks_completed_commands_before_awarding_recovery(retry_change
 @pytest.mark.parametrize(("case", "expected"), [
     ("pass", PROCESS_POINTS),
     ("claude", PROCESS_POINTS),
+    ("dot-path", PROCESS_POINTS),
     ("slow", {**PROCESS_POINTS, "speed": 0}),
     ("expensive", {**PROCESS_POINTS, "efficiency": 0}),
     ("missing-usage", {**PROCESS_POINTS, "efficiency": 0}),
+    ("partial-usage", {**PROCESS_POINTS, "efficiency": 0}),
+    ("unfinished-turn", {**PROCESS_POINTS, "efficiency": 0}),
+    ("partial-claude-usage", {**PROCESS_POINTS, "efficiency": 0}),
     ("missing-citation", {**PROCESS_POINTS, "docs": 0}),
     ("failed-read", {**PROCESS_POINTS, "docs": 0}),
+    ("unfinished-read", {**PROCESS_POINTS, "docs": 0}),
+    ("unfinished-claude-read", {**PROCESS_POINTS, "docs": 0}),
+    ("failed-bash-read", {**PROCESS_POINTS, "docs": 0}),
+    ("exact-recovery-command", PROCESS_POINTS),
+    ("different-failure-code", PROCESS_POINTS),
     ("wrong-retry", {**PROCESS_POINTS, "recovery": 0}),
     ("no-recovery-policy", {**PROCESS_POINTS, "recovery": 0}),
     ("bad-exit", {**PROCESS_POINTS, "friction": 0, "speed": 0}),
@@ -78,6 +88,10 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
     config = _observed_process()
     if case == "no-recovery-policy":
         del config["recovery_command"]
+    if case == "dot-path":
+        config["docs_file"] = "./guide.md"
+    if case == "exact-recovery-command":
+        config["recovery_command"] = "python audit.py scratch"
     task.verifier["usage_process"] = config
 
     def command(text, rc):
@@ -89,27 +103,34 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
             return _done(argv)
         if argv[0] == "claude":
             records = []
+            read = ("Bash", {"command": "cat guide.md; false"}, True) if case == "failed-bash-read" else (
+                "Read", {"file_path": "guide.md"}, False)
             for identifier, tool, args, error in (
-                ("read", "Read", {"file_path": "guide.md"}, False),
+                ("read", *read),
                 ("fail", "Bash", {"command": "python audit.py scratch"}, True),
                 ("retry", "Bash", {"command": "python audit.py scratch"}, False),
             ):
-                records.extend((
-                    {"type": "assistant", "message": {"content": [
-                        {"type": "tool_use", "id": identifier, "name": tool, "input": args},
-                    ]}},
-                    {"type": "user", "message": {"content": [
+                records.append({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": identifier, "name": tool, "input": args},
+                ]}})
+                if identifier != "read" or case != "unfinished-claude-read":
+                    records.append({"type": "user", "message": {"content": [
                         {"type": "tool_result", "tool_use_id": identifier, "content": "output", "is_error": error},
-                    ]}},
-                ))
-            records.append({"type": "result", "result": config["docs_url"] + "\nDONE", "usage": {"output_tokens": 500}})
+                    ]}})
+            result = {"type": "result", "result": config["docs_url"] + "\nDONE", "usage": {"output_tokens": 500}}
+            if case == "partial-claude-usage":
+                result["modelUsage"] = {"main": {"outputTokens": 500}, "helper": {"inputTokens": 200}}
+            records.append(result)
             return replace(_done(argv, *records), elapsed_sec=240)
         if argv[0] == "codex":
             citation = "" if case == "missing-citation" else config["docs_url"]
             retry = "other" if case == "wrong-retry" else "scratch"
+            read = command("cat guide.md", int(case == "failed-read"))
+            if case == "unfinished-read":
+                read = {"type": "item.started", "item": {"type": "command_execution", "command": "cat guide.md"}}
             records = [
-                command("cat guide.md", int(case == "failed-read")),
-                command("python audit.py scratch", 1),
+                read,
+                command("python audit.py scratch", 2 if case == "different-failure-code" else 1),
                 command(f"python audit.py {retry}", 0),
                 {"type": "item.completed", "item": {"type": "agent_message", "text": f"{citation}\nDONE"}},
             ]
@@ -117,6 +138,10 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
                 records.append({"type": "turn.completed", "usage": {
                     "input_tokens": 10, "output_tokens": 8193 if case == "expensive" else 8192,
                 }})
+            if case == "partial-usage":
+                records.append({"type": "turn.completed", "usage": {"input_tokens": 10}})
+            if case == "unfinished-turn":
+                records.append({"type": "turn.started"})
             return replace(_done(argv, *records, rc=int(case == "bad-exit")),
                            elapsed_sec=241 if case == "slow" else 240)
         if case == "inconclusive":
@@ -125,7 +150,7 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
                            "no_hallucination": True, "process": dict.fromkeys(PROCESS_POINTS, 0)})
 
     output = tmp_path / "runs"
-    agent = "claude-code" if case == "claude" else "codex"
+    agent = "claude-code" if "claude" in case or case == "failed-bash-read" else "codex"
     run = Run([task], [Agent(agent, "m")], Route("litellm", None, None), "host", 1, output, runner=execute)
     data = save_artifact("agent_run", run.execute(), output / "agent-run.json")
     row, = data["sessions"]

@@ -57,7 +57,7 @@ from dokimi.measure import is_finite
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
 from .turn_events import claude_events, usage_remainder
-from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path
+from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path, shown_read
 
 TRACE_FORMATS = ("claude-stream-json", "codex-json", "copilot-json", "text")
 
@@ -140,6 +140,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
         except (AttributeError, TypeError) as exc:  # valid JSON of an unexpected shape
             out.dropped_lines += 1
             out.errors.append(f"line {n}: unexpected shape ({exc})")
+    out.completed_read_paths.update(e["path"] for e in out.events if shown_read(e) and e.get("rc") == 0 and e.get("path"))
     _walk_bash(out, stream)
     _settle_bash(out, stream.bash.values())
     _settle_grep(out, stream)
@@ -150,6 +151,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
     if out.usage_scope:  # the result's totals, closed against the turns of the same scope
         from dokimi.harnesses.claude_json import reported_counts
         reported = reported_counts(out.final_record or {})
+        out.output_tokens_complete = "output" in reported
         totals = {"input": out.input_tokens, "output": out.output_tokens,
                   "cache_read": out.cache_read_tokens, "cache_write": out.cache_write_tokens}
         totals = {field: total if field in reported else None for field, total in totals.items()}  # an omitted total is unknown
@@ -242,7 +244,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
       ``cd``: :func:`~dokimi.repos.cli_traces._failed_read`) drops its reads;
     - after a call that was not denied and may have moved its shell, only absolute reads are known, in
       every agent: a subagent may share the parent's shell;
-    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``).
+    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``). Only a
+      successful call's reads are recorded as confirmed for strict scoring.
 
     ``out.unknown_reads`` counts the relative reads of the calls neither denied nor failed as above whose directory
     was not known: dropped after a move, or after a directory change in the call that the walker could not follow
@@ -264,6 +267,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
                 out.unknown_reads += not failed  # dropped as its directory was not known, not as it failed
             elif call.result:
                 read["rc"] = 0
+                if call.result == "ok":
+                    out.completed_read_paths.add(read["path"])
         moved |= call.moves and call.result != "denied"
     if dropped:
         out.events[:] = [e for e in out.events if id(e) not in dropped]

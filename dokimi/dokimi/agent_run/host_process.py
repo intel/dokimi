@@ -11,6 +11,7 @@ from typing import Any
 
 from dokimi.files import InputError
 from dokimi.process import Completed
+from dokimi.repos.event_format import followed_path
 from dokimi.repos.transcript import Transcript
 
 from .scoring import PROCESS_POINTS
@@ -42,7 +43,7 @@ class UsageProcess:
         for key, value in (("docs_file", docs_file), ("docs_url", docs_url), ("recovery_command", recovery)):
             if key in config and (not isinstance(value, str) or not value.strip()):
                 raise InputError(f"{message}.{key} needs a nonempty string")
-        return cls(seconds, tokens, docs_file, docs_url, recovery)
+        return cls(seconds, tokens, followed_path(docs_file), docs_url, recovery)
 
     def apply(self, verdict: dict[str, Any], process: Completed, trace: Transcript) -> dict[str, Any]:
         if verdict["verdict"] == "INCONCLUSIVE":
@@ -52,9 +53,10 @@ class UsageProcess:
             observed = {
                 "friction": process.ok and not trace.is_error,
                 "speed": process.ok and 0 < process.elapsed_sec <= self.max_seconds,
-                "efficiency": trace.output_tokens is not None and 0 < trace.output_tokens <= self.max_output_tokens,
+                "efficiency": (trace.output_tokens_complete and trace.output_tokens is not None
+                               and 0 < trace.output_tokens <= self.max_output_tokens),
                 "recovery": self.recovery_command is not None and _recovered(trace, self.recovery_command),
-                "docs": self.docs_file in trace.reads() and self.docs_url in trace.answer,
+                "docs": self.docs_file in trace.reads(require_success=True) and self.docs_url in trace.answer,
             }
             points = {key: PROCESS_POINTS[key] if earned else 0 for key, earned in observed.items()}
         return {**verdict, "process_points": points, "points": verdict["result_points"] + sum(points.values())}
@@ -64,11 +66,14 @@ def _recovered(trace: Transcript, command: str) -> bool:
     failed: set[str] = set()
     for event in trace.events:
         text = event.get("text", "").strip()
-        if event.get("kind") != "command" or event.get("denied") or not text.startswith(command + " "):
+        if (event.get("kind") != "command" or event.get("denied")
+                or not (text == command or text.startswith(command + " "))):
             continue
         code = event.get("rc")
+        if type(code) is not int:
+            continue
         if code == 0 and text in failed:
             return True
-        if code == 1:
+        if code != 0:
             failed.add(text)
     return False

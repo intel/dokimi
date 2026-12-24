@@ -43,11 +43,11 @@ checks. The three explicit mappings keep coverage checks offline and write the
 map and report under `results/`.
 
 On passing live sessions, the harness awards process points for unattended
-completion, completion within 240 seconds, up to 8,192 output tokens, and a
-recorded read and citation of the supplied CLI reference. The repository audit
-also earns recovery points when the same audit command first fails on the
-planted missing file and succeeds after restoration. The task instructions
-request separate tool calls so the log records each read or exit status.
+completion, completion within 240 seconds, a complete output count of up to
+8,192 tokens, and a successful read and citation of the supplied CLI reference.
+The repository audit also earns recovery points when the same audit command
+first fails on the planted missing file and succeeds after restoration. The
+instructions request separate tool calls so the log records each outcome.
 The other tasks have no planted recovery case. The speed budget uses agent
 completion as the upper bound on time to a checker-verified result. The
 initial budgets are fixed so both agents run under the same rubric.

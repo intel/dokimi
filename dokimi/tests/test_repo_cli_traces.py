@@ -841,6 +841,7 @@ def test_codex_failed_command_drops_only_its_own_reads():
         {"type": "item.completed", "item": {"id": "b", **bad, "exit_code": 1}},
     )
     t = convert("codex-json", raw, None)
+    assert t.reads(require_success=True) == {"AGENTS.md"}
     assert [e["path"] for e in t.events if e["kind"] == "read"] == ["AGENTS.md"]
     assert [e["rc"] for e in t.events if e["kind"] == "command"] == [0, 1]
 
