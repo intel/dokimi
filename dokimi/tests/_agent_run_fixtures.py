@@ -39,4 +39,3 @@ def _task(root):
     root.mkdir(parents=True, exist_ok=True)
     return TaskSpec("first-result", root, "Run a fit", {"usage_group": "Core"},
                     {"host_command": ["{python}", "{task_path}", "{workspace}", "{transcript}"]})
-

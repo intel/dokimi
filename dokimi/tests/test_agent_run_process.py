@@ -113,4 +113,3 @@ def test_host_usage_scores_observed_process(tmp_path, monkeypatch, case, expecte
     assert row.get("process_points") == expected
     assert row["agent_wall_s"] == (241 if case == "slow" else 240)
     assert row["points"] == (None if expected is None else row["result_points"] + sum(expected.values()))
-
