@@ -93,6 +93,8 @@ def _claude_usage_records(case, docs_url, workspace):
     retry = {"command": _audit_command(case)}
     if case == "claude-absolute-read":
         read = ("Read", {"file_path": str(Path(workspace).resolve() / "guide.md")}, False)
+    if case == "claude-bash-read":
+        read = ("Bash", {"command": "cat guide.md"}, False)
     if case == "failed-bash-read":
         read = ("Bash", {"command": "cat guide.md; false"}, True)
     if case == "masked-claude-read-error":
@@ -143,8 +145,12 @@ def _codex_usage_records(case, docs_url):
     read_command = "cat guide.md || true" if case == "masked-codex-read-error" else "cat guide.md"
     read = _codex_command(read_command, int(case == "failed-read"), started=case == "unfinished-read")
     records = [_codex_command(read_command, None, started=True)] if case == "pass" else []
-    records.extend([read, *_codex_recovery_records(case),
-                    {"type": "item.completed", "item": {"type": "agent_message", "text": f"{citation}\nDONE"}}])
+    records.extend([read, *_codex_recovery_records(case)])
+    if case == "codex-started":  # every command as an item.started / item.completed pair with an id
+        records = [step for number, record in enumerate(records) for step in (
+            _codex_command(record["item"]["command"], None, identifier=f"c{number}", started=True),
+            _codex_command(record["item"]["command"], record["item"]["exit_code"], identifier=f"c{number}"))]
+    records.append({"type": "item.completed", "item": {"type": "agent_message", "text": f"{citation}\nDONE"}})
     if case != "missing-usage":
         records.append({"type": "turn.completed", "usage": {
             "input_tokens": 10, "output_tokens": 8193 if case == "expensive" else 8192,
@@ -158,7 +164,9 @@ def _codex_usage_records(case, docs_url):
 
 @pytest.mark.parametrize(("case", "expected"), [
     ("pass", PROCESS_POINTS),
+    ("codex-started", PROCESS_POINTS),
     ("claude", PROCESS_POINTS),
+    ("claude-bash-read", PROCESS_POINTS),
     ("claude-absolute-read", PROCESS_POINTS),
     ("dot-path", PROCESS_POINTS),
     ("slow", {**PROCESS_POINTS, "speed": 0}),
