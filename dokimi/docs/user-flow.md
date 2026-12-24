@@ -250,6 +250,8 @@ new output directory. `--write-manifest` also publishes an immutable copy at the
 requested path. Use each revised manifest as the parent for the next revision.
 Reordering preserves semantic identity. New intents are quarantined by
 default, or can be placed in development or rejected with `--new-intents`.
+Quarantined intents are in neither split and do not count toward
+`actual_holdout_percent`.
 Known intents retain their partition. Held-out intents also retain their
 representative wording, which replay refuses under another intent ID.
 Missing IDs are recorded without a replacement, even when replaying an

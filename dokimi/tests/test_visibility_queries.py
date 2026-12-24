@@ -311,6 +311,18 @@ def test_new_intent_policy_keeps_existing_quarantine_partition():
     assert {row['name'] for row in plan_with_new['families']} == {row['name'] for row in plan['families']} | {'Added'}
 
 
+
+def test_quarantined_intents_do_not_change_the_observed_holdout_share():
+    from dokimi.visibility_split import frozen_split
+
+    rows = corpus()
+    plan, _, baseline = frozen_split(encode(rows), 'demo', 'synthetic')
+    added = [request('new-a', 'New'), request('new-b', 'New')]
+    replay, _, manifest = frozen_split(encode(rows + added), 'demo', 'synthetic', prior=baseline)
+
+    assert manifest['intents']['new-a']['partition'] == 'quarantine'
+    assert replay['actual_holdout_percent'] == plan['actual_holdout_percent'] == 40
+
 def test_replay_rejects_frozen_wording_reassigned_to_a_different_intent():
     from dokimi.visibility_split import frozen_split
 

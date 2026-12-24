@@ -121,7 +121,8 @@ def query_artifacts(raw: bytes, product: str, source: str, holdout_percent: int,
     families = [{'name': name, 'requests': count}
                 for name, count in sorted(family_counts.items(), key=lambda pair: (-pair[1], pair[0]))]
     digest = hashlib.sha256(raw).hexdigest()
-    actual_percent = 100 * len(held_out) / len(intents) if intents else 0.0
+    split_intents = len(intents.keys() - quarantined)
+    actual_percent = 100 * len(held_out) / split_intents if split_intents else 0.0
     split: dict[str, Any] = dict(actual_holdout_percent=actual_percent)
     if split_by_family:
         split['split_by_family'] = True
