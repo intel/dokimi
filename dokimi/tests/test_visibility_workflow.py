@@ -372,3 +372,78 @@ def test_fit_requires_distinct_routes(tmp_path, bundle_path):
                   '--out', tmp_path / 'run.json')
     with pytest.raises(InputError, match='different model routes'):
         args.func(args)
+
+
+@pytest.mark.parametrize(('case', 'verdict'), [
+    ('confirmed', 'confirmed'),
+    ('wrong_quote', 'unknown'),
+    ('wrong_range', 'unknown'),
+    ('bad_ref', 'unknown'),
+    ('workaround', 'rejected'),
+    ('unknown_route', 'unknown'),
+    ('rejected', 'rejected'),
+    ('invalid_judgment', None),
+    ('same_model', None),
+    ('no_candidates', None),
+])
+def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case, verdict):
+    review = _review(tmp_path, bundle_path, monkeypatch, 'agreed' if case == 'no_candidates' else 'disputed')
+    candidate = 'Which endpoint fetches two known IDs in one call without a network connection?'
+    before = load_artifact('visibility_scenarios', bundle_path)
+    calls = []
+
+    def respond(model, prompt):
+        calls.append(model)
+        if model == 'repair':
+            return [dict(scenario_id='bad', negative_control=candidate)]
+        data = json.loads(prompt.split('\n', 1)[1])
+        assert data['candidates']['bad'] == dict(positive=DRAFT['discovery_prompt'],
+                                               previous=DRAFT['negative_control'], candidate=candidate)
+        row = dict(scenario_id='bad', verdict='confirmed', changed_requirement='Offline operation',
+                   alternative='Batch lookup over the network', alternative_fit='blocked',
+                   reason='The alternate route needs a connection',
+                   evidence_ref=EXCERPT, quote='known IDs and a\nnetwork connection.')
+        if case == 'wrong_quote':
+            row['quote'] = 'No network is needed'
+        if case == 'wrong_range':
+            row['evidence_ref'] = dict(EXCERPT, start_line=2, end_line=2)
+        if case == 'bad_ref':
+            row['evidence_ref'] = ['README.md', 1, 1]
+        if case == 'workaround':
+            row['alternative_fit'] = 'full'
+        if case == 'unknown_route':
+            row['alternative_fit'] = 'unknown'
+        if case == 'rejected':
+            row['verdict'] = 'rejected'
+        if case == 'invalid_judgment':
+            del row['reason']
+        return [row]
+
+    _install(monkeypatch, respond)
+    output = tmp_path / 'audited.json'
+    model = 'repair' if case == 'same_model' else 'auditor'
+    args = _parse('repair-controls', bundle_path, '--review', review, '--model', 'openai/repair',
+                  '--judge', f'openai/{model}', '--out', output)
+    if case in {'same_model', 'invalid_judgment'}:
+        with pytest.raises(InputError, match='different model route|Invalid negative control audit'):
+            args.func(args)
+        assert not output.exists()
+        assert calls == ([] if case == 'same_model' else ['repair', 'auditor'])
+        return
+    args.func(args)
+    after = load_artifact('visibility_scenarios', output)
+    assert load_artifact('visibility_scenarios', bundle_path) == before
+    repair = after['control_repair']
+    assert repair['audit']['model'] == 'auditor'
+    assert after['scenarios'][1] == before['scenarios'][1]
+    if case == 'no_candidates':
+        assert calls == repair['audit']['results'] == repair['scenario_ids'] == []
+        return
+    assert calls == ['repair', 'auditor']
+    audit, = repair['audit']['results']
+    assert audit['candidate'] == candidate
+    assert audit['verdict'] == verdict
+    assert repair['scenario_ids'] == (['bad'] if verdict == 'confirmed' else [])
+    assert after['scenarios'][0] == (dict(before['scenarios'][0], negative_control=candidate)
+                                    if verdict == 'confirmed' else before['scenarios'][0])
+    assert ('quote' in audit) == (case not in {'wrong_quote', 'wrong_range', 'bad_ref'})

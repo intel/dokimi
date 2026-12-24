@@ -1,0 +1,1 @@
+Add optional independent audit to visibility control repair. Confirmed replacements carry a checked limitation citation and a documented alternative assessment. Unconfirmed proposals are saved with their verdict while the original controls stay active.
