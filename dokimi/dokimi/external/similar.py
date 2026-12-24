@@ -32,6 +32,7 @@ from scipy.spatial.distance import squareform
 from dokimi.external.description_overlap import STOP_WORDS
 from dokimi.external.granularity import trigger_clauses
 from dokimi.external.similar_copies import CopyPlan, collapse, find_root
+from dokimi.files import InputError
 
 DEFAULT_TOP_K = 10
 COSINE_MIN = 0.25  # TF-IDF cosine of two descriptions below this is not a candidate pair
@@ -42,6 +43,7 @@ COSINE_STRONG = 0.50  # a pair this close in description needs no shared trigger
 LINK_MIN = 0.25  # two groups of a component merge while the mean cosine between their skills is at least this
 TOP_TERMS = 5  # shared terms reported per cluster
 _BLOCK_ROWS = 512  # representatives per sparse product: bounds the dense block to 512 x n
+_MAX_LINK_COMPONENT = 4096  # caps the float64 distance square at 128 MiB before linkage workspace
 _WORD_RE = re.compile(r"\w+")
 
 
@@ -197,10 +199,13 @@ def _components(n: int, edges: Sequence[Edge]) -> dict[int, list[int]]:
 
 
 def _average_link(members: Sequence[int], matrix: sparse.csr_matrix, link_min: float) -> list[list[int]]:
-    """Split one component by average linkage on the description cosine of every pair, accepted or not.
-
-    Holds one dense square of the component's size; a component is a small part of a large catalog.
-    """
+    """Split one component by average linkage on the description cosine of every pair, accepted or not."""
+    if len(members) > _MAX_LINK_COMPONENT:
+        raise InputError(
+            f"catalog similar: a component has {len(members)} representatives, exceeding the "
+            f"average-linkage limit of {_MAX_LINK_COMPONENT}. Rerun with --same-domain if it "
+            "separates the component, or partition the catalog and scan each part separately."
+        )
     rows = matrix[list(members)]
     distance = np.clip(1.0 - (rows @ rows.T).toarray(), 0.0, None)
     condensed = squareform(distance, checks=False)

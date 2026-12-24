@@ -16,6 +16,7 @@ from scipy import sparse
 
 from dokimi.external import similar, similar_copies, similar_render
 from dokimi.external.similar import Unit
+from dokimi.files import InputError
 
 PORT_BODY = " ".join(f"Port the fallback wrapper call number {n} to the device queue." for n in range(14))
 OTHER_BODY = " ".join(f"Benchmark the serving latency run number {n} with the load generator." for n in range(14))
@@ -544,6 +545,22 @@ def test_average_linkage_keeps_only_members_with_an_accepted_pair_in_the_group()
         [.3, 0, 0, .3, 1],
     ])
     assert _cluster_reps(matrix, [(0, 1), (1, 2), (3, 4), (0, 4)]) == [((0, 1, 2), 0.6)]
+
+
+def test_average_linkage_guards_a_large_connected_component_before_allocating(monkeypatch):
+    count = 4097
+    units = [_unit(f"s{i}", "text") for i in range(count)]
+    rep_ids = list(range(count))
+    plan = similar_copies.CopyPlan(tuple(rep_ids), ("original",) * count)
+    edges = [similar.Edge(i, i + 1, 0.4, 0, ()) for i in range(count - 1)]
+    matrix = sparse.eye(count, format="csr")
+
+    def reject_dense(*args, **kwargs):
+        pytest.fail("attempted a dense allocation for an oversized component")
+
+    monkeypatch.setattr(sparse.csr_matrix, "toarray", reject_dense)
+    with pytest.raises(InputError, match=r"4097 representatives.*4096.*partition"):
+        similar._clusters(units, edges, rep_ids, plan, matrix, [])
 
 
 def test_link_min_is_recorded_and_changes_the_split():
