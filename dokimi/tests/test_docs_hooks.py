@@ -85,14 +85,17 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> 
     # docs/llms-txt.md promises source copies, directory indexes and an HTML API reference.
     pages = [
         SimpleNamespace(src_uri="README.md", content_bytes=b"# Dokimi\n", generated_by=None),
-        SimpleNamespace(src_uri="start/README.md", content_bytes=b"# Start here\r\n", generated_by=None),
+        SimpleNamespace(src_uri="start/README.md", content_bytes=(
+            b"---\r\nmetadata: private-to-the-build\r\n---\r\n# Start here\r\n\r\n"
+            b"[Setup](setup.md) [Back here](#start-here)\r\n\r\n`[Example](example.md)`\r\n"
+        ), generated_by=None),
         SimpleNamespace(src_uri="quickstart.md", content_bytes=b"# Q&A pipeline\n", generated_by=None),
         SimpleNamespace(src_uri="reference/cli/index.md", content_bytes=b"# CLI reference\n",
                         generated_by="gen-files"),
         SimpleNamespace(src_uri="reference/api/dokimi/index.md", content_bytes=b"::: dokimi\n",
                         generated_by="gen-files"),
     ]
-    files = SimpleNamespace(documentation_pages=lambda: pages)
+    files = SimpleNamespace(documentation_pages=lambda: reversed(pages))
     config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
 
     hooks.on_env(None, config, files)
@@ -104,12 +107,22 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> 
         assert f"https://example.test/dokimi/{page}.md" in index
     assert "https://example.test/dokimi/start/product-skill.md): Give" in index
     assert "https://example.test/dokimi/start/create-skill.md): Interview" in index
+    assert "https://example.test/dokimi/llms-full.txt" in index
     assert (tmp_path / "index.md").read_bytes() == pages[0].content_bytes
     assert (tmp_path / "start/index.md").read_bytes() == pages[1].content_bytes
     assert (tmp_path / "start/README.md").read_bytes() == pages[1].content_bytes
     assert (tmp_path / "quickstart.md").read_bytes() == pages[2].content_bytes
     assert (tmp_path / "reference/cli/index.md").read_bytes() == pages[3].content_bytes
     assert not (tmp_path / "reference/api/dokimi/index.md").exists()
+    full = (tmp_path / "llms-full.txt").read_text(encoding="utf-8")
+    assert full.count("# Start here") == 1
+    assert full.index("# Q&A pipeline") < full.index("# CLI reference") < full.index("# Start here")
+    assert "[Published page](https://example.test/dokimi/start/index.md)" in full
+    assert "[Setup](https://example.test/dokimi/start/setup.md)" in full
+    assert "[Back here](https://example.test/dokimi/start/index.md#start-here)" in full
+    assert "`[Example](example.md)`" in full
+    assert "metadata: private-to-the-build" not in full
+    assert "::: dokimi" not in full
 
 
 @pytest.mark.parametrize(
@@ -146,6 +159,7 @@ def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) ->
     (tmp_path / "llms.txt").write_text(
         f"- [Home]({site_url}index.md)\n- [Missing]({site_url}missing.md)\n", encoding="utf-8"
     )
+    (tmp_path / "llms-full.txt").write_text(f"[Missing]({site_url}missing.md)\n", encoding="utf-8")
 
     hooks.on_post_build({"site_url": site_url, "site_dir": str(tmp_path)})
 
@@ -153,6 +167,7 @@ def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) ->
         "Published Markdown 'index.md' links to missing site file '../README.md'",
         "Published Markdown 'index.md' links to missing site file 'docs/missing.html'",
         "Published Markdown 'index.md' links to missing site file 'docs/missing.md'",
+        "Published Markdown 'llms-full.txt' links to missing site file 'https://example.test/dokimi/missing.md'",
         "Published Markdown 'llms.txt' links to missing site file 'https://example.test/dokimi/missing.md'",
     ]
 

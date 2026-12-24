@@ -283,7 +283,7 @@ def _walk_but_templates(root: Path) -> List[Path]:
     return walked
 
 
-def discover_skills(root, *, notes: Optional[List[str]] = None, include_mirrors: bool = False) -> List[Skill]:
+def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
     """Load every skill under *root* (each subdirectory with a ``SKILL.md``).
 
     Three kinds of ``SKILL.md`` are not skills of *root* and are left out:
@@ -305,7 +305,6 @@ def discover_skills(root, *, notes: Optional[List[str]] = None, include_mirrors:
         root: Directory to scan.
         notes: When given, one line per skipped template or mirror is appended to it.
             Vendored directories are skipped without a note.
-        include_mirrors: Keep byte-identical mirrors so the caller can classify the copies.
 
     Returns:
         The skills, in path order.
@@ -314,11 +313,12 @@ def discover_skills(root, *, notes: Optional[List[str]] = None, include_mirrors:
         OSError: a directory under *root* cannot be listed; a skill under it would be missing. One under a
             ``template`` directory is not an error: no skill of the result could be in it.
     """
-    return [load_skill(f) for f in skill_files(root, notes=notes, include_mirrors=include_mirrors)]
+    return [load_skill(f) for f in skill_files(root, notes=notes)]
 
 
 def skill_files(root, *, notes: Optional[List[str]] = None, include_mirrors: bool = False) -> List[Path]:
-    """The ``SKILL.md`` files :func:`discover_skills` loads, in path order, unloaded."""
+    """The ``SKILL.md`` files :func:`discover_skills` loads, in path order, unloaded; with *include_mirrors*, the byte-identical
+    mirrors too, so the caller can classify the copies."""
     root = Path(root)
     found: List[Path] = []
     for skill_file in _walk_but_templates(root):
