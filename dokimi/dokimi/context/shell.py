@@ -17,7 +17,9 @@ from __future__ import annotations
 import re
 import shlex
 from bisect import bisect_right
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any, cast
 
 from dokimi.context.shell_cases import Cases
 from dokimi.context.shell_edit import OPERATORS, edited_files
@@ -39,6 +41,8 @@ _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\
 _IN_PLACE = {"sed": re.compile(r"^(-[nEsrzu]*i[^-\s]*|--in-place(=.*)?)$"),
              "perl": re.compile(r"^-[pnalw0-9]*i[^-\s]*$")}
 _BRACE_SEQUENCE = re.compile(r"(?:(?:[+-]?[0-9]+)\.\.(?:[+-]?[0-9]+)|[A-Za-z]\.\.[A-Za-z])(?:\.\.[+-]?[0-9]+)?")
+#: A walk that yields where each ``$(`` body inside it starts, is sent where that one ends, and returns its own end.
+_Walk = Generator[int, Any, int]
 _CASE_HEADER = re.compile(rf"^(?:(?:\(|{_KEYWORDS}(?=\s))\s*)*case\b.*?\bin\b\s*")  # `\(` not `\(+`: a run of `(` splits one way (#932)
 _HEREDOC_DELIMITER = r"(?<!<)<<-?\s*" + HEREDOC_WORD  # not ``<<<``, a here-string
 _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?\n\s*\2\s*(?=\n|$)", re.S), re.compile(_HEREDOC_DELIMITER),
@@ -163,13 +167,19 @@ class _Scan:
 
 def _param_end(text: str, i: int) -> int:
     """Where the ``${`` that starts at ``i`` ends: past its ``}``, with quotes and nested ``${`` read whole."""
+    return _walked(_param_walk(text, i), text)
+
+
+def _param_walk(text: str, i: int) -> _Walk:
+    """The walk of `_param_end`."""
     d, j, quote = 1, i + 2, ""
     while j < len(text) and d:
         ch = text[j]
         if ch == "\\" and quote != "'":
             j += 1
         elif quote != "'" and text[j:j + 2] == "$(":  # `${v:-$(printf })}`: the `}` is the substitution's
-            j = _substitution_end(text, j + 2, []) - 1
+            j = yield j + 2
+            continue
         elif quote != "'" and ch == "`":
             j += 1
             while j < len(text) and text[j] != "`":  # a backslash escapes the next character
@@ -284,10 +294,20 @@ def tokens(segment: str) -> list[str]:
     return [placeholder.sub(lambda m: held[int(m[1])], w) for w in words]
 
 
-def _quoted_step(text: str, j: int, quote: str) -> int:
-    """Where the walk goes on after the character at ``j`` of the string ``quote`` is open in: the next one, or past a
-    ``$(...)`` in a double-quoted string, whose quotes are its own (``"$(printf ")")"``)."""
-    return _substitution_end(text, j + 2, []) if quote == '"' and text.startswith("$(", j) else j + 1
+def _walked(walk: _Walk, text: str) -> int:
+    """What ``walk`` returns. The walks of the ``$(`` inside it are kept on a list, not on Python's stack, so no depth of
+    nesting raises ``RecursionError`` (#2306)."""
+    stack, end = [walk], cast(Any, None)  # a walk is started by sending it nothing
+    while stack:
+        try:
+            body = stack[-1].send(end)
+        except StopIteration as done:
+            stack.pop()
+            end = done.value
+        else:
+            stack.append(_substitution_walk(text, body, []))
+            end = None
+    return end
 
 
 def _substitution_end(text: str, j: int, drops: list[int]) -> int:
@@ -295,6 +315,11 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     outside quotes and not escaped, comments out the rest of its line (up to the closing backtick of a backtick
     substitution opened inside), so its ``)`` is no closer. Nor is a quoted or escaped one, or a ``case`` pattern's.
     ``drops`` gets the index of each backslash that continues a line outside quotes."""
+    return _walked(_substitution_walk(text, j, drops), text)
+
+
+def _substitution_walk(text: str, j: int, drops: list[int]) -> _Walk:
+    """The walk of `_substitution_end`."""
     d, quote, escaped, blank, tick, tick_d, cases = 1, "", False, True, False, 0, Cases()
     while j < len(text) and d:
         ch = text[j]
@@ -308,10 +333,10 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
             escaped = True
         elif quote:
             quote, blank = ("" if ch == quote else quote), False
-            j = _quoted_step(text, j, quote)
+            j = (yield j + 2) if quote == '"' and text.startswith("$(", j) else j + 1  # a `$(` in double quotes has quotes of its own
             continue  # a parenthesis in a string is no closer
         elif ch == "$" and text[j + 1:j + 2] in ("'", "{"):  # `${v%%(*}` is read whole: its parenthesis is no substitution's
-            j, blank = (_ansi_c_end if text[j + 1] == "'" else _param_end)(text, j), False
+            j, blank = (_ansi_c_end(text, j) if text[j + 1] == "'" else (yield from _param_walk(text, j))), False
             continue
         elif ch in "'\"":
             quote, blank = ch, False  # mutation-ok[flip-bool]: the next character is read inside the quote and sets blank itself
