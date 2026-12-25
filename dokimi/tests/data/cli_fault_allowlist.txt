@@ -27,6 +27,20 @@ catalog show | --intents | empty | exit 0
 eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused
 eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at first use, so the run is not refused
 
+# Cases reached once #2192 gave the remaining parameters a good value.
+eval leak | --proposer | json-list | exit 3: an empty list gives the proposer no test item, an inconclusive check that writes the lock
+eval score reference | -o | directory | exit 5 with a traceback, after the answers were scored
+eval score reference | -o | unwritable-parent | exit 5 with a traceback, after the answers were scored
+eval tasks propose | --map | missing | exit 0, nothing on stderr: a map that is not there is read as no map
+eval tasks propose | --map | dangling-link | exit 0, nothing on stderr: a map that is not there is read as no map
+explore run | --repo-root | missing | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+explore run | --repo-root | not-a-directory | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+explore run | --repo-root | unreadable | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+explore run | --repo-root | dangling-link | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+recheck | --cwd | unreadable | exit 3: a retest that cannot start there is reported INCONCLUSIVE
+repo fetch | source | unreadable | exit 1: git cannot enter the pinned directory, reported as a failed resolution
+subjects run | --tasks-root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
+
 # Commands none of whose path parameters the harness reaches yet.
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
 catalog routing-compare | * | unreached | both operands must be saved routing results
