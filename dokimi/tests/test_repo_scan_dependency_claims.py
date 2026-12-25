@@ -439,3 +439,11 @@ def test_a_file_a_link_names_still_turns_the_line_to_it(tmp_path, capsys):
     # contract: a line that names a file of requirements other than `pyproject.toml` "is about the other file"
     line = 'Deps of [the list](requirements.txt "pins"): `cmake`'
     assert one(capsys, tmp_path, line, **{"requirements.txt": ""}) == {}
+
+
+@pytest.mark.parametrize("line", [
+    "Deps in pyproject.toml: `cmake`", "**Deps in pyproject.toml:** `cmake`", "Requirements of ./pyproject.toml: `cmake`",
+])
+def test_a_file_name_before_the_colon_of_a_label_leaves_the_label(tmp_path, capsys, line):
+    # contract: "A label is one of these words before a colon ..., a noun among them also with `for`, `of`, `at`, `in`"
+    assert list(one(capsys, tmp_path, line)) == ["cmake"]

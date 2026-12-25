@@ -61,7 +61,7 @@ def names_toml_by_backslash(line: str) -> bool:
 def _read(line: str, *, asides: bool) -> tuple[list[list[str]], list[str]]:
     """The tokens of each sentence of the prose of ``line``, and the code spans its ``§`` tokens number.
 
-    Link destinations, paths and file names are left out, and so is what stands in parentheses: with ``asides``, only
+    Link destinations, paths and file names are left out (not the colon after one), and so is what stands in parentheses: with ``asides``, only
     where it holds no code span."""
     spans: list[str] = []
 
@@ -70,7 +70,7 @@ def _read(line: str, *, asides: bool) -> tuple[list[list[str]], list[str]]:
         return f" §{len(spans) - 1} "
 
     marked = _LINK.sub("] ", _SPAN.sub(numbered, line.replace("§", " ").replace("\u2019", "'"))).replace("[", " ").replace("]", " ")
-    words = " ".join(w for w in marked.split() if not _FILE.search(w))
+    words = " ".join(w if not _FILE.search(w) else ":" if w.rstrip("*_").endswith(":") else "" for w in marked.split())
     words = words.replace("*", "").replace("__", "").replace("(required)", " is required ")
     words = _PARENS.sub(lambda m: m[0] if asides and "§" in m[0] else " ", words)
     return [_TOKEN.findall(sentence) for sentence in re.split(r"[.;!?](?=\s|$)", words)], spans
