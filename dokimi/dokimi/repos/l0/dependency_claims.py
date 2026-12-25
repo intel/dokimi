@@ -12,6 +12,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from .dependencies import PYPROJECT, group_requirements, normalize, own_name, requirements, split_name
+from .dependency_cues import lines_of, says
 from .resolved_before import was_resolved
 from .toml_tables import read
 
@@ -23,8 +24,6 @@ if TYPE_CHECKING:
 _CLAUSE = r"(?:=== ?[^ ,;()]+|(?:==|~=|!=|<=|>=|<|>) ?[vV]?\d[A-Za-z0-9._*+!-]*)"
 _CLAUSES = rf"{_CLAUSE}(?: ?, ?{_CLAUSE})*"
 _REST = re.compile(rf"(?:\[[A-Za-z0-9._, -]*\] ?)?(?:({_CLAUSES})|\( ?({_CLAUSES}) ?\))?")  # after the name: extras and a version
-_CODE = re.compile(r"`+[^`]*`+")
-_SAYS = re.compile(r"(?<![\w./])(?:deps?|dependenc(?:y|ies)|require[ds]?|requirements?)(?!\w|\.\w)", re.IGNORECASE)  # not `requirements.txt`
 
 
 @dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a Declaration; frozen only guards it against edits
@@ -110,14 +109,10 @@ def _verdict(facts: Facts, name: str, clauses: tuple[str, ...], says: bool, befo
 
 
 def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int], bool]:
-    """Whether a line, the opening line of the list item it continues or an item that one is nested in says dependency, outside code."""
-    lines = re.split(r"\r\n|\r|\n", scan.text(file))
+    """Whether a line, the opening line of the list item it continues or an item that one is nested in says dependency in its prose."""
+    lines = cache(lambda: lines_of(scan.text(file)))  # read only for a file with a span that may be a requirement
 
-    @cache
-    def one(n: int) -> bool:
-        return _SAYS.search(_CODE.sub(" ", lines[n - 1])) is not None
-
-    return lambda n: any(one(at) for at in (n, pieces.item_of.get(n, n), *pieces.parents.get(n, ())))
+    return lambda n: any(says(lines()[at - 1]) for at in (n, pieces.item_of.get(n, n), *pieces.parents.get(n, ())))
 
 
 def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:

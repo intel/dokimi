@@ -119,6 +119,19 @@ def test_a_name_in_prose_about_something_else_is_no_claim(tmp_path, capsys, line
     assert one(capsys, tmp_path, line) == {}
 
 
+@pytest.mark.parametrize("line", [
+    "Run ``echo `requires` x`` with `cmake`.", "See [guide](requirements/guide.md) and run `cmake`.",
+    "See [guide](docs/g.md 'requires') and run `cmake`.", "See [guide][requirements] and run `cmake`.",
+    "See requirements-dev.txt and run `cmake`.", 'Run <span title="requires">the tool</span> `cmake`.',
+    "Run <!-- requires --> the tool `cmake`."])
+def test_a_word_markdown_does_not_show_as_prose_is_no_dependency_word(tmp_path, capsys, line):
+    # contract: "outside code, raw HTML, link destinations and the words that are paths or file names"
+    repo = Repo(capsys, tmp_path, f"{line}\n")
+    assert deps(repo.first[1]["data"]) == {}
+    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""))
+    assert (code, deps(data)) == (0, {})
+
+
 @pytest.mark.parametrize("word", ["dep", "Deps", "dependency", "DEPENDENCIES", "require", "requires", "required", "requirement", "requirements"])
 def test_each_dependency_word_makes_a_bare_name_a_claim(tmp_path, capsys, word):
     # contract: the list of the words, "whole words, in any case, outside code spans"
