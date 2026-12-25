@@ -53,13 +53,36 @@ def _divert(scan: Scan, check: Callable[[], None]) -> None:
     del scan.claims[made:]
 
 
+def _explained(scan: Scan, bases: list[str], paths: list[str], target: str, why: str, status: str = "unresolved") -> tuple[str, str]:
+    """``status`` and ``why`` of a missing ``target``, one of ``paths`` tried from ``bases``, with the ``.gitignore`` rule, build rule or declared dependency that explains it."""
+    scan.bases = bases  # a build rule is read below each of them; only `resolve_path` sets them otherwise, and it may not have run
+    return noted(scan, target, paths, why, scan._missing(paths, target.endswith("/"), why, status))
+
+
 def _decline(scan: Scan, claim: tuple[str, int, str, str], bases: list[str], paths: list[str], target: str, why: str, text: str) -> None:
-    """Note ``claim`` (file, line, kind, text), whose file would be one of ``paths``, tried from ``bases``, with the ``.gitignore`` rule, build rule or declared dependency that explains the miss of ``target``."""
+    """Note ``claim`` (file, line, kind, text), whose file would be one of ``paths``, with what :func:`_explained` finds for it."""
     if scan.cached(KEY) is None:
         return
-    scan.bases = bases  # a build rule is read below each of them; only `resolve_path` sets them otherwise, and it may not have run
-    status, why = noted(scan, target, paths, why, scan._missing(paths, target.endswith("/"), why, "unresolved"))
+    status, why = _explained(scan, bases, paths, target, why)
     _divert(scan, lambda: scan.add(*claim, status, why, text))
+
+
+def cmake_miss(scan: Scan, bases: list[str], dirs: list[str], src: str, status: str, why: str) -> tuple[str, str]:
+    """The verdict of ``-S src``, whose ``CMakeLists.txt`` none of ``dirs`` holds. With the adapter off it is a note, explained as the others are."""
+    if "cmake" in scan.adapters:
+        return status, why
+    paths = [posixpath.normpath(posixpath.join(d, "CMakeLists.txt")) for d in dirs]
+    return _explained(scan, bases, paths, posixpath.normpath(posixpath.join(src, "CMakeLists.txt")), why, status)
+
+
+def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, str]) -> tuple[str, str]:
+    """``verdict`` of the module ``--pyargs name``, looked up from ``bases`` and their ``src/``. A miss noted for an adapter that is off is explained."""
+    # mutation-ok[drop-clause]: `lost_claims._lost` leaves out an `ok` note and an explained one alike
+    if "pytest" in scan.adapters or verdict[0] == "ok":
+        return verdict
+    roots, rel = [r for b in bases for r in (b, posixpath.join(b, "src"))], name.replace(".", "/")
+    paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__init__.py")]
+    return _explained(scan, roots, paths, rel, verdict[1], verdict[0])
 
 
 def module(scan: Scan, file: str, line: int, name: str, text: str, roots: list[str]) -> None:

@@ -197,6 +197,48 @@ def test_a_module_a_build_writes_stays_gone_with_no_path_claim_before_it(tmp_pat
     assert code == 0 and _counts(data) == (0, 0, 0) and data["baseline"]["n_gone"] == 1
 
 
+@pytest.mark.parametrize(("guidance", "source", "added"), [
+    ("Run `cmake -S . -B build`.\n", "CMakeLists.txt", {".gitignore": "/CMakeLists.txt\n"}),
+    ("Run `cmake -S. -Bbuild`.\n", "CMakeLists.txt", {"CMakeLists.txt.in": ""}),
+    ("```bash\ncd sub\ncmake -S .\n```\n", "sub/CMakeLists.txt", {".gitignore": "/sub/CMakeLists.txt\n"}),
+    ("```bash\ncd sub\ncmake -S build/gen\n```\n", "sub/build/gen/CMakeLists.txt", {"sub/in.txt": "", "sub/CMakeLists.txt": "configure_file(in.txt gen/CMakeLists.txt)\n"}),
+    ("Run `cmake -S tool`.\n", "tool/CMakeLists.txt", {"pyproject.toml": PYPROJECT}),
+], ids=["gitignore", "template", "gitignore-after-cd", "build-rule-below-the-cd","declared-dependency"])
+def test_a_cmake_source_something_else_provides_stays_gone(tmp_path, capsys, guidance, source, added):
+    root = _tree(tmp_path, guidance, "CMakeLists.txt", source, "sub/keep.txt")  # the root file turns the adapter on
+    base = _base(capsys, root)
+    _delete(root, *{"CMakeLists.txt", source})
+    _write(root, added)
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["baseline"]["n_gone"] == 1
+
+
+@pytest.mark.parametrize(("module", "source", "added"), [
+    ("pkg.gen", "pkg/gen.py", {".gitignore": "/pkg/gen.py\n"}),
+    ("pkg.gen", "src/pkg/gen.py", {"src/pkg/gen.py.in": ""}),
+    ("pkg.gen", "pkg/gen/__init__.py", {".gitignore": "/pkg/gen/__init__.py\n"}),
+    ("build.tool", "build/tool.py", {"tool.py.in": "", "CMakeLists.txt": "configure_file(tool.py.in tool.py)\n"}),
+], ids=["gitignore", "template-below-src", "package", "build-rule"])
+def test_a_pyargs_module_of_an_adapter_that_is_off_stays_gone_when_something_provides_it(tmp_path, capsys, module, source, added):
+    root = _tree(tmp_path, f"Run `pytest --pyargs {module}`.\n", "conftest.py", "pkg/__init__.py", "src/pkg/__init__.py", source)
+    base = _base(capsys, root)
+    _delete(root, source, "conftest.py")
+    _write(root, added)
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["claims"] == [] and data["baseline"]["n_gone"] == 1
+
+
+@pytest.mark.parametrize("guidance", ["Run `cmake -S sub`.\n", "```bash\ncd sub\ncmake -S .\n```\n", "Run `cmake -S ..`, then `cmake -S sub`.\n"],
+                         ids=["from-the-root", "after-cd", "after-a-source-outside-the-tree"])
+def test_a_cmake_source_nothing_explains_still_fails(tmp_path, capsys, guidance):
+    root = _tree(tmp_path, guidance, "CMakeLists.txt", "sub/CMakeLists.txt", "sub/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, "CMakeLists.txt", "sub/CMakeLists.txt")
+    _write(root, {".gitignore": "/other/\n"})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0) and data["claims"][-1]["match"] == "sub/CMakeLists.txt"
+
+
 def test_a_module_that_moved_to_another_import_root_is_judged_as_before(tmp_path, capsys):
     root = _tree(tmp_path, RUN, "tool.py")
     base = _base(capsys, root)

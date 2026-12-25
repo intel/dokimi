@@ -653,13 +653,13 @@ def _cmake_source(scan: Scan, file: str, line: int, src: str, text: str) -> None
         found = posixpath.normpath(posixpath.join(hit, "CMakeLists.txt"))
         scan.add(file, line, "cmake_src", src, "ok", f"{found} exists", text, match=found)
     elif cd is None:
-        scan.add(file, line, "cmake_src", src, "unresolved",
-                 f"no CMakeLists.txt in {', '.join(dirs) or src}; it depends on where the command runs", text)
+        scan.add(file, line, "cmake_src", src, *declined.cmake_miss(scan, ancestors(file), dirs, src, "unresolved",
+                 f"no CMakeLists.txt in {', '.join(dirs) or src}; it depends on where the command runs"), text)
     elif sub := scan.submodule_of(dirs):
         scan.add(file, line, "cmake_src", src, "unresolved", f"inside the submodule {sub}, which this snapshot does not hold",
                  text)
     else:
-        scan.add(file, line, "cmake_src", src, "fail", f"no CMakeLists.txt in {', '.join(dirs)} after the `cd`", text)
+        scan.add(file, line, "cmake_src", src, *declined.cmake_miss(scan, cd, dirs, src, "fail", f"no CMakeLists.txt in {', '.join(dirs)} after the `cd`"), text)
 
 
 # ---------------------------------------------------------------- pytest
@@ -681,7 +681,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
         declined.pytest_word(scan, file, line, path, r, pyargs and _MODULE_NAME.match(path) is not None, text)
         # with --pyargs pytest imports the name first, and reads it as a path only when no module has it
         if pyargs and _MODULE_NAME.match(path) and not (r and r[0].startswith("ok")):
-            kind, r = "pytest_module", _pytest_module(scan, file, path)
+            kind, r = "pytest_module", declined.pytest_module(scan, ancestors(file), path, _pytest_module(scan, file, path))
             scan.matched = r[1] if r[0] == "ok" else ""  # the module's file
         if r is None:
             continue
