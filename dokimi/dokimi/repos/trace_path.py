@@ -96,19 +96,16 @@ _MAKE_TEST_GOALS = frozenset({"check", "test"})
 _INFO_OPTIONS = frozenset({"--version", "-V", "--help"})
 _PYTHON_MODULE_PHASES = {"pytest": "test", "unittest": "test", "build": "build"}
 _RUNTIME_VALUE_OPTIONS = {
-    "node": frozenset({"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader"}),
+    "node": frozenset({"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader",
+                       "--experimental-loader", "-C", "--conditions",
+                       "--env-file", "--env-file-if-exists", "--icu-data-dir", "--input-type", "--inspect-port"}),
     "java": frozenset({"-cp", "-classpath", "--class-path", "-p", "--module-path", "--add-modules", "--limit-modules",
-                       "--add-reads", "--add-exports", "--add-opens", "--patch-module", "--source"}),
-    "ruby": frozenset({"-e", "-I", "-r", "-C", "-F", "-E"}),
+                       "--add-reads", "--add-exports", "--add-opens", "--patch-module", "--source",
+                       "--enable-native-access", "--upgrade-module-path"}),
+    "ruby": frozenset({"-e", "-I", "-r", "-C", "-F", "-E", "--encoding"}),
     "perl": frozenset({"-e", "-E", "-I", "-F", "-M", "-m"}),
 }
 _JAVA_APPLICATION = frozenset({"-jar", "-m", "--module"})
-_RUNTIME_INLINE_CODE = {
-    "node": frozenset({"-e", "--eval", "-p", "--print"}),
-    "java": frozenset(),
-    "ruby": frozenset({"-e"}),
-    "perl": frozenset({"-e", "-E"}),
-}
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -145,6 +142,7 @@ def _python_phase(args: list[str]) -> str:
 
 def _runtime_phase(program: str, args: list[str]) -> str:
     """Read interpreter options up to the application entry point."""
+    value_options = _RUNTIME_VALUE_OPTIONS[program]
     words = iter(args)
     for word in words:
         if not word.startswith("-") or word in {"-", "--"}:
@@ -153,9 +151,7 @@ def _runtime_phase(program: str, args: list[str]) -> str:
             return "inspect"
         if program == "java" and word.partition("=")[0] in _JAVA_APPLICATION:
             break
-        if word.partition("=")[0] in _RUNTIME_INLINE_CODE[program]:
-            break
-        if word in _RUNTIME_VALUE_OPTIONS[program]:
+        if word in value_options:
             next(words, None)
     return "run"
 
