@@ -331,7 +331,7 @@ An inline or full reference link whose whole code-span label matches its target 
 Folders, flat names, placeholders (`scripts/<name>.py`),
 user-local `*.local.md` files (`references/secrets.local.md`, which the user keeps out of git)
 and repo-root paths such as `src/app.py` are not checked, and
-neither are code fences. The link and path checks read a code fence as CommonMark reads it: in a block quote or a list item too (`` - > ``` `` opens one), never inside an HTML block (a fence line right under `<div>` is a line of the block) or an indented code block, a tab counting to the next multiple of four columns. A file name with a space is read only when it is quoted or its space is escaped
+neither are code fences. The link and path checks read a code fence as CommonMark reads it: in a block quote or a list item too (`` - > ``` `` opens one), never inside an HTML block (a fence line right under `<div>` is a line of the block) or an indented code block, a tab counting to the next multiple of four columns. Text that CommonMark shows as code or raw HTML holds no link and no path for these checks: indented code, an autolink (`<https://...>`), a tag with its attributes and a comment. A file name with a space is read only when it is quoted or its space is escaped
 (`'scripts/my run.py'`, `scripts/my\ run.py`). Only `/` separators are read: a backslash path such as `scripts\run.py` is not checked. Paths joined by `,` or `;` with no space are read one by one when the next one is under a bundle folder (`scripts/a.py,scripts/b.py`); other commas, and an escaped `\,`, stay in the name. A bare path directly described as an output or explicitly absent from the bundle is skipped (``The runner emits `resources/plan.json` ``, also wrapped onto the next line of the paragraph); a negated output verb (`Do not write`, `never generates`) and a cue that ends a heading do not skip it.
 An explicit sibling reference such as “the `engine` skill, its `references/types.md`”
 is checked in the adjacent `engine` skill directory when it contains `SKILL.md` inside the catalog.
@@ -354,7 +354,7 @@ directory name and description but different `SKILL.md` text are a `warn` on bot
 (`mirror-drift`), naming the other copies. A bundled script or document (`.py`, `.sh`, `.js`,
 `.ts`, `.md`, `.txt` and similar) that neither `SKILL.md` nor a document it names ever names, by
 path, file name or folder, is counted in one `warn` per skill (`bundle-file-unreferenced`): no document
-names it. Only a link to the skill root in `SKILL.md` (`./`, or `${CLAUDE_SKILL_DIR}/`) names every file; a link to the root from any other document names only its target. Data, images, licence, readme, changelog and `AGENTS.md`-style files, a root translation of `SKILL.md` (`SKILL.ru.md`, `SKILL.zh-CN.md`),
+names it. A name in a comment or in raw HTML counts here. Only a link to the skill root in `SKILL.md` (`./`, or `${CLAUDE_SKILL_DIR}/`) names every file; a link to the root from any other document names only its target. Data, images, licence, readme, changelog and `AGENTS.md`-style files, a root translation of `SKILL.md` (`SKILL.ru.md`, `SKILL.zh-CN.md`),
 root publication paperwork (`skill-card.md` and a `BENCHMARK.md` whose first heading names an evaluation or benchmark report, results, metadata or summary, such as `# Benchmark results`),
 `_`-prefixed helpers, tests and `evals/` folders, hidden and vendored folders, and nested skills are
 not counted, nor is a skill at the root of the scanned checkout. The check then gives no count and no `warn`; it gives a
