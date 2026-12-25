@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """The link and path checks of `skill check` and `catalog check` read no link and no path in text CommonMark does not
-read as one: indented code, an autolink, a tag, a comment (#2323).
+read as one: indented code, an autolink, a tag, a comment (#2323), an HTML block (#2290).
 
 docs/external-content.md: "Text that CommonMark shows as code or raw HTML holds no link and no path for these checks".
 The expected links are those of markdown-it-py (`markdown_links.reference_links`), not written by hand.
@@ -19,7 +19,7 @@ from dokimi.cli import build_parser
 from dokimi.external import finding_lines, read_skill_manifest, review_skills
 from dokimi.external.skill_markdown import labelled_paragraphs, link_pieces, link_view
 from tests.growth_timing import GROWTH_LIMIT, growth
-from tests.markdown_links import LINKS, NOT_LINKS, as_href, reference_links
+from tests.markdown_links import HTML_BLOCKS, LINKS, NOT_LINKS, as_href, reference_links
 
 FRONT = "---\nname: demo\ndescription: Use when testing a demo.\n---\n"
 LINK_CODES = ("link-missing", "link-escapes-skill", "path-missing", "path-escapes-skill")
@@ -61,6 +61,31 @@ def test_text_commonmark_reads_as_no_link_gives_no_link(name: str) -> None:
     text = NOT_LINKS[name].format("references/x.md")
     assert reference_links(text) == [], "the document does not test what it says"
     assert _links(text) == []
+
+
+@pytest.mark.parametrize("name", sorted(HTML_BLOCKS))
+def test_a_line_of_an_html_block_gives_no_link_and_no_finding(tmp_path: Path, name: str) -> None:
+    """#2290: CommonMark writes the lines of an HTML block of any start condition as they are, so none holds a link; the
+    link after the block is found on its own line."""
+    text = HTML_BLOCKS[name].format("missing.md")
+    assert reference_links(text) == [], "the document does not test what it says"
+    assert _links(text) == []
+    body = text + "\nSee [real](missing.md).\n"
+    assert _found(tmp_path, body) == [("link-missing", "missing.md", (FRONT + body).count("\n"))]
+
+
+@pytest.mark.parametrize("name", sorted(HTML_BLOCKS))
+def test_a_line_of_an_html_block_gives_no_label(name: str) -> None:
+    """#2290: a link to a URL there has no label either."""
+    labels = labelled_paragraphs(_lines(HTML_BLOCKS[name].format("https://docs.invalid/x")))
+    assert [spans for _, _, spans in labels if spans] == []
+
+
+def test_a_code_span_in_an_html_block_names_no_file(tmp_path: Path) -> None:
+    """#2290: backticks right under `<div>` are text of the block, so the path between them is not checked; after the
+    blank line that ends the block they are a code span."""
+    assert _found(tmp_path, "<div>\nRun `scripts/a.py`\n</div>\n") == []
+    assert _found(tmp_path, "<div>\n\nRun `scripts/a.py`\n\n</div>\n") == [("path-missing", "scripts/a.py", 7)]
 
 
 @pytest.mark.parametrize("name", sorted(LINKS))
@@ -165,6 +190,11 @@ def test_catalog_check_reports_only_the_link_of_the_issue_that_commonmark_reads(
             '<a title="[t](references/attr.md)">x</a>\n\n<!-- [c](references/comment.md) -->\n\n'
             "See [r](references/real.md).\n")
     assert _catalog_check(tmp_path, "# Demo\n\n" + body, capsys) == [("link-missing", "references/real.md", 15)]
+
+
+def test_catalog_check_reports_no_link_of_the_html_block_of_the_issue(tmp_path: Path, capsys) -> None:
+    """#2290: the issue's body is a skill with no finding."""
+    assert _catalog_check(tmp_path, "# Demo\n\n<div>\n[guide](references/missing.md)\n</div>\n", capsys) == []
 
 
 @pytest.mark.parametrize("text", [
