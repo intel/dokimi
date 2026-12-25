@@ -486,3 +486,20 @@ def test_a_negation_counts_for_the_place_of_the_span_it_stands_before(tmp_path, 
     code, doc = scan(capsys, root, None, "--fail-on", "fail")
     assert [c["status"] for c in doc["data"]["claims"] if c["kind"] == "dependency"] == statuses
     assert code == ("fail" in statuses)
+
+
+@pytest.mark.parametrize("line", ["Deps: [guide](\tg.md) and `cmake`", "Deps: [guide]() `cmake`", "Deps: [guide]( ) `cmake`"])
+def test_a_link_leaves_the_label_before_it(tmp_path, capsys, line):
+    # contract: "A label is one of these words before a colon"
+    assert list(one(capsys, tmp_path, line, **{"g.md": ""})) == ["cmake"]
+
+
+def test_a_tab_before_a_destination_hides_its_title_still(tmp_path, capsys):
+    # contract: "outside ... link destinations and titles"
+    assert one(capsys, tmp_path, 'See [guide](\tg.md "requires:") and run `cmake`.', **{"g.md": ""}) == {}
+
+
+def test_a_file_a_link_names_after_a_tab_still_turns_the_line_to_it(tmp_path, capsys):
+    # contract: a line that names a file of requirements, "as a link" too, is about that file
+    line = 'Deps of [the list](\trequirements.txt "pins"): `cmake`'
+    assert one(capsys, tmp_path, line, **{"requirements.txt": ""}) == {}

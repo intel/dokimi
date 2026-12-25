@@ -68,8 +68,9 @@ def _hidden(state: StateInline, silent: bool) -> bool:
     if found and not silent:
         at, end = state.md.helpers.parseLinkLabel(state, start, True) + 1, state.pos
         if state.src[at:at + 1] == "(":
-            to = len(state.src) - len(state.src[at + 1:].lstrip(" \n"))
-            at, end = state.md.helpers.parseLinkDestination(state.src, to, end).pos, end - 1
+            to = len(state.src) - len(state.src[at + 1:].lstrip(" \t\n"))
+            found_at = state.md.helpers.parseLinkDestination(state.src, to, end)
+            at, end = found_at.pos if found_at.ok else to, end - 1  # none read, as in `[a]()`: its `pos` is 0
         state.env["dokimi_hidden"].append((at, end))
     return found
 

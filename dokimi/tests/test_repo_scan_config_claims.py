@@ -284,3 +284,13 @@ def test_a_negated_table_hides_no_affirmative_one_on_the_same_line(tmp_path, cap
     # contract: "stands anywhere before that occurrence of the span in its sentence"
     got = on_line(capsys, tmp_path, "Never add `[tool.black]`. Set `[tool.black]` of `pyproject.toml`.")
     assert [row[1] for row in got] == ["unresolved", "fail"]
+
+
+@pytest.mark.parametrize("line", [
+    "Never add [guide](\tg.md) `[tool.black]` of `pyproject.toml`.", "Never add [guide]() `[tool.black]` of `pyproject.toml`.",
+    "Never add [guide]( \t) `[tool.black]` of `pyproject.toml`.", "Never add [g](<x) `[tool.black]` of `pyproject.toml`.\n\n[g]: g.md",
+])
+def test_a_link_hides_nothing_of_the_prose_before_it(tmp_path, capsys, line):
+    # contract: only what a link does not show, its destination and title, is left out of the prose
+    got = on_line(capsys, tmp_path, line, **{"g.md": ""})
+    assert [row[1] for row in got] == ["unresolved"]
