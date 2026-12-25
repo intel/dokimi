@@ -153,7 +153,7 @@ def _identify(event: dict, spec: CollectionSpec, harness: str) -> dict | None:
 
 
 def _calls(events: list[dict], spec: CollectionSpec, codes: list[int], harness: str) -> list[dict]:
-    calls = []
+    calls: list[dict] = []
     for event in events:
         if spec.interface == "skill" and event["kind"] == "command":
             calls.extend(dict(_operation_call(name, spec), ok=None, chars=None) for name in skill_globs(event, spec))
