@@ -25,7 +25,8 @@ subagent made carries ``agent``: the id of the parent's tool call that started i
 
 A shell command that only prints files (:func:`~dokimi.repos.shell_walk.shell_reads`) also gives a
 ``read`` event per file, before its ``command`` event: a Codex or Copilot shell command, and
-Claude Code's ``Bash`` tool. Claude Code keeps the shell's directory from one ``Bash`` call to the
+Claude Code's ``Bash`` tool. A glob operand of such a command gives no ``read`` event: its ``command`` event lists it in
+``globbed``, a relative one left out as a relative read is after the shell moved. Claude Code keeps the shell's directory from one ``Bash`` call to the
 next, so once any call ran a ``cd`` in that shell (not in a subshell, a pipeline or a background
 job), or called a function that it defined with a ``cd`` in its body, later relative
 reads are not recorded, the parent's and every subagent's alike: subagents may
@@ -95,10 +96,13 @@ class _BashCall:
     event: dict[str, Any]  # its command event
     background: bool = False  # the tool result acknowledges launch instead of waiting for completion
     named: list[str] = field(default_factory=list)  # the files its command prints, from the start directory
-    reads: list[dict[str, Any]] = field(default_factory=list)  # their read events, put before the command event
+    reads: list[dict[str, Any]] = field(default_factory=list)  # their read events: ``before`` the command event, ``after`` it
+    before: list[dict[str, Any]] = field(default_factory=list)  # the reads named before its first glob operand (all, without one)
+    after: list[dict[str, Any]] = field(default_factory=list)  # the reads named after it
     moves: bool = False  # the command may leave its shell in another directory
     unknown: int = 0  # the relative files it named after a directory change it could not follow, in itself
     searched: list[tuple[str, str]] = field(default_factory=list)  # the files its searches show lines of: as named, relative
+    globbed: list[tuple[str, str]] = field(default_factory=list)  # its printers' glob operands: as named, relative
     result: str | None = None  # "ok", "error" or "denied"; None while nothing came back
     silent: bool = False  # the result came back with no text: no search of it showed a line
 
@@ -219,7 +223,7 @@ def _deny(stream: _Stream, tool_id: Any) -> None:
 
 def _walk_bash(out: Transcript, stream: _Stream) -> None:
     """Each Bash call's command walked (:func:`~dokimi.repos.shell_walk.shell_walk`), once every result and denial
-    is in, in the trace's order, and a read event put before its command event for each file it names. Each call is
+    is in, in the trace's order, and a read event put before its command event for each file it names (:func:`_with_reads`). Each call is
     walked alone: Claude Code starts it in a new shell, which keeps the directory but no function an earlier call
     defined (``cat() { echo hi; }``, then ``cat AGENTS.md``, reads the file)."""
     for call in stream.bash.values():
@@ -227,9 +231,16 @@ def _walk_bash(out: Transcript, stream: _Stream) -> None:
         call.named, call.moves, call.unknown = walked.reads, walked.moved, walked.unknown
         call.reads = [_read(call.event, p, stream.workdir) for p in call.named]
         call.searched = [(p, relative_path(p, stream.workdir)) for p in walked.searched]
+        call.globbed = [(p, relative_path(p, stream.workdir)) for p in walked.globbed]
+        call.before, call.after = walked.split(call.reads)
     if stream.bash:
-        out.events[:] = [e for event in out.events
-                         for e in (*(stream.bash[id(event)].reads if id(event) in stream.bash else ()), event)]
+        out.events[:] = [e for event in out.events for e in _with_reads(event, stream.bash.get(id(event)))]
+
+
+def _with_reads(event: dict[str, Any], call: _BashCall | None) -> list[dict[str, Any]]:
+    """A Bash call's command event between its read events: those its command names before its first glob operand come
+    before it, the others after it, so that ``skills_used`` finds a glob and a read in the order the command shows them."""
+    return [event] if call is None else [*call.before, event, *call.after]
 
 
 def _read(event: dict[str, Any], path: str, workdir: str | None) -> dict[str, Any]:
@@ -259,11 +270,12 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
     moved = False  # the shell may have left its start directory
     dropped: set[int] = set()
     for call in calls:
-        failed = call.result == "error" and _failed_read(call.text, 1)
+        failed = call.result == "error" and _failed_read(call.text, 1, exit_known=False)
         confirmed = bool(call.reads) and call.result == "ok" and not call.background and standalone_command(call.text)
         if call.result != "denied":
             out.unknown_reads += 0 if failed else call.unknown
             _note_searched(call, moved)  # it drops a failed one-file search itself, but keeps a failed pipeline's
+            _note_globbed(call, moved)
         for read, path in zip(call.reads, call.named, strict=True):
             unknown = moved and not path.startswith("/")  # the shell's directory is not known, nor the file
             if call.result == "denied":  # kept after a move too, with no path when it was relative
@@ -298,6 +310,14 @@ def _note_searched(call: _BashCall, moved: bool) -> None:
     kept = [] if call.silent or no_match else [rel for raw, rel in call.searched if not (moved and not raw.startswith("/"))]
     if kept:
         call.event["searched"] = kept
+
+
+def _note_globbed(call: _BashCall, moved: bool) -> None:
+    """Put the glob operands of the call's printers on its command event: not a relative one after the shell moved. A failed call
+    keeps them, as its error does not say that no file was shown (:func:`~dokimi.repos.cli_traces.failed_glob`)."""
+    kept = [rel for raw, rel in call.globbed if not (moved and not raw.startswith("/"))]
+    if kept:
+        call.event["globbed"] = kept
 
 
 def _deny_read(read: dict[str, Any], unknown: bool) -> None:
