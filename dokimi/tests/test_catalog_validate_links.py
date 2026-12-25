@@ -37,6 +37,17 @@ def test_uri_scheme_destinations_are_not_files(tmp_path, destination):
     assert review.findings == []
 
 
+@pytest.mark.parametrize("destination", ["https\\://acme.dev/x", "https&#58;//acme.dev/x", "https&#x3A;//acme.dev/x",
+                                         "https&colon;//acme.dev/x"])
+def test_an_escaped_or_entity_encoded_scheme_is_a_url_not_a_file(tmp_path, destination):
+    """#2278: the link check decodes a destination as `repo scan` does (``dokimi.markdown_escapes.decoded``)."""
+    _skill(tmp_path / "skills", "uris", name="uris", description="Use for uris.",
+           body=f"Read [the docs]({destination}).\n")
+
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert review.findings == []
+
+
 def test_reference_definition_to_a_missing_file_is_a_warning(tmp_path):
     _skill(tmp_path / "skills", "refs", name="refs", description="Use for refs.",
            body="See [the guide][g] for details.\n\n[g]: references/missing.md\n")

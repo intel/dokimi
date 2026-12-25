@@ -666,8 +666,10 @@ def test_a_leaf_usage_error_without_json_prints_its_message_on_stderr_only(monke
 
 
 #: #941: every --json leaf is in exactly one of these sets, so a new leaf has to choose.
-LEAVES_WITH_NEXT = {("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
+LEAVES_WITH_NEXT = {("tools", "benchmark"), ("tools", "diagnose"), ("skill", "status"),
+                    ("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
+    ("tools", "inspect"), ("tools", "collect"), ("tools", "compare"), ("tools", "suggest"), ("tools", "optimize"),
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
@@ -682,15 +684,17 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
-    ("scorecard", "build"),
+    ("scorecard", "build"), ("scorecard", "import-sandbox"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
     ("skill", "capture-help"), ("skill", "drift"),
+    ("skill", "create"),  # The agent asks data.question and records the answer in the brief.
+    ("skill", "pilot"),  # Execution needs owner approval. Inspect the budget or the paired results.
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
     # The next visibility stage depends on which artifacts the user wants to evaluate.
-    *(("visibility", name) for name in ("generate", "import-queries", "review", "run", "usage", "qualify", "report")),
+    *(("visibility", name) for name in ("generate", "import-queries", "repair-controls", "review", "run", "usage", "qualify", "report")),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
     ("content", "novelty", "analyze"), ("skill", "sensitivity"),
@@ -727,7 +731,18 @@ def test_every_leaf_in_the_next_set_prints_a_step_on_a_real_run(monkeypatch, cap
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
     cache = ["--cache-dir", str(tmp_path / "cache")]
-    real = {("repo", "scan"): [str(repo), *cache], ("repo", "inspect"): [str(repo), *cache], ("runs", "list"): []}
+    workspace = tmp_path / "workspace"
+    assert _exit_code(monkeypatch, ["skill", "init", "demo", "--out-dir", str(workspace)]) == 0
+    capsys.readouterr()
+    suite = str(Path(__file__).parent / "fixtures/artifacts/tool_study.v1.json")
+    real = {
+        ("repo", "scan"): [str(repo), *cache],
+        ("repo", "inspect"): [str(repo), *cache],
+        ("runs", "list"): [],
+        ("skill", "status"): ["demo", "--root", str(workspace)],
+        ("tools", "benchmark"): ["--suite", suite],
+        ("tools", "diagnose"): ["--suite", suite],
+    }
     assert set(real) == LEAVES_WITH_NEXT
     for leaf, extra in real.items():
         doc = _json_run(monkeypatch, capsys, [*leaf, *extra])

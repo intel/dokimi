@@ -1,0 +1,12 @@
+{
+  "schema_version": "tool_study.v1",
+  "protocol": "catalog-v1",
+  "interface": "cli",
+  "variant": "stock",
+  "rows": [
+    {"task": "lookup", "model": "test", "rep": 1, "split": "train", "control": false,
+     "passed": false, "tokens": 180, "peak": 110, "calls": [{"kind": "invalid", "ok": false}]},
+    {"task": "lookup-other", "model": "test", "rep": 1, "split": "holdout", "control": false,
+     "passed": true, "tokens": 140, "peak": 90, "calls": [{"kind": "target", "ok": true}]}
+  ]
+}

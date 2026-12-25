@@ -13,70 +13,6 @@
 # Rows are ordered by reader, kind, then place (the container, `indent`, `pair`, then the white space axis: `wsindent`,
 # `wsquote`, `wsnested`, `wsitem`, `wsclose`), so a group can be triaged at once.
 
-# external.skill_markdown.fenced_view | fence-line-missed | quote_in_bullet: 26 rows
-# open: #1672 `fenced_view` does not open a fence whose opener follows a quote marker on a list item's own line (`- > ```): it keeps the fence's lines as text (to be filed).
-external.skill_markdown.fenced_view | quote_in_bullet:fence3 | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence3 | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence3 | 3 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence3_info | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence3_info | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence4_holds_fence3 | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence4_holds_fence3 | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence5 | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence5 | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_tilde | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_tilde | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_tilde_holds_backticks | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_closed_by_longer | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_closed_by_longer | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_unclosed | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_unclosed | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_unclosed | 3 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_empty | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_heading | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_heading | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_atx2 | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_atx2 | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_blank | 1 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_blank | 2 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_blank | 3 | fence-line-missed
-external.skill_markdown.fenced_view | quote_in_bullet:fence_holds_blank | 4 | fence-line-missed
-
-# external.skill_markdown.fenced_view | fence-line-missed | wsquote_space_tab: 7 rows
-# open: #1672 `fenced_view` reads a tab after a quote marker's space as no indentation (`FENCE_OPEN_RE` takes spaces only), so a fence opened or closed there is not one (to be filed with the tab cases).
-external.skill_markdown.fenced_view | wsquote:space_tab:fence3 | 1 | fence-line-missed
-external.skill_markdown.fenced_view | wsquote:space_tab:fence3 | 2 | fence-line-missed
-external.skill_markdown.fenced_view | wsquote:space_tab:fence3 | 3 | fence-line-missed
-external.skill_markdown.fenced_view | wsquote:space_tab:fence3 | 4 | fence-line-missed
-external.skill_markdown.fenced_view | wsquote:space_tab:fence_tilde | 1 | fence-line-missed
-external.skill_markdown.fenced_view | wsquote:space_tab:fence_tilde | 2 | fence-line-missed
-external.skill_markdown.fenced_view | wsquote:space_tab:fence_tilde | 3 | fence-line-missed
-
-# external.skill_markdown.fenced_view | not-fenced-read-as-fenced | pair: 7 rows
-# open: #1672 `fenced_view` takes a fence that follows an HTML block's line, with no blank line between, as a fence; CommonMark reads it as lines of the HTML block (to be filed).
-external.skill_markdown.fenced_view | pair:html_div+fence3:adjacent | 4 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | pair:html_div+fence3:adjacent | 5 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | pair:html_div+fence3:adjacent | 6 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | pair:html_div+fence3:adjacent | 7 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | pair:html_div+fence_tilde:adjacent | 4 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | pair:html_div+fence_tilde:adjacent | 5 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | pair:html_div+fence_tilde:adjacent | 6 | not-fenced-read-as-fenced
-
-# external.skill_markdown.fenced_view | not-fenced-read-as-fenced | wsclose_quote_tab: 2 rows
-# open: #1672 `fenced_view` reads a tab after a quote marker's space as no indentation, so it does not close a fence on a closing run there, and the lines after it are dropped as fenced (to be filed with the tab cases).
-external.skill_markdown.fenced_view | wsclose:quote_tab:fence3 | 5 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsclose:quote_tab:fence_tilde | 4 | not-fenced-read-as-fenced
-
-# external.skill_markdown.fenced_view | not-fenced-read-as-fenced | wsquote_before_tab: 7 rows
-# open: #1672 `fenced_view` counts a tab before a quote marker as one column (`QUOTE_MARK`), so `\t> ```` opens a fence; CommonMark reads a tab as four columns, so the line is indented code (to be filed with the tab cases).
-external.skill_markdown.fenced_view | wsquote:before_tab:fence3 | 1 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsquote:before_tab:fence3 | 2 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsquote:before_tab:fence3 | 3 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsquote:before_tab:fence3 | 4 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsquote:before_tab:fence_tilde | 1 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsquote:before_tab:fence_tilde | 2 | not-fenced-read-as-fenced
-external.skill_markdown.fenced_view | wsquote:before_tab:fence_tilde | 3 | not-fenced-read-as-fenced
-
 # novelty.routing.headings_as_queries | h2-h3-missed | quote: 5 rows
 # kept: a heading inside a block quote is quoted text, not a section of the document.
 novelty.routing.headings_as_queries | quote:atx2 | 1 | h2-h3-missed
@@ -542,48 +478,6 @@ repos.guidance_format.to_format | quote_in_bullet:atx3 | 1 | heading-spelling-no
 repos.guidance_format.to_format | quote_in_bullet:atx6 | 1 | heading-spelling-not-sectioned
 repos.guidance_format.to_format | quote_in_bullet:atx_closed | 1 | heading-spelling-not-sectioned
 
-# repos.guidance_format.to_format | section-not-a-heading | pair: 1 rows
-# open: #1672 `guidance_format` does not model an HTML block other than a comment: a heading line right after an HTML tag line, with no blank line, becomes a section, and a fence there opens one (to be filed).
-repos.guidance_format.to_format | pair:html_div+atx2:adjacent | 4 | section-not-a-heading
-
-# repos.l0.markdown.split | fence-line-missed | bullet: 16 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | bullet:fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | bullet:fence3_info | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence4_holds_fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence4_holds_fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | bullet:fence5 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_closed_by_longer | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_atx2 | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_blank | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_blank | 3 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_blank | 4 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_holds_heading | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_tilde | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_tilde_holds_backticks | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_unclosed | 2 | fence-line-missed
-repos.l0.markdown.split | bullet:fence_unclosed | 3 | fence-line-missed
-
-# repos.l0.markdown.split | fence-line-missed | ordered: 16 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | ordered:fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | ordered:fence3_info | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence4_holds_fence3 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence4_holds_fence3 | 3 | fence-line-missed
-repos.l0.markdown.split | ordered:fence5 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_closed_by_longer | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_atx2 | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_blank | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_blank | 3 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_blank | 4 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_holds_heading | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_tilde | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_unclosed | 2 | fence-line-missed
-repos.l0.markdown.split | ordered:fence_unclosed | 3 | fence-line-missed
-
 # repos.l0.markdown.split | fence-line-missed | quote_in_bullet: 16 rows
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.
 repos.l0.markdown.split | quote_in_bullet:fence3 | 2 | fence-line-missed
@@ -613,7 +507,7 @@ repos.l0.markdown.split | wsnested:tab_second_line:fence3 | 3 | fence-line-misse
 repos.l0.markdown.split | wsnested:tab_second_line:fence_tilde | 2 | fence-line-missed
 
 # repos.l0.markdown.split | fence-line-missed | wsclose_top_closer: 12 rows
-# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more closes one.
+# kept: a top-level run closes a fence at any indentation: the four-column rule for a closer is for a quote only, so a run indented four columns or more closes one. A run that opens one is checked against the mask (`markdown_masks.blanked`, tests/test_repo_l0_markdown_quotes.py, test_a_top_level_run_indented_four_columns_is_indented_code_too); inside a fence the mask blanks nothing.
 repos.l0.markdown.split | wsclose:top_space2_tab:fence3 | 4 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_space2_tab:fence3 | 5 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_space2_tab:fence_tilde | 3 | fence-line-missed
@@ -642,50 +536,9 @@ repos.l0.markdown.split | wsclose:top_nbsp_after:fence3 | 5 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_nbsp_after:fence_tilde | 3 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_nbsp_after:fence_tilde | 4 | fence-line-missed
 
-# repos.l0.markdown.split | not-fenced-read-as-fenced | bullet: 1 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | ordered: 1 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
-
 # repos.l0.markdown.split | not-fenced-read-as-fenced | quote_in_bullet: 1 rows
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.
 repos.l0.markdown.split | quote_in_bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | pair: 3 rows
-# kept: an HTML block is not modelled: a line right after an HTML tag line is read as Markdown.
-repos.l0.markdown.split | pair:html_div+fence3:adjacent | 5 | not-fenced-read-as-fenced
-repos.l0.markdown.split | pair:html_div+fence3:adjacent | 6 | not-fenced-read-as-fenced
-repos.l0.markdown.split | pair:html_div+fence_tilde:adjacent | 5 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_run: 12 rows
-# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more opens a fence.
-repos.l0.markdown.split | wsindent:space1_tab:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space1_tab:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space1_tab:fence_tilde | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space3_tab:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space3_tab:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space3_tab:fence_tilde | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space4:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space4:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:space4:fence_tilde | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:tab:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:tab:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:tab:fence_tilde | 2 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_nbsp: 3 rows
-# kept: `_FENCE_RE` in dokimi/repos/l0/markdown.py starts with `^\s*`, and `\s` matches a non-breaking space (NBSP, U+00A0), so a fence run after one opens a fence; CommonMark does not take an NBSP as whitespace. Decided in #1812.
-repos.l0.markdown.split | wsindent:nbsp:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:nbsp:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsindent:nbsp:fence_tilde | 2 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsquote_nbsp: 3 rows
-# kept: a quoted line goes through dokimi/quote_marks.py and then `_FENCE_RE` in dokimi/repos/l0/markdown.py, whose `^\s*` matches a non-breaking space (NBSP, U+00A0), so a fence run after one in a quote opens a fence; CommonMark does not take it as whitespace. Decided in #1812.
-repos.l0.markdown.split | wsquote:space_nbsp:fence3 | 2 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsquote:space_nbsp:fence3 | 3 | not-fenced-read-as-fenced
-repos.l0.markdown.split | wsquote:space_nbsp:fence_tilde | 2 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | wsnested_tab: 2 rows
 # kept: `QUOTE_MARK` in dokimi/quote_marks.py (`" {0,3}>[ \t]?"`) finds the second marker only after up to three spaces, so a tab after the first marker hides it and the quote is not read as nested. Decided in #1812.

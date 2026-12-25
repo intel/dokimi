@@ -23,15 +23,19 @@ Start by asking for one recent user request. Then ask what went wrong
 and how I would recognize success. Ask one question at a time.
 Agree on a workspace and allowed sources with me. Use the public Dokimi
 main checkout for the tools. Keep my materials outside that checkout.
-If a brief exists, read it and resume from its next open question.
-Otherwise use dokimi skill init and read AUTHORING.md and brief.md.
+If a brief exists, read it and use dokimi skill status to find the next step.
+Start the interview with dokimi skill create in JSON mode. Resume it the
+same way if there are unanswered interview questions. Use each question
+returned by Dokimi and save the sanitized reply using the exact field
+label. Read AUTHORING.md and brief.md in the workspace.
 Fill brief.md in place. Keep its exact headings, field names and table
 headers. Follow the row examples on this page.
 Record each verified rule, source revision, permission and uncertainty.
 Show me the proposed scope and ask for confirmation before drafting.
 Write realistic prompts and observable checks for the normal case, a
 boundary and an unrelated control. Save them in evals.json outside the skill folder.
-Draft SKILL.md, run the local checks and show the offline cost preview.
+Draft SKILL.md, run the local checks and show the offline cost preview
+from dokimi skill pilot.
 Stop there. Report the files, open questions and next decision. Do not
 send my inputs to evaluation providers or publish anything without
 my explicit approval.
@@ -50,7 +54,9 @@ git clone --depth 1 --branch main https://github.com/intel/dokimi.git dokimi-sou
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ./dokimi-source/dokimi
-dokimi skill init --help
+dokimi skill create --help
+dokimi skill status --help
+dokimi skill pilot --help
 ```
 
 **Windows PowerShell**
@@ -60,10 +66,12 @@ git clone --depth 1 --branch main https://github.com/intel/dokimi.git dokimi-sou
 py -3 -m venv .venv
 $env:Path = (Resolve-Path .\.venv\Scripts).Path + ";" + $env:Path
 python -m pip install -e ./dokimi-source/dokimi
-dokimi skill init --help
+dokimi skill create --help
+dokimi skill status --help
+dokimi skill pilot --help
 ```
 
-Check that the help lists `--out-dir`. If the command is missing, confirm that `python -m pip show dokimi` points at this checkout and reopen the environment in your current shell. [Installation help](../installation.md#install-from-source)
+If any command is missing, confirm that `python -m pip show dokimi` points at this checkout and reopen the environment in your current shell. [Installation help](../installation.md#install-from-source)
 
 ## Try the example
 
@@ -82,14 +90,28 @@ You should see `evals.json` in this directory. Go straight to [the local checks]
 
 ## Start your own product
 
-From the parent folder, choose a short lowercase name such as `parcelbridge`. Substitute your name for `parcelbridge` throughout the commands. Use a new destination. If you already have a workspace, open its `brief.md` and resume there.
+From the parent folder, choose a short lowercase name such as `parcelbridge`. Substitute your name for `parcelbridge` throughout the commands. Use a new destination for a new workspace.
 
 ```bash
-dokimi skill init parcelbridge --out-dir parcelbridge-workspace
-cd parcelbridge-workspace
+dokimi skill create parcelbridge
 ```
 
-Open this workspace in your agent or editor. The starter has empty cases and a draft. Complete these steps before running the checks.
+Enter one sanitized answer per line. Each answer is saved to `brief.md`. An empty line or end of input pauses the interview. If you are copying the fictional example, pause at the first question and copy the example files into the scaffold.
+
+Enter the workspace and check progress before deciding what to do next. If you already have a workspace, start here.
+
+```bash
+cd parcelbridge-workspace
+dokimi skill status parcelbridge --root .
+```
+
+If the interview is unfinished, resume it from inside the workspace.
+
+```bash
+dokimi skill create parcelbridge --resume-from brief.md
+```
+
+Open the workspace in your agent or editor. Complete these steps before running the checks.
 
 | Step | Who does what | What to keep |
 | --- | --- | --- |
@@ -98,7 +120,7 @@ Open this workspace in your agent or editor. The starter has empty cases and a d
 | Design cases | Write prompts in users’ words. Give each an observable pass condition. Keep a separate set of unseen cases with an independent reviewer. | Development prompts and checks in `evals.json`. Keep the answer key outside the skill. |
 | Draft | Explain when to use the skill, the decisions to make and when to stop. | `skills/parcelbridge/SKILL.md`. Share only the reviewed skill folder with the answering agent. |
 
-Fill the scaffold `brief.md` in place. Keep its exact headings, field names and table headers so the evidence can be checked. Under `Owner-confirmed scope and date`, record who confirmed which scope and when. For example, “ParcelBridge product owner confirmed v1 label purchase recovery on 2026-12-19.”
+Fill the scaffold `brief.md` in place. Keep its exact headings, field names and table headers so the evidence can be checked. Under `Owner-confirmed scope and date`, record who confirmed which scope and give the date as `YYYY-MM-DD`. For example, “ParcelBridge product owner confirmed v1 label purchase recovery on 2026-12-19.”
 
 Here are example rows for the fictional ParcelBridge workspace. Replace the empty rows with your own verified evidence and case mappings.
 
@@ -116,7 +138,7 @@ Here are example rows for the fictional ParcelBridge workspace. Replace the empt
 
 Map each development case to its numeric ID in `evals.json`. For the boundary and unrelated control, use `dev / boundary` and `dev / negative control` respectively. For held-out coverage, record the need with `Reserved by reviewer` in the scenario column and `holdout` in the case column. The reviewer keeps the held-out prompts and answer keys outside the authoring workspace and development evals.
 
-[See a worked interview, sources, prompts and skill](create-skill.md). For automation, append `--json` to the initialization command and read `artifacts` and `data.agent_prompt`. To resume, open the existing folder, read the brief and continue from the next question. A second initialization refuses to overwrite it.
+For an agent-driven interview, [follow the JSON interview steps](create-skill.md). Read `artifacts.brief`, `data.field` and `data.question` from `skill create --json`. For progress, `skill status --json` reports `data.stage`, `data.blockers` and `data.next_step`.
 
 ## Check the draft and preview cost
 
@@ -138,13 +160,11 @@ dokimi eval leak skills/parcelbridge questions.json
 
 For the example, expect one skill, three imported questions, six judge checks and no flagged overlaps. The `lossy` note means the judge sees answer text alone. It does not indicate a dropped question. Investigate skipped cases or copied answers. A format check can pass on an unfinished draft. Review the content too.
 
-If your workspace is elsewhere, replace `../dokimi-source` with the absolute path to the checkout and quote the entire script path.
-
 ```bash
-python ../dokimi-source/dokimi/scripts/run_skill_pilot.py --skill skills/parcelbridge --questions questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --out-dir results/pilot
+dokimi skill pilot --skill skills/parcelbridge --questions questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --out-dir results/pilot
 ```
 
-The example plans six answers and 24 judge requests. Look for `Plan only`. No models are called and no result directory is created. This is a cost estimate. You still need a comparison to learn whether the skill helps.
+The example plans six answers and 24 judge requests. Look for `Plan only`. No models are called and no result directory is created. This is a cost estimate. You still need a comparison to learn whether the skill helps. If you have a completed brief, [check the draft against its evidence and eval cases](../features/skills.md#check-a-product-skill-before-paid-evaluation) before requesting approval.
 
 ## Verify the handoff
 
@@ -152,7 +172,7 @@ Before connecting a provider, ask a second person or a fresh agent session to op
 
 | Scenario | What a reviewer should see |
 | --- | --- |
-| Resume the interview | The reviewer can name the next open question from `brief.md`, identify the owner and find a versioned source for each rule. Completed answers survive the handoff. |
+| Resume the interview | The reviewer runs `skill status` and can name the next open question from `brief.md`, identify the owner and find a versioned source for each rule. Completed answers survive the handoff. |
 | Check the grading | Pick one prompt. Score a correct answer and a plausible mistake by hand against each criterion. If both pass, tighten the check or ask the owner to clarify the rule. |
 | Check the boundary and control | The boundary calls for a different decision. The unrelated request can succeed without product instructions. The skill folder contains neither the prompts nor the answer key. |
 | Preview twice | The same inputs give the same request counts. Both previews stop at `Plan only` and leave the output path available. |

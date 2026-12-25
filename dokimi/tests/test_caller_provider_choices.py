@@ -28,7 +28,7 @@ from dokimi.questions.llm_gen import QuestionGenerator
 CALLER_FLAGS = [
     "answers generate", "eval questions generate", "eval personas discover", "evaluate",
     "benchmark run", "benchmark preflight", "benchmark batch",
-    "visibility generate", "visibility review", "visibility run",
+    "visibility generate", "visibility repair-controls", "visibility review", "visibility run",
 ]
 
 #: Commands whose ``--provider`` goes to :mod:`dokimi.llm` itself (``llm_call``, ``run_session``,

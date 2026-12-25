@@ -1,0 +1,34 @@
+{
+  "schema_version": "visibility_split_manifest.v1",
+  "algorithm": "sha256-intent-strata/v1",
+  "lineage": "demo",
+  "revision": 1,
+  "parent_manifest_sha256": null,
+  "dataset_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "semantic_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "split": {
+    "product": "demo",
+    "source": "synthetic",
+    "market": null,
+    "holdout_percent": 30,
+    "split_by_family": false,
+    "fixed_weights": false
+  },
+  "intents": {
+    "i2": {
+      "annotation_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "applicability": "supported",
+      "partition": "reference",
+      "original_weight": 2,
+      "current_weight": 2,
+      "missing": false,
+      "problem": "Leak detection today"
+    }
+  },
+  "events": {
+    "r1": "4444444444444444444444444444444444444444444444444444444444444444",
+    "r2": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "reference_comparable": true,
+  "weighted_comparable": true
+}

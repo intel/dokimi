@@ -85,8 +85,10 @@ jobs:
         run: |
           specs=$(python scripts/conda_forge_specs.py --python "$PY")
           mapfile -t specs <<< "$specs"
+          # conda-forge's hyperframe 6.2.0 build reports itself as 0.0.0 to pip.
+          # Keep pip check active and remove this bound when the build is repaired.
           micromamba create -y -p "$RUNNER_TEMP/cf" -c conda-forge --override-channels \
-            "python=$PY" pip "${specs[@]}"
+            "python=$PY" pip "hyperframe<6.2" "${specs[@]}"
       # --no-deps: every dependency comes from the solve; pip check fails on
       # one the specs missed or a version outside a range.
       - name: Install the wheel and check its dependencies

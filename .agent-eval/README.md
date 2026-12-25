@@ -10,6 +10,12 @@ repository mode ([`repo-evaluation-contract.md`](../dokimi/docs/repo-evaluation-
 They measure how Dokimi's `AGENTS.md` and `REVIEW.md` affect an agent's work.
 Grading is deterministic and offline. No grader calls an LLM.
 
+## Product usage
+
+[Usage evals](usage/README.md) measure how an agent uses the installed Dokimi
+CLI to create a skill, assess repository guidance, and compare saved skill
+results. They run through the host Usage runner.
+
 ## Tasks
 
 | Task | Family | What the agent is asked | What the grade turns on |

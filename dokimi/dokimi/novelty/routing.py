@@ -35,7 +35,6 @@ import os
 import random
 import re
 from collections import Counter
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -48,6 +47,7 @@ from dokimi.files import InputError, refuse_device
 from .catalog_keep import check_keep_copies_under, keep_past_broken_copies, resolve_kept_copies
 from .client import LLMClient, OutputTruncated, SpendCapReached, parse_json_object
 from .noise import partial_record, repeat_noise
+from .routing_field import Candidate as Candidate, RoutingInputError as RoutingInputError, check_field as check_field
 from .routing_stop import PERMANENT_STOP, is_run_wide
 from .spans import list_fence_end, query_title, segment
 
@@ -76,19 +76,6 @@ REQUEST:
 TOOLS:
 {cards}
 """
-
-
-@dataclass
-class Candidate:
-    """One selectable artifact, as the selector sees it."""
-
-    name: str
-    description: str
-
-    @property
-    def card(self) -> str:
-        """The text a tool schema exposes: name plus one-line description, nothing else."""
-        return f"{self.name} {self.description}".strip()
 
 
 def tokenize(text: str) -> list[str]:
@@ -172,13 +159,13 @@ def lexical_routing(
     for query in queries:
         tokens = tokenize(query)
         if not tokens:
-            per_query.append({"query": query, "rank": None, "reason": "no content words"})
+            per_query.append({"query": query, "rank": None, "picked_path": None, "reason": "no content words"})
             continue
         order = bm25.rank(tokens, last=gold)
         rank = order.index(gold) + 1
         ranks.append(rank)
-        per_query.append({"query": query, "rank": rank,
-                          "picked": candidates[order[0]].name})
+        per_query.append({"query": query, "rank": rank, "picked": candidates[order[0]].name,
+                          "picked_path": candidates[order[0]].path or None})
     n = len(ranks)
     return {
         "method": "bm25_name_description",
@@ -261,7 +248,7 @@ def _pick_row(base: dict, reply: str, order: list[int], candidates: list[Candida
         return {**base, "picked": None, "abstained": True,
                 "raw_reply": reply[:_RAW_REPLY_CHARS]}
     chosen = order[raw - 1]
-    return {**base, "picked": candidates[chosen].name,
+    return {**base, "picked": candidates[chosen].name, "picked_path": candidates[chosen].path or None,
             "correct": chosen == gold, "picked_at": raw,
             "gold_shown_at": order.index(gold) + 1,
             "order": [candidates[i].name for i in order]}
@@ -309,7 +296,7 @@ def _ask_query(client, query: str, index_of_query: int, candidates: list[Candida
     prompt = _SELECT_PROMPT.format(query=query, cards=cards)
     group: list[dict] = []
     for repeat in range(repeats):
-        row, stopped = _ask_once(client, prompt, {"query": query, "repeat": repeat},
+        row, stopped = _ask_once(client, prompt, {"query": query, "repeat": repeat, "picked_path": None},
                                  order, candidates, gold)
         if row is not None:
             group.append(row)
@@ -534,10 +521,6 @@ def disables_model_invocation(skill_md: Path) -> bool:
         "1", "true", "yes", "on")
 
 
-class RoutingInputError(InputError):
-    """A competitor field or query file in which selection is not a measurement."""
-
-
 def load_candidate(ref: str) -> tuple[Candidate, str, str | None]:
     """An artifact as the selector sees it: ``(card, body, warning)``.
 
@@ -551,7 +534,9 @@ def load_candidate(ref: str) -> tuple[Candidate, str, str | None]:
         f"{ref} has no description; its card is a name, which is all a tool schema "
         "would show" if kind == "skill" and not description else None
     )
-    return Candidate(name=name or ref, description=description), body, warning
+    skill_md = skill_file(ref)
+    path = os.path.realpath(skill_md) if skill_md is not None else ""  # one file, one identity
+    return Candidate(name=name or ref, description=description, path=path), body, warning
 
 
 def catalog_competitors(root: str, exclude: set[str],
@@ -603,7 +588,8 @@ def catalog_competitors(root: str, exclude: set[str],
                 notes.append(f"left out catalog skill {skill.name!r} at {skill.path}: "
                              f"identical to {keeper[(skill.name, digest)].path}")
             continue
-        candidates.append(Candidate(name=skill.name, description=skill.description))
+        candidates.append(Candidate(name=skill.name, description=skill.description,
+                                    path=os.path.realpath(skill.path)))
     return candidates
 
 
@@ -725,35 +711,6 @@ def _keepers_by_copy(eligible: list[tuple[Skill, str]]) -> dict[tuple[str, str],
                 len(best.path.parts), best.path.as_posix()):
             keeper[group] = skill
     return keeper
-
-
-def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
-    """Refuse a competitor field in which selection is not a measurement.
-
-    Raises:
-        RoutingInputError: No competitors (that measures whether the model uses a tool at
-            all); the artifact among its own competitors (the tie break puts the gold card
-            last, so it scores 0 against itself); a competitor named twice (counted twice
-            in "vs N competitors", and splitting the lexical tie-break between two copies
-            of one card, so the rates describe a different field).
-    """
-    if not competitors:
-        raise RoutingInputError(
-            "routing needs competitors (--competitors, or --against for a skill's siblings): "
-            "selecting from one candidate measures whether the model will use a tool at all, "
-            "not whether this artifact wins"
-        )
-    if any(c.name == gold.name for c in competitors):
-        raise RoutingInputError(
-            f"`{gold.name}` appears in --competitors as well as the skill under test; selection "
-            "against itself is not a measurement. Drop it from the competitor list."
-        )
-    names = [c.name for c in competitors]
-    name_counts = Counter(names)
-    repeated = sorted({n for n, count in name_counts.items() if count > 1})
-    if repeated:
-        raise RoutingInputError(f"--competitors names {', '.join(f'`{n}`' for n in repeated)} "
-                                "more than once; pass each competitor once")
 
 
 def load_queries(path: str) -> list[str]:

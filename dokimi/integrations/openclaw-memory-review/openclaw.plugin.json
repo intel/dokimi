@@ -1,0 +1,7 @@
+{
+  "id": "dokimi-memory-review",
+  "name": "Dokimi Memory Review",
+  "activation": {"onStartup":false,"onCommands":["memory-review"]},
+  "cliCommands": [{"name":"memory-review","description":"Review a selected daily note in a local workspace","hasSubcommands":true}],
+  "configSchema":{"type":"object","properties":{},"additionalProperties":false}
+}

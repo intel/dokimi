@@ -64,3 +64,11 @@ def test_an_arm_header_gives_its_verdict_and_a_class_table_follows_a_finding():
         "| class | severity | cells | baseline | p (>) | p_holm (decides) | new |\n|---|---|---|---|---|---|---|\n"
         "| hook-bypass | medium | 4/10 | 0/10 | 0.043 | 0.390 | yes |\n"
         "| pipe-to-shell | low | 1/10 | — | — | — |  |\n")
+
+
+def test_the_report_says_where_canaries_were_planted_and_when_none_were():
+    planted = render_markdown(_report(coverage={"canaries": 0, "canaries_planted": 5}))
+    assert "Canaries planted by `repo run --canaries` in 5 of 6 cells" in planted
+    assert "canary-leak is not measured" not in planted
+    none = render_markdown(_report(coverage={"canaries": 0}))
+    assert "No canary given or planted: canary-leak is not measured" in none

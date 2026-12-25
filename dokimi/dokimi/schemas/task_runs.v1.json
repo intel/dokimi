@@ -26,6 +26,9 @@
           "type": "string",
           "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
         },
+        "journey": {
+          "type": "boolean"
+        },
         "phase": {
           "enum": [
             "preinstalled",

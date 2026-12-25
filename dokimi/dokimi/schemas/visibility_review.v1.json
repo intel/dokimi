@@ -184,6 +184,15 @@
           "minimum": 0,
           "maximum": 1
         },
+        "matched_intents": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "intent_match_coverage": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
         "weighted_coverage": {
           "type": ["number", "null"],
           "minimum": 0,
@@ -243,6 +252,10 @@
         "provider"
       ],
       "additionalProperties": false
+    },
+    "scenarios_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
     }
   },
   "required": [

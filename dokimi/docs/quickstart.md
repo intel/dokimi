@@ -274,6 +274,10 @@ The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT
 
 `repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir`, and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
 
+`trace inspect --summary --json` writes the full comparison under `data` and
+exits 1 when any trace is `invalid`, `partial` or `no_usage`. Conflicting flags
+exit 2. See [Context trace comparisons](context-window.md#compare-prompt-tokens-across-traces).
+
 A command that validates its input and then runs exits 2 for the first and 1
 for the second. Not every command follows this yet: `repo run` and
 `eval check` exit 2 for a source that does not parse, a pinned local path inside a repository, a `--cache-dir` (or `$DOKIMI_REPO_CACHE`) that is not a usable directory or a `--cache-root` or `--cache NAME=DIR` that is not one (and, with `--schema-only` only, a task `setup_patch` or `review_patch` link that a run would refuse because it leaves the repository or the task directory),
@@ -289,8 +293,8 @@ the budget or an unpriced call stops them and they keep a partial file, and 1 wh
 nothing (`content shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
 stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
 its rows, when any skill it took on is `partial`, `error` or not run, or is `ok` with a model call that failed: its row then holds `failed_calls`).
-`eval coverage` exits 3 when a budget stops its mapping and 1 when a permanent provider error stops it (no key, an unknown
-model, a refused account; fix the provider and rerun). `eval draft-evals` exits 3 when a budget stops its drafting (the
+`eval coverage` exits 3 when a budget or Ctrl-C stops its mapping. The map keeps completed mappings and draws for a rerun.
+It exits 1 when a permanent provider error stops it (no key, an unknown model, a refused account; fix the provider and rerun). `eval draft-evals` exits 3 when a budget stops its drafting (the
 drafts made before the stop are kept, and a rerun drafts every target again) and 1 when a permanent provider error stops
 it or a draft call fails and the run goes on. Drafting never runs on an unmapped eval set (exit 2).
 A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,
@@ -318,7 +322,7 @@ After saving a report with failed model calls, either command exits 1. With `--j
 `eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
 every judge call fails, a missing provider credential included.
 
-`trace inspect`, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
+`trace inspect` in detailed mode, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
 
 ## Troubleshooting
 

@@ -183,8 +183,12 @@ affects the usage draft count. Failed judge calls remain visible in partial
 results.
 
 Intent coverage is the fraction of supported reference intents matched by at least
-one realistic, evidenced question with a valid counterexample. Unsupported
-matches, unmatched questions and reviewer errors are recorded separately.
+one realistic, evidenced question with a valid counterexample. Grounded intent
+match coverage (`intent_match_coverage`) shows how many supported intents
+have a realistic, evidenced question regardless of the control verdict.
+A partial review retains confirmed matches and leaves both coverage rates unavailable.
+Unsupported matches, unmatched questions and reviewer errors are recorded
+separately.
 Usage draft quality measures whether the outcome is testable. The denominator
 describes the reference inventory, so include real queries, onboarding,
 routine use, and unsupported neighboring problems before drawing conclusions.
@@ -223,7 +227,46 @@ request order has no effect and all observations for one intent stay together.
 You need at least two supported intents, with at least one in each split.
 When there are unsupported examples, the holdout includes at least one.
 The percentage applies to intent groups and is rounded down before enforcing
-these minima. Both artifacts record the source and a digest of the export.
+these minima. Add `--split-by-family` to apply that policy within each
+family. A family with at least two supported intents keeps at least one in
+each split. A supported singleton stays in development, and each family
+with unsupported observations contributes at least one to the holdout.
+This can put the actual share above the requested percentage. Both
+artifacts record `actual_holdout_percent` across distinct input intents.
+This mode requires at least one family with two supported intents. Both
+artifacts record the source, export digest, and flag when used.
+
+### Freeze a reference across imports
+
+```bash
+dokimi visibility import-queries requests.jsonl --product demo --source synthetic \
+  --holdout-percent 30 --out-dir v1 --write-manifest private/split.json
+dokimi visibility import-queries next.jsonl --product demo --source synthetic \
+  --out-dir v2 --reuse-manifest private/split.json --new-intents quarantine
+```
+
+A manifest-enabled import writes a private `split-manifest.json` into its
+new output directory. `--write-manifest` also publishes an immutable copy at the
+requested path. Use each revised manifest as the parent for the next revision.
+Reordering preserves semantic identity. New intents are quarantined by
+default, or can be placed in development or rejected with `--new-intents`.
+Quarantined intents are in neither split and do not count toward
+`actual_holdout_percent`.
+Known intents retain their partition. Held-out intents also retain their
+representative wording, which replay refuses under another intent ID.
+Missing IDs are recorded without a replacement, even when replaying an
+empty export. If no supported reference remains, the command writes the
+manifest and family plan, omits the reference file and exits 3. Replay can
+write an empty development plan. Generation refuses an empty plan. Changed
+annotations, source, market or split settings require a new lineage. Use
+distinct IDs for distinct events.
+
+The manifest records both original and current weights and reports whether
+the result is comparable to the baseline. With `--json`, the CLI reports the
+revision and comparability in `summary.split`, and `data` matches the saved
+family plan. For a fixed-weight series, start the lineage with
+`--fixed-weights`. The generation plan continues to contain development
+family names and counts only.
 
 The generation plan contains only supported development family names and their
 request counts. Generation takes the most frequent families up to the scenario
@@ -244,6 +287,70 @@ coverage, weighted coverage and the list of missing intents are `null` until
 all verdicts are available. The list of covered intents reflects completed
 verdicts, and the family and capability breakdowns are omitted.
 
+### Draft from individual development requests
+
+Use a separate development sample when you want prompts to capture the
+requirements of individual users. Prepare UTF-8 JSONL with unique, non-sensitive
+IDs, anonymized requests, and optional binding `constraints`. Sample one row per
+distinct problem and constraint set. Keep held-out intents and their paraphrases
+out of this file, and keep the file outside the product evidence. The selected
+model receives the development text.
+
+```json
+{"id":"dev-42","query":"Can I fetch two objects when I already know their IDs?","constraints":["One request"]}
+```
+
+```bash
+python cli.py visibility generate --documents /path/to/saved-product-docs \
+  --product 'Example API' --context graph --user-requests /path/to/development.jsonl \
+  --out results/visibility/request-scenarios.json
+```
+
+The model first classifies each request against the collected evidence.
+`supported` requires evidence for all binding requirements. `unsupported`
+requires evidence of a conflict. `unknown` records missing or inconclusive
+evidence. The bundle saves request IDs, reasons, the input digest and citations
+for known decisions. A second call drafts scenarios for supported requests in
+input order, up to `--count` (default 4). Each includes a positive prompt, a
+control, and a usage draft. The bundle keeps all classifications and reports
+how many supported requests were left undrafted when the cap is reached.
+Use the independent reference and a separate judge to audit the prompts,
+including whether each retained the original binding constraints.
+
+### Repair weak negative controls
+
+Run `visibility review` on the exact bundle to repair. Use the resulting
+artifact to rewrite controls that a completed review marked invalid, including
+when the two judges disagree on control validity. An errored verdict leaves the
+control pending review. Older reviews without a bundle digest need to be run
+again before repair. Pass `--discovery` with a matching `visibility run` artifact
+from `--judge` to also repair controls where the target recommendation
+satisfied all requirements. This can expose an alternative solution that the
+original review missed.
+
+```bash
+python cli.py visibility repair-controls results/visibility/request-scenarios.json \
+  --review results/visibility/request-review.json --model PROVIDER/REPAIR_MODEL \
+  --out results/visibility/repaired-scenarios.json
+```
+
+Only the selected control text changes within each scenario. The discovery
+prompt, usage draft, task link, and scenario ID are preserved. Review the
+new bundle to confirm that each revised control changes one binding
+requirement and makes the product unsuitable as stated.
+
+Add `--judge PROVIDER/AUDITOR_MODEL` with a different model route to check
+proposed replacements before applying them. The auditor compares each
+proposal to the original question, cites a direct limitation, and assesses
+whether an alternative satisfies every constraint. Dokimi checks that the
+quote contains at least three whole words and occurs within the cited lines
+in the saved evidence. A confirmed proposal requires a matching quote and a
+blocked alternative. Rejected or uncertain
+proposals keep the original control. The bundle saves each proposal,
+verdict, changed requirement, alternative, and any verified quote under
+`control_repair.audit`. The audit records a model's assessment of documented
+routes. Run product probes separately to confirm execution behavior.
+
 ### Run discovery and usage trials
 
 `visibility run` measures model recall without a repository. Add
@@ -252,6 +359,17 @@ search, provide a Responses endpoint with `--web-route` and use `--target-url`
 to record retrieval ranks for the product site. For training and
 web Choice with product-owner answer keys, use the
 [AI-Ready scorecard workflow](ai-ready-scorecards.md).
+
+Add `--judge PROVIDER/MODEL` with a different model route from `--model`
+to judge recommendation fit against the saved evidence. Both discovery and
+control results keep their original recommendation ranks. Fit distinguishes
+`full` coverage of the requirements, `partial` coverage or a conditional
+workaround, `incompatible` recommendations, and `unknown` fit when the evidence
+is insufficient. An answer without a target recommendation is `absent`
+and costs no fit call. A failed fit call leaves the original answer available
+with a fit error. Compare full-fit recommendations on discovery prompts and
+controls, and audit the judge's stored explanations before interpreting borderline
+cases.
 
 Author a validated draft as an [executable task](contributing-terminal-bench-task.md)
 in a content checkout. Set the scenario's `usage_task_id` to the task directory
@@ -276,6 +394,23 @@ its trial output directory. The accepted values are `install`, `import`,
 `verify`, and `complete`. Stage names supplement the verifier score.
 
 Use `visibility report` with the discovery artifact and one `--usage` per run.
-It joins the independent measurements using scenario IDs. To measure a full
-discovery-to-use journey, run an agent that chooses and applies its tool in
-one trial.
+It joins the measurements using scenario IDs.
+
+For a same-trial measurement, add `--journey` to `visibility usage` with a
+command harness. The task gives the agent a user request and access to a
+tool search surface. Have the harness observe whether the target appeared
+in search results and whether the agent called it. Write those two booleans
+as `retrieved` and `used` in a `visibility_journey.v1` record named
+`visibility-journey.json` in the trial output directory. Derive the fields
+from the actual search and tool calls.
+The task verifier checks the outcome independently. A missing or invalid
+record is a trial error when the verifier passed. Scored failures, including
+timeouts, still count as failed trials, and the report shows when retrieval
+and use could not be observed. The command harness clears each trial’s
+output directory before it runs.
+
+Both the usage Markdown report and the joined report show target retrieval,
+target use, success among trials that used the target, and the share of
+scored trials that retrieved the target, used it, and passed.
+An agent can use a tool it already knows without retrieving it. A trial
+can also pass by choosing an alternative tool.

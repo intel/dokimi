@@ -22,7 +22,7 @@ import pytest
 PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
 LISTED = Path(__file__).resolve().parent / "data" / "fence_pattern_modules.txt"
 # The list only shrinks: a module added to it changes this count, so review sees it.
-LISTED_MODULES = 10
+LISTED_MODULES = 8
 
 _RE_CALLS = frozenset({"compile", "match", "search", "fullmatch", "findall", "finditer", "sub", "subn", "split"})
 _FENCE_SPELLING = re.compile(r"```|~~~|`\{3|~\{3|\[[`~]{2}\]\{3")

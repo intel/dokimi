@@ -211,8 +211,9 @@ whether Docker is available; the budget for agent runs.
 
 - *No Docker.* Task runs and the self-check need it; say so and stop after the
   static and reach steps.
-- *A task needs network egress.* Refused before any cell runs, because the
-  egress proxy is not implemented; the task is reported unsupported, not passed.
+- *An agent needs task-specific network egress.* Use `repo run --egress-proxy`
+  to let the agent reach the task's allowlisted hosts. With an offline image
+  and no proxy, Dokimi refuses the task before running any cell.
 - *Run interrupted.* The next invocation runs only the missing cells.
 - *Broken grader.* The self-check fails and names the problem; no agent run
   should be spent on that task.
@@ -244,7 +245,9 @@ working.
 #### UC-J03-003 Verify representative tasks with agents
 
 - **AC-J03-003** A repeated run skips cells that already have a result, unless forced, so an interrupted batch resumes without paying twice.
-- **AC-J03-004** A task that needs network egress is refused before any cell runs, and no cell is recorded for it.
+- **AC-J03-004** An offline image's task with an egress allowlist runs through
+  the agent's proxy when requested. Without the proxy, Dokimi refuses the task
+  before running or recording any cell.
 - **AC-J03-005** A batch report lists the cells that are missing rather than averaging over what finished. *Proposed as an enforced criterion; the behaviour exists.*
 - **AC-J03-006** A task whose host requirements this host does not meet is not run: its cells are marked unsupported with the reason, the report lists them as unsupported rather than failed or missing, and a host that meets them runs those cells later.
 

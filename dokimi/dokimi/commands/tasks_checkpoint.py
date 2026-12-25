@@ -16,7 +16,7 @@ from dokimi.files import InputError
 
 
 @contextmanager
-def locked_run(output: Path) -> Iterator[None]:
+def locked_run(output: Path, *, description: str = "resumable task output") -> Iterator[None]:
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".task-run.lock").open("ab") as lock:
         try:
@@ -30,7 +30,7 @@ def locked_run(output: Path) -> Iterator[None]:
         except OSError as exc:
             if exc.errno not in {errno.EACCES, errno.EAGAIN}:
                 raise
-            raise InputError(f"resumable task output is in use: {output}") from exc
+            raise InputError(f"{description} is in use: {output}") from exc
         yield
 
 

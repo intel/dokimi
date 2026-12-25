@@ -19,9 +19,10 @@ from dataclasses import dataclass, replace
 
 from markdown_it import MarkdownIt
 
+NESTING = 100  # markdown-it's 20 drops a deeper quote or list; the parser recurses, raising RecursionError at several hundred
 # Only the block rules run: the readers need no inline structure, and the inline pass costs more than half the parse.
 # mutation-ok[drop-element]: a core rule left on costs time only, the block tokens are the same
-_PARSER = MarkdownIt("commonmark").disable(["inline", "text_join"])
+_PARSER = MarkdownIt("commonmark", {"maxNesting": NESTING}).disable(["inline", "text_join"])
 _LINE_END = re.compile(r"\r\n|\r|\n")
 _ADMONITION = re.compile(r" {0,3}(?:!!!|\?\?\?\+?|===)[ \t]")
 

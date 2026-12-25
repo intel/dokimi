@@ -70,10 +70,10 @@ points up:
 | Layer | Modules |
 | --- | --- |
 | front end | `cli`, `commands`, `__main__` (the argparse front end; no layer below imports it) |
-| tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `agent_run`, `context`, `repos`, `explore`, `tool_preference`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
+| tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `agent_run`, `context`, `repos`, `explore`, `tool_preference`, `tool_study`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
 | evaluation | `eval`, `personas`, `questions`, `treatments`, `plugins` |
 | components | `ingest`, `metrics`, `gate`, `mcp`, `skills`, `agent_profiles` |
-| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `markdown_blocks` (the code, heading and comment blocks of a Markdown document, from markdown-it-py), `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
+| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `markdown_blocks` (the code, heading and comment blocks of a Markdown document, from markdown-it-py), `markdown_escapes` (a link destination's escapes and character references, decoded as CommonMark decodes them), `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
 
 So `report` (a track) can call `gate` (a component), and `gate` cannot import
 `report`. The sections below follow the tracks, not the layers.
@@ -414,8 +414,8 @@ next release.
 Entry points: `python cli.py repo {scan,fetch,reach,budget,run,report}` (manifest check: `eval check --schema-only`; replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
 (`python cli.py repo --help` is the current list). The interface a repository
 codes against is [repo-evaluation-contract.md](repo-evaluation-contract.md).
-Its core is implemented, but the per-host egress proxy (§2) is not, so
-`repo run` needs `--agent-network` for an agent that must reach its model.
+`repo run --egress-proxy` lets the agent reach allowlisted hosts, including its
+model endpoint. Grading follows the image's network policy.
 
 ## Exploration quality
 
@@ -431,6 +431,8 @@ artifact with per-arm rollups and baseline deltas;
 
 ## Tool choice
 
+[Interface studies](tool-study.md) use graded trials and tool events to compare CLI and MCP variants.
+
 `dokimi/tool_preference.py` is the tool-preference probe. A group is one user
 request with two tools that do the job equally well, plus distractors; the probe
 changes one thing about one of the two (its name, one added sentence, its place
@@ -444,8 +446,8 @@ into a `tool_preference.v1` artifact. Entry point:
 prompt size of every model call (`input + cache_creation + cache_read`
 tokens, one call per message id), the compaction events, tool-result sizes and
 failures per tool, and repeated tool calls. `python cli.py trace inspect`
-prints one or more traces as a comparison table; it calls no model. Guide:
-[context-window.md](context-window.md).
+prints a comparison table. `dokimi trace inspect FILE [FILE ...] --summary --json`
+returns peak and total main-thread prompt tokens per file. It runs locally. See [context-window.md](context-window.md).
 `dokimi/context/consistency.py` reads repeated runs of one task into three
 separate profiles: result (`pass@k`, `pass^k`), path (tool-mix JSD, edit
 distance of tool and action sequences, resource spread, strategy groups) and

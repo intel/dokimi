@@ -4,9 +4,9 @@
 """Markdown as CommonMark reads it, for the skill checks of :mod:`dokimi.external.validate`.
 
 :func:`outside_fences` gives the lines of a body that are not code, and :func:`link_pieces`
-the link destinations and code-span texts of those lines. Both are read here, with the
-block rules (fences, blockquotes, list items, paragraphs) and the link-destination rules
-(parentheses up to :data:`LINK_PAREN_DEPTH_MAX` deep, escapes, reference definitions).
+the link destinations and code-span texts of those lines. The fenced code blocks are those of
+:func:`dokimi.markdown_blocks.read`; the blockquote markers, the paragraphs and the link-destination rules
+(parentheses up to :data:`LINK_PAREN_DEPTH_MAX` deep, escapes, reference definitions) are read here.
 """
 
 from __future__ import annotations
@@ -17,7 +17,9 @@ from collections.abc import Iterator
 from typing import Optional
 from urllib.parse import unquote
 
+from dokimi import markdown_blocks
 from dokimi.code_spans import CodeSpan, iter_code_spans, replace_code_spans
+from dokimi.markdown_escapes import decoded
 
 
 def code_spans(text: str) -> Iterator[CodeSpan]:
@@ -37,8 +39,6 @@ BRACKET_RE = re.compile(r"\\\\|\\[\[\]]|[\[\]]")
 _TITLE = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))"""
 _TARGET_TITLE = rf"(?:\s+{_TITLE})?"
 _LINK_OPEN_RE = re.compile(r"\]\(\s*")
-# A backslash before ASCII punctuation is an escape in a link destination (``guide\_notes.md``).
-ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 # RFC 3986 scheme, dots included; a dotted one with a line or symbol after it is a file (:func:`is_uri`).
 _URI_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+\-.]*:")
 # After a file, a line or a symbol (``run.py:42``, ``run.py:10-20``, ``run.py:main``): read as the file's name.
@@ -63,13 +63,7 @@ _SETEXT_UNDERLINE_RE = re.compile(r" {0,3}(?:=+|-+)[ \t]*(?:\n|$)")
 _LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 _HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 _COMMENT_OPEN_RE = re.compile(r" {0,3}<!--")
-FENCE_OPEN_RE = re.compile(r"\ {0,3}(`{3,}|~{3,})(.*)$")
-FENCE_CLOSE_RE = re.compile(r"\ {0,3}(`{3,}|~{3,})[ \t]*$")
-# A fence under a list item may sit deeper than three spaces (the item's indentation); its opener is
-# read after the bullet, its other lines relative to the item's content column (_dedent).
-DEEP_FENCE_OPEN_RE = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)$")
 QUOTE_MARK_RE = re.compile(r"[ \t]{0,3}>[ \t]?")
-LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]")
 
 
 def outside_fences(body: str) -> list[str]:
@@ -81,89 +75,67 @@ def fenced_view(body: str) -> list[tuple[int, str]]:
     """The lines :func:`outside_fences` keeps, each with its 0-based index in ``body.splitlines()`` (-1 for the
     blank line it puts where a block or a quote depth ends).
 
-    A block closes only at a line of the same marker (backticks or tildes) that is at least as long
-    as the opening run, as in CommonMark. A fence in a blockquote keeps only the opener's ``>``
-    markers (a deeper ``>`` is code), and it ends with its quote. A fence under a list item may be
-    indented past three spaces, and it ends with its innermost item: at the first non-blank line
-    indented less than that item's content column. A list item's own line may open a fence (``- ```).
-    Any other fence runs to its closing marker or to the end. Inside an item, a fence's marker may
-    sit at most three columns past the item's content column, as outside one. A change of quote
-    depth is a blank line.
+    The fenced code blocks are those of :func:`dokimi.markdown_blocks.read`, as CommonMark reads them: in a block
+    quote or a list item too, a quote on the item's own line included, never inside an HTML block or an indented code block, a tab counting to
+    the next multiple of four columns. Every line of a block, its opener and closer included, is dropped, and a
+    blank line stands before the block and after a closed one. A line ``splitlines`` cuts in pieces (at a form feed
+    or a line separator) is dropped piece by piece with its line. A change of quote depth is a blank line.
     """
     lines: list[tuple[int, str]] = []
-    fence = ""  # the run that opened the current block; "" outside one
-    depth = 0  # the blockquote depth of the opener
-    col = 0  # the content column of the list item the opener sits in; 0 for a fence outside any item
-    items: list[tuple[int, int]] = []  # (content column, blockquote depth) of the open items, outermost first
+    current: markdown_blocks.Fence | None = None
     last_depth = 0
-    for index, line in enumerate(body.splitlines()):
-        if fence:
-            rest, count = _unquote(line, depth)
-            ended = count < depth or bool(col and rest.strip() and _indent(rest) < col)
-            if not ended:
-                close = FENCE_CLOSE_RE.match(_dedent(rest, col))
-                if close and close.group(1)[0] == fence[0] and len(close.group(1)) >= len(fence):
-                    fence = ""
-                    lines.append((-1, ""))  # a blank line keeps a definition above the block from reaching below it
-                continue
-            fence = ""  # the container ended before a closing marker: this line is outside the block
-        rest, count = _unquote(line)
-        # a line closes the items whose quote it has left, and the items it is not indented into
-        while items and (count < items[-1][1] or (rest.strip() and _indent(rest) < items[-1][0])):
-            items.pop()
-        bullet = LIST_ITEM_RE.match(rest)
-        if bullet:
-            items.append((_width(rest[:bullet.end()]), count))
-            opener = rest[bullet.end():]
-        else:
-            opener = rest
-        if bullet:
-            opened = DEEP_FENCE_OPEN_RE.match(opener)
-        else:
-            opened = FENCE_OPEN_RE.match(_dedent(opener, items[-1][0] if items else 0))
-        # a backtick info string may not hold a backtick: "```x```" is an inline code span, not a fence
-        if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
-            fence, depth, col = opened.group(1), count, (items[-1][0] if items else 0)
-            lines.append((-1, ""))
+    # mutation-ok[flip-bool]: both sides are the pieces of body.splitlines(), so their lengths never differ
+    for index, (piece, fence) in enumerate(zip(body.splitlines(), _fence_of_pieces(body), strict=True)):
+        if fence is not current:
+            if current is not None and current.closed:
+                lines.append((-1, ""))  # a blank line keeps a definition above the block from reaching below it
+            if fence is not None:
+                lines.append((-1, ""))
+            current = fence
+        if fence is not None:
             continue
+        rest, count = _unquote(piece)
         if count != last_depth:
             lines.append((-1, ""))
         last_depth = count
         lines.append((index, rest))
+    if current is not None and current.closed:
+        lines.append((-1, ""))
     return lines
 
 
-def _unquote(line: str, depth: int | None = None) -> tuple[str, int]:
-    """``line`` without its first ``depth`` blockquote markers (all of them when None), and how many it lost."""
+def _fence_of_pieces(body: str) -> list[markdown_blocks.Fence | None]:
+    """The fenced block of :func:`dokimi.markdown_blocks.read` that holds each piece of ``body.splitlines()``, or
+    None. The block reader ends a line at CR LF, CR or LF only, so a piece maps to the line it starts in."""
+    fence_of = {k: fence for fence in markdown_blocks.read(body).fences for k in fence.lines}
+    found: list[markdown_blocks.Fence | None] = []
+    line = 0
+    for piece in body.splitlines(keepends=True):
+        found.append(fence_of.get(line))
+        line += piece.endswith(("\n", "\r"))
+    return found
+
+
+def _unquote(line: str) -> tuple[str, int]:
+    """``line`` without its blockquote markers, and how many it lost. A marker sits at most three columns in, a tab
+    counting to the next multiple of four from its physical column, so a tab before ``>`` makes no marker
+    (CommonMark reads indented code) but one after an outer marker may."""
     count = 0
-    while depth is None or count < depth:
-        mark = QUOTE_MARK_RE.match(line)
-        if not mark:
-            break
-        line = line[mark.end():]
-        count += 1
-    return line, count
-
-
-def _dedent(line: str, col: int) -> str:
-    """``line`` with its leading whitespace cut back to the column ``col`` (a list item's content column)."""
-    cut = 0
-    while cut < len(line) and line[cut] in " \t" and _width(line[: cut + 1]) <= col:
-        cut += 1
-    return line[cut:]
-
-
-def _width(text: str) -> int:
-    """The column just past ``text``, where a tab advances to the next multiple of four, as in CommonMark."""
-    col = 0
-    for ch in text:
-        col = (col // 4 + 1) * 4 if ch == "\t" else col + 1
-    return col
-
-
-def _indent(line: str) -> int:
-    """The column where the text of ``line`` starts, after its leading spaces and tabs."""
-    return _width(line[:len(line) - len(line.lstrip(" \t"))])
+    pos = col = start = 0  # the next character, its physical column, and the column where the quote's content starts
+    while True:
+        end, at = pos, col
+        while end < len(line) and line[end] in " \t":
+            at += 4 - at % 4 if line[end] == "\t" else 1
+            end += 1
+        if end >= len(line) or line[end] != ">" or at - start > 3:
+            return line[pos:], count
+        pos, col = end + 1, at + 1
+        start = col
+        if pos < len(line) and line[pos] in " \t":
+            start = col + 1  # the one column a marker takes after it; a tab's other columns stay as indentation
+            col += 4 - col % 4 if line[pos] == "\t" else 1
+            pos += 1
+        count += 1  # mutation-ok[bump-int]: the callers only compare depths for equality, which a step of 2 keeps
 
 
 def _comment_end(lines: list[str], index: int) -> int:
@@ -316,11 +288,11 @@ def is_uri(text: str) -> bool:
 
 
 def _decoded_destination(raw: str) -> str:
-    """The destination as a path or URI, decoded as the bundled link check decodes it."""
+    """The destination as a path or URI: its escapes and character references decoded as CommonMark decodes them, then its ``#``, ``?`` and ``%`` read."""
     text = raw.strip()
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
-    text = ESCAPE_RE.sub(r"\1", text)
+    text = decoded(text)  # as `repo scan` decodes a destination (#2278)
     # mutation-ok[bump-int]: only the piece before the first ``#`` or ``?`` is read
     return unquote(text.split("#", 1)[0].split("?", 1)[0].strip())
 

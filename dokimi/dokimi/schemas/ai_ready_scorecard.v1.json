@@ -5,6 +5,7 @@
   "type": "object",
   "required": ["schema_version", "product", "profile", "component", "observed_at", "level", "release", "usage", "choice", "badge", "actions", "fixes"],
   "properties": {
+    "badge_eligible": {"type": "boolean", "description": "False for a diagnostic profile excluded from the badge."},
     "schema_version": {"const": "ai_ready_scorecard.v1"},
     "run_id": {
       "type": "string",

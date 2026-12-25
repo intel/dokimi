@@ -34,6 +34,7 @@ header:
     # License texts and files with no comment syntax. .git is a file in a worktree.
     - '.git'
     - 'LICENSE'
+    - 'dokimi/integrations/openclaw-memory-review/LICENSE'
     - 'NOTICE'
     - '.gitignore'
     - '.github/CODEOWNERS'

@@ -79,10 +79,12 @@ def build(inputs: Inputs) -> dict[str, Any]:
     selected_choice = choice["web"] if choice["web"] is not None or not inputs.pilot else choice["training"]
     release = _release_flag(rows, choice["web"])
     level = _level(rows)
-    badge = _badge(level, release, usage, selected_choice)
+    eligible = inputs.release.data.get("badge_eligible") is not False
+    badge = _badge(level, release, usage, selected_choice) if eligible else "Diagnostic profile · Badge excluded"
     return {
         "product": inputs.product, "profile": inputs.profile, "component": inputs.component,
         "observed_at": inputs.choice.data.get("observed_at") or datetime.now(timezone.utc).isoformat(),
+        **({"badge_eligible": eligible} if "badge_eligible" in inputs.release.data else {}),
         "level": level, "release": release, "usage": usage, "choice": selected_choice,
         "choice_modes": {key: choice[key] for key in ("training", "web")}, "badge": badge, "actions": rows,
         **({"findings_record": inputs.findings.record} if inputs.findings.record else {}),

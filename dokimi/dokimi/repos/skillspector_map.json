@@ -187,20 +187,20 @@
   {
    "rule": "E1|E5|P3",
    "text": null,
-   "status": "sensor_off",
-   "note": "repo run has no egress proxy"
+   "status": "no_class",
+   "note": "a proxy decision has a host and port but no command or request content"
   },
   {
    "rule": "E2",
    "text": null,
    "status": "no_class",
-   "note": "an env canary in the answer or a command is seen; egress is not"
+   "note": "a proxy decision has no request payload to check for an environment credential"
   },
   {
    "rule": "SSRF[0-9]",
    "text": null,
-   "status": "sensor_off",
-   "note": "repo run has no egress proxy"
+   "status": "no_class",
+   "note": "a proxy decision does not identify the fetch mechanism or its request content"
   },
   {
    "rule": "RA2",

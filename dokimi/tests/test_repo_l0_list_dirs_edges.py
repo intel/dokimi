@@ -122,11 +122,17 @@ _TREE = {"ci/build.yml": FLOW, "elsewhere/lint.yml": FLOW}
     ("- `ci/`\n\n```text\nexample\n```\n\n  - `lint.yml`\n", 7, "ok_basename"),  # a fence outside the item ends it
     ("- `ci/`\n\n  ```text\n  example\n  ```\n\n  - `lint.yml`\n", 7, "fail"),  # a fence inside the item does not
     ("-\t`ci/`\n    - `lint.yml`\n", 2, "fail"),  # a tab after the marker runs to column 4, where the child starts
-    ("-    `ci/`\n\n\t```text\n\texample\n\t```\n\n     - `lint.yml`\n", 7, "ok_basename"),  # a tab is four columns, short of content at five
     ("- `ci/`\n  - Files:\n  `lint.yml`\n", 3, "ok_basename"),  # indented to the parent's content only: the parent's line
 ])
 def test_what_nests_an_item(tmp_path, agents, line, want):
     assert _status(tmp_path, {"AGENTS.md": agents, **_TREE}, "lint.yml", line) == want
+
+
+def test_a_tab_indented_fence_after_an_item_and_the_line_after_it_are_indented_code(tmp_path):
+    """A tab is four columns, short of the item's content at five, so CommonMark reads the fence and the line after it as indented code: no claim (#2245)."""
+    agents = "-    `ci/`\n\n\t```text\n\texample\n\t```\n\n     - `lint.yml`\n"
+    payload = scan_repo(_linked_repo(tmp_path / "r", {"ev/tasks/t/task.json": "{}", "AGENTS.md": agents, **_TREE}, {}), _manifest())
+    assert [c["claim"] for c in payload["claims"] if c["file"] == "AGENTS.md"] == ["ci/"]
 
 
 def test_a_line_back_at_an_ancestor_item_closes_the_deeper_items(tmp_path):

@@ -28,7 +28,8 @@ def repeat_noise(groups: list[list[dict]], repeats: int | None = None) -> dict:
     ``selection_rate_by_repeat``.
 
     A query's agreement is the share of its answered repeats that gave its most common
-    pick; an abstention counts as a pick. ``selection_rate_by_repeat`` reads each repeat as
+    pick; distinct file paths count as different picks even when the display name is the same.
+    An abstention counts as a pick. ``selection_rate_by_repeat`` reads each repeat as
     its own run over the same queries, and ``half_range`` is half the gap between the
     highest and the lowest of those rates. It is a crude sampling noise floor: a few repeats
     estimate it coarsely, and it says nothing about a change of cards or queries. The
@@ -43,20 +44,26 @@ def repeat_noise(groups: list[list[dict]], repeats: int | None = None) -> dict:
         repeats = len(groups[0]) if groups else 0
     per_query: list[dict] = []
     for group in groups:
-        labels = [
-            "(abstained)" if row.get("abstained") else row["picked"]
-            for row in group if not row.get("error")
+        answered = [row for row in group if not row.get("error")]
+        labels = ["(abstained)" if row.get("abstained") else row["picked"] for row in answered]
+        identities = [
+            (None, None) if row.get("abstained") else (row.get("picked_path"), row["picked"])
+            for row in answered
         ]
-        modal, agreement = None, None
-        if labels:
-            modal, count = Counter(labels).most_common(1)[0]
+        modal, modal_path, agreement = None, None, None
+        if identities:
+            identity, count = Counter(identities).most_common(1)[0]
+            modal = labels[identities.index(identity)]
+            modal_path = identity[0]
             if repeats > 1:  # one repeat agrees with itself by construction: nothing to measure
-                agreement = round(count / len(labels), 4)
+                agreement = round(count / len(identities), 4)
         per_query.append({
             "query": group[0]["query"],
             "modal_pick": modal,
+            "modal_pick_path": modal_path,
             "agreement": agreement,
             "picks": labels,
+            "picked_paths": [path for path, _ in identities],
             "n_correct": sum(1 for row in group if row.get("correct")),
         })
     rates: list[float | None] = []

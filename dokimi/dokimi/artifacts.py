@@ -94,6 +94,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "visibility_intents": "visibility_intents.v1",
     "visibility_query_families": "visibility_query_families.v1",
     "visibility_review": "visibility_review.v1",
+    "visibility_journey": "visibility_journey.v1",
+    "visibility_split_manifest": "visibility_split_manifest.v1",
     "agent_run": "agent_run.v1",
     "eval_controls": "eval_controls.v1",
     "answer_key": "answer_key.v1",
@@ -108,6 +110,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "skill_discovery": "skill_discovery.v1",
     "repo_readiness": "repo_readiness.v1",
     "tool_preference": "tool_preference.v1",
+    "tool_study": "tool_study.v1",
     "repo_environment": "repo_environment.v1",
     "memory_probe": "memory_probe.v1",
     "memory_event": "memory_event.v1",
@@ -149,6 +152,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "report_qa": "report_qa.v1",
     "docling_sources": "docling_sources.v1",
     "report_summary": "report_summary.v1",
+    "context_trace_summary": "context_trace_summary.v1",
     "docs_run": "docs_run.v1",
     "dashboard": "dashboard.v1",
     "baseline_manifest": "baseline_manifest.v1",
@@ -166,11 +170,13 @@ SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
 
 
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
-#: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
+#: the CLI route table, standalone summaries and the baselines index receive no envelope (#277, #387).
 INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger",
                                          "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
-                                         "memory_event", "memory_snapshot", "memory_dream"})
+                                         "memory_event", "memory_snapshot", "memory_dream",
+                                         "context_trace_summary", "tool_study", "visibility_journey",
+                                         "visibility_split_manifest"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")

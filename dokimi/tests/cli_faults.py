@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import logging
 import os
@@ -27,12 +26,16 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
+from importlib.resources import files as package_files
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
 from dokimi import cli, llm
+from dokimi.visibility_workflow import artifact_digest
 from tests import cli_fault_fixtures
+from tests.cli_fault_allowlist import load_allowlist as load_allowlist
 from tests.cli_reach import reached  # noqa: F401 - the contract's tests call faults.reached
 from tests.cli_refusal import refusal
 
@@ -50,6 +53,8 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
     ("skill capture-help", "command"): ["--", sys.executable, "--help"],
+    **{("skill pilot", flag): ["openai/gpt-4.1-mini"] for flag in ("--model", "--judge")},
+    ("skill status", "name"): ["s"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
@@ -96,6 +101,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("memory usage", "--memory-root"),
     ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
+    ("skill create", "--answer-for"),  # A field label. Its help mentions the required --json flag.
     ("report eval", "--name"),
     ("runs export", "run"),
     ("content novelty analyze", "--model"),
@@ -164,6 +170,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("eval draft-evals", "--graph"): "file-reader",
     ("content novelty ground", "--header"): "file-reader",
     ("visibility generate", "repo"): "dir-reader",
+    ("visibility import-queries", "--write-manifest"): "file-writer",
 }
 
 _RUNNABLE_MANIFEST = (
@@ -226,16 +233,16 @@ def _artifact(name: str) -> str:
     return (Path(__file__).parent / "fixtures/artifacts" / name).read_text(encoding="utf-8")
 
 
-def _plugin_run(plugin_set: str) -> str:
-    """An ``arms.v1`` run for `arms plugin-delta`, whose two inputs differ by their plugin set."""
-    scores = {"q1": {"baseline": {"aggregate": 60}, "skill": {"aggregate": 80}}}
+def _plugin_run(plugin_set: str, skill_arm: str = "skill") -> str:
+    """A judged run for plugin deltas or the named skill required before reading a training snapshot."""
+    scores = {"q1": {"baseline": {"aggregate": 60}, skill_arm: {"aggregate": 80}}}
     return json.dumps({
         "schema_version": "arms.v1", "library_name": "x", "model": "m", "provider": "openai", "harness": "agent",
         "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set, "plugin_set_id": "sha256:" + hashlib.sha256(plugin_set.encode()).hexdigest(),
-        "plugins": [], "arms": ["baseline", "skill"], "baseline_arm": "baseline", "total_questions": 1,
+        "plugins": [], "arms": ["baseline", skill_arm], "baseline_arm": "baseline", "total_questions": 1,
         "answers": [{"question_id": "q1", "question_text": "t",
                      "arms": {a: {"answer": f"{a} answer", "metrics": {"raw_answer_chars": 9, "final_answer_chars": 9}}
-                              for a in ("baseline", "skill")}}],
+                              for a in ("baseline", skill_arm)}}],
         "evaluations": [{"question_id": "q1", "scores": scores["q1"]}], "cost_summary": {}})
 
 
@@ -261,6 +268,12 @@ _ATOMS = _artifact("novelty_atoms.v1.json")
 _CELLS = '{"cells":[{"name":"c","model":"m","provider":"openai","harness":"agent"}]}'
 _VISIBILITY_SCENARIOS = _artifact("visibility_scenarios.v1.json")
 _VISIBILITY_DISCOVERY = _artifact("visibility_discovery.v1.json")
+_VISIBILITY_DIGEST = artifact_digest(json.loads(_VISIBILITY_SCENARIOS))
+_VISIBILITY_REVIEW = json.dumps({
+    **json.loads(_artifact("visibility_review.v1.json").replace('"cluster"', '"cpu-clustering"')),
+    "scenarios_sha256": _VISIBILITY_DIGEST,
+})
+_VISIBILITY_FIT = json.dumps({**json.loads(_VISIBILITY_DISCOVERY), "scenarios_sha256": _VISIBILITY_DIGEST})
 _TASK_RUNS = json.loads(_artifact("task_runs.v1.json"))
 _VISIBILITY_LINK = dict(product="Demo Library", commit="a" * 40, scenario_tasks={"cpu-clustering": "t0"},
                         task_input_sha256={"t0": "0" * 64})
@@ -318,7 +331,12 @@ GOOD_CONTENT.update({
     ("trace consistency", "--outcomes"): "{}",
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
-    ("skill propose", "--training"): _plugin_run("none"),
+    ("skill propose", "--training"): _plugin_run("none", "skill:s"),
+    ("skill propose", "--training-questions"): _QUESTIONS,
+    ("skill pilot", "--questions"): '{"schema_version":"questions.v2","questions":[{"id":"q","question":"Task?",'
+                                    '"grading":{"checks":[{"type":"judge","criterion":"Names the behavior."}]}}]}',
+    ("skill create", "--resume-from"): package_files("dokimi.skills").joinpath("templates", "brief.md")
+    .read_text(encoding="utf-8").replace("{{skill_name}}", "x"),
     ("repo reach", "--from"): _artifact("guidance_reach.v1.json"),
     ("eval native-import", "log"):
         '{"eval":{"model":"m"},"samples":[{"id":1,"input":"q","output":{"completion":"a"},"scores":{"match":{"value":"C"}}}]}',
@@ -335,7 +353,12 @@ GOOD_CONTENT.update({
         '{"answers":[{"question_id":"q_001","question_text":"t","without_docs":{"answer":"a","tokens":1}}]}',
     ("visibility generate", "--index"): b"\x0a\x00",  # A SCIP Index with an empty metadata message.
     ("visibility generate", "--query-families"): _artifact("visibility_query_families.v1.json"),
+    ("visibility generate", "--user-requests"): '{"id":"cluster","query":"How do I cluster data?"}',
+    ("visibility repair-controls", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility repair-controls", "--review"): _VISIBILITY_REVIEW,
+    ("visibility repair-controls", "--discovery"): _VISIBILITY_FIT,
     ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
+    ("visibility import-queries", "--reuse-manifest"): _artifact("visibility_split_manifest.v1.json"),
     ("visibility qualify", "--oracle"): _visibility_run("skill"),
     ("visibility qualify", "--negative"): _visibility_run("noskill"),
     ("visibility report", "discovery"): _VISIBILITY_DISCOVERY,
@@ -373,6 +396,7 @@ GOOD_TREE.update({
     ("eval leak", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
+    ("skill pilot", "--skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill drift", "--skill"): {
         "SKILL.md": "Use the example/server image.\n",
@@ -409,10 +433,10 @@ IN_TREE: set[tuple[str, str]] = {
 }
 
 # Words given only while the parameter is under test, to get past what refuses first: (command, parameter) -> {option
-# or operand: argv words, None for its good value}. Given to every run they would carry the others to docker (#1961).
+# or operand: argv words, None for its good value, False to omit it}. Some cases bypass docker (#1961).
 _SOURCE_HERE: dict[str, list[str] | None] = {"source": ["."]}
 _RUN_FILLERS: dict[str, list[str] | None] = {"--arm": ["guidance:none"], "--bin": [sys.executable]}
-WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
+WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None | Literal[False]]] = {
     ("repo scan", "--manifest"): _SOURCE_HERE,
     ("eval check", "--manifest"): _SOURCE_HERE,
     ("eval check", "--suite"): {**_SOURCE_HERE, "--manifest": None},
@@ -424,6 +448,8 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("catalog provenance", "--root"): {"--upstream-manifest": None},
     ("eval leak", "--lock"): {"--split": None},
     ("arms run", "--resume-from"): {"--matrix-cells": None},
+    ("skill create", "--resume-from"): {"--json": []},
+    ("skill pilot", "--out-dir"): {"--execute": [], "--max-usd": ["1"]},
     ("eval leak", "--proposer"): {"--split": None},
     ("eval judge agreement", "--questions"): {"--grounded": []},
     ("eval tasks list", "--repo-root"): {"--format": ["localization"]},
@@ -433,6 +459,7 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("content novelty ground", "--shared-lib"): {"--prefix": ["cblas_"]},
     ("visibility generate", "--index"): {"repo": None, "--revision": ["HEAD"]},
     ("visibility generate", "--query-families"): {"--documents": None},
+    ("visibility generate", "--user-requests"): {"--documents": None, "--evidence-only": False},
     ("visibility generate", "--out"): {"--documents": None},
 }
 # Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
@@ -450,7 +477,7 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("visibility generate", "repo"),
 }
 
-# The entries added for #2021 live in tests/cli_fault_fixtures.py, so that this file stays under its length cap.
+# Additional entries live in tests/cli_fault_fixtures.py to keep this file within its length cap.
 cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
@@ -711,7 +738,10 @@ def _file_name(param: Param) -> str:
     A command that writes a report beside its input names it after the input (`answers_crossjudge.json`), so a bad file
     that had another name would answer differently without the command having read it.
     """
-    return re.sub(r"\W+", "_", param.name).strip("_") + SUFFIXES.get((param.command, param.name), "")
+    key = param.command, param.name
+    if key == ("skill create", "--resume-from"):
+        return "brief.md"
+    return re.sub(r"\W+", "_", param.name).strip("_") + SUFFIXES.get(key, "")
 
 
 def _bad_path(param: Param, root: Path) -> Path:
@@ -776,7 +806,7 @@ def _typed(param: Param, value: str, root: Path) -> str:
 def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     """A path that leads out of ``root`` to a valid target: a link, a `..` path or an absolute one."""
     kind = param.role.split("-")[0]
-    target = outside / ("t" if kind == "dir" else "t" + SUFFIXES.get((param.command, param.name), ".json"))
+    target = outside / ("t" if kind == "dir" else _file_name(param))
     if kind == "dir":
         target.mkdir()
     else:
@@ -843,6 +873,8 @@ def _argv(command: str, target: Param | None, value: str | None, root: Path) -> 
             continue
         name = _name(action)
         is_target = target is not None and name == target.name
+        if not is_target and given.get(name) is False:
+            continue
         required = action.required if action.option_strings else action.nargs not in ("?", "*")
         if not (required or is_target or name in given or (command, name) in FILLERS or (command, name) in ALWAYS_GIVEN):
             continue
@@ -874,6 +906,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
     git = shutil.which("git")
     response = {
         "visibility run": "[]",
+        "visibility generate": '[{"request_id":"cluster","applicability":"unknown",'
+                               '"reason":"Unconfirmed","evidence_refs":[]}]',
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
         "eval score checklist": "YES",
@@ -945,56 +979,3 @@ def fault_of(case: Case, result: Result) -> str:
     if result.left:
         return f"exit {result.code} but leaves {result.left[0]} behind"
     return ""
-
-
-# ---- The allowlist ----------------------------------------------------------------------------------
-
-
-def _importable(module: str) -> bool:
-    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
-    try:
-        return importlib.util.find_spec(module) is not None
-    except ModuleNotFoundError:
-        return False
-
-
-def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
-    """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
-
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
-    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
-    for the other side is returned with the gate ``off``.
-    """
-    rows = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        command, name, fault, reason = (part.strip() for part in raw.split("|", 3))
-        gate = "on"
-        match = re.match(r"python (<|>=)3\.14:", reason)
-        if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
-            gate = "off"
-        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
-        if extra and _importable(extra.group(1)):
-            gate = "off"
-        rows.append((command, name, fault, reason, gate))
-    return rows
-
-
-def load_unreached(path: Path) -> dict[str, str]:
-    """``command | parameter`` -> what refuses first, from the rows ``command | parameter | reason`` of ``path``.
-
-    A row without the three parts, or a parameter given twice, raises ``ValueError`` naming the line (#1976).
-    """
-    rows: dict[str, str] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        parts = [part.strip() for part in raw.split("|", 2)]
-        if len(parts) != 3 or not all(parts):
-            raise ValueError(f"{path.name}:{number}: expected `command | parameter | reason`, got {raw!r}")
-        key = f"{parts[0]} | {parts[1]}"
-        if key in rows:
-            raise ValueError(f"{path.name}:{number}: `{key}` is listed twice")
-        rows[key] = parts[2]
-    return rows

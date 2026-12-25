@@ -48,6 +48,17 @@ def test_fences_in_containers_are_read_as_commonmark_does() -> None:
     assert indented.indented == (range(3),)
 
 
+def test_blocks_nest_to_99_levels_and_a_deeper_quote_is_dropped_without_an_error() -> None:
+    """markdown-it's default stops at 20 levels; the reader allows 99 quotes and drops a deeper one, as the parser
+    would past any limit, but it never raises RecursionError."""
+    def quoted(depth: int) -> str:
+        return ">" * depth + " ```\n" + ">" * depth + " x\n" + ">" * depth + " ```\n"
+
+    assert [f.lines for f in read(quoted(99)).fences] == [range(3)]
+    assert read(quoted(100)).fences == ()
+    assert read(quoted(5000)).fences == ()
+
+
 def test_headings_and_comment_blocks_by_line() -> None:
     """ATX and Setext headings with level and text; an HTML block that opens with a comment, not another one."""
     blocks = read("# Title #\n\nAlpha beta\n---\n\n<!--\nnote\n-->\n\n<div>\nx\n</div>\n")

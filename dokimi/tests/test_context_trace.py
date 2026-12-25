@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from dokimi.artifacts import ArtifactValidationError, schema_errors, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.context import TraceError, read_trace
 from dokimi.files import InputError
@@ -64,6 +65,206 @@ RUN = _jsonl(
     _assistant("m5", _usage(5, 100, 12000), {"type": "text", "text": "ok"}),
     {"type": "result", "subtype": "success", "num_turns": 5, "is_error": False},
 )
+
+
+def _main_cli(monkeypatch, capsys, *argv, exit_code=None):
+    from dokimi import cli
+
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    if exit_code is not None:
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+        assert exc.value.code == exit_code
+    else:
+        cli.main()
+    return capsys.readouterr()
+
+
+def _summary_cli(monkeypatch, capsys, *paths, exit_code=None):
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", *paths, "--summary", "--json", exit_code=exit_code)
+    envelope = json.loads(got.out)
+    assert schema_errors("cli_output.v1", envelope) == []
+    assert envelope["kind"] == "trace inspect"
+    assert envelope["status"] == ("partial" if exit_code == 1 else "complete")
+    assert (envelope["reason"] is not None) == (exit_code == 1)
+    summary = envelope["data"]
+    validate_artifact("context_trace_summary", summary)
+    assert [row["path"] for row in summary["traces"]] == list(paths)
+    return summary["traces"], got.err
+
+
+def test_compact_comparison_through_cli(monkeypatch, capsys, tmp_path):
+    # docs/context-window.md: cache, deduplicated calls, compaction and subagent counts.
+    monkeypatch.chdir(tmp_path)
+    run = RUN.replace('"cache_creation_input_tokens": 5000,', '"cache_creation_input_tokens": 50000,')
+    (tmp_path / "before cache.jsonl").write_text(run, encoding="utf-8")
+    (tmp_path / "after cache.jsonl").write_text(_jsonl(INIT, _assistant("zero", _usage(0, 0, 0))), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, "./before cache.jsonl", "after cache.jsonl", "./before cache.jsonl")
+    assert err == ""
+    assert rows == [
+        {"path": "./before cache.jsonl", "status": "ok", "main_calls": 5, "peak_prompt_tokens": 20815,
+         "total_prompt_tokens": 85350, "subagent_calls": 1, "compactions": 1},
+        {"path": "after cache.jsonl", "status": "ok", "main_calls": 1, "peak_prompt_tokens": 0,
+         "total_prompt_tokens": 0, "subagent_calls": 0, "compactions": 0},
+        rows[0],
+    ]
+
+
+@pytest.mark.parametrize("field", ["peak_prompt_tokens", "total_prompt_tokens"])
+def test_compact_schema_rejects_negative_prompt_counts(field):
+    row = {"path": "trace.jsonl", "status": "ok", "main_calls": 1, "peak_prompt_tokens": 10,
+           "total_prompt_tokens": 10, "subagent_calls": 0, "compactions": 0}
+    row[field] = -1
+    with pytest.raises(ArtifactValidationError, match=field):
+        validate_artifact("context_trace_summary", {"schema_version": "context_trace_summary.v1", "traces": [row]})
+
+
+def test_compact_mixed_batch_keeps_all_paths_and_statuses(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    no_main = _jsonl(INIT, _assistant("s1", _usage(1, 2, 3), agent="parent"),
+                    {"type": "system", "subtype": "compact_boundary"})
+    for name, data in {
+        "only subagent.jsonl": no_main,
+        "clean.jsonl": RUN,
+        "partial.jsonl": "bread\n" + RUN,
+        "partial empty.jsonl": no_main + "{\n",
+        "unrecognized.jsonl": '{"type":"elsewhere"}\n',
+    }.items():
+        (tmp_path / name).write_text(data, encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, "missing.jsonl", "only subagent.jsonl", "clean.jsonl",
+                             "partial.jsonl", "partial empty.jsonl", "unrecognized.jsonl", "missing.jsonl",
+                             exit_code=1)
+    assert [row["status"] for row in rows] == ["invalid", "no_usage", "ok", "partial", "partial", "invalid", "invalid"]
+    for i in (0, 5, 6):
+        assert all(v is None for k, v in rows[i].items() if k not in ("path", "status"))
+    for i in (1, 4):
+        assert rows[i]["main_calls"] == 0
+        assert rows[i]["subagent_calls"] == rows[i]["compactions"] == 1
+        assert rows[i]["peak_prompt_tokens"] is rows[i]["total_prompt_tokens"] is None
+    assert rows[3] == {**rows[2], "path": "partial.jsonl", "status": "partial"}
+    assert err.count("cannot read missing.jsonl") == 2
+    assert "partial.jsonl: line 1: not JSON" in err
+    assert "partial empty.jsonl: line 4: not JSON" in err
+    assert "unrecognized.jsonl: no assistant message and no init event" in err
+
+
+def test_compact_all_invalid_is_still_a_result(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    rows, err = _summary_cli(monkeypatch, capsys, "absent.jsonl", exit_code=1)
+    assert rows == [{"path": "absent.jsonl", "status": "invalid", "main_calls": None,
+                     "peak_prompt_tokens": None, "total_prompt_tokens": None, "subagent_calls": None,
+                     "compactions": None}]
+    assert "cannot read absent.jsonl" in err
+
+
+@pytest.mark.parametrize(("raw", "status"), [(_jsonl(INIT), "no_usage"), (RUN + "{\n", "partial")])
+def test_compact_single_incomplete_trace_exits_one(monkeypatch, capsys, tmp_path, raw, status):
+    path = tmp_path / "trace.jsonl"
+    path.write_text(raw, encoding="utf-8")
+    rows, _ = _summary_cli(monkeypatch, capsys, str(path), exit_code=1)
+    assert rows[0]["status"] == status
+
+
+@pytest.mark.parametrize("known_calls", [0, 2])
+def test_compact_unknown_prompt_keeps_counts_without_reporting_a_complete_total(monkeypatch, capsys, tmp_path, known_calls):
+    unknown = tmp_path / "incomplete.jsonl"
+    calls = [_assistant(f"known-{i}", _usage(42, 0, 0)) for i in range(known_calls)]
+    unknown.write_text(_jsonl(*calls, _assistant("unknown", {"output_tokens": 2})), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, str(unknown), exit_code=1)
+    assert rows == [{"path": str(unknown), "status": "partial", "main_calls": known_calls + 1,
+                     "peak_prompt_tokens": None, "total_prompt_tokens": None,
+                     "subagent_calls": 0, "compactions": 0}]
+    assert "main-thread calls have unknown prompt size" in err
+
+
+def test_compact_negative_prompt_keeps_counts_without_emitting_an_invalid_artifact(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "negative.jsonl"
+    path.write_text(_jsonl(_assistant("negative", _usage(-1, 0, 0))), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, str(path), exit_code=1)
+    assert rows == [{"path": str(path), "status": "partial", "main_calls": 1,
+                     "peak_prompt_tokens": None, "total_prompt_tokens": None, "subagent_calls": 0, "compactions": 0}]
+    assert "main-thread calls have unknown prompt size" in err
+
+
+@pytest.mark.parametrize(("flags", "message", "repair"), [
+    ([], "--summary requires --json", 'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json'),
+    (["--json", "--calls"], "--summary cannot be combined with --calls", "dokimi trace inspect A.jsonl --calls --json"),
+    (["--json", "--window", "100"], "--summary cannot be combined with --calls or --window",
+     "dokimi trace inspect A.jsonl --window 128000 --json"),
+])
+def test_compact_rejects_incompatible_flags(monkeypatch, capsys, flags, message, repair):
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", "absent.jsonl", "--summary", *flags, exit_code=2)
+    if "--json" in flags:
+        doc = json.loads(got.out)
+        assert schema_errors("cli_output.v1", doc) == []
+        assert doc["kind"] == "trace inspect" and doc["data"] is None and doc["error"]["code"] == "input"
+        diagnostic = doc["error"]["message"]
+    else:
+        assert got.out == ""
+        diagnostic = got.err
+    assert message in diagnostic and repair in diagnostic
+    assert "absent.jsonl" not in diagnostic and "absent.jsonl" not in got.err
+
+
+def test_trace_inspect_help_leads_with_mode_examples(monkeypatch, capsys):
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", "--help", exit_code=0)
+    assert got.err == ""
+    guide = got.out.split("positional arguments:")[0]
+    examples = [
+        'Compare peak and total: dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json',
+        "Window fill:           dokimi trace inspect A.jsonl --window 128000 --json",
+        "Calls and compaction:  dokimi trace inspect A.jsonl --calls --json",
+    ]
+    assert all(example in guide for example in examples)
+    assert [guide.index(example) for example in examples] == sorted(guide.index(example) for example in examples)
+    assert "cache writes and cache reads" in guide
+    assert "Subagents count separately" in guide
+    assert "Exit 1: full JSON on stdout" in guide
+    assert "null" in guide and "0" in guide
+    assert "peak_fill (a fraction)" in guide and "per_call and compaction_events" in guide
+
+
+def test_root_help_lists_trace_route_with_short_help(monkeypatch, capsys):
+    got = _main_cli(monkeypatch, capsys, "--help", exit_code=0)
+    assert "Common tasks" not in got.out and "--summary --json" not in got.out
+    assert "What an agent's context window held during a run" in got.out
+    assert got.err == ""
+
+
+def test_trace_inspect_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "trace cache.jsonl"
+    path.write_text(RUN, encoding="utf-8")
+    args = ("trace", "inspect", str(path))
+    got = _main_cli(monkeypatch, capsys, *args)
+    assert "| trace | calls | first | peak |" in got.out and "20,815" in got.out and got.err == ""
+    got = _main_cli(monkeypatch, capsys, *args, "--json")
+    (row,) = json.loads(got.out)["data"]
+    assert row["trace"] == str(path) and row["peak_prompt_tokens"] == 20815 and got.err == ""
+    assert "per_call" not in row and "compaction_events" not in row and row["peak_fill"] is None
+    got = _main_cli(monkeypatch, capsys, *args, "--calls", "--json", "--window", "40000")
+    (row,) = json.loads(got.out)["data"]
+    assert [c["prompt_tokens"] for c in row["per_call"] if c["agent"] is None] == [20010, 20415, 20815, 12005, 12105]
+    assert row["compaction_events"][0]["after_call"] == 2 and row["peak_fill"] == 0.5204 and got.err == ""
+    missing = str(tmp_path / "missing.jsonl")
+    got = _main_cli(monkeypatch, capsys, *args, missing, "--json", exit_code=1)
+    assert [row["trace"] for row in json.loads(got.out)["data"]] == [str(path)]
+    assert "cannot read" in got.err and "missing.jsonl" in got.err
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", missing, exit_code=2)
+    assert got.out == "" and "missing.jsonl" in got.err
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",), ("--calls", "--json")])
+def test_trace_inspect_details_report_skipped_lines(monkeypatch, capsys, tmp_path, flags):
+    path = tmp_path / "trace.jsonl"
+    path.write_text("{broken\n" + RUN, encoding="utf-8")
+    got = _main_cli(monkeypatch, capsys, "trace", "inspect", str(path), *flags)
+    assert "line 1: not JSON" in got.err
+    if "--json" in flags:
+        doc = json.loads(got.out)
+        assert doc["status"] == "partial"
+        assert doc["data"][0]["trace"] == str(path)
+    else:
+        assert str(path) in got.out
 
 
 @pytest.mark.outcome("cjm-context-trace")

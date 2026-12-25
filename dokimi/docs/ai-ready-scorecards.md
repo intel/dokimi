@@ -184,3 +184,33 @@ unavailable web search are recorded in the card.
 
 Run `pytest tests/test_scorecard_build.py` after changing a scorecard gate.
 Run `pytest tests/test_scorecard_findings.py` after changing findings or re-tests.
+
+## Import a Sandbox v0.4 scan
+
+Use `scorecard import-sandbox` [free] with the saved scanner JSON and the
+manifest used for that scan. Both files must give the same product name as a
+string. Run it once per delivery profile.
+
+```bash
+dokimi scorecard import-sandbox ./scorecard.json ./manifest.yaml \
+  --profile ubuntu24-xeon-py312 --out results/release-check.json --json
+```
+
+Pass the resulting release record to `scorecard build` and `scorecard findings`.
+It contains the selected profile's checks and the checks shared across profiles.
+A failed check fails its action. Missing, inconclusive or unrun checks keep the
+action open unless a check already failed. Warnings remain visible as minor
+findings and can coexist with a passing action. If a failed check and a
+warning share a name, each gets its own finding. A re-check returns exit 1
+while the selected warning persists. Keep the source scan for the JSON pointers recorded on each imported item alongside its `source_verdict`
+(`PASS`, `FAIL`, `WARN`, `NOT RUN`, or `INCONCLUSIVE`). The importer omits
+diagnostic text and raw evidence because those fields can contain environment
+details or secrets.
+
+Profiles marked `badge: false` produce diagnostic cards with
+`badge_eligible: false`. When present in a release record or card,
+`badge_eligible` is a boolean. Usage and Choice still require their own evidence.
+The command exits 0 when it writes the record and 2 on invalid input or write
+failure.
+
+Re-test with `pytest tests/test_scorecard_sandbox.py`.

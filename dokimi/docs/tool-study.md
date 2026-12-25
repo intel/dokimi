@@ -1,0 +1,249 @@
+---
+depends_on:
+  - dokimi/dokimi/tool_study/**
+  - dokimi/dokimi/commands/tool_study.py
+  - dokimi/dokimi/schemas/tool_study.v1.json
+---
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Improve a CLI or MCP tool
+
+Start from a user task with an independent checker. Keep fixtures, tasks, example
+invocations and experimental variants in your content checkout. These commands
+read local evidence and make no model calls. [Tool preference](tool-preference.md)
+separately measures which of two equivalent tools a model chooses on its first turn.
+
+## Inspect the interface and collect evidence
+
+Save the CLI help as UTF-8 text or the JSON result of an MCP tools/list request.
+Inspect reports the opening lines and presence of example, JSON, preview and exit
+code text, or missing parameter descriptions and the presence of an output schema.
+These are cues for review. A paginated inventory with a next cursor is partial.
+
+```bash
+python cli.py tools inspect --cli help.txt
+python cli.py tools inspect --mcp inventory.json
+```
+
+Run a baseline and a single change with [repo run](repo-evaluation-contract.md).
+For example, use a patch to change the operation description. Keep the fixture,
+model, harness, budget, other tools and verifier fixed. Confirm the agent sees
+the changed version. Use separate tasks for discovery, correct arguments, output
+interpretation, recovery after errors and requests that need no tool. Only
+require a particular tool in the checker when using that tool is part of the task.
+
+For a complete batch of gate tasks, extract each arm by its recorded name.
+Replace the patch label with the one printed by the runner.
+
+```bash
+python cli.py tools collect results/pilot --arm guidance:raw --operation mcp__catalog__get_release --out base.json
+python cli.py tools collect results/pilot --arm patch:edit.diff@abcd12345678 --operation mcp__catalog__get_release --out edit.json
+python cli.py tools benchmark --suite base.json
+python cli.py tools diagnose --suite base.json
+python cli.py tools suggest --suite base.json --purpose "Find a package release." --example "get_release(package='demo', channel='stable')"
+python cli.py tools compare --baseline base.json --candidate edit.json --check --json
+```
+
+For a CLI, use an operation such as `--operation "catalog release"`. Matching
+covers direct commands starting with that executable, including a path to it.
+This includes a PowerShell call operator before an executable path. The collector
+matches the executable name with or without a Windows `.exe`, `.cmd`, or `.bat` suffix.
+It recognizes `--help` before the end-of-options marker. It counts `-h` as help
+immediately after the executable or as the final argument before the marker.
+Wrappers, aliases, and commands with shell control operators or redirections need external annotation.
+For CLI studies, collection and diagnosis report the recorded `skipped_shell_commands`
+count for commands with these operators or redirections. Collection counts all
+CLI traces. Diagnosis counts graded rows. Use repeated
+`--success-code` options to replace the default of zero for native numeric
+exits from the target operation. Help and other subcommands still use zero. Claude Code and Copilot
+success flags retain their reported outcome without an invented exit code.
+For a custom harness, supply `--trace-converter` with the profile's recorded
+converter name (claude-stream-json, codex-json or copilot-json). The built-in
+profiles include their review variants. For MCP, use a full normalized tool name. Codex events named server.tool
+match the corresponding mcp__server__tool operation. Other MCP calls count as other operations.
+The [events format](events-format.md) supplies the call status. A missing status
+stays unknown. A digest alone cannot identify a wrong argument. Main-thread
+prompt totals and peaks cover recorded turns only. Missing turns in the original
+trace can understate usage. Result characters describe the captured output,
+which the runner may clip.
+
+## Supply an external study
+
+Each file describes one variant. Set protocol to the same identifier for matching
+task inputs, grader, agent configuration and budget. Change it when any of these
+change. The collector protocol records the operation, exit codes, model and
+harness identities, and trace converter. An unchanged repeat can use a separate
+batch directory. Comparisons pair the recorded task, model, and repeat IDs.
+Recollect any earlier arm that used a batch location in the protocol before
+comparing it with a newly collected arm. The collector keeps the recorded task families.
+A graded attempt at the turn limit keeps its grade. A grader failure scores
+zero under the [repository contract](repo-evaluation-contract.md). A missing
+grade, agent outage or damaged trace makes the comparison inconclusive.
+An unavailable session with an empty event file is kept as an ungraded row.
+Agent outages with no resolved model do not add execution identities to the
+protocol. Older records may list these unresolved executions. A model whose
+sessions all failed to start in either arm has no execution comparison. The
+operation, exit codes, converter and remaining observed executions must match.
+Empty command or tool identifiers from existing trace converters count as trace
+errors. Missing or non-string identifiers raise an input error with the trace line.
+A completed Copilot turn with no recorded tool events keeps an empty call
+list and unknown usage.
+It labels all tasks as training tasks with control false. Assign held-out tasks
+and no-tool controls consistently before selecting a variant.
+
+```json
+{
+  "schema_version": "tool_study.v1",
+  "interface": "cli",
+  "protocol": "lookup-v1",
+  "variant": "stock",
+  "rows": [{
+    "task": "lookup", "model": "example", "rep": 1,
+    "split": "train", "control": false, "passed": true,
+    "tokens": 980, "peak": 620,
+    "calls": [{"kind": "target", "ok": true, "chars": 42}]
+  }]
+}
+```
+
+Use one row per task, model and repeat. Set passed to null for an unavailable
+verdict. Supply ordered calls of kind target, help, other, invalid, preview or
+write. Optional measurements are tokens (cumulative prompt input including
+cache), peak, output, seconds and cost_usd. The schema is
+[tool_study.v1](https://github.com/intel/dokimi/blob/main/dokimi/dokimi/schemas/tool_study.v1.json).
+
+## Decide what to test next
+
+Diagnosis links observations to individual trials. Suggestions use graded training
+tasks only. They cover discovery, selection, argument errors, result semantics,
+outputs over 4096 characters, recovery, workflows with three or more target calls,
+writes without preview and calls on controls. These thresholds identify examples
+to inspect. Supply a verified purpose and invocation to generate two text drafts.
+Check each draft against your product before measuring it.
+
+Input per success includes the input of failed attempts. Missing input or zero
+successes makes the ratio unavailable. Comparison pairs by task, model and repeat,
+lists gains and losses, and reports the median relative change in input and peak on
+common successes with known values and a positive baseline. Review each model.
+The optional strict check exits 1 for a lost success, violated policy or newly active no-tool
+control, 3 for incomplete pairs or grades, and 0 otherwise. This is an observed
+regression check without a significance claim.
+
+```bash
+python cli.py tools optimize --baseline base.json --candidate edit.json --candidate second.json
+```
+
+Optimization ranks previously measured candidates on training data alone.
+It excludes incomplete training comparisons, losses and new control calls,
+then prefers more successes and breaks ties by lower input per success.
+An exact tie between candidates keeps the first. Without a gain or measurable
+saving over baseline, selection remains empty. Only the selected candidate
+gets a held-out comparison. Check the held-out losses, controls and costs before
+shipping. Use [the rule ledger](rule-ledger.md) for repeated repository studies.
+
+## Separate the answer from a required action
+
+Only add a policy when the user requires a particular lookup. For a request
+to find an available release by any method, a channel list may suffice. For a
+request to try the given channel and fall back only if absent, record the
+answer grade in passed and use this row in the study.
+
+```json
+{
+  "task": "try-channel", "cohort": "recovery", "family": "release-lookup",
+  "model": "example", "rep": 1, "split": "holdout", "control": false,
+  "passed": true, "turns": 3, "available": true, "exposed": true,
+  "policy": "on_not_found",
+  "calls": [
+    {"kind": "target", "role": "requested", "turn": 1, "ok": false, "error": "not_found"},
+    {"kind": "target", "role": "fallback", "turn": 2, "ok": true}
+  ]
+}
+```
+
+Label each target from verified arguments as requested, fallback or other.
+Here fallback means the permitted substitute. For the forbidden policy,
+any substitute violates the task. Both policies require the first target
+to use the requested ID. With on_not_found the approved fallback is required
+in a later model turn after a confirmed not_found result. The first requested
+result other than a timeout sets the policy. A timeout alone or a successful
+lookup does not permit substitution. Turn numbers identify
+the model response that issued each call. Calls in one response cannot
+depend on one another. The policy checks the invocation sequence. The answer
+grader must check the returned value and any required effects.
+
+A correct answer with a violated policy fails the task. The strict check also
+flags a candidate violation shared by the baseline. Missing evidence for a
+required decision makes the comparison inconclusive. Without a policy the
+answer grade stands. The collector cannot infer these annotations from an
+argument hash alone. It records main-thread turn counts, observed CLI exit
+codes and help scope. Supply verified error classes separately. Exit code 2
+alone does not identify a parse error.
+
+## Check whether the study can answer the question
+
+Run the [task self-check](rule-ledger.md) before paid repository trials.
+Repeat the unchanged baseline under another variant name to measure run-to-run
+variation. Set the same cohort, family, split, control and policy per task in
+every arm. Keep families together across the training and held-out splits.
+Label discovery, known commands, argument errors, recovery, skill decisions
+and controls separately. Record the change as intervention on the study.
+Set available for tool availability and exposed for delivery of the changed
+text before the relevant decision. Delivery does not prove the agent read it.
+Leave unknown observations unset. Include all assigned cases in the study.
+
+```bash
+python cli.py tools compare --baseline base.json --candidate edit.json --analysis --require-cohort recovery --check --json
+```
+
+The empty key groups tasks without a cohort label.
+Repeat the cohort requirement for each class the claim needs. An absent class
+makes the check inconclusive. For a confirmed harness defect set invalid_reason
+on the affected row. Analysis reports the reason, excludes both sides of that
+pair and marks the benchmark invalid. Retain the originals and rerun both
+after fixing the defect. Count a failure caused by the product as a failure.
+
+The analysis reports input per attempt, turns, input per turn, mean peak,
+help requests, observed errors and answer and route grades. Inspect the strict
+status separately from the analysis status. The latter estimates changes
+in success probability and input per attempt, averaging paired observations
+within each task, tasks within each family, then weighting families equally.
+An omitted family defaults to the task. The 95% intervals use the paired
+sign-flip inversion and Tango score for binary family outcomes with at least
+two families. A null endpoint is open. These exploratory intervals assume
+independent families and do not adjust for searching across changes or cohorts.
+
+Choose the acceptable quality loss in advance. The optional
+`--margin-pp` takes percentage points. Efficiency improvement requires a
+quality lower bound above the negative margin and an input upper bound below
+zero. A quality interval wholly above or below zero takes precedence.
+Without a margin the analysis makes no efficiency claim. Statistical results
+never override a failed strict check. Use a fresh held-out study to confirm
+a change chosen after looking at results.
+
+## Check an unchanged repeat
+
+Give a second run of the original configuration a distinct variant name.
+Keep the same task, model and repetition identifiers across all three files.
+The study author verifies that the two baseline configurations match.
+
+```bash
+python cli.py tools compare --baseline base.json --repeat-baseline repeat.json --candidate edit.json --require-cohort recovery --require-improvement --check --json
+```
+
+The main pair counts refer to the original baseline and the edit.
+The unchanged_repeat block measures variation between the two baseline runs.
+The against_repeat block compares the edit with the repeat. Both comparisons
+with the edit contribute to the top-level status. Incomplete evidence takes
+precedence (exit 3 with the check). A paired loss, new control call or
+required action violation against either baseline fails the check (exit 1).
+
+By default a complete comparison without those failures passes the check.
+With `--require-improvement`, an unchanged or uncertain effect gives exit 3.
+For exit 0 each comparison with the edit must support the same improvement
+in quality or in efficiency. The latter needs a predeclared `--margin-pp`.
+The effect applies to the whole study. Requiring a cohort checks its presence.
+Review each cohort separately before generalizing from the overall result.

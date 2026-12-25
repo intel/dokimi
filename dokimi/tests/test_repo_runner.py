@@ -147,7 +147,7 @@ def test_docker_argv_clears_the_image_entrypoint_for_every_command(cmd):
 
 def test_network_none_public_and_egress_refusal():
     assert docker_network("none") == "none" and docker_network("public") == "bridge"
-    with pytest.raises(EgressNotImplemented, match="egress proxy not implemented"):
+    with pytest.raises(EgressNotImplemented, match="per-host egress is unavailable"):
         docker_network("none", ("pypi.org",))
 
 
@@ -370,7 +370,7 @@ def test_tasks_check_refuses_egress_and_flags_a_leaky_image(tmp_path, monkeypatc
     with pytest.raises(SystemExit):
         _cli(_check_argv(root, tmp_path / "a", "--task", "fix_pip"), monkeypatch, FakeRunner())
     res = json.loads((tmp_path / "a/check/check.json").read_text())["tasks"][0]
-    assert res["verdict"] == "unsupported" and "egress proxy not implemented" in res["problems"][0]
+    assert res["verdict"] == "unsupported" and "per-host egress is unavailable" in res["problems"][0]
     runner = FakeRunner()
     runner.leak = True
     with pytest.raises(SystemExit):

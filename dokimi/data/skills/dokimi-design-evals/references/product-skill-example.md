@@ -159,3 +159,20 @@ For eval 2, an answer that treats `files` as provenance and suggests checking
 the actual chart artifact covers both expectations. A reply that says the judge
 receives and checks the PNG fails both. This checks the rubric's intended
 distinction by inspection. A graded comparison would require a judge run.
+
+## Connect each prompt to a verified need
+
+For each source, record what you inspected, its version, the specific claim
+and allowed uses. Keep raw tickets in their original system. For example,
+replace a customer identifier with a synthetic value and retain the state
+that made the operation fail. Ask the owner to verify that the substitution
+preserves the decision. Permission to read a ticket does not imply permission
+to send it to a model or publish it.
+
+Trace one row through the brief before expanding coverage. For example,
+source S1 documents a retry rule, need N1 calls for recovering after a timeout,
+and dev case 1 asks for help after an interrupted request. Put only the
+observable situation in the prompt. Keep the required retry behavior in the
+checks and the supporting citation in the brief. Give the reviewer a separate
+incident to test the same rule. If the supported version changes, revisit
+all needs linked to S1 and rerun their cases.

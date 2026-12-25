@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/visibility_journey.v1.json",
+  "$comment": "Copyright (C) 2026 Intel Corporation. SPDX-License-Identifier: Apache-2.0",
+  "title": "Visibility trial observations from a command harness",
+  "type": "object",
+  "properties": {
+    "schema_version": {"const": "visibility_journey.v1"},
+    "retrieved": {"type": "boolean", "description": "The discovery surface returned the target product to the agent."},
+    "used": {"type": "boolean", "description": "The harness observed the agent using the target product."}
+  },
+  "required": ["schema_version", "retrieved", "used"],
+  "additionalProperties": false
+}

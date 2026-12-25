@@ -212,7 +212,7 @@ def test_a_root_rooted_parent_span_is_not_tried_below_the_guidance_file(tmp_path
 
 @pytest.mark.parametrize("text, nested", [
     ("- `ci/`\n\t- `lint.yml`\n", True),
-    ("    - `ci/`\n\t- `lint.yml`\n", False),
+    ("- a\n    - `ci/`\n\t- `lint.yml`\n", False),  # under an item: at the top level four columns are indented code (#2245)
     ("- `ci/`\n\n  - `lint.yml`\n", True),
     ("- `ci/`\n  continued here\n  - `lint.yml`\n", True),
     ("- `ci/`\nA paragraph.\n  - `lint.yml`\n", False),

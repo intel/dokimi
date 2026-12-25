@@ -1,0 +1,14 @@
+{
+  "name": "dokimi-memory-review",
+  "version": "0.1.2",
+  "description": "Review a daily OpenClaw note against durable memory with Dokimi",
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": ["index.mjs", "openclaw.plugin.json", "review.py", "provider.py", "requirements.txt", "LICENSE"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/intel/dokimi.git",
+    "directory": "dokimi/integrations/openclaw-memory-review"
+  },
+  "openclaw": {"extensions": ["./index.mjs"]}
+}

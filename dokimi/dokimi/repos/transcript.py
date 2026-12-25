@@ -24,6 +24,11 @@ OUTPUT_LIMIT = 8192
 OUTPUT_KEEP = 4096
 
 
+# Converter and runner notices that do not indicate discarded trace lines.
+TRACE_NOTICES = ("process metrics failed", "probe matching failed", "choice matching failed",
+                 "turn.failed: ", "error: ", "result num_turns ")
+
+
 @dataclass
 class Transcript:
     """What one harness run produced, in harness-independent form."""
@@ -54,6 +59,9 @@ class Transcript:
     start_record: dict[str, Any] = field(default_factory=dict)  # the start-up record as printed (run_context reads it)
     final_record: dict[str, Any] = field(default_factory=dict)  # the closing record as printed (run_context reads it)
     stop_reasons: list[str] = field(default_factory=list)  # ``stop_reason`` of each main-thread reply that carried one
+    output_tokens_complete: bool = False  # every turn or model contributing to the reported total has a count
+    completed_read_paths: set[str] = field(default_factory=set)  # tools with an observed successful result
+    command_results: list[dict[str, Any]] = field(default_factory=list)  # in result order, which can differ from start order
 
     def model_resolved(self) -> str | list[str] | None:
         """The model that answered: one name, a sorted list when several did, ``None`` when the trace cannot tell.
@@ -63,11 +71,14 @@ class Transcript:
         found = sorted(self.answered_by) or ([self.init_model] if self.init_model else [])
         return (found[0] if len(found) == 1 else found) if found else None
 
-    def reads(self, resolve: Callable[[str], str | None] | None = None) -> set[str]:
+    def reads(self, resolve: Callable[[str], str | None] | None = None, *, require_success: bool = False) -> set[str]:
         """The paths the agent was shown (:func:`shown_read`); a refused or failed read stays in the events only.
 
+        ``require_success`` also excludes reads without a successful completion record.
         A ``..`` is taken by name unless ``resolve`` (the workspace's links) follows a link before it (:func:`followed_path`)."""
-        return {followed_path(e["path"], resolve) for e in self.events if shown_read(e) and e.get("path")}
+        paths = self.completed_read_paths if require_success else (
+            e["path"] for e in self.events if shown_read(e) and e.get("path"))
+        return {followed_path(path, resolve) for path in paths}
 
     def events_jsonl(self, events: list[dict[str, Any]] | None = None) -> str:
         return "".join(json.dumps({**e, "v": EVENT_VERSION}, sort_keys=True) + "\n"

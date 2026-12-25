@@ -113,3 +113,21 @@ def test_qualify_usage_refuses_a_docker_timeout_as_negative_evidence(returncode,
     negative = deepcopy(oracle)
     negative['results'][0].update(passed=False, reward=0, returncode=returncode, metrics=metrics)
     assert qualify_usage(oracle, negative) == {'demo-task': False}
+
+
+def test_visibility_journey_reports_joint_outcomes_and_keeps_timeout_failures():
+    discovery = _discovery()
+    usage = dict(visibility=dict(product=discovery['product'], commit=discovery['commit'], journey=True,
+                                 scenario_tasks={'cpu-clustering': 'demo'}),
+                 results=[
+                     dict(task='demo', harness='command', passed=True, reward=1,
+                          metrics=dict(visibility_journey=dict(retrieved=False, used=True))),
+                     dict(task='demo', harness='command', passed=True, reward=1,
+                          metrics=dict(visibility_journey=dict(retrieved=True, used=False))),
+                     dict(task='demo', harness='command', passed=True, reward=1,
+                          metrics=dict(visibility_journey=dict(retrieved=True, used=True))),
+                     dict(task='demo', harness='command', passed=False, reward=0, metrics=dict(timed_out=True)),
+                 ])
+    report = render_visibility_report(discovery, [usage])
+    assert '3/4 pass, target retrieved 2/3, target used 2/3, pass after target use 2/2, ' in report
+    assert 'journey unobserved 1, discover, use and pass 1/4' in report

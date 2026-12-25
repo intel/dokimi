@@ -9,18 +9,36 @@ A product skill gives a coding agent instructions for a particular job with your
 
 ## 1. Open a workspace
 
-[Install Dokimi from source](../installation.md#install-from-source). From the checkout root, use `source .venv/bin/activate` on macOS or Linux. In Windows PowerShell, follow the [interpreter setup](../installation.md#run-your-first-check) and substitute `& $dokimiPython -m dokimi` for `dokimi` in the commands below. Verify the installation with `dokimi skill init --help`.
+[Install Dokimi from source](../installation.md#install-from-source). From the checkout root, use `source .venv/bin/activate` on macOS or Linux. In Windows PowerShell, follow the [interpreter setup](../installation.md#run-your-first-check) and substitute `& $dokimiPython -m dokimi` for `dokimi` in the commands below. Verify the source installation with `dokimi skill create --help` and `dokimi skill pilot --help`.
 
-Run these commands in your own content checkout, outside Dokimi. A local skill comparison accepts a product label directly. You can leave Dokimi’s product registry unchanged. The parent must exist and `parcelbridge-workspace` must be new. Choose a short skill name for your own product using 1–64 lowercase ASCII letters, digits and single hyphens between groups.
+Start in your own content checkout, outside Dokimi. A local skill comparison accepts a product label directly. You can leave Dokimi’s product registry unchanged. The parent must exist and `parcelbridge-workspace` must be new. Choose a short skill name for your own product using 1–64 lowercase ASCII letters, digits and single hyphens between groups.
 
 The catalog skips directories named `template`, `templates`, `venv` and `site-packages`, so `dokimi skill init` refuses those names. For portability, avoid Windows reserved device names such as `con`.
 
+**To start the interview in your terminal**, run
+
 ```bash
-dokimi skill init parcelbridge --out-dir parcelbridge-workspace
-cd parcelbridge-workspace
+dokimi skill create parcelbridge
 ```
 
-The command creates four files locally and makes no model calls.
+Enter one sanitized answer per line. Dokimi creates `parcelbridge-workspace` and saves each answer in `brief.md`. An empty line or the end of input pauses the interview. Run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md` from the same parent directory to continue at the first blank field. Printed commands use PowerShell quoting on Windows and POSIX quoting elsewhere. Agents can use JSON argument arrays directly. The brief must be a regular file named `brief.md` for the same skill, with one entry per interview field. If you changed the headings or fields, continue in your editor. For older workspaces created by `skill init`, the interview adds the boundary and evidence fields when you save the next answer. It leaves existing answers intact. A detected edit during a question stops the interview to preserve the edit. Concurrent saves use a temporary `.brief.md.lock` directory. If a save was interrupted, check the brief and remove the empty lock directory only after verifying that no interview is saving.
+
+**To let an agent run the interview**, give it the following instructions.
+
+1. Start with `dokimi skill create parcelbridge --json`. Keep the workspace path from `artifacts.brief` and the exact label from `data.field`. Ask the expert `data.question`.
+2. Pass one sanitized answer on standard input and close the stream. Use the current label as a single argument to `--answer-for`. For example, if the first reply is in a local file called `answer.txt`, run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md --json --answer-for "Intended users and recurring task" < answer.txt` in a POSIX shell. An agent can pipe the reply directly.
+3. Read the next field and question from the response. To resume or recover from a stale field, run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md --json` without submitting an answer. This reads the current state without consuming stdin. Blank, multiline and out-of-order replies fail with exit code 2 and leave the brief unchanged.
+4. When `data.remaining` reaches zero, the question and field are null. Follow `data.agent_prompt` in the workspace. Verify the evidence and confirm scope with the owner before drafting.
+
+Both paths save answers only in the local brief. Dokimi makes no provider calls during the interview. Use `--out-dir` to choose a different location for a new interview.
+
+**To fill the files manually**, skip the interview command and create a blank workspace with the following command. Choose only one way to create the directory.
+
+```bash
+dokimi skill init parcelbridge --out-dir parcelbridge-workspace
+```
+
+All three paths create the same four local files. Enter the workspace with `cd parcelbridge-workspace` for the remaining steps.
 
 | File | What to do with it |
 | --- | --- |
@@ -36,6 +54,14 @@ The starter can pass a format check while still saying `DRAFT`, and the empty ev
 To work manually, open the same files in an editor and follow the remaining steps yourself. The scaffold supplies the starting files. You or the coding agent conduct the interview and make the edits.
 
 For automation, add `--json` to the init command. The response lists file paths under `artifacts` and the opening prompt under `data.agent_prompt`. Dokimi refuses an existing destination, including a symbolic link. Resume with the current brief or choose a fresh directory. If writing fails, Dokimi reports the original error and tries to remove the incomplete workspace. Check the destination before retrying.
+
+### Resume with a different agent
+
+From inside the workspace, use `dokimi skill status parcelbridge --root .` at any point. With `--json`, read `data.stage`, `data.blockers`, `data.next_step`, the artifact paths and any suggested commands. A successful status request can report unfinished work. It checks for unanswered questions, a recorded owner confirmation, draft text, import problems and stale questions. It recognizes saved evidence at the example pilot paths. It cannot verify a human decision, source quality, leak review or which revision produced an existing report. Before importing or piloting, add `--readiness` to check `SKILL.md`, `evals.json` and `brief.md` for [local blockers](../features/skills.md#check-a-product-skill-before-paid-evaluation); it exits 1 when it finds any.
+
+Give the agent both the workspace and the path to the Dokimi checkout. The [product skill intake](../../data/skills/dokimi-design-evals/references/product-skill-intake.md) includes follow-up questions and an export recipe. Use this handoff after a pause.
+
+> Read AUTHORING.md and brief.md. Check skill status and continue from the first unresolved step. Inspect only the sources I authorized. Ask one question at a time about gaps. Have me confirm the scope, checks and permissions. Reserve independent cases with a reviewer. Draft the skill and development cases. Show me the import, leakage review, planned requests and estimated cost. Wait for approval of the data, models and budget before execution.
 
 ## 2. Interview the expert and record the evidence
 
@@ -59,7 +85,9 @@ Record enough information in `brief.md` for another person to verify the rule. F
 | S2 · merchant support interview | A tracking read falls outside purchase recovery (case 3). | Record the sanitized request and the owner’s confirmation. |
 | Gap · original key lost | No verified procedure yet. | Ask the API owner for recovery instructions. Leave this case out of the supported workflow and report the gap. |
 
-Read the decisions back to the owner. Ask which failures would block a release and agree on a measurable result before drafting. If you only have docs, mark any inferred user needs as hypotheses and ask for a real request to confirm them.
+In the source register, assign an ID to each authority, including interviews. In the needs table link each case using entries such as `S1 / Recover a ParcelBridge label purchase`, `eval 1` and `dev`. Use `dev / boundary` for the exception, `dev / negative control` for the nearby task and `holdout` for coverage reserved by a reviewer. Keep all private scenario details with the reviewer. The [worked brief](../../data/skills/dokimi-design-evals/references/product-skill-example.md) shows the full tables.
+
+Read the decisions back to the owner. Leave `Owner-confirmed scope and date` blank until approval. Record the confirmed scope and date there, keeping pending or declined decisions in the open decisions table. Ask which failures would block a release and agree on a measurable result before drafting. If you only have docs, mark any inferred user needs as hypotheses and ask for a real request to confirm them.
 
 You can use versioned docs and API references for product behavior, tests and examples for supported usage, and issue or support transcripts for how users ask. Record the claim each source supports and the revision or date. Resolve disagreements with the product owner and omit unverified rules from the draft. Use sanitized prompts and source material you can share with the model provider.
 
@@ -106,6 +134,17 @@ Save the following as `evals.json` in your workspace. These are development case
 
 In this comparison, Dokimi imports each prompt as a question. Each expectation becomes a judge criterion over the answer text. Import falls back to `expected_output` when expectations are absent. Use a task verifier when the outcome is a code change or a file that must work. [Coding task guide](../coding-harnesses.md)
 
+### Optional export from reviewed notes
+
+You can write `evals.json` directly as above. If you interviewed the expert in a separate session and kept [reviewed scenario notes](../../data/skills/dokimi-design-evals/references/product-skill-example.md), export them from the checkout’s `dokimi/` project directory using the activated Python environment. Set `workspace` to the absolute workspace path.
+
+```bash
+workspace=/path/to/parcelbridge-workspace
+python data/skills/dokimi-design-evals/scripts/export_answer_cases.py "$workspace/scenarios.md" --skill-name parcelbridge --out "$workspace/reviewed.json"
+```
+
+Inspect the exported prompts and checks. Replace the empty starter `evals.json` with the reviewed export. If you already wrote cases, reconcile the two sets and preserve their IDs. Return to the workspace.
+
 ## 4. Draft the smallest useful skill
 
 Describe when the skill applies in the frontmatter. In the body, give the agent the decisions it needs to make, including the edge cases with confirmed answers. Keep prompts and rubrics out of the skill folder.
@@ -144,29 +183,55 @@ Review any overlap the scan flags. Product terms can appear in both texts. Rewri
 
 ## 5. Compare answers
 
-For this paid step, budget for six answers and six general scores. The reference check below asks about each criterion twice per arm, once for presence and once for absence. That adds 24 judge calls for this example, before retries or preflight. These commands have no spending cap.
-
-Configure the credentials for your answer and judge providers. The example uses `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Substitute model IDs you can access. Check provider prices first and use only data you can send to those providers. [Provider credential setup](../reviewing.md)
+Plan a [paired pilot](../evaluating-treatments.md#run-a-paired-skill-pilot) from your workspace. The command below makes no model calls and leaves the output directory available for the run. The CLI labels the route paid because it can also execute.
 
 ```bash
-dokimi arms run --product ParcelBridge --questions questions.json --arm "baseline,skill:skills/parcelbridge" --model openai/gpt-4.1-mini --judge --judge-provider anthropic --judge-model claude-sonnet-4-6 --judge-context baseline --out-dir results/parcelbridge-dev-first
-
-dokimi eval score reference --answers results/parcelbridge-dev-first/arms.v1.json --questions questions.json --judge anthropic/claude-sonnet-4-6 --out results/parcelbridge-reference.json
+dokimi skill pilot --skill skills/parcelbridge --questions questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --out-dir results/pilot
 ```
 
-Both arms receive the same questions and use the same answering model. The skill arm injects the skill text into the model’s context. A separate discovery test can check whether the agent would choose to load the skill in its normal environment. [Test skill discovery](../features/discovery.md)
+Expect six answers and 24 judge calls before preflight and retries. The same answer model sees each question once alone and once with the skill text injected. The judge sees the question, answer and each check, asking about presence and absence separately. Check for missing prices and confirm the data, model routes and budget with the owner. For automation use `--json` and capture stdout separately from the readable plan on stderr. Planning leaves the workspace at `local_checks` until you save results.
 
-`--judge` adds model calls to score the answers. With `--judge-context baseline`, the judge scores both arms without the skill text as reference material. The second command applies your imported criteria to those saved answers. It sends the prompts, answers and criteria to the judge. For a lower-cost run with only criterion scores, omit the four judge options from `arms run` and keep the reference step. Both commands still make paid calls.
+For the paid run, [configure the providers](../reviewing.md) and repeat the command with `--execute --max-usd 1.00`, replacing the amount with the approved limit. This gates the preflight estimate. Actual charges can exceed it. Use a fresh directory for each run. With the example routes you need `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
 
 ## 6. Decide what to change
 
-Open `arms.v1.md` and `arms.v1.json` in the run directory for the overall comparison. In `results/parcelbridge-reference.json`, inspect each question’s `evaluations` entry. Under `scores`, compare `baseline` with `skill:parcelbridge` and match the `checks` in order to the expectations. Investigate errors, unscored checks or missing answers before drawing conclusions.
+Read `results/pilot/pilot.md` alongside the paired answers in `arms/arms.v1.json` inside that directory. Inspect each question’s `evaluations` entry in `reference-scored.arms.v1.json`. Under `scores`, compare `baseline` with `skill:parcelbridge` and match the `checks` in order to the expectations. Investigate errors, unscored checks or missing answers before drawing conclusions.
 
 Compare the two answers on each prompt, review the judge’s decisions against the criteria, and check the recorded usage and cost. Look for an improvement on purchase recovery and no regression on adjacent requests. If a failure points to an instruction, change that instruction and rerun the same development questions with the same model and judge in a new output directory. If the criterion itself is ambiguous, revise it and rerun both arms before comparing scores.
 
+For a second development pilot, change only the verified instruction and use `--out-dir results/revised`. Repeat the local checks, plan and approval first. From the checkout’s `dokimi/` project directory, compare the two saved pilots offline.
+
+```bash
+workspace=/path/to/parcelbridge-workspace
+python -m scripts.compare_skill_pilots "$workspace/results/pilot" "$workspace/results/revised"
+```
+
+Compare revisions under the same skill name. The helper rejects a name mismatch. Review any baseline drift alongside the candidate changes. The [iteration and delivery guide](../../data/skills/dokimi-design-evals/references/skill-iteration.md) walks through regressions, a fresh holdout, installation and [testing discovery](../features/discovery.md) in a clean agent session. Injection alone measures the value of supplied text.
+
+### Retest a reviewed change
+
+Start from a completed, reference-scored **development** pilot. Identify a missed check in `pilot.md` and review the answer with the product owner. For a manual edit, copy the skill bundle and change one verified rule. For an automated draft, follow [Propose edits from failed training answers](../features/skills.md#propose-edits-from-failed-training-answers) with training data only. The optimizer can incur a separate charge. Get approval for its inputs and provider first. Inspect `proposal.md` and `proposal.diff` and reject unsupported guidance. If there is no candidate, stop and review the report.
+
+From the checkout's `dokimi/` directory, point the following command at the reviewed bundle. Replace the workspace path and use the original answer and judge routes.
+
+```bash
+workspace=/path/to/parcelbridge-workspace
+python -m scripts.retest_skill_pilot \
+  --pilot "$workspace/results/pilot" \
+  --skill "$workspace/results/proposal/parcelbridge" \
+  --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
+  --out-dir "$workspace/results/revised"
+```
+
+Keep the entire pilot directory, including `arms/plan.v1.json`. The helper verifies the exact bytes of `questions.json` against the original answer plan so a change to prompt style or question order stops the retest. You can move the directory intact. The helper checks the skill name and model routes, runs the strict skill and leakage checks, then previews the pilot with the original questions and answer token limit. Fix any blocked or inconclusive check before continuing. It makes no model calls by default. Keep the input files unchanged during the run.
+
+After approval, append `--execute --max-usd 1.00` if the owner approved a one-dollar estimate. Retries can increase the bill. The helper runs the pilot and prints the comparison and next decision. You can regenerate it with `scripts.compare_skill_pilots` above. Review regressions, baseline changes and disputed checks before freezing a candidate. Keep the original until the owner accepts the revision.
+
+### Test on unseen requests
+
 Before the holdout run, record what would justify shipping. For example, require more correct purchase recoveries than the baseline, no new incorrect purchase advice on tracking cases, and an acceptable cost. Freeze the candidate, import the holdout as `questions-holdout.json`, and check it for leakage.
 
-Repeat both commands from step 5 with `--questions questions-holdout.json` in each. For `arms run`, use a new run directory such as `--out-dir results/parcelbridge-holdout`. For `eval score reference`, read the new answers with `--answers results/parcelbridge-holdout/arms.v1.json` and write the scores to a fresh path with `--out results/parcelbridge-holdout-reference.json`.
+Have the reviewer repeat step 5 with `--questions questions-holdout.json` and a fresh `--out-dir results/holdout`. Get separate approval before execution.
 
 Review disagreements by hand. A three-case development run can expose obvious problems. Use an independent set and repeated runs for decisions sensitive to sampling noise. If you use holdout results to edit the skill, get fresh cases for the next independent check. [Repeat and interpret a comparison](../evaluating-treatments.md)
 

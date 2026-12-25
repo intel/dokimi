@@ -3,8 +3,7 @@
 
 """The generic L0 claim checks: links, paths, identifiers and pasted shell (contract §8).
 
-A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`.
-"""
+A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`."""
 
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...markdown_escapes import decoded
 from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
@@ -283,16 +283,16 @@ class Scan:
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
             return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near), self.exists),
                                 self.explanation)
-        bases = ancestors(file)
+        self.bases = bases = ancestors(file)  # the directories this path claim is tried from, read by generated.rule_for
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
             return self._under_placeholder(head, rest)
         if p.startswith("/"):  # root-relative, as GitHub renders it
-            bases = [""]
+            self.bases = bases = [""]
         elif self._cd is not None:  # in a shell fence after `cd`: relative to that directory only
             if not self._cd:
                 return "unresolved", "after a `cd` to a directory this tree does not hold (or not a literal one)"
-            bases = self._cd
+            self.bases = bases = self._cd
         rel = re.sub(r"(^|/)\.\.\.(?=/|$)", r"\1**", p.lstrip("/"))  # `a/.../b` elides directories
         cands = list(dict.fromkeys(posixpath.normpath(posixpath.join(b, rel)) for b in bases))
         if _ACTION_REF.match(p) and not any(self.exists(c) for c in cands):
@@ -529,7 +529,7 @@ class Scan:
         return "unresolved", f"{head} stands for a directory outside the tree; nothing to check {pat} against"
 
     def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str]) -> None:
-        tgt = target.strip("<>")
+        tgt = decoded(target.strip("<>"))  # as CommonMark reads it: `https\://x` is a URL (#2278)
         if tgt.startswith(("#", "mailto:")):
             return
         own = self.own_link(tgt)
@@ -562,8 +562,11 @@ class Scan:
                 hint = "" if found else reference_hint(labels, target.strip("<>"))
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
-    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = ()) -> None:
-        from . import adapters, command_claims
+    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False) -> None:
+        from . import adapters, command_claims, strong_names
+        if strong:  # a bold name at the head of a list item: a path, never a command or an identifier
+            strong_names.path_claim(self, file, line, span, ctx, under, near)
+            return
         toks = tokens(span)
         if toks and (toks[0] in adapters.COMMANDS or command_claims.reads(toks)):
             self.check_command(file, line, span, ctx)
@@ -574,10 +577,7 @@ class Scan:
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return
         if braces.pathlike(span) or span in ROOT_FILES:
-            r = self.resolve_path(file, span, prose=True, under=under, near=near)
-            if r:
-                r = config_fail(span, r, self.exists) or r
-                self.add(file, line, "path", span, r[0], r[1], ctx, match=self.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative
+            strong_names.path_claim(self, file, line, span, ctx, under, near)
         elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
@@ -653,7 +653,7 @@ class Scan:
         from . import versions
 
         text = self.text(file)
-        pieces, found = split(text), read_references(text)
+        pieces, found = split(text, ROOT_FILES), read_references(text)
         pieces.links = links_outside_text(pieces.links, found.literal)  # every check below reads these, not the parentheses that are text
         for n, target, ctx in pieces.links:
             self.check_link(file, n, target, ctx, found.labels)
@@ -661,7 +661,7 @@ class Scan:
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
-            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()))
+            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)

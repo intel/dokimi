@@ -25,7 +25,7 @@ from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 from .event_format import plain_path
 from .shell_functions import GROUP_CLOSE, GROUP_OPEN, FunctionDefinition, Functions, define, may_change_posix, track_bodies
 from .shell_redirects import (
-    bare, closed_fds, copied_fds, may_fail_redirect, reopened_fds, without_redirects, without_stderr,
+    bare, closed_fds, copied_fds, masked, may_fail_redirect, reopened_fds, without_redirects, without_stderr,
 )
 from .shell_glob import Globbed, glob_words, is_glob, pattern
 from .shell_search import PIPE as _PIPE, Searched, first_stage, passes_through, prints_nothing, search_program, searched_files
@@ -134,6 +134,13 @@ class Walked(NamedTuple):
     def split(self, items: list[T]) -> tuple[list[T], list[T]]:
         """``items`` (one per read) split where the first glob operand stands among the reads: the command event goes between."""
         return items[:self.glob_at], items[self.glob_at:]
+
+
+def standalone_command(script: str) -> bool:
+    """Whether the shell call runs one foreground command with its own exit status."""
+    parts = split_script(script)
+    return (len(parts) == 1 and parts[0].after in ("", ";") and not parts[0].in_subshell
+            and "|" not in masked(parts[0].text))
 
 
 def shell_walked(script: str, cwd: str = "") -> Walked:

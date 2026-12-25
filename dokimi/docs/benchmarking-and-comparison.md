@@ -327,9 +327,12 @@ the cells the way the skill arms are compared above.
   line changes. The rendering is checked before it is written: it must restore to
   the original file exactly, so a file with a line that looks like one of these
   tags (or a heading the restore cannot rebuild) fails the cell's preparation
-  rather than measuring altered content. A heading inside a code fence is body
-  text. A heading line that is not `#`…`######`, one space, then the title, with no
-  carriage return, is body text too: a file with CRLF line endings has no sections
+  rather than measuring altered content. A heading line is read as CommonMark
+  reads it: inside a code fence, indented code or an HTML block (a comment, or a
+  `<div>` line with the heading right under it) it is body text, and a fence line
+  inside an HTML block hides no heading after the block. A heading line that is
+  not `#`…`######`, one space, then the title, with no carriage return, is body
+  text too: a file with CRLF line endings has no sections
   at all, only the wrapper. `guidance:format=md` is `guidance:raw`
   and is refused as a second name for it. POML is not offered yet: its documented
   components (`role`, `task`, `example`, ...) have no heading tag, so a POML arm

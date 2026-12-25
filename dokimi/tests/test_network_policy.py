@@ -237,7 +237,7 @@ def test_a_public_oracle_solve_gets_the_host_proxy(tmp_path, monkeypatch):
 
 
 def test_a_verify_sidecar_that_never_gets_ready_is_removed(tmp_path, monkeypatch):
-    monkeypatch.setattr("dokimi.harnesses.container_agent.time.sleep", lambda _s: None)
+    monkeypatch.setattr("dokimi.harnesses.egress_sidecar.time.sleep", lambda _s: None)
 
     def never_ready(call):
         return reply("") if call.argv[1] == "logs" and call.argv[-1].endswith("-verify") else None
@@ -252,7 +252,7 @@ def test_a_verify_sidecar_that_never_gets_ready_is_removed(tmp_path, monkeypatch
 
 
 def test_a_verify_sidecar_whose_failed_start_cannot_be_removed_is_retried_by_close(tmp_path, monkeypatch):
-    monkeypatch.setattr("dokimi.harnesses.container_agent.time.sleep", lambda _s: None)
+    monkeypatch.setattr("dokimi.harnesses.egress_sidecar.time.sleep", lambda _s: None)
 
     def stuck(call):
         if call.argv[-1].endswith("-verify") and call.argv[1] in ("logs", "rm"):

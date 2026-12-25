@@ -31,7 +31,7 @@ from .shell_walk import _HEREDOC as _HEREDOC  # re-exported: the walker is defin
 from .shell_walk import _HEREDOC_DELIMITER as _HEREDOC_DELIMITER
 from .shell_walk import _LONG_VALUE as _LONG_VALUE
 from .shell_walk import Walked as Walked
-from .shell_walk import _ungrouped, _walk_script, unwrap_shell
+from .shell_walk import _ungrouped, _walk_script, standalone_command, unwrap_shell
 from .shell_walk import shell_reads as shell_reads
 from .shell_walk import shell_reads_moved as shell_reads_moved
 from .shell_walk import shell_walk as shell_walk
@@ -51,6 +51,7 @@ def codex_json(raw: str, workdir: str | None, cwd: str = "") -> Transcript:
     messages: list[str] = []
     by_id: dict[str, dict[str, Any]] = {}  # Track started items by ID to update on completion
     event_reads: dict[int, _Derived] = {}  # command event -> the read events derived from it
+    last_turn_record = None
     for n, line in enumerate(raw.split("\n"), 1):  # a JSON string may hold U+2028: splitlines would cut it
         if not line.strip():
             continue
@@ -66,11 +67,17 @@ def codex_json(raw: str, workdir: str | None, cwd: str = "") -> Transcript:
             continue
         try:
             _codex_apply(out, rec, messages, workdir, by_id, cwd, event_reads)
+            kind = rec.get("type")
+            if kind in ("turn.started", "turn.completed", "turn.failed"):
+                last_turn_record = kind
         except (AttributeError, TypeError, ValueError) as exc:
             out.dropped_lines += 1
             out.errors.append(f"line {n}: unexpected shape ({exc})")
     out.answer = messages[-1].strip() if messages else ""
     out.agent_messages = messages
+    out.output_tokens_complete = (last_turn_record == "turn.completed" and not out.is_error and not out.dropped_lines
+                                  and all(e["output"] is not None and e["output"] >= 0
+                                          for e in out.events if e["kind"] == "turn"))
     drop_failed_searches(out.events)
     drop_failed_globs(out.events)
     return out
@@ -184,6 +191,7 @@ def _codex_command_finished(out: Transcript, item: dict[str, Any], event: dict[s
                             event_reads: dict[int, _Derived]) -> None:
     """Update the event from item.started with completion data."""
     event["rc"] = item.get("exit_code")
+    out.command_results.append(event)
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
     elif item.get("aggregated_output") == "":
@@ -193,23 +201,31 @@ def _codex_command_finished(out: Transcript, item: dict[str, Any], event: dict[s
         out.unknown_reads -= unknown
         dropped = {id(e) for e in derived}
         out.events[:] = [e for e in out.events if id(e) not in dropped]
+    elif derived and event["rc"] == 0 and standalone_command(str(event["text"])):
+        out.completed_read_paths.update(read["path"] for read in derived)
 
 
 def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str, workdir: str | None,
                              cwd: str) -> None:
     """Fallback for item.completed without item.started."""
     walked = shell_walked(script, cwd)
+    code = item.get("exit_code")
+    confirmed = bool(walked.reads) and code == 0 and standalone_command(script)
     before: list[dict[str, Any]] = []
     after: list[dict[str, Any]] = []
-    if not _failed_read(script, item.get("exit_code")):
+    if not _failed_read(script, code):
         out.unknown_reads += walked.unknown
-        before, after = walked.split([{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in walked.reads])
+        reads: list[dict[str, Any]] = [{"t": None, "kind": "read", "path": relative_path(p, workdir)} for p in walked.reads]
+        if confirmed:
+            out.completed_read_paths.update(read["path"] for read in reads)
+        before, after = walked.split(reads)
     printed = item.get("aggregated_output") != ""  # an empty output: no search of it showed a line
-    event = {"t": None, "kind": "command", "text": script, "rc": item.get("exit_code"),
+    event = {"t": None, "kind": "command", "text": script, "rc": code,
              **searched_field(walked.searched if printed else [], workdir), **globbed_field(walked.globbed, workdir)}
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
     out.events.extend([*before, event, *after])
+    out.command_results.append(event)
 
 
 _Derived = tuple[list[dict[str, Any]], int]  # a command's read events, and how many files it named at a directory not known

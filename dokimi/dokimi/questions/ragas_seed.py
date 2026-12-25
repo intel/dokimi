@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 from typing import List, Dict, Optional
 
-from dokimi.mcp.context7 import MIN_DOC_CHARS
 from dokimi.mcp.utils import read_cache_text, write_cache_text
 
 logger = logging.getLogger(__name__)
@@ -116,6 +115,8 @@ class RagasSeedExtractor:
 
         # 2. Extract topics via LLM (or simple heuristics if no LLM)
         topics = self._extract_via_llm(docs, library_name, max_topics)
+
+        from dokimi.mcp.context7 import MIN_DOC_CHARS
 
         # 3. Cache what extraction found; the generic fallback says it found nothing, and topics
         #    taken from a stub answer (an error, "no documentation") would replay the stub

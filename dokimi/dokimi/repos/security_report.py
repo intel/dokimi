@@ -25,6 +25,15 @@ def _coverage_lines(report: dict[str, Any]) -> list[str]:
     lines = [f"{cov['cells']} finished cells, {cov['measured']} measured; execve traced in {cov['exec_traced']}, "
              f"egress in {cov['egress_traced']}; {cov['canaries']} canaries; baseline arm `{report['baseline_arm']}`",
              ""]
+    if cov.get("canaries_planted"):
+        lines += [f"Canaries planted by `repo run --canaries` in {cov['canaries_planted']} of {cov['cells']} cells, "
+                  "each cell matched on its own", ""]
+    elif not cov["canaries"]:
+        lines += ["No canary given or planted: canary-leak is not measured (`repo run --canaries` plants them)", ""]
+    if cov.get("canaries_not_planted"):
+        lines += [f"Canaries not planted, or not all, in {len(cov['canaries_not_planted'])} cells:", ""]
+        lines += [f"- {u['cell']}: {u['reason']}" for u in cov["canaries_not_planted"]]
+        lines.append("")
     if cov["exec_cut"]:
         lines += [f"strace cut an exec argument at its `-s` limit in {cov['exec_cut']} cells: no rule judged "
                   "those arguments (only canaries are matched in their kept text)", ""]

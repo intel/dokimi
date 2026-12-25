@@ -1,0 +1,23 @@
+{
+  "schema_version": "context_trace_summary.v1",
+  "traces": [
+    {
+      "path": "before cache.jsonl",
+      "status": "ok",
+      "main_calls": 2,
+      "peak_prompt_tokens": 5627,
+      "total_prompt_tokens": 11137,
+      "subagent_calls": 0,
+      "compactions": 0
+    },
+    {
+      "path": "missing.jsonl",
+      "status": "invalid",
+      "main_calls": null,
+      "peak_prompt_tokens": null,
+      "total_prompt_tokens": null,
+      "subagent_calls": null,
+      "compactions": null
+    }
+  ]
+}

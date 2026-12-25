@@ -581,7 +581,7 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("content", "novelty", "analyze"), ("content", "novelty", "atoms"), ("content", "novelty", "probe"),
     ("skill", "propose"), ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
     ("subjects", "run"), ("tools", "preference"), ("memory", "dream"), ("memory", "recall"),
-    ("visibility", "generate"), ("visibility", "review"), ("visibility", "run"),
+    ("visibility", "generate"), ("visibility", "repair-controls"), ("visibility", "review"), ("visibility", "run"),
 )
 
 
@@ -612,7 +612,8 @@ OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
     ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
     ("data", "export"), ("data", "import", "docling"), ("eval", "check"), ("eval", "tasks", "generate"),
     ("evaluate",), ("explore", "run"), ("repo", "reach"), ("repo", "run"), ("repo", "skill-reach"),
-    ("content", "novelty", "analyze"), ("content", "novelty", "retest"), ("subjects", "run"), ("tasks", "run"),
+    ("content", "novelty", "analyze"), ("content", "novelty", "retest"), ("skill", "pilot"), ("subjects", "run"),
+    ("tasks", "run"),
 )
 
 # Leaves where `--out` names a directory (it moves to `--out-dir` below); `--out` is a file on every other leaf.
@@ -666,7 +667,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("memory", "dream"),
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
-        ("content", "novelty", "probe"), ("skill", "propose"), ("content", "shorten"),
+        ("content", "novelty", "probe"), ("skill", "pilot"), ("skill", "propose"), ("content", "shorten"),
         ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(

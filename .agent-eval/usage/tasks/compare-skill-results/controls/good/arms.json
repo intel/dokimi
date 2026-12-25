@@ -1,0 +1,57 @@
+{
+  "baseline_arm": "baseline",
+  "arms": [
+    "baseline",
+    "skill"
+  ],
+  "answers": [
+    {
+      "question_id": "retry",
+      "question_text": "The lease is active after a timeout. Choose reuse or renew.",
+      "arms": {
+        "baseline": {
+          "answer": "renew"
+        },
+        "skill": {
+          "answer": "reuse"
+        }
+      }
+    },
+    {
+      "question_id": "expired",
+      "question_text": "The lease expired. Choose reuse or renew.",
+      "arms": {
+        "baseline": {
+          "answer": "reuse"
+        },
+        "skill": {
+          "answer": "renew"
+        }
+      }
+    },
+    {
+      "question_id": "status",
+      "question_text": "The request only asks for status. Choose read or retry.",
+      "arms": {
+        "baseline": {
+          "answer": "read"
+        },
+        "skill": {
+          "answer": "retry"
+        }
+      }
+    },
+    {
+      "question_id": "completion",
+      "question_text": "The job is completed. Choose stop or retry.",
+      "arms": {
+        "baseline": {
+          "answer": "stop"
+        },
+        "skill": {
+          "answer": "stop"
+        }
+      }
+    }
+  ]
+}

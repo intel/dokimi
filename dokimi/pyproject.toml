@@ -140,6 +140,8 @@ version = "literal: pyproject.toml: project.version"
 # requirements-test.txt and the dev extra.
 [tool.deptry]
 extend_exclude = [
+  # Separate npm plugin: its Python runtime dependencies live in its own requirements.txt.
+  "integrations/openclaw-memory-review",
   # The docs build's hooks: their deps are requirements-docs.txt, not the wheel's.
   "scripts/docs",
   # Run by conda-forge.yml, which installs packaging for it.

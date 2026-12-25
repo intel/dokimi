@@ -420,6 +420,19 @@ def test_a_piped_read_is_guidance_read_and_a_glob_is_not():
     assert got["tool_calls"] == 3  # the piped read's read event, and two commands: the glob adds no read
 
 
+@pytest.mark.parametrize(("command", "confirmed"), [
+    (f"cat {F}", {F}),
+    (f"cat {F} .claude/skills/y/*", {F}),  # one command, its read split off before the glob
+    (f"cat {F} | head -80", set()),  # its exit is head's, so the read is not confirmed for strict scoring
+])
+def test_only_a_standalone_command_confirms_its_reads_for_strict_scoring(command, confirmed):
+    item = {"id": "1", "type": "command_execution", "command": command, "aggregated_output": "x", "exit_code": 0}
+    unstarted = convert("codex-json", _line({"type": "item.completed", "item": item}), WS)
+    for got in (unstarted, _codex_trace(command, 0)):
+        assert got.completed_read_paths == confirmed
+        assert got.reads() == {F}
+
+
 @pytest.mark.parametrize(("command", "searched"), [
     ("grep warn AGENTS.md | cat", ["AGENTS.md"]),  # a bare cat passes every line on
     ("grep warn AGENTS.md | head -n 5 | cat", ["AGENTS.md"]),
