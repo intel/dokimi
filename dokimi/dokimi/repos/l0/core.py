@@ -23,7 +23,7 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import bare_names, branches, braces, dotted_names, generated, glob_claims, own_repo, workflows
 from .config_paths import config_fail
-from .claim import Claim
+from .claim import MATCHES_CAP, Claim
 from .dependencies import note_of, noted, recorded
 from .doc_files import is_doc
 from .generated import GENERATES_IT
@@ -222,13 +222,22 @@ class Scan:
         link = self.own_link(url)
         return link[0] if link else None
 
-    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "", match: str = "") -> None:
+    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "", match: str = "", matches: list[str] | None = None) -> None:
         mixed = braces.MIXED in why
         dep = None if mixed else recorded(self.cached("dependencied", dict), status, why)  # the dependency `_unplaced` found for this reason
         if dep:
             why = f"{why}; {note_of(dep, kind)}"
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or []))
+
+    def resolved_to(self, status: str, text: str, match: str | None = None, template: bool = False) -> dict[str, Any]:
+        """The ``match`` and ``matches`` of a path claim ``text`` with ``status``, after :meth:`resolve_path`: the one path it resolved to
+        (``match`` when given), or the files its glob matched, up to ``MATCHES_CAP``. Neither for a claim that is not ``ok*`` or a brace, which is
+        judged per alternative, and no ``matches`` for a ``<placeholder>`` (``template``: one read as ``*`` already), a name to fill in."""
+        if not status.startswith("ok") or "{" in text:
+            return {}
+        files = [] if template or "<" in text else [f for f in self.glob_files if f != "."]
+        return {"match": self.matched if match is None else match, "matches": files if len(files) <= MATCHES_CAP else []}
 
     def explanation(self, status: str, why: str) -> frozenset[str]:
         """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
@@ -251,6 +260,7 @@ class Scan:
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
         self.matched = self.glob_hit = ""
+        self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
         p = raw.strip().rstrip(".,:;")
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
@@ -342,7 +352,7 @@ class Scan:
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
         if branch:
-            self.matched = self.glob_hit = ""  # a branch is no file of the tree: the suffix match is not the claim's
+            self.matched, self.glob_hit, self.glob_files = "", "", []  # a branch is no file of the tree: the suffix match is not the claim's
             return "ok", branch
         notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
@@ -367,9 +377,9 @@ class Scan:
             return ""
         return "".join(f"; {f} was not read ({why})" for f, why in workflows.unread_action_files(self).items())
 
-    def _glob_hit(self, pat: str, real: str) -> str | None:
-        """The first file or directory below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
-        return next(iter(glob_claims.matches(self, glob_regex(pat), False, "" if real == "." else real + "/")), None)  # the root is "." in `dir_set`
+    def _glob_hits(self, pat: str, real: str) -> list[str]:
+        """The files and directories below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
+        return glob_claims.matches(self, glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
 
     def _probes(self, pat: str, pre: str = "") -> list[str]:
         """Files the glob ``pat`` names below the literal prefix ``pre``, to ask the ``.gitignore`` about: a probe of a few names, not every one.

@@ -78,7 +78,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
         if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
             r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and (listed or not directory and (may_be_output or r[1].endswith("outside the repository"))) else r[0]
-        scan.add(file, line, kind, word, status, r[1], text, match=matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
+        scan.add(file, line, kind, word, status, r[1], text, **scan.resolved_to(status, word, matched))
 
 
 def _is_input(word: str) -> bool:

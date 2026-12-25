@@ -73,7 +73,7 @@ def verdict(scan: Scan, bases: list[str], rel: str, file: str, near: tuple[str, 
     is_dir = rel.endswith("/")
     for b in bases:
         if (at := below(b, pat)) and (hits := matches(scan, glob_regex(at[1]), is_dir, at[0])):
-            scan.glob_hit = hits[0]
+            scan.glob_hit, scan.glob_files = hits[0], hits
             return "ok", f"glob {posixpath.normpath(posixpath.join(b, pat))} -> e.g. {hits[0]}"
     parent = posixpath.dirname(pat)
     if parent and not template and not any(c in parent for c in "*?["):  # a literal parent directory
@@ -81,7 +81,7 @@ def verdict(scan: Scan, bases: list[str], rel: str, file: str, near: tuple[str, 
             return found
     if parent:
         if hits := bare_names.nearest(scan, matches(scan, glob_regex("*/" + pat), is_dir), file, near):
-            scan.glob_hit = hits[0]
+            scan.glob_hit, scan.glob_files = hits[0], bare_names.as_near(scan, hits, file, near)
             return "ok_suffix", f"below a directory the text does not name; e.g. {hits[0]}"
     elif bare := _bare(scan, pat, is_dir, file, near):
         return bare
@@ -116,7 +116,8 @@ def _in_parent(scan: Scan, bases: list[str], pat: str, is_dir: bool) -> tuple[st
         if real != d:  # a checkout lists `real` under `d`
             rx, pre = glob_regex(name), "" if real in ("", ".") else real + "/"  # `real` is literal, no glob
             if hits := matches(scan, rx, is_dir, pre):
-                scan.glob_hit = posixpath.join(d, posixpath.relpath(hits[0], real))
+                scan.glob_files = [posixpath.join(d, posixpath.relpath(h, real)) for h in hits]
+                scan.glob_hit = scan.glob_files[0]
                 return "ok", f"glob {full} -> e.g. {scan.glob_hit}"
         probes = [posixpath.normpath(posixpath.join(p, n)) for p in (d, real) for n in scan._probes(name)]  # only the name is filled
         failed = failed or scan._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
@@ -128,6 +129,6 @@ def _bare(scan: Scan, pat: str, is_dir: bool, file: str, near: tuple[str, ...]) 
     rx = glob_regex(pat)
     if not (hits := bare_names.nearest(scan, [x for n in sorted(n for n in scan.by_name if rx.match(n)) for x in scan.by_name[n] if not is_dir or scan._is_dir(x)], file, near)):
         return None
-    scan.glob_hit = hits[0]
+    scan.glob_hit, scan.glob_files = hits[0], bare_names.as_near(scan, hits, file, near)
     dirs = len({posixpath.dirname(x) for x in hits})
     return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"

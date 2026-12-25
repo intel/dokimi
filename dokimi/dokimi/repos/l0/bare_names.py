@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from .workflows import WORKFLOWS
@@ -46,10 +47,11 @@ def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] |
 
 def _glob_verdict(scan: Scan, under: str, pat: str, path: str) -> tuple[str, str]:
     """``ok`` naming a match of the glob ``path`` (``pat`` in ``under``, or in the directory a link ``under`` names), else ``fail``
-    unless a ``.gitignore`` or build rule explains the miss. ``scan.matched`` stays empty: any file the glob matches satisfies it."""
+    unless a ``.gitignore`` or build rule explains the miss. ``scan.matched`` stays empty and ``scan.glob_files`` holds the matches: any of them satisfies it."""
     real = scan._dir_of(under) or under  # mutation-ok[drop-clause]: `under` is a directory list_dirs found with `_is_dir`, so `_dir_of` gives no None
-    if hit := scan._glob_hit(pat, real):
-        return "ok", f"glob {path} -> e.g. {posixpath.join(under, posixpath.relpath(hit, real))}"
+    if hits := scan._glob_hits(pat, real):
+        scan.glob_files = [posixpath.join(under, posixpath.relpath(h, real)) for h in hits]
+        return "ok", f"glob {path} -> e.g. {scan.glob_files[0]}"
     why = f"{under}/ exists but nothing in it matches {pat}; a bare glob in a list item under one that names {under}/ is read there"
     probes = [posixpath.normpath(posixpath.join(d, n)) for d in (under, real) for n in scan._probes(pat)]  # only the name is filled
     return scan._missing(list(dict.fromkeys(probes)), False, why, "fail")
@@ -82,8 +84,19 @@ def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried
 
 
 def nearest(scan: Scan, hits: list[str], file: str, near: tuple[str, ...]) -> list[str]:
-    """``hits`` by nearness to a claim in ``file``: outside a submodule, under a directory of ``near``, then the most leading
-    directories shared with ``file`` (a match under its own directory shares all of them); the path order of ``hits`` breaks a tie."""
+    """``hits`` by nearness to a claim in ``file`` (:func:`_nearness`); the path order of ``hits`` breaks a tie."""
+    return sorted(hits, key=_nearness(scan, file, near))
+
+
+def as_near(scan: Scan, hits: list[str], file: str, near: tuple[str, ...]) -> list[str]:
+    """Those of ``hits``, as :func:`nearest` orders them, that are as near as the first."""
+    key = _nearness(scan, file, near)
+    return [h for h in hits if key(h) == key(hits[0])]
+
+
+def _nearness(scan: Scan, file: str, near: tuple[str, ...]) -> Callable[[str], tuple[bool, bool, int]]:
+    """The sort key of a match of a claim in ``file``: outside a submodule, under a directory of ``near``, then the most leading
+    directories shared with ``file`` (a match under its own directory shares all of them)."""
     parts = posixpath.dirname(file).split("/") if "/" in file else []
 
     def key(hit: str) -> tuple[bool, bool, int]:
@@ -94,7 +107,7 @@ def nearest(scan: Scan, hits: list[str], file: str, near: tuple[str, ...]) -> li
             shared += 1  # mutation-ok[bump-int]: another step scales every count alike, so the order is the same
         return bool(scan.submodule_of([hit])), not any(hit.startswith(d + "/") for d in near), -shared
 
-    return sorted(hits, key=key)
+    return key
 
 
 def item_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, tuple[str, ...]]:

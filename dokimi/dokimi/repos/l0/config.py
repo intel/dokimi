@@ -295,19 +295,19 @@ def _turnable(claim: dict[str, Any]) -> bool:
         claim.get("gitignore") or claim.get("generated") or claim.get("dependency"))
 
 
-def _meants(claims: list[dict[str, Any]], keep: Callable[[dict[str, Any]], bool]) -> dict[tuple[str, str, str], list[tuple[int, str]]]:
-    """For each key, the claims ``keep`` selects as (their place among all the claims of the key, the file each meant: :func:`_meant`, empty for none)."""
-    out: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
+def _meants(claims: list[dict[str, Any]], keep: Callable[[dict[str, Any]], bool]) -> dict[tuple[str, str, str], list[tuple[int, dict[str, Any]]]]:
+    """For each key, the claims ``keep`` selects as (their place among all the claims of the key, the file or files each meant: :func:`_target`, empty for none)."""
+    out: dict[tuple[str, str, str], list[tuple[int, dict[str, Any]]]] = {}
     seen: Counter = Counter()
     for c in claims:
         key = _key(c)
         seen[key] += 1
         if keep(c):
-            out.setdefault(key, []).append((seen[key] - 1, _meant(c) or ""))
+            out.setdefault(key, []).append((seen[key] - 1, _target(c)))
     return out
 
 
-def _position(entries: list[tuple[int, str]], place: int, default: int) -> int:
+def _position(entries: list[tuple[int, dict[str, Any]]], place: int, default: int) -> int:
     """The position in ``entries`` of the one at ``place`` among the claims of its key, else ``default``."""
     return next((i for i, (p, _) in enumerate(entries) if p == place), default)
 
@@ -342,7 +342,7 @@ def _extra_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
     return out
 
 
-def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
+def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, dict[str, Any]]]]) -> tuple[
         dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
     """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
     unresolved claims, whose own entry no other claim takes."""
@@ -361,7 +361,7 @@ def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str]
 
 def _keep_target(payload: dict[str, Any], baseline: dict[str, Any]) -> None:
     """Make a claim that fails on its own now, where the baseline held a ``fail_regressed`` claim in its place, that
-    claim again: it keeps the file it meant, so a report used as the next baseline still finds the file gone."""
+    claim again: it keeps the file or files it meant, so a report used as the next baseline still finds them gone."""
     held = _meants(baseline.get("claims") or [], lambda c: c.get("status") == "fail_regressed")
     seen: Counter = Counter()
     for claim in payload["claims"]:
@@ -369,10 +369,11 @@ def _keep_target(payload: dict[str, Any], baseline: dict[str, Any]) -> None:
         seen[key] += 1
         if claim.get("status") != "fail":
             continue
-        target = next((m for p, m in held.get(key, []) if p == seen[key] - 1), "")
+        target = next((m for p, m in held.get(key, []) if p == seen[key] - 1), {})
         if target:
-            claim["status"], claim["match"] = "fail_regressed", target
-            claim["why"] = f"fails, as at the baseline, where it had stopped resolving {target}; {claim.get('why')}"
+            claim["status"] = "fail_regressed"
+            claim.update(target)
+            claim["why"] = f"fails, as at the baseline, where it had stopped resolving {target.get('match') or _listed(_files(target))}; {claim.get('why')}"
 
 
 def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
@@ -416,7 +417,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
         spare = next((i for i, (p, _) in enumerate(entries) if p >= total[key]), None)
         pick = _position(entries, place, spare if spare is not None else -1)
         if pick >= 0 and left[key] > 0:
-            match = held[key].pop(pick)[1]
+            target = held[key].pop(pick)[1]
             left[key] -= 1
             claim["baselined"] = True
             claim["why"] = f"resolves nowhere, as at the baseline, where it had stopped resolving; {claim.get('why')}"
@@ -430,7 +431,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
                 free = [i for i in range(len(entries)) if i not in used[key]]
                 pick = next((i for i in free if entries[i][0] not in reserved[key]), free[0])
             used[key].add(pick)
-            match = entries[pick][1]
+            target = entries[pick][1]
             ok_left[key] -= 1
             claim["baselined"] = False
             claim["why"] = f"resolved at the baseline ({why[key]}), resolves nowhere now; {claim.get('why')}"
@@ -438,8 +439,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
             continue
         _count_as_fail(payload, claim, claim["status"])
         claim["status"] = "fail_regressed"
-        if match:
-            claim["match"] = match  # the file meant stays, so a report used as the next baseline still finds it gone (see :func:`_moved`)
+        claim.update(target)  # the file or files meant stay, so a report used as the next baseline still finds them gone (see :func:`_moved`)
 
 
 def _reached(claims: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[int, str]]:
@@ -483,6 +483,44 @@ def _meant(claim: dict[str, Any]) -> str | None:
         return why if old and why and " " not in why else None
     guess = claim.get("status") in ("ok_basename", "ok_suffix")
     return str(claim["match"]) if claim["match"] and (not guess or _ambiguous(claim)) else None
+
+
+def _files(claim: dict[str, Any]) -> list[str]:
+    """The files a glob claim matched (its ``matches``): none for a claim that is no glob, one past the cap or an older report's."""
+    found = claim.get("matches")
+    return [str(f) for f in found] if isinstance(found, list) else []
+
+
+def _target(claim: dict[str, Any]) -> dict[str, Any]:
+    """What a claim of the baseline meant, as the fields a claim turned ``fail_regressed`` keeps: ``match`` (:func:`_meant`) or ``matches``; empty for neither."""
+    if meant := _meant(claim):
+        return {"match": meant}
+    return {"matches": files} if (files := _files(claim)) else {}
+
+
+def _listed(files: list[str]) -> str:
+    """``files`` for a reason: each of up to three, else the first and how many more."""
+    return ", ".join(files) if len(files) <= 3 else f"{files[0]} and {len(files) - 1} more"
+
+
+def _same_name(old: dict[str, Any], was: list[str], now: list[str]) -> bool:
+    """Whether the glob claim ``old`` was a guess with one match (``was``) and the glob names a file of that name ``now``: the same file, moved."""
+    return (old.get("status") in ("ok_basename", "ok_suffix") and len(was) == 1 and not _ambiguous(old)
+            and PurePosixPath(was[0]).name in {PurePosixPath(f).name for f in now})
+
+
+def _gone(claim: dict[str, Any], old: dict[str, Any], held: Callable[[str], bool],
+          fragment: Callable[[str], str | None]) -> tuple[dict[str, Any], str, str] | None:
+    """For a claim that resolves now, what it meant at the baseline (:func:`_target` of ``old``) when the tree holds none of it, with
+    that and what the claim resolves to now as text; None when it is held, or the claim is not turned (:func:`_moved`)."""
+    target = _target(old)
+    if match := target.get("match"):
+        now = claim.get("match")
+        return None if not now or held(match) or _same_module(claim, match, now) else (target, match, now)
+    was, found = _files(target), _files(claim) or re.findall(r"e\.g\. (.+)", str(claim.get("why")))  # past the cap only the reason names a match
+    if not found or any(map(held, was)) or all(map(fragment, was)) or _same_name(old, was, found):  # `all`: also when the baseline lists no file
+        return None
+    return target, _listed(was), _listed(found)
 
 
 def _held(match: str, files: set[str], dirs: set[str], is_link: Callable[[str], bool]) -> bool:
@@ -529,21 +567,23 @@ def _same_module(claim: dict[str, Any], old: str, now: str) -> bool:
 
 
 def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,
-           is_link: Callable[[str], bool], held_dirs: Iterable[str] = ()) -> None:
-    """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914).
+           is_link: Callable[[str], bool], held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> None:
+    """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914), or every file a glob matched there (#2217).
 
     The baseline's claim of the same key (the n-th one, as the claims are in order) names the file in its ``match``; when
     the tree holds neither it nor a directory of that name and the claim resolves to another file now, the claim is a new
     failure, whose ``match`` stays the file meant, so a report used as the next baseline finds it still gone and holds it
     known (``left``: the baseline's failures not failed now). A baseline without ``match`` turns nothing. Every occurrence of
-    a key counts in both reports, whatever its status, so the n-th claim is paired with the n-th claim of the baseline."""
+    a key counts in both reports, whatever its status, so the n-th claim is paired with the n-th claim of the baseline.
+
+    A glob claim names its files in ``matches``, and one of them left is enough. It is not turned when all of them are changelog
+    fragments (``fragment``), which a release deletes, nor when it was a guess with one match that moved (:func:`_same_name`)."""
     tracked = set(files)
     dirs = {str(p) for f in tracked for p in PurePosixPath(f).parents} | set(held_dirs)
-    olds: dict[tuple[str, str, str], list[tuple[str | None, bool]]] = {}
+    olds: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for c in baseline.get("claims") or []:
         status = str(c.get("status", ""))
-        meant = _meant(c) if status_class(status) == "ok" or status == "fail_regressed" else None
-        olds.setdefault(_key(c), []).append((meant, status == "fail_regressed"))
+        olds.setdefault(_key(c), []).append(c if status_class(status) == "ok" or status == "fail_regressed" else {})
     seen: Counter = Counter()
     for claim in payload["claims"]:
         key = _key(claim)
@@ -551,18 +591,18 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
         if status_class(str(claim.get("status", ""))) != "ok":
             continue
         entries = olds.get(key, [])
-        old, was_failed = entries[seen[key] - 1] if seen[key] <= len(entries) else (None, False)
-        now = claim.get("match")
-        if not old or not now or _held(old, tracked, dirs, is_link) or _same_module(claim, old, now):
+        before = entries[seen[key] - 1] if seen[key] <= len(entries) else {}
+        gone = _gone(claim, before, lambda path: _held(path, tracked, dirs, is_link), fragment)
+        if gone is None or _ignore_regression(payload, claim, *gone[1:]):
             continue
-        if _ignore_regression(payload, claim, old, now):
-            continue
-        known = was_failed and left[key] > 0
+        target, old, now = gone
+        known = before.get("status") == "fail_regressed" and left[key] > 0
         left[key] -= known
         claim["baselined"] = known
         claim["why"] = f"resolved at the baseline to {old}, which the tree no longer holds; resolves now to {now}; {claim.get('why')}"
         _count_as_fail(payload, claim, claim["status"])
-        claim["status"], claim["match"] = "fail_regressed", old
+        claim["status"] = "fail_regressed"
+        claim.update(target)
 
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
@@ -585,7 +625,7 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     _keep_target(payload, baseline)
     _regress(payload, baseline, left, fragment)
     if files is not None:
-        _moved(payload, baseline, files, left, is_link, held_dirs)
+        _moved(payload, baseline, files, left, is_link, held_dirs, fragment)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),

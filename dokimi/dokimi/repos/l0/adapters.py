@@ -684,7 +684,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             scan.matched = r[1] if r[0] == "ok" else ""  # the module's file
         if r is None:
             continue
-        scan.add(file, line, kind, path, r[0], r[1], text, match=scan.matched if r[0].startswith("ok") and "{" not in path else "")  # a brace is judged per alternative
+        scan.add(file, line, kind, path, r[0], r[1], text, **scan.resolved_to(r[0], path, template=holes))
         if node and not dynamic(node):
             node_files.check_node(scan, file, line, path, node, r, text, ancestors, glob_regex)
 
