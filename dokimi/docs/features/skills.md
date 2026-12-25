@@ -95,7 +95,23 @@ dokimi skill propose "$SEED" --training results/train.json \
   --out-dir results/proposal
 ```
 
-The engine samples the lowest judged aggregates below 80 (up to six by default). The optimizer provider receives the skill body, selected training questions, answers and judge feedback. Use training data approved for that provider. Proposal generation takes judged single-turn Q&A from an injected skill arm. The input artifact must identify the exact injected seed and confirm answers completed within their token budgets. Review the diff before applying a draft.
+For numeric judgments, the engine samples the lowest aggregates below 80 (up to six by default). The optimizer provider receives the skill body, selected training questions, answers and judge feedback. Use training data approved for that provider. Proposal generation takes judged single-turn Q&A from an injected skill arm. The input artifact must identify the exact injected seed and confirm answers completed within their token budgets. Review the diff before applying a draft.
+
+For reference-scored training from `dokimi skill pilot`, pass the pilot's
+scored artifact and its question snapshot together.
+
+```bash
+dokimi skill propose "$SEED" --training results/pilot/reference-scored.arms.v1.json \
+  --training-questions results/pilot/questions.json \
+  --skillopt-python .skillopt-venv/bin/python --model "$OPTIMIZER" \
+  --out-dir results/proposal
+```
+
+SkillOpt samples failed reference verdicts, ordered by aggregate. It sends the
+type, score and result detail of each failed check, along with any negation flag
+and criterion. It omits criteria built from skill-creator's `expected_output`
+fallback. The question file must match the scored question IDs, text and grading
+digest. Use a training-only pilot and keep held-out questions in a separate file.
 
 The report records the reason and optimizer usage if the reply is empty or
 truncated, the patch cannot be interpreted or applied, or the edited body is

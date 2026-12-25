@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from dokimi.eval_coverage import EvalRow
+    from dokimi.eval_coverage import EvalRow, MapKey
     from dokimi.eval_coverage_map import Built
     from dokimi.novelty.client import LLMClient
 
@@ -129,9 +129,9 @@ def _controlled(rows, root: Path, path: str):
     return kept, summary
 
 
-def _resolve_corrections(pairs, rows, graph: dict) -> dict[tuple[str, str], list[str]]:
+def _resolve_corrections(pairs, rows, graph: dict) -> dict[MapKey, list[str]]:
     nodes = {n["id"] for n in graph["nodes"]}
-    out: dict[tuple[str, str], list[str]] = {}
+    out: dict[MapKey, list[str]] = {}
     for eval_id, chosen in pairs:
         matches = [r for r in rows if r.id == eval_id]
         if not matches:
@@ -141,13 +141,13 @@ def _resolve_corrections(pairs, rows, graph: dict) -> dict[tuple[str, str], list
         unknown = [n for n in chosen if n not in nodes]
         if unknown:
             raise InputError(f"--set {eval_id}: no node {', '.join(unknown)} in the graph")
-        out[(matches[0].source, matches[0].id)] = chosen
+        out[matches[0].map_key] = chosen
     return out
 
 
 def _inputs(args: argparse.Namespace):
     """The evals root, graph, rows and map path, checked: an unreadable or duplicated input is an input error."""
-    from dokimi.eval_coverage import load_graph, read_eval_rows
+    from dokimi.eval_coverage import load_graph, read_eval_rows, unread_evals_notes
     from dokimi.eval_coverage_map import default_map_path
 
     root = Path(args.evals)
@@ -160,12 +160,15 @@ def _inputs(args: argparse.Namespace):
     graph_path = Path(args.graph)
     try:
         graph = load_graph(graph_path)
-        rows = read_eval_rows(root)
         map_path = Path(args.map) if args.map else default_map_path(graph_path)
+        rows = read_eval_rows(root, graph_path=graph_path, map_path=map_path)
+        unread = unread_evals_notes(root)
     except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if not rows:
-        raise InputError(f"no evals.json rows or tasks under {root}")
+        raise InputError("; ".join([f"no evals.json rows or tasks under {root}", *unread]))
+    for note in unread:
+        print(f"Warning: {note}", file=sys.stderr)
     keys = [(r.source, r.id) for r in rows]
     dupes = sorted({k[1] for k in keys if keys.count(k) > 1})
     if dupes:
@@ -213,7 +216,7 @@ def _emit_write_error(args: argparse.Namespace, client: LLMClient, exc: Exceptio
 
 def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLMClient) -> None:
     from dokimi.artifacts import ArtifactValidationError
-    from dokimi.eval_coverage_map import write_map
+    from dokimi.eval_coverage_map import write_map, write_recovery_map
 
     entries = built.entries + built.kept
     try:
@@ -221,7 +224,7 @@ def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLM
     except OSError as exc:
         try:
             recovery = Path(tempfile.mkdtemp(prefix="dokimi-coverage-")) / path.name
-            write_map(recovery, entries, built.pending)
+            write_recovery_map(recovery, path, built)
         except (OSError, ArtifactValidationError) as fallback:
             diagnostic = f"could not save a recovery map: {fallback}"
         else:
@@ -234,24 +237,32 @@ def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLM
         raise
 
 
-def _map(args: argparse.Namespace, graph, rows, map_path: Path):
+def _map(args: argparse.Namespace, graph, rows, map_path: Path, *, available_rows: list[EvalRow]):
     """Map the rows that need it (one model call each) and write the map; returns the built run and the client."""
-    from dokimi.eval_coverage_map import build, read_map, read_pending
+    from dokimi.eval_coverage import graph_digest, removed_map_keys
+    from dokimi.eval_coverage_map import build, read_for_graph
     from dokimi.llm import PROVIDER_ALIASES
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.cost import spend_cap
 
     try:
-        previous, pending = read_map(map_path), read_pending(map_path)
+        graph_path = Path(args.graph).resolve()
+        digest = graph_digest(graph)
+        previous, pending = read_for_graph(map_path, available_rows[0], digest)
+        removed = removed_map_keys(Path(args.evals), graph_path, available_rows, (previous, pending), digest)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
-    corrections = _resolve_corrections(args.set or [], rows, graph)
+    corrections = _resolve_corrections(args.set or [], available_rows, graph)
     provider, model = args.extract_model
     provider = PROVIDER_ALIASES.get(provider, provider)
     client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
-                  corrections=corrections, pending=pending)
+                  corrections=corrections, pending=pending, removed=removed,
+                  correction_rows=available_rows if corrections else ())
+    if built.unassigned_corrections:
+        print(f"Warning: {built.unassigned_corrections} legacy correction(s) lack a source path or graph identity. "
+              "Reapply them to their intended suite with --set.", file=sys.stderr)
     _publish_map(map_path, built, args, client)
     spend = client.spend()
     if spend.calls:
@@ -267,14 +278,14 @@ def _measure(args: argparse.Namespace):
 
     root, graph, graph_path, rows, map_path = _inputs(args)
     _check_outputs(args, root, rows, map_path, graph_path)
-    selected = {(r.source, r.id) for r in rows}
+    available_rows = rows
     controls = None
     if args.controls_report:  # before any paid call: a bad controls file must not cost a mapping run
         selected, controls = _controlled(rows, root, args.controls_report)
-    built, client = _map(args, graph, rows, map_path)
-    entries = [e for e in built.entries if (e["source"], e["id"]) in selected]
+        rows = [row for row in rows if (row.source, row.id) in selected]
+    built, client = _map(args, graph, rows, map_path, available_rows=available_rows)
     report = coverage_report(
-        graph, mappings(entries), str(root),
+        graph, mappings(built.entries), str(root),
         map_info={"file": map_path.name, "entries": len(built.entries), "graph_digest": graph_digest(graph)},
         mapper=built.mapper)
     if controls is not None:
@@ -339,7 +350,7 @@ def _stop_message(stopped: str | None, unmapped: int, stop_error: str | None) ->
 def _status(stops: list, failing: bool) -> str:
     from dokimi.novelty.routing_stop import PERMANENT_REASON
 
-    if PERMANENT_REASON in stops:
+    if PERMANENT_REASON in stops or "stopped" in stops:
         return "partial"
     if any(stops):
         return "budget_stopped"

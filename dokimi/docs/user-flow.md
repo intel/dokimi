@@ -339,6 +339,18 @@ prompt, usage draft, task link, and scenario ID are preserved. Review the
 new bundle to confirm that each revised control changes one binding
 requirement and makes the product unsuitable as stated.
 
+Add `--judge PROVIDER/AUDITOR_MODEL` with a different model route to check
+proposed replacements before applying them. The auditor compares each
+proposal to the original question, cites a direct limitation, and assesses
+whether an alternative satisfies every constraint. Dokimi checks that the
+quote contains at least three whole words and occurs within the cited lines
+in the saved evidence. A confirmed proposal requires a matching quote and a
+blocked alternative. Rejected or uncertain
+proposals keep the original control. The bundle saves each proposal,
+verdict, changed requirement, alternative, and any verified quote under
+`control_repair.audit`. The audit records a model's assessment of documented
+routes. Run product probes separately to confirm execution behavior.
+
 ### Replay external reviews of standalone questions
 
 Save the questions as JSON with this structure.

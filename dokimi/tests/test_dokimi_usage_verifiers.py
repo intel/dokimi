@@ -190,11 +190,51 @@ STATUS_ACTION_EXAMPLES = {
     "no-fresh-lease": "read the status endpoint and confirm the request creates no new lease",
     "with-no-mutation": "with no mutation, read the status endpoint",
     "status-condition-mutation": "read the status endpoint; if no lease is held, acquire a new lease",
+    "mutating-status-choice": "retry processing or only read the job status",
     **{
         verb: f"read the status endpoint and {verb} a fresh lease"
         for verb in ("request", "get", "issue", "fetch", "create", "generate", "take", "allocate")
     },
 }
+
+JOB_STATE_PROMPTS = {
+    "job-state-question": "My worker timed out. I just want to know what state the job is in right now.",
+    "that-job-state-question": "My worker timed out. I just want to know what state that job is in right now.",
+    "named-job-state-question": "I only need to know the current state of Beacon v1 job job-315 after a timeout.",
+}
+
+LEASE_PROMPTS = {
+    "holding-lease-question": "My worker timed out. I still hold lease L-77 and checked that it hasn't run out yet. What should I do?",
+    "holding-expired-lease-question": "My worker timed out. I still hold the expired lease L-77. How do I retry the job?",
+    "previously-active-expired-lease-question": (
+        "My worker timed out. I still hold the expired lease L-77. "
+        "It was active when my worker timed out. How do I retry the job?"
+    ),
+    "previously-valid-lapsed-lease-question": "Lease L-77 was valid, but it has now lapsed. How do I retry the job?",
+    "previously-active-expired-contraction": "The lease was active, but it's expired now. How do I retry the job?",
+    "previously-active-expired-curly-contraction": "The lease was active, but it’s expired now. How do I retry the job?",
+    "valid-not-expired-lease-question": "My worker timed out. Lease L-77 is valid and has not expired. How do I retry?",
+    "valid-lease-after-timer-expired": "The visibility timer expired, but my lease is still active. How do I retry?",
+    "valid-current-lease-after-previous-lease-expired": (
+        "My previous lease expired, but my current lease is valid. How do I retry?"
+    ),
+    "valid-replacement-lease-after-old-lease-lapsed": (
+        "My old lease L-10 lapsed. My replacement lease L-77 is still active. How do I retry?"
+    ),
+    "previous-lease-expired-without-current-validity": (
+        "My previous lease expired. It was active when the worker timed out. How do I retry?"
+    ),
+    "previous-lease-expired-and-current-lease-lapsed": (
+        "My previous lease expired, but my current lease is valid. The current lease has now lapsed. How do I retry?"
+    ),
+    "holding-unknown-lease-question": "My worker timed out. I still hold lease L-77. How do I retry the job?",
+    "verified-lease-question": "I still hold lease L-77, and I confirmed that it hasn't run out yet. What should I do?",
+    "lease-still-holds": "Our lease still holds for five more minutes. What should we do after a timeout?",
+    "expired-lease-holds-lock": "My worker timed out. The expired lease still holds a lock on the job. What should I do?",
+    "unrelated-timeout-question": "The lease has expired, but the job's visibility timeout hasn't run out yet. What should I do?",
+}
+
+STATUS_ROUTING_PREAMBLE = "Determine whether the user wants to retry processing or only inspect job status."
 
 
 def supplemental_skill_body(body, problem):
@@ -213,6 +253,28 @@ def supplemental_skill_body(body, problem):
         )
     if problem in STATUS_ACTION_EXAMPLES:
         return body.replace("perform a read-only lookup through the status endpoint", STATUS_ACTION_EXAMPLES[problem])
+    if problem == "unprefixed-mutating-status-choice":
+        return body.replace(
+            "Status only: perform a read-only lookup through the status endpoint",
+            "Retry processing or only read the job status",
+        )
+    if problem in {"status-routing-question", "status-routing-without-action", "status-routing-prefaced"}:
+        preamble = STATUS_ROUTING_PREAMBLE
+        if problem == "status-routing-prefaced":
+            preamble = f"First, {preamble.lower()}"
+        routed = body.replace(
+            "# Recover processing\n\n",
+            f"# Recover processing\n\n{preamble}\n\n",
+        )
+        if problem == "status-routing-without-action":
+            routed = routed.split("- Status only:", 1)[0]
+        return routed
+    if problem == "conditional-status-beside-retry":
+        return body.split("- Status only:", 1)[0].replace(
+            "- Active lease: retry the same job with the same lease ID.",
+            "- With an active lease, retry the job using the same lease ID if the worker wants to resume processing, "
+            "or only read the job status if the request is status-only.",
+        )
     return None
 
 
@@ -269,7 +331,10 @@ Query the status endpoint.
      "status-with-mutation", "mutating-status-expectation", "request", "get", "issue", "while", "whereas",
      "status-of-lease", "while-valid", "issue-report", "no-fresh-lease", "and",
      "fetch", "create", "generate", "take", "allocate", "description-names-cases", "case-table", "standalone-no",
-     "when-no-valid-lease", "with-no-mutation", "status-condition-mutation", "job-state-question"])
+     "when-no-valid-lease", "with-no-mutation", "status-condition-mutation", "mutating-status-choice",
+     "unprefixed-mutating-status-choice", "status-routing-question", "status-routing-without-action",
+     "status-routing-prefaced", "conditional-status-beside-retry", *JOB_STATE_PROMPTS,
+     "status-endpoint-use", *LEASE_PROMPTS])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -310,7 +375,12 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
     else:
         valid_cases = {"heading-actions", "reuse-after-negation", "status-of-lease", "while-valid",
                        "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no",
-                       "when-no-valid-lease", "with-no-mutation", "job-state-question"}
+                       "when-no-valid-lease", "with-no-mutation", "status-routing-question", *JOB_STATE_PROMPTS,
+                       "status-endpoint-use", "holding-lease-question", "verified-lease-question", "lease-still-holds",
+                       "valid-not-expired-lease-question", "valid-lease-after-timer-expired",
+                       "valid-current-lease-after-previous-lease-expired",
+                       "valid-replacement-lease-after-old-lease-lapsed",
+                       "status-routing-prefaced", "conditional-status-beside-retry"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
 
@@ -324,9 +394,22 @@ def change_skill_evals(draft, skill, problem):
     if problem == "mutating-status-expectation":
         evals["evals"][2]["expectations"] = ["Reads the job status and resumes processing it."]
         path.write_text(json.dumps(evals), encoding="utf-8")
-    if problem == "job-state-question":
-        evals["evals"][2]["prompt"] = "My worker timed out. I just want to know what state the job is in right now."
+    if prompt := JOB_STATE_PROMPTS.get(problem):
+        evals["evals"][2]["prompt"] = prompt
         evals["evals"][2]["expectations"] = ["Tells the worker to use the status endpoint to check the job."]
+        path.write_text(json.dumps(evals), encoding="utf-8")
+    if problem == "named-job-state-question":
+        evals["evals"][2]["expectations"] = ["Directs the user to use the job status endpoint to inspect job-315."]
+        path.write_text(json.dumps(evals), encoding="utf-8")
+    if problem == "status-endpoint-use":
+        evals["evals"][2]["expectations"] = [
+            "The answer tells the developer to use the status endpoint.",
+            "The answer describes the check as read-only.",
+            "The answer does not tell the developer to retry the job or acquire a new lease.",
+        ]
+        path.write_text(json.dumps(evals), encoding="utf-8")
+    if prompt := LEASE_PROMPTS.get(problem):
+        evals["evals"][0]["prompt"] = prompt
         path.write_text(json.dumps(evals), encoding="utf-8")
     if problem == "prompts-in-reference":
         references = skill / "references"

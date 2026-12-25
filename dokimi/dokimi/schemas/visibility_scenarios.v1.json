@@ -390,6 +390,114 @@
         "review_sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "audit": {
+          "type": "object",
+          "required": [
+            "model",
+            "provider",
+            "results"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "provider": {
+              "type": "string",
+              "minLength": 1
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "scenario_id",
+                  "candidate",
+                  "verdict",
+                  "changed_requirement",
+                  "alternative",
+                  "alternative_fit",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "scenario_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "candidate": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "changed_requirement": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "alternative": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "quote": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "verdict": {
+                    "enum": [
+                      "confirmed",
+                      "rejected",
+                      "unknown"
+                    ]
+                  },
+                  "alternative_fit": {
+                    "enum": [
+                      "full",
+                      "blocked",
+                      "unknown"
+                    ]
+                  },
+                  "evidence_ref": {
+                    "$ref": "#/properties/scenarios/items/properties/evidence_refs/items"
+                  }
+                },
+                "dependentRequired": {
+                  "quote": [
+                    "evidence_ref"
+                  ],
+                  "evidence_ref": [
+                    "quote"
+                  ]
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "verdict": {
+                          "const": "confirmed"
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "evidence_ref",
+                        "quote"
+                      ],
+                      "properties": {
+                        "alternative_fit": {
+                          "const": "blocked"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       }
     }

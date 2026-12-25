@@ -21,9 +21,9 @@ nest differently on the site than under CommonMark gets a warning naming the fir
 item that differs, which fails ``--strict``.
 
 The generated ``reference/*/SUMMARY.md`` nav files are kept out of the built site.
-Published guides and CLI reference pages are copied as Markdown beside the HTML,
-with repository links rewritten to GitHub in both formats. The text bundle
-includes those pages with links resolved against their published Markdown URLs.
+Guides and CLI reference pages are copied as Markdown; the API reference is
+converted from rendered page content. Every page has Markdown beside its HTML,
+with scoped indexes and a full text bundle.
 """
 
 from __future__ import annotations
@@ -31,9 +31,10 @@ from __future__ import annotations
 import logging
 import posixpath
 import re
+from collections import defaultdict
 from functools import partial
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from markdown_it import MarkdownIt
@@ -289,43 +290,80 @@ def on_nav(nav, config, files):
     return nav
 
 
-def _has_markdown_copy(file) -> bool:
-    return not (file.generated_by and file.src_uri.startswith("reference/api/"))
-
-
-def _markdown_uri(uri: str) -> str:
-    if posixpath.basename(uri) == "README.md":
-        return posixpath.join(posixpath.dirname(uri), "index.md")
-    return uri
-
-
 def on_page_context(context, page, config, nav):
-    if _has_markdown_copy(page.file):
-        uri = _markdown_uri(page.file.src_uri)
-        context["markdown_alternate"] = urljoin(config["site_url"], quote(uri))
+    html = PurePosixPath(page.file.dest_uri)
+    context["markdown_alternate"] = quote(html.with_suffix(".md").as_posix())
+    context["llms_index"] = quote(html.with_name("llms.txt").as_posix())
     return context
 
 
+def _api_markdown(file, site_url: str) -> str:
+    from bs4 import BeautifulSoup
+    from markdownify import MarkdownConverter
+
+    page_url = urljoin(site_url, file.url)
+    soup = BeautifulSoup(file.page.content, "html.parser")
+    for headerlink in soup.select("a.headerlink"):
+        headerlink.decompose()
+    for element in soup.select("a[href], img[src]"):
+        attr = "href" if element.name == "a" else "src"
+        # Keep mkdocstrings' deep links to Python objects on their rendered HTML anchors.
+        element[attr] = urljoin(page_url, element[attr])
+    converter = MarkdownConverter(heading_style="atx")
+    return converter.convert_soup(soup).strip() + "\n"
+
+
+def _write_markdown(site: Path, target: PurePosixPath, text: str) -> None:
+    file = site / target
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(text.encode("utf-8"))
+
+
 def on_env(env, config, files):
-    """Publish the Markdown copies, agent index and complete text bundle."""
+    """Publish Markdown, scoped agent indexes and the complete text bundle."""
     site = Path(config["site_dir"])
+    site_url = config["site_url"]
     bundle = ["# Dokimi documentation\n"]
-    for file in sorted(files.documentation_pages(), key=lambda page: _markdown_uri(page.src_uri)):
-        if not _has_markdown_copy(file):
-            continue
-        target = site / file.src_uri
-        target.parent.mkdir(parents=True, exist_ok=True)
-        source = file.content_bytes.decode("utf-8")
-        content = _rewrite_markdown(source, config, file.src_uri).encode("utf-8")
-        target.write_bytes(content)
-        if target.name == "README.md":
-            target.with_name("index.md").write_bytes(content)
-        page_url = urljoin(config["site_url"], quote(_markdown_uri(file.src_uri)))
-        body = _rewrite_markdown(_FRONT_MATTER.sub("", source, count=1), config, file.src_uri, page_url=page_url)
+    scopes: dict[PurePosixPath, list[str]] = defaultdict(list)
+    for file in sorted(files.documentation_pages(), key=lambda file: file.dest_uri):
+        html = PurePosixPath(file.dest_uri)
+        canonical = html.with_suffix(".md")
+        source_path = PurePosixPath(file.src_uri)
+        page_url = urljoin(site_url, quote(canonical.as_posix()))
+        if file.generated_by and source_path.parts[:2] == ("reference", "api"):
+            body = content = _api_markdown(file, site_url)
+            module = source_path.with_suffix("").parts[2:]
+            title = ".".join(module[:-1] if module[-1] == "index" else module) or file.page.title
+        else:
+            source = file.content_bytes.decode("utf-8")
+            content = _rewrite_markdown(source, config, file.src_uri)
+            source_url = page_url if canonical.parent == source_path.parent else urljoin(site_url, quote(file.src_uri))
+            body = _rewrite_markdown(_FRONT_MATTER.sub("", source, count=1), config, file.src_uri,
+                                     page_url=source_url)
+            headings = file.page.toc.items
+            title = headings[0].title if headings else file.page.title
+
+        targets = {source_path, canonical, html.with_suffix(".html.md")}
+        if html.name == "index.html" and html.parent.parts:
+            targets.add(PurePosixPath(f"{html.parent}.md"))
+        for target in sorted(targets):
+            _write_markdown(site, target, content if target.parent == source_path.parent else body)
         bundle.append(f"---\n\n[Published page]({page_url})\n\n{body.rstrip()}\n")
+        entry = f"- [{_link_label(title)}]({page_url})\n"
+        for scope in html.parents:
+            if scope.parts:
+                scopes[scope].append(entry)
 
     (site / "llms-full.txt").write_text("\n".join(bundle), encoding="utf-8")
-    base = config["site_url"].rstrip("/")
+    base = site_url.rstrip("/")
+    sections = []
+    for scope, entries in sorted(scopes.items()):
+        heading = f"# Dokimi / {scope.as_posix()}\n\n> Documentation in the {scope.as_posix()} section.\n"
+        _write_markdown(site, scope / "llms.txt", f"{heading}\n## Pages\n\n{''.join(entries)}"
+                        f"\n## Optional\n\n- [Dokimi documentation index]({base}/llms.txt)\n")
+        if len(scope.parts) == 1 and len(entries) > 1:
+            sections.append(f"- [{_link_label(scope.name)}]({base}/{quote(scope.name)}/llms.txt): Browse the section.\n")
+
     (site / "llms.txt").write_text(
         f"""# Dokimi
 
@@ -343,30 +381,49 @@ Use your project's test runner for a direct correctness check of a patch. Dokimi
 
 - [Overview]({base}/index.md): Choose what to measure and try a local check.
 - [Start here]({base}/start/index.md): Set up Dokimi and choose a workflow by role.
-- [Installation]({base}/installation.md): Install from PyPI or from a source checkout on Linux or Windows.
-- [System requirements]({base}/system-requirements.md): Check Python, platforms, and prerequisites by workflow.
-- [Troubleshooting]({base}/troubleshooting.md): Diagnose installation, provider, and runtime errors.
-- [FAQ]({base}/faq.md): Find answers about inputs, credentials, and what Dokimi measures.
-- [Start a product skill]({base}/start/product-skill.md): Give your agent a copyable assignment, run local checks and preview the cost.
-- [Create a product skill]({base}/start/create-skill.md): Interview the owner, prepare cases and evaluate the draft.
-- [Q&A pipeline walkthrough]({base}/quickstart.md): Run a model-backed evaluation from questions through judging and reporting.
-- [External content]({base}/external-content.md): Supply skills, question sets, repositories and executable tasks.
+- [Installation]({base}/installation/index.md): Install from PyPI or from a source checkout on Linux or Windows.
+- [System requirements]({base}/system-requirements/index.md): Check Python, platforms, and prerequisites by workflow.
+- [Troubleshooting]({base}/troubleshooting/index.md): Diagnose installation, provider, and runtime errors.
+- [FAQ]({base}/faq/index.md): Find answers about inputs, credentials, and what Dokimi measures.
+- [Start a product skill]({base}/start/product-skill/index.md): Give your agent a copyable assignment, run local checks and preview the cost.
+- [Create a product skill]({base}/start/create-skill/index.md): Interview the owner, prepare cases and evaluate the draft.
+- [Q&A pipeline walkthrough]({base}/quickstart/index.md): Run a model-backed evaluation from questions through judging and reporting.
+- [External content]({base}/external-content/index.md): Supply skills, question sets, repositories and executable tasks.
+- [All guides]({base}/documentation-index/index.md): Browse the documentation by topic.
 - [CLI commands]({base}/reference/cli/index.md): Read usage and find help for individual subcommands.
-- [API reference]({base}/reference/api/dokimi/): Browse Python modules and their rendered docstrings.
-- [Full documentation]({base}/llms-full.txt): Read the published Markdown guides and CLI reference in one file.
+- [API reference]({base}/reference/api/llms.txt): Find Markdown pages for Python modules and their rendered docstrings.
+
+## Section indexes
+
+{''.join(sections)}
+## Optional
+
+- [Full documentation]({base}/llms-full.txt): Read the guides and CLI and API reference in one file.
 """,
         encoding="utf-8",
     )
     return env
 
 
+# Autorefs resolves cross-references at priority -50.
+on_env.mkdocs_priority = -60
+
+
+def _link_label(title: str) -> str:
+    return title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
+
 def on_post_build(config):
     """Verify local targets in the published Markdown and index against the built site."""
+    from dokimi.digest_entries import listed_entries
+
     site = Path(config["site_dir"]).resolve()
     site_url = config["site_url"]
     base = urlsplit(site_url)
     root = unquote(base.path)
-    for file in sorted([*site.rglob("*.md"), site / "llms-full.txt", site / "llms.txt"]):
+    files = {site / "llms.txt", site / "llms-full.txt"}
+    files.update(file for file in listed_entries(site) if file.suffix == ".md" or file.name == "llms.txt")
+    for file in sorted(files):
         uri = file.relative_to(site).as_posix()
         page_url = urljoin(site_url, quote(uri))
         for destination in sorted(set(_published_destinations(file.read_text(encoding="utf-8")))):

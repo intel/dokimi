@@ -234,16 +234,16 @@ def _artifact(name: str) -> str:
     return (Path(__file__).parent / "fixtures/artifacts" / name).read_text(encoding="utf-8")
 
 
-def _plugin_run(plugin_set: str) -> str:
-    """An ``arms.v1`` run for `arms plugin-delta`, whose two inputs differ by their plugin set."""
-    scores = {"q1": {"baseline": {"aggregate": 60}, "skill": {"aggregate": 80}}}
+def _plugin_run(plugin_set: str, skill_arm: str = "skill") -> str:
+    """A judged run for plugin deltas or the named skill required before reading a training snapshot."""
+    scores = {"q1": {"baseline": {"aggregate": 60}, skill_arm: {"aggregate": 80}}}
     return json.dumps({
         "schema_version": "arms.v1", "library_name": "x", "model": "m", "provider": "openai", "harness": "agent",
         "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set, "plugin_set_id": "sha256:" + hashlib.sha256(plugin_set.encode()).hexdigest(),
-        "plugins": [], "arms": ["baseline", "skill"], "baseline_arm": "baseline", "total_questions": 1,
+        "plugins": [], "arms": ["baseline", skill_arm], "baseline_arm": "baseline", "total_questions": 1,
         "answers": [{"question_id": "q1", "question_text": "t",
                      "arms": {a: {"answer": f"{a} answer", "metrics": {"raw_answer_chars": 9, "final_answer_chars": 9}}
-                              for a in ("baseline", "skill")}}],
+                              for a in ("baseline", skill_arm)}}],
         "evaluations": [{"question_id": "q1", "scores": scores["q1"]}], "cost_summary": {}})
 
 
@@ -332,7 +332,8 @@ GOOD_CONTENT.update({
     ("trace consistency", "--outcomes"): "{}",
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
-    ("skill propose", "--training"): _plugin_run("none"),
+    ("skill propose", "--training"): _plugin_run("none", "skill:s"),
+    ("skill propose", "--training-questions"): _QUESTIONS,
     ("skill pilot", "--questions"): '{"schema_version":"questions.v2","questions":[{"id":"q","question":"Task?",'
                                     '"grading":{"checks":[{"type":"judge","criterion":"Names the behavior."}]}}]}',
     ("skill create", "--resume-from"): package_files("dokimi.skills").joinpath("templates", "brief.md")

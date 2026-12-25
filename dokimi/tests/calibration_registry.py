@@ -375,6 +375,7 @@ NOT_A_STATISTIC: dict[str, str] = {
     "headroom.v1.json:summary.floor": "how many items are at the floor, a count",
     "reach_matrix.v1.json:summary.runs.failed": "how many runs failed, a count",
     "eval_drafts.v1.json:failed": "how many draft or self-check calls failed and the run went on, a count",
+    "visibility_scenarios.v1.json:control_repair.audit.results[].verdict": "the audit disposition of one candidate",
     "visibility_review.v1.json:review_run.failed": "how many selected judge pairs had a failed call, a count",
     "visibility_question_review.v1.json:review_run.failed": "how many selected judge pairs had a failed call, a count",
     "visibility_review_checkpoint.v1.json:attempts[].verdict": "a saved judge response for an individual attempt",

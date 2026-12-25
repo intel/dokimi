@@ -563,6 +563,8 @@ def review(args: argparse.Namespace) -> None:
 
 
 def repair_controls(args: argparse.Namespace) -> None:
+    from dokimi.scorecard.choice import model_route
+
     spend = Spend()
     try:
         inputs = [args.scenarios, args.review, *([args.discovery] if args.discovery else [])]
@@ -576,9 +578,23 @@ def repair_controls(args: argparse.Namespace) -> None:
         def repair(prompt: str) -> str:
             return _MeteredModel(get_llm(args.provider, args.model), spend).invoke(prompt).content
 
+        if args.audit_model and model_route(args.provider, args.model) == model_route(
+            args.audit_provider, args.audit_model,
+        ):
+            raise ValueError('The control auditor must use a different model route from the repair generator')
+        originals = bundle['scenarios']
         changed = visibility_workflow.repair_controls(bundle, review_data, repair, discovery=discovery)
+        audit = None
+        if args.audit_model:
+            def judge(prompt: str) -> str:
+                return _MeteredModel(get_llm(args.audit_provider, args.audit_model), spend).invoke(prompt).content
+
+            audit = visibility_workflow.audit_control_repairs(bundle, originals, changed, judge)
+            changed = [row['scenario_id'] for row in audit if row['verdict'] == 'confirmed']
         bundle['control_repair'] = dict(scenario_ids=changed, model=args.model, provider=args.provider,
                                         review_sha256=visibility_workflow.artifact_digest(review_data))
+        if audit is not None:
+            bundle['control_repair']['audit'] = dict(model=args.audit_model, provider=args.audit_provider, results=audit)
         if discovery is not None:
             bundle['control_repair']['discovery_sha256'] = visibility_workflow.artifact_digest(discovery)
         saved = save_artifact('visibility_scenarios', bundle, args.output)
@@ -589,7 +605,13 @@ def repair_controls(args: argparse.Namespace) -> None:
     if args.json:
         _publish(args, saved, cost=cli_output.cost_from_spend(spend))
     else:
-        print(f'Saved {len(changed)} repaired control(s) to {args.output}')
+        _print_control_repairs(args.output, len(changed), audit)
+
+
+def _print_control_repairs(output: Path, confirmed: int, audit: list[dict[str, Any]] | None) -> None:
+    print(f'Saved {confirmed} repaired control(s) to {output}')
+    if audit is not None:
+        print(f'Audit held {len(audit) - confirmed} proposed replacement(s)')
 
 
 def qualify(args: argparse.Namespace) -> None:
@@ -721,6 +743,11 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
         repair, '--model', dest='model', provider_dest='provider', providers=CALLER_CHOICES,
         default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
         help='LLM provider and model',
+    )
+    add_model_flag(
+        repair, '--judge', dest='audit_model', provider_dest='audit_provider', providers=CALLER_CHOICES,
+        default_model=None, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help='Independently audit repairs and apply only confirmed replacements',
     )
     cli_flags.add(repair, 'output', '--out', dest='output', required=True, type=Path, help='Repaired scenario artifact')
     _leaf(repair, 'repair-controls', repair_controls)

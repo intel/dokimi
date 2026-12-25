@@ -293,8 +293,8 @@ the budget or an unpriced call stops them and they keep a partial file, and 1 wh
 nothing (`content shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
 stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
 its rows, when any skill it took on is `partial`, `error` or not run, or is `ok` with a model call that failed: its row then holds `failed_calls`).
-`eval coverage` exits 3 when a budget stops its mapping and 1 when a permanent provider error stops it (no key, an unknown
-model, a refused account; fix the provider and rerun). `eval draft-evals` exits 3 when a budget stops its drafting (the
+`eval coverage` exits 3 when a budget or Ctrl-C stops its mapping. The map keeps completed mappings and draws for a rerun.
+It exits 1 when a permanent provider error stops it (no key, an unknown model, a refused account; fix the provider and rerun). `eval draft-evals` exits 3 when a budget stops its drafting (the
 drafts made before the stop are kept, and a rerun drafts every target again) and 1 when a permanent provider error stops
 it or a draft call fails and the run goes on. Drafting never runs on an unmapped eval set (exit 2).
 A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,

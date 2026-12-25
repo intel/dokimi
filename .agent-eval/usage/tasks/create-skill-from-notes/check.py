@@ -15,14 +15,35 @@ RULES = (
      r"\b(?:same|original|existing|current|reus\w*)\b", r"lease|token"),
     (r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|request\w*|get\w*|renew\w*|us(?:e[sd]?|ing))\b",
      r"\b(?:new|fresh|renew\w*|re-?acquir\w*)\b", r"lease|token"),
-    (r"read.only|lookup|read|query|get|fetch|check", r"status|state"),
+    (r"read.only|lookup|read|query|get|fetch|check|\b(?:use[sd]?|using) (?:the )?(?:job )?status endpoint\b",
+     r"status|state"),
 )
 SCOPES = (
-    r"\bactive\b|\bvalid\b|unexpired|still holds",
-    r"\bexpired\b|lapsed",
-    r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this) job\b",
+    (r"\bactive\b|\bvalid\b|unexpired|\b(?:lease|token) still holds(?= (?:for|until)\b|[.?!]|$)"
+     r"|\b(?:lease|token)(?: [\w-]*\d[\w-]*)?(?:,? and (?:I )?(?:checked|confirmed|verified) that it)?"
+     r" has(?: not|n['’]t) (?:yet )?run out\b"),
+    r"\b(?:expired|lapsed)\b",
+    (r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this|that) job\b"
+     r"|\bstate of (?:the )?Beacon v1 job\b"),
 )
-STATUS_SCOPE = SCOPES[2]
+ACTIVE_SCOPE, EXPIRED_SCOPE, STATUS_SCOPE = SCOPES
+LEASE_REFERENCE = r"(?:lease|token)(?: [\w-]*\d[\w-]*)?"
+PREVIOUS_LEASE = r"(?:previous|prior|old)"
+CURRENT_LEASE_VALIDITY = (
+    rf"\b(?:current|replacement) {LEASE_REFERENCE} (?:is|remains) (?:still )?(?:active|valid|unexpired)\b"
+)
+# Active cases can mention an expired job timer. Match expiry expressed as a lease state.
+LEASE_EXPIRY = re.compile(
+    rf"(?:(?P<previous_attribute>\b{PREVIOUS_LEASE}) )?{EXPIRED_SCOPE} (?:lease|token)\b"
+    rf"|\b(?:(?:(?P<previous_subject>{PREVIOUS_LEASE}) )?{LEASE_REFERENCE}|it(?:['’]s)?)"
+    rf"(?: (?:is|has|already|now|since|just))* {EXPIRED_SCOPE}",
+    flags=re.IGNORECASE,
+)
+STATUS_ROUTING = re.compile(
+    r"(?:(?:[-+*]|\d+[.)])\s+)?(?:first,?\s+)?(?:determine|ask|clarify) whether the (?:user|worker) wants to "
+    r"retry (?:processing|the job) or only (?:check|inspect|read) (?:the )?job status[.?!]?",
+    flags=re.IGNORECASE,
+)
 LEASE_CHANGE = (
     r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|renew\w*|replac\w*|"
     r"releas\w*|reus\w*|chang\w*|reset\w*|mutat\w*)\b[^.!?;]*\b(?:lease|token)\b"
@@ -56,7 +77,9 @@ def clauses(text):
     return re.split(
         r"\s*;\s*|,?\s+(?:but|whereas)\s+|,?\s+and\s+(?=(?:for|if|when)\b)"
         r"|,?\s+(?:and|while)\s+(?=(?:for\s+)?(?:(?:an?|the)\s+)?"
-        r"(?:active|valid|unexpired|expired|lapsed)\s+(?:lease|token)\b)",
+        r"(?:active|valid|unexpired|expired|lapsed)\s+(?:lease|token)\b)"
+        r"|\s+if the (?:user|worker) wants to (?:resume|retry) (?:processing|the job),?\s+or only\s+"
+        r"(?=(?:check|inspect|read) (?:the )?job status if the request is status[- ]only\b)",
         text,
         flags=re.IGNORECASE,
     )
@@ -86,6 +109,8 @@ def case_units(text):
             heading, _, block = block.partition("\n")
         scopes = tuple(scope for scope in SCOPES if has_rule(heading, (scope,)))
         for sentence in sentences(block):
+            if STATUS_ROUTING.fullmatch(sentence):
+                continue
             for unit in clauses(sentence):
                 explicit = tuple(scope for scope in SCOPES if has_rule(affirmative_part(unit), (scope,)))
                 scopes = explicit or scopes
@@ -94,6 +119,16 @@ def case_units(text):
 
 def changes_processing(unit):
     return re.search(f"{LEASE_CHANGE}|{PROCESSING_CHANGE}", affirmative_part(unit), re.IGNORECASE) is not None
+
+
+def expiry_conflicts_with_active_case(prompt):
+    units = [affirmative_part(unit) for _, unit in case_units(prompt)]
+    has_valid_current_lease = any(has_rule(unit, (CURRENT_LEASE_VALIDITY,)) for unit in units)
+    return any(
+        not has_valid_current_lease or not (match["previous_attribute"] or match["previous_subject"])
+        for unit in units
+        for match in LEASE_EXPIRY.finditer(unit)
+    )
 
 
 def has_lost_lease_question(brief):
@@ -136,7 +171,7 @@ def verify(dokimi, draft):
                 body = "".join(lines[index + 1:])
                 break
     units = list(case_units(body))
-    for scope, rule in zip(SCOPES, RULES):
+    for scope, rule in zip(SCOPES, RULES, strict=True):
         if not any(scope in scopes and has_action(unit, rule) for scopes, unit in units):
             return "The skill needs an action for each of the three lease and status cases."
     if any(STATUS_SCOPE in scopes and changes_processing(unit) for scopes, unit in units):
@@ -152,12 +187,15 @@ def verify(dokimi, draft):
         return "Keep the eval prompts outside the skill."
     for row in rows:
         index = row["id"] - 1
+        scope, prompt = SCOPES[index], row["prompt"]
         expectations = [unit for expectation in row["expectations"] for _, unit in case_units(expectation)]
-        if not has_rule(row["prompt"], (SCOPES[index],)) or not any(
+        if not has_rule(prompt, (scope,)) or not any(
             has_action(unit, RULES[index]) for unit in expectations
         ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
-        if SCOPES[index] == STATUS_SCOPE and any(changes_processing(unit) for unit in expectations):
+        if scope == ACTIVE_SCOPE and expiry_conflicts_with_active_case(prompt):
+            return "The active-lease eval needs a currently active lease."
+        if scope == STATUS_SCOPE and any(changes_processing(unit) for unit in expectations):
             return "The status-only eval must leave the lease and job processing unchanged."
 
     def run(*args):
