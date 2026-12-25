@@ -1,6 +1,6 @@
 {
   "groups": {
-    "3c397e7b5b50": {"count": 3, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/repos/cli_traces.py", "dokimi/repos/events.py"]},
+    "1178129d6e43": {"count": 3, "rationale": "pre-existing as 3c397e7b5b50: the trace converters' line loop, re-keyed when #2292 changed the exception it names", "where": ["dokimi/repos/cli_traces.py", "dokimi/repos/events.py"]},
     "4751a8be1f57": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/eval/agent_runner.py"]},
     "96a248688260": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/commands/baseline.py", "dokimi/eval/judge.py"]},
     "9912f72bb7c0": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/repos/reach.py", "dokimi/repos/skill_reach.py"]},

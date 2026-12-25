@@ -1,9 +1,1 @@
-{
- "dokimi/eval/agent_runner.py": 1,
- "dokimi/external/skillopt.py": 1,
- "dokimi/harnesses/agent_sandbox.py": 1,
- "dokimi/harnesses/claude_json.py": 3,
- "dokimi/harnesses/skill_treatment.py": 1,
- "dokimi/repos/cli_traces.py": 2,
- "dokimi/repos/events.py": 1
-}
+{}
