@@ -63,6 +63,16 @@ def matches(scan: Scan, rx: re.Pattern[str], is_dir: bool, pre: str = "") -> lis
     return [x for x in scan._every() if x.startswith(pre) and rx.match(x[len(pre):]) and (not is_dir or scan._is_dir(x))]
 
 
+def anywhere(scan: Scan, rel: str) -> list[str]:
+    """Every tree path the glob ``rel`` names below any directory (a ``rel`` with no ``/``: by its name alone), where ``--baseline`` looks for a moved file."""
+    pat = posixpath.normpath(rel)
+    if "/" in pat:
+        rx = glob_regex("**/" + pat)
+        return [x for x in scan._every() if rx.match(x)]
+    rx = glob_regex(pat)
+    return [x for x in scan._every() if rx.match(posixpath.basename(x))]
+
+
 def verdict(scan: Scan, bases: list[str], rel: str, file: str, near: tuple[str, ...]) -> tuple[str, str]:
     """A glob is judged like the plain path it generalises (see :meth:`.Scan.resolve_path`); a glob of a name alone in ``file`` like a bare name.
 

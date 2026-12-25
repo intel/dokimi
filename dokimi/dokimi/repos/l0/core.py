@@ -28,7 +28,7 @@ from .dependencies import note_of, noted, recorded
 from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
-from .glob_claims import _FILLS, _fill, glob_regex, matches as glob_matches, verdict as glob_verdict
+from .glob_claims import _FILLS, _fill, anywhere as glob_anywhere, glob_regex, matches as glob_matches, verdict as glob_verdict
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
@@ -222,13 +222,13 @@ class Scan:
         link = self.own_link(url)
         return link[0] if link else None
 
-    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "", match: str = "", matches: list[str] | None = None) -> None:
+    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "", match: str = "", matches: list[str] | None = None, every: list[str] | None = None) -> None:
         mixed = braces.MIXED in why
         dep = None if mixed else recorded(self.cached("dependencied", dict), status, why)  # the dependency `_unplaced` found for this reason
         if dep:
             why = f"{why}; {note_of(dep, kind)}"
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or []))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or [], every or []))
 
     def resolved_to(self, status: str, text: str, match: str | None = None, template: bool = False) -> dict[str, Any]:
         """The ``match`` and ``matches`` of a path claim ``text`` with ``status``, after :meth:`resolve_path`: the one path it resolved to
@@ -237,7 +237,8 @@ class Scan:
         if not status.startswith("ok") or "{" in text:
             return {}
         files = [] if template or "<" in text else [f for f in self.glob_files if f != "."]
-        return {"match": self.matched if match is None else match, "matches": files}
+        every = glob_anywhere(self, self.glob_rel) if files else []
+        return {"match": self.matched if match is None else match, "matches": files, "every": every}
 
     def explanation(self, status: str, why: str) -> frozenset[str]:
         """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
@@ -259,7 +260,7 @@ class Scan:
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
-        self.matched = self.glob_hit = ""
+        self.matched = self.glob_hit = self.glob_rel = ""
         self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
         p = raw.strip().rstrip(".,:;")
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
@@ -278,6 +279,7 @@ class Scan:
                 return "unresolved", "after a `cd` to a directory this tree does not hold (or not a literal one)"
             self.bases = bases = self._cd
         rel = re.sub(r"(^|/)\.\.\.(?=/|$)", r"\1**", p.lstrip("/"))  # `a/.../b` elides directories
+        self.glob_rel = rel
         cands = list(dict.fromkeys(posixpath.normpath(posixpath.join(b, rel)) for b in bases))
         if _ACTION_REF.match(p) and not any(self.exists(c) for c in cands):
             return None

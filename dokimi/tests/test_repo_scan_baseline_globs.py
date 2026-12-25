@@ -193,6 +193,35 @@ def test_a_single_guessed_match_is_looked_for_among_more_than_20_matches_now(tmp
     assert (found["status"] == "fail_regressed", found.get("matches")) == (bool(code), [gone] if code else None)
 
 
+@pytest.mark.parametrize("nearer", [1, 21])
+@pytest.mark.parametrize(("claim", "gone", "new", "added", "code"), [
+    ("kern_*.hpp", "a/kern_1.hpp", "z/kern_1.hpp", "b/src/kern_x", 0),
+    ("kern_*.hpp", "a/kern_1.hpp", "z/kern_z.hpp", "b/src/kern_x", 1),
+    ("src/k*.hpp", "a/src/k1.hpp", "z/src/k1.hpp", "b/y/src/k_", 0),
+], ids=["bare-moved", "bare-replaced", "suffix-moved"])
+def test_a_moved_guess_is_found_though_nearer_files_of_other_names_match_now(tmp_path, capsys, claim, gone, new, added, code, nearer):
+    repo = Repo(tmp_path, capsys, {"b/AGENTS.md": f"See `{claim}`.\n", gone: ""})
+    closer = [f"{added}{i:02}.hpp" for i in range(nearer)]
+    assert repo.change([gone], [new, *closer])[0] == code
+    found = repo.claim(claim)  # the report lists only the nearest group; a failed claim keeps the baseline's
+    listed = [gone] if code else closer if nearer == 1 else None
+    assert (found["status"] == "fail_regressed", found.get("matches")) == (bool(code), listed)
+
+
+@pytest.mark.parametrize(("agents", "claim", "gone", "new", "closer"), [
+    ("See `kern_*.hpp`.\n", "kern_*.hpp", "a/kern_1.hpp", "z/kern_1.hpp", "b/kern_9.hpp"),
+    ("See `src/k*.hpp`.\n", "src/k*.hpp", "a/src/k1.hpp", "z/src/k1.hpp", "b/src/k9.hpp"),
+    ("See `src/k*.hpp`.\n", "src/k*.hpp", "a/src/k1.hpp", "src/k1.hpp", "b/src/k9.hpp"),
+    ("See `src/m*/`.\n", "src/m*/", "a/src/m1/x", "z/src/m1/x", "b/src/m9/x"),
+    ("- `mkl/`\n  - `kern_*.hpp`\n", "kern_*.hpp", "a/kern_1.hpp", "z/kern_1.hpp", "mkl/kern_9.hpp"),
+], ids=["bare", "suffix", "suffix-moved-to-the-root", "directory", "under-a-directory-item"])
+def test_a_moved_guess_is_found_though_the_glob_now_matches_in_a_directory_it_reads_first(tmp_path, capsys, agents, claim, gone, new, closer):
+    repo = Repo(tmp_path, capsys, {"b/AGENTS.md": agents, gone: ""})
+    assert repo.claim(claim)["status"] in ("ok_basename", "ok_suffix")
+    assert repo.change([gone], [new, closer])[0] == 0
+    assert repo.claim(claim)["status"] == "ok"
+
+
 def test_a_suffix_glob_whose_nearest_file_was_deleted_fails_though_a_farther_match_has_its_name(tmp_path, capsys):
     repo = Repo(tmp_path, capsys, {"b/AGENTS.md": "See `src/k*.hpp`.\n", "a/x/src/k.hpp": "", "b/y/src/k.hpp": ""})
     assert repo.claim("src/k*.hpp").get("matches") == ["b/y/src/k.hpp"]
