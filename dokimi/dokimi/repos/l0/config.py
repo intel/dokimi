@@ -518,7 +518,8 @@ def _gone(claim: dict[str, Any], old: dict[str, Any], held: Callable[[str], bool
         now = claim.get("match")
         return None if not now or held(match) or _same_module(claim, match, now) else (target, match, now)
     was, found = _files(target), _files(claim) or re.findall(r"e\.g\. (.+)", str(claim.get("why")))  # past the cap only the reason names a match
-    if not found or any(map(held, was)) or all(map(fragment, was)) or _same_name(old, was, found):  # `all`: also when the baseline lists no file
+    every = getattr(claim, "found", None) or found  # a scan's own claim holds the files past the cap too
+    if not found or any(map(held, was)) or all(map(fragment, was)) or _same_name(old, was, every):  # `all`: also when the baseline lists no file
         return None
     return target, _listed(was), _listed(found)
 

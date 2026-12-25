@@ -181,6 +181,18 @@ def test_a_single_guessed_match_that_moved_under_its_name_is_the_same_file(tmp_p
     assert repo.change([gone], [new])[0] == code
 
 
+@pytest.mark.parametrize(("claim", "gone", "new", "added", "code"), [
+    ("kern_*.hpp", "a/kern_1.hpp", "z/kern_1.hpp", "b/kern_", 0),
+    ("kern_*.hpp", "a/kern_1.hpp", "z/kern_z.hpp", "b/kern_", 1),
+    ("src/k*.hpp", "a/src/k1.hpp", "z/src/k1.hpp", "b/src/k_", 0),
+], ids=["bare-moved", "bare-replaced", "suffix-moved"])
+def test_a_single_guessed_match_is_looked_for_among_more_than_20_matches_now(tmp_path, capsys, claim, gone, new, added, code):
+    repo = Repo(tmp_path, capsys, {"AGENTS.md": f"See `{claim}`.\n", gone: ""})
+    assert repo.change([gone], [new, *[f"{added}{i:02}.hpp" for i in range(21)]])[0] == code
+    found = repo.claim(claim)  # past the cap the report lists none; a failed claim keeps the baseline's
+    assert (found["status"] == "fail_regressed", found.get("matches")) == (bool(code), [gone] if code else None)
+
+
 def test_a_suffix_glob_whose_nearest_file_was_deleted_fails_though_a_farther_match_has_its_name(tmp_path, capsys):
     repo = Repo(tmp_path, capsys, {"b/AGENTS.md": "See `src/k*.hpp`.\n", "a/x/src/k.hpp": "", "b/y/src/k.hpp": ""})
     assert repo.claim("src/k*.hpp").get("matches") == ["b/y/src/k.hpp"]

@@ -23,7 +23,7 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
 from .config_paths import config_fail
-from .claim import MATCHES_CAP, Claim
+from .claim import Claim
 from .dependencies import note_of, noted, recorded
 from .doc_files import is_doc
 from .generated import GENERATES_IT
@@ -232,12 +232,12 @@ class Scan:
 
     def resolved_to(self, status: str, text: str, match: str | None = None, template: bool = False) -> dict[str, Any]:
         """The ``match`` and ``matches`` of a path claim ``text`` with ``status``, after :meth:`resolve_path`: the one path it resolved to
-        (``match`` when given), or the files its glob matched, up to ``MATCHES_CAP``. Neither for a claim that is not ``ok*`` or a brace, which is
+        (``match`` when given), or the files its glob matched (the report lists up to ``MATCHES_CAP``). Neither for a claim that is not ``ok*`` or a brace, which is
         judged per alternative, and no ``matches`` for a ``<placeholder>`` (``template``: one read as ``*`` already), a name to fill in."""
         if not status.startswith("ok") or "{" in text:
             return {}
         files = [] if template or "<" in text else [f for f in self.glob_files if f != "."]
-        return {"match": self.matched if match is None else match, "matches": files if len(files) <= MATCHES_CAP else []}
+        return {"match": self.matched if match is None else match, "matches": files}
 
     def explanation(self, status: str, why: str) -> frozenset[str]:
         """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
