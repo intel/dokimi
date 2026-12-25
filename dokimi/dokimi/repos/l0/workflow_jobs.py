@@ -54,7 +54,7 @@ def check(scan: Scan, file: str, pieces: Pieces, spans: list[Placed]) -> None:
     for s in spans:
         if s.bold:
             continue  # a label, not a job: neither resolved nor kept from the baseline
-        on_line =named[s.line][1] if s.line in named else []
+        on_line = named[s.line][1] if s.line in named else []
         flows = [f for f in jobs if f in on_line]  # in tree order; one in a subdirectory is no workflow GitHub runs
         near = "job" in s.words
         if not flows and not near and " " not in s.text:
