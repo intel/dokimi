@@ -35,3 +35,12 @@ def test_make_distinguishes_goals_from_option_values(text, label):
 ])
 def test_phase_uses_the_executed_command(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize("text", [
+    "g++ main.cpp -o app",
+    "/usr/bin/g++ main.cpp -o app",
+    "clang++ main.cpp -o app",
+])
+def test_cpp_compilers_are_build_commands(text):
+    assert command_labels(text) == ["build"]

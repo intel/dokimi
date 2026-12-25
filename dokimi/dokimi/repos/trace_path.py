@@ -52,7 +52,7 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("test", re.compile(r"(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|(?:go|cargo|bazel|mvn|gradle)\s+test"
                         r"|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|python3?\s+-m\s+(?:pytest|unittest))(?!\S)")),
     ("build", re.compile(r"(?:make|cmake|ninja|(?:bazel|go|cargo)\s+build|mvn|gradle|tsc|gcc|g\+\+"
-                         r"|clang\+*|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)\b(?!\S)")),
+                         r"|clang(?:\+\+)?|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)(?!\S)")),
     ("run", re.compile(r"(?:python3?|node|java|ruby|perl)\s|(?:bash|sh)\s+[^-\s]")),
     ("author", re.compile(r"(?:tee|patch|git\s+apply|cp|mv|touch|chmod|rm)(?!\S)")),
     ("inspect", re.compile(r"(?:git\s+(?:status|log|diff|show|blame|branch|ls-files)|ls|find|grep|rg|wc|file|stat"
