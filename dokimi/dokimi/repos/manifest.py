@@ -548,6 +548,10 @@ def _read_task_json(tree: RepoTree, where: str) -> tuple[Any, str]:
         return None, f"not valid JSON: {exc}"
     except (OSError, SourceArgumentError, _NoSuchPath) as exc:  # a link that loops, names a directory or nothing (also past an absent directory), or leaves the tree; a failed git show is raised
         return None, f"cannot read task.json: {exc}"
+    except SourceError:  # a failed git show, itself a ValueError
+        raise
+    except ValueError as exc:  # a number past the digit limit
+        return None, f"not valid JSON: {exc}"
 
 
 def task_key_problems(raw: dict[str, Any], name: str) -> list[str]:
