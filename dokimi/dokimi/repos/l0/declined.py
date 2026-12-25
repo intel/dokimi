@@ -53,10 +53,12 @@ def _divert(scan: Scan, check: Callable[[], None]) -> None:
     del scan.claims[made:]
 
 
-def _explained(scan: Scan, bases: list[str], paths: list[str], target: str, why: str, status: str = "unresolved") -> tuple[str, str]:
-    """``status`` and ``why`` of a missing ``target``, one of ``paths`` tried from ``bases``, with the ``.gitignore`` rule, build rule or declared dependency that explains it."""
+def _explained(scan: Scan, bases: list[str], paths: list[str], target: str, why: str) -> tuple[str, str]:
+    """``unresolved`` and ``why`` of a note's missing ``target``, one of ``paths`` tried from ``bases``, with the ``.gitignore`` rule, build rule or declared dependency that explains it.
+
+    Never ``fail``, also after a ``cd``: :meth:`.Scan.add` names a declared dependency only for an ``unresolved`` claim."""
     scan.bases = bases  # a build rule is read below each of them; only `resolve_path` sets them otherwise, and it may not have run
-    return noted(scan, target, paths, why, scan._missing(paths, target.endswith("/"), why, status))
+    return noted(scan, target, paths, why, scan._missing(paths, target.endswith("/"), why, "unresolved"))
 
 
 def _decline(scan: Scan, claim: tuple[str, int, str, str], bases: list[str], paths: list[str], target: str, why: str, text: str) -> None:
@@ -72,7 +74,7 @@ def cmake_miss(scan: Scan, bases: list[str], dirs: list[str], src: str, status: 
     if "cmake" in scan.adapters:
         return status, why
     paths = [posixpath.normpath(posixpath.join(d, "CMakeLists.txt")) for d in dirs]
-    return _explained(scan, bases, paths, posixpath.normpath(posixpath.join(src, "CMakeLists.txt")), why, status)
+    return _explained(scan, bases, paths, posixpath.normpath(posixpath.join(src, "CMakeLists.txt")), why)
 
 
 def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, str]) -> tuple[str, str]:
@@ -82,7 +84,7 @@ def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, s
         return verdict
     roots, rel = [r for b in bases for r in (b, posixpath.join(b, "src"))], name.replace(".", "/")
     paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__init__.py")]
-    return _explained(scan, roots, paths, rel, verdict[1], verdict[0])
+    return _explained(scan, roots, paths, rel, verdict[1])
 
 
 def module(scan: Scan, file: str, line: int, name: str, text: str, roots: list[str]) -> None:

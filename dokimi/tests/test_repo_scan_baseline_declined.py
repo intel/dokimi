@@ -203,7 +203,8 @@ def test_a_module_a_build_writes_stays_gone_with_no_path_claim_before_it(tmp_pat
     ("```bash\ncd sub\ncmake -S .\n```\n", "sub/CMakeLists.txt", {".gitignore": "/sub/CMakeLists.txt\n"}),
     ("```bash\ncd sub\ncmake -S build/gen\n```\n", "sub/build/gen/CMakeLists.txt", {"sub/in.txt": "", "sub/CMakeLists.txt": "configure_file(in.txt gen/CMakeLists.txt)\n"}),
     ("Run `cmake -S tool`.\n", "tool/CMakeLists.txt", {"pyproject.toml": PYPROJECT}),
-], ids=["gitignore", "template", "gitignore-after-cd", "build-rule-below-the-cd","declared-dependency"])
+    ("```bash\ncd sub\ncmake -S tool\n```\n", "sub/tool/CMakeLists.txt", {"pyproject.toml": PYPROJECT}),
+], ids=["gitignore", "template", "gitignore-after-cd", "build-rule-below-the-cd", "declared-dependency", "declared-dependency-after-cd"])
 def test_a_cmake_source_something_else_provides_stays_gone(tmp_path, capsys, guidance, source, added):
     root = _tree(tmp_path, guidance, "CMakeLists.txt", source, "sub/keep.txt")  # the root file turns the adapter on
     base = _base(capsys, root)
