@@ -2312,8 +2312,9 @@ reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts 
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`, which `--fail-on fail` alone does not count; with `--baseline`, a claim that resolved at the baseline and is `unresolved`
 now is `fail_regressed`, so a bare name whose file was renamed or deleted fails, and so does one whose file was deleted while another file still has the name (see `--baseline` below).
+A bare name an install command reads (`pip install -r requirementsz`, `pip install -e pkg`, `uv pip sync reqs.txt`, `conda env create -f environment.yml`, also written `./reqs.txt` or `pkg/`) that no file or directory has is `fail`, with or without a baseline, as the source of `sphinx-build` is. It stays `unresolved` when a `.gitignore` rule, a build rule or a declared dependency explains the miss, and after a `cd` the scan cannot follow; so does a wildcard or a brace of bare names there.
 Guidance the gate must protect without a baseline names its paths from the repository
-root, with two exceptions for a bare name. A bare name in a list item nested under
+root, with two exceptions for a bare name outside a command. A bare name in a list item nested under
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
