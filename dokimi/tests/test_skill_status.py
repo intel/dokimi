@@ -327,6 +327,46 @@ def test_choose_target_before_drafting_and_resume_legacy_briefs(workspace):
     assert _status(workspace)["data"]["stage"] == "draft_skill"
 
 
+@pytest.mark.parametrize("example", [
+    "```markdown\n- Improvement target: docs\n```",
+    "<!--\n- Improvement target: docs\n-->",
+])
+def test_status_uses_the_target_outside_saved_examples(workspace, example):
+    _finish_interview(workspace)
+    brief = workspace / "brief.md"
+    brief.write_text(brief.read_text(encoding="utf-8") + f"\n\n{example}\n", encoding="utf-8")
+
+    assert _status(workspace)["data"]["stage"] == "draft_skill"
+
+
+@pytest.mark.parametrize("example", [
+    "~~~markdown\n## Product baseline\n~~~",
+    "<!--\n## Product baseline\n-->",
+])
+def test_product_baseline_in_example_does_not_change_legacy_status(workspace, example):
+    _finish_interview(workspace, target=None)
+    brief = workspace / "brief.md"
+    legacy = brief.read_text(encoding="utf-8").replace("- Improvement target:\n", "").replace("## Product baseline", "")
+    brief.write_text(legacy + f"\n\n{example}\n", encoding="utf-8")
+
+    assert _status(workspace)["data"]["stage"] == "draft_skill"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_status_preserves_the_target_after_html_details(workspace, legacy):
+    _finish_interview(workspace, target="cli")
+    brief = workspace / "brief.md"
+    content = brief.read_text(encoding="utf-8")
+    if legacy:
+        content = content.replace("## Product baseline\n", "")
+    details = "<details>\n<summary>Evidence</summary>\nVerified the current command.\n</details>\n"
+    brief.write_text(content.replace("- Improvement target:", details + "- Improvement target:"), encoding="utf-8")
+
+    data = _status(workspace)["data"]
+    assert data["stage"] == "improve_product"
+    assert data["improvement_target"] == "cli"
+
+
 @pytest.mark.parametrize("value", [_PRIVATE, "cli\n- Improvement target: skill", "skill\n- Improvement target:"])
 def test_invalid_target_stops_without_suggesting_a_skill(workspace, value):
     _finish_interview(workspace, target=value)

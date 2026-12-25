@@ -123,6 +123,16 @@ def test_installed_readiness_matches_source_entry_point(workspace, missing_brief
     assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
 
 
+def test_readiness_uses_the_target_outside_saved_examples(workspace):
+    root, _ = workspace
+    brief = BRIEF.replace("- Product and owner:", "- Improvement target: skill\n- Product and owner:")
+    examples = "\n```markdown\n- Improvement target: docs\n```\n\n<!--\n- Improvement target: cli\n-->\n"
+    _write(root / "brief.md", brief + examples)
+
+    result = run_main(["skill", "status", "widget-export", "--root", str(root), "--readiness"], cwd=root.parent)
+    assert result.returncode == 0, result.stderr
+
+
 def test_missing_workspace_reports_all_required_paths(tmp_path, capsys):
     exit_code, output = _run(tmp_path / "missing", capsys)
     assert exit_code == 1

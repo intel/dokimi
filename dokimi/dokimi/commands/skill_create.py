@@ -11,7 +11,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from dokimi import cli_output
+from dokimi import cli_output, markdown_blocks
 from dokimi.atomic_write import write_text_atomic
 from dokimi.commands.skill_init import create_workspace, validate_name
 from dokimi.files import InputError
@@ -40,10 +40,13 @@ HANDOFF = (
 
 def improvement_target(lines: list[str]) -> str:
     """Return an empty target for undecided briefs. Legacy briefs keep the skill path."""
+    blocks = markdown_blocks.read("\n".join(lines))
+    excluded = markdown_blocks.fenced_lines(blocks.fences).union(*blocks.indented, *blocks.comments)
+    prose = [line for index, line in enumerate(lines) if index not in excluded]
     prefix = "- Improvement target:"
-    values = [line.removeprefix(prefix).strip().casefold() for line in lines if line.startswith(prefix)]
+    values = [line.removeprefix(prefix).strip().casefold() for line in prose if line.startswith(prefix)]
     if not values:
-        return "" if "## Product baseline" in lines else "skill"
+        return "" if "## Product baseline" in prose else "skill"
     if values == [""]:
         return ""
     if len(values) != 1 or values[0] not in {"cli", "mcp", "library", "docs", "skill", "investigate"}:
