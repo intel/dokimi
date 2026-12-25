@@ -1,3 +1,8 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Trace graph: steps, hops and a gate on them
 
 `dokimi trace graph` reads the ordered steps of a run from its normalized `events.jsonl` and compares runs of two

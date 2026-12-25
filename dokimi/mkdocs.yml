@@ -123,6 +123,7 @@ nav:
       - "Do the tests cover the work?": features/eval-design.md
       - "Can the grades be trusted?": features/judging.md
       - "What did the agent do?": features/traces.md
+      - "Trace graph": trace-graph.md
       - "Will it keep working?": features/continuous-evaluation.md
   - Practical guides:
       - Check llms.txt: llms-txt.md
