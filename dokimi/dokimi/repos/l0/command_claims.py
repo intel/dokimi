@@ -58,6 +58,8 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     else ``fail``; a wildcard is judged by its first match. ``listed``: the word is the first of a line in a fence with no language, which may
     list files and folders (``src/api   HTTP handlers``) as well as run one, so a miss or a directory is ``unresolved``. A brace is judged for each alternative of a script a command runs and of a word with ``must``, as the combined verdict keeps only the last match."""
     r = scan.resolve_path(file, word)
+    if r is None:
+        declined.action(scan, file, line, kind, word, text)
     if r:
         matched, directory = scan.matched, False
         if (runs or must) and r[0] != "fail":  # mutation-ok[drop-clause]: with neither `runs` nor `must` the loop's two conditions are false, so it only re-resolves the alternatives; an unresolved brace (`{a,b*}`) is checked too
@@ -79,8 +81,6 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
             r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and (listed or not directory and (may_be_output or r[1].endswith("outside the repository"))) else r[0]
         scan.add(file, line, kind, word, status, r[1], text, match=matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
-    else:
-        declined.action(scan, file, line, kind, word, text)
 
 
 def _is_input(word: str) -> bool:

@@ -38,9 +38,9 @@ def head(line: str, root_files: Container[str]) -> str | None:
 def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str | None, near: tuple[str, ...]) -> None:
     """The ``path`` claim of a span that has the shape of a path (a code span or a bold name), with its ``match``."""
     r = scan.resolve_path(file, span, prose=True, under=under, near=near)
+    if r is None:
+        declined.action(scan, file, line, "path", span, ctx)
     if r:
         # mutation-ok[drop-clause]: config_fail returns r itself when it makes no fail, so `or r` only types the result as not None
         r = config_fail(span, r, scan.exists) or r
         scan.add(file, line, "path", span, r[0], r[1], ctx, match=scan.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative
-    else:
-        declined.action(scan, file, line, "path", span, ctx)
