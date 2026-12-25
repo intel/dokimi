@@ -30,7 +30,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from dokimi.repos.probes import command_words, python_run
-from dokimi.repos.shell_functions import FunctionDefinition
+from dokimi.repos.shell_functions import FunctionBody
 from dokimi.repos.shell_redirects import masked, without_redirects, writes_output_file
 from dokimi.repos.shell_sed import sed_script_writes, sed_scripts
 from dokimi.repos.shell_split import close_of, split_script
@@ -315,7 +315,7 @@ def command_labels(text: str) -> list[str]:
     A command substitution is labelled as a command of its own, ahead of the command it sits in.
     """
     labels: list[str] = []
-    functions = FunctionDefinition(structural=True)
+    functions = FunctionBody()
     script = without_shell_continuations(without_heredocs(text, exact=True))
     for part in split_script(script):
         stages: list[tuple[str, bool]] = []

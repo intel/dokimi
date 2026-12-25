@@ -48,32 +48,47 @@ _OPEN_SUBSHELL = re.compile(r"\s*\(")
 class FunctionDefinition:
     """Tracks shell parts inside a function definition, which runs no commands."""
 
-    def __init__(self, *, structural: bool = False) -> None:
+    def __init__(self) -> None:
+        self.depth = 0
+        self.head = False
+        self.subshell = 0
+
+    def contains(self, text: str, paren_balance: int = 0) -> bool:
+        head, self.head = self.head, False
+        if self.subshell or (not self.depth and _SUBSHELL_HEAD.match(text)):
+            self.subshell = max(0, self.subshell + paren_balance)
+            return True
+        if not self.depth and not _FUNCTION_DEF.match(text) and not (head and GROUP_OPEN.match(text)):
+            self.head = bool(_FUNCTION_HEAD.fullmatch(text))
+            return self.head
+        self.depth = max(self.depth + len(GROUP_OPEN.findall(text)) - len(GROUP_CLOSE.findall(text)), 0)
+        return True
+
+
+class FunctionBody:
+    """Track a definition in shell parts split at list and pipeline operators."""
+
+    def __init__(self) -> None:
         self.depth = 0
         self.head = False
         self.subshell = ""
-        self.structural = structural
 
     def contains(self, text: str) -> bool:
         head, self.head = self.head, False
         if self.subshell:
             self.subshell, _ = quote_after(text, 0, len(text), self.subshell)
             return True
-        if self.structural and not head:
+        if not head:
             text = _definition_start(text, bool(self.depth))
-        subshell = (_OPEN_SUBSHELL if head and self.structural else _SUBSHELL_HEAD).match(text)
+        subshell = (_OPEN_SUBSHELL if head else _SUBSHELL_HEAD).match(text)
         if not self.depth and subshell:
-            if self.structural:
-                self.subshell, _ = quote_after(text, subshell.end(), len(text), "(")
+            self.subshell, _ = quote_after(text, subshell.end(), len(text), "(")
             return True
         definition = _FUNCTION_DEF.match(text)
         if not self.depth and not definition and not (head and GROUP_OPEN.match(text)):
             self.head = bool(_FUNCTION_HEAD.fullmatch(text))
             return self.head
-        if self.structural:
-            self.depth = max(self.depth + _brace_delta(text, definition.end() - 1 if definition else 0), 0)
-        else:
-            self.depth = max(self.depth + len(GROUP_OPEN.findall(text)) - len(GROUP_CLOSE.findall(text)), 0)
+        self.depth = max(self.depth + _brace_delta(text, definition.end() - 1 if definition else 0), 0)
         return True
 
 
