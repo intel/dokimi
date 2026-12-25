@@ -197,7 +197,8 @@ def pipe_stages(text: str) -> list[str]:
     for i, ch in enumerate(scan):
         if ch != "|":
             continue
-        if scan[i + 1:i + 2] == "|" or (i and scan[i - 1] in "|>") or _escaped(scan, i):
+        follows_operator = i > 0 and scan[i - 1] in "|>" and not _escaped(scan, i - 1)
+        if scan[i + 1:i + 2] == "|" or follows_operator or _escaped(scan, i):
             continue
         stages.append(text[start:i])
         start = i + 2 if scan[i + 1:i + 2] == "&" else i + 1
