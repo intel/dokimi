@@ -10,6 +10,7 @@ import shlex
 from io import StringIO
 from itertools import takewhile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import cast
 
 from dokimi.files import InputError, refuse_device
 from dokimi.repos import report
@@ -18,6 +19,7 @@ from dokimi.repos.shell_redirects import masked
 from dokimi.repos.transcript import TRACE_NOTICES
 
 from .compare import checked
+from .study_spec import CollectionSpec, library_event, skill_event
 
 
 _FORMATS = {"claude-code": "claude-stream-json", "codex": "codex-json", "codex-review": "codex-json",
@@ -55,14 +57,15 @@ def _events(path: Path) -> tuple[list[dict], bool]:
     return rows, invalid_identifiers
 
 
-def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
+def _mcp_name(event: dict, harness: str) -> str | None:
     if event["kind"] != "tool":
         return None
     name = event["name"]
-    if harness == "codex-json" and "." in name:
-        return "target" if name == operation[5:].replace("__", ".", 1) else "other"
     if name.startswith("mcp__"):
-        return "target" if name == operation else "other"
+        return name
+    if harness == "codex-json" and "." in name:
+        server, tool = name.split(".", 1)
+        return f"mcp__{server}__{tool}"
     return None
 
 
@@ -82,8 +85,8 @@ def _shell_command(text: str) -> bool:
     return any(operator in shell_text for operator in "|&;()<>\r\n")
 
 
-def _direct_events(events: list[dict], operation: str) -> tuple[list[dict], int]:
-    if operation.startswith("mcp__"):
+def _direct_events(events: list[dict], interface: str) -> tuple[list[dict], int]:
+    if interface != "cli":
         return events, 0
     direct = [event for event in events if event["kind"] != "command" or not _shell_command(event["text"])]
     return direct, len(events) - len(direct)
@@ -107,41 +110,58 @@ def _command_args(text: str, target: str) -> list[str]:
     return argv
 
 
-def _kind(event: dict, operation: str, harness: str) -> str | None:
-    if operation.startswith("mcp__"):
-        return _mcp_kind(event, operation, harness)
+def _cli_route(argv: list[str], operation: str) -> bool:
+    route = operation.split()
+    return (_executable_name(argv[0]) == _executable_name(route[0])
+            and argv[1:len(route)] == route[1:])
+
+
+def _cli_call(event: dict, spec: CollectionSpec) -> dict | None:
     if event["kind"] != "command":
         return None
-    route = operation.split()
+    routes = (*spec.targets, *spec.competitors)
+    executable = spec.operation.split()[0]
     try:
-        argv = _command_args(event["text"], route[0])
+        argv = _command_args(event["text"], executable)
     except ValueError:
         return None
-    if not argv or _executable_name(argv[0]) != _executable_name(route[0]):
+    if not argv or not any(_executable_name(argv[0]) == _executable_name(route.split()[0]) for route in routes):
         return None
     options = tuple(takewhile(lambda arg: arg != "--", argv[1:]))
     if "--help" in options or options[:1] == ("-h",) or options[-1:] == ("-h",):
-        return "help"
-    return "target" if argv[1:len(route)] == route[1:] else "other"
+        return {"kind": "help", "scope": "root" if argv[1] in ("--help", "-h") else "operation"}
+    name = max((route for route in routes if _cli_route(argv, route)), key=lambda route: len(route.split()), default=None)
+    return _named_call("target" if name in spec.targets else "other", name)
 
 
-def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -> list[dict]:
+def _named_call(kind: str, name: str | None) -> dict:
+    return {"kind": kind, **({"name": name} if name is not None else {})}
+
+
+def _identify(event: dict, spec: CollectionSpec, harness: str) -> dict | None:
+    if spec.interface == "cli":
+        return _cli_call(event, spec)
+    if spec.interface == "mcp":
+        name = _mcp_name(event, harness)
+    else:
+        name = skill_event(event) if spec.interface == "skill" else library_event(event)
+    return None if name is None else _named_call("target" if name in spec.targets else "other", name)
+
+
+def _calls(events: list[dict], spec: CollectionSpec, codes: list[int], harness: str) -> list[dict]:
     calls = []
     for event in events:
-        kind = _kind(event, operation, harness)
-        if not kind:
+        call = _identify(event, spec, harness)
+        if call is None:
             continue
         rc = event.get("rc")
         output = event.get("output")
         exact = event["kind"] == "command" and not event.get("rc_from") and harness != "claude-stream-json"
-        success = codes if exact and kind == "target" else [0]
-        call = {"kind": kind, "ok": rc in success if type(rc) is int else None,
-                "chars": len(output) if isinstance(output, str) else None}
+        success = codes if exact and call["kind"] == "target" else [0]
+        ok = False if event.get("denied") else rc in success if type(rc) is int else None
+        call.update(ok=ok, chars=len(output) if isinstance(output, str) else None)
         if exact and type(rc) is int:
             call["exit_code"] = rc
-        if kind == "help":
-            argv = _command_args(event["text"], operation.split()[0])
-            call["scope"] = "root" if argv[1] in ("--help", "-h") else "operation"
         calls.append(call)
     return calls
 
@@ -170,7 +190,22 @@ def _empty_completion(harness: str, cell: dict) -> bool:
     return (cell["agent"]["num_turns"] or 0) > 0
 
 
-def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format: str | None) -> dict:
+def _turn_counts(events: list[dict], field: str) -> list[int]:
+    counts = [e.get(field) for e in events]
+    return cast(list[int], counts) if all(type(count) is int and count >= 0 for count in counts) else []
+
+
+def _measure_usage(events: list[dict], agent: dict) -> dict:
+    main_turns = [e for e in events if e["kind"] == "turn" and not e.get("agent")]
+    prompts = _turn_counts(main_turns, "prompt_tokens")
+    outputs = _turn_counts(main_turns, "output")
+    recorded_turns = agent.get("num_turns")
+    return {"tokens": sum(prompts) if prompts else None, "peak": max(prompts) if prompts else None,
+            "output": sum(outputs) if outputs else None,
+            "turns": len(main_turns) or (recorded_turns if type(recorded_turns) is int else None)}
+
+
+def _row(cell: dict, path: Path, spec: CollectionSpec, codes: list[int], trace_format: str | None) -> dict:
     events, invalid_identifiers = _events(path)
     grade, agent = cell["grade"], cell["agent"]
     name = cell.get("harness")
@@ -183,22 +218,18 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format:
     if not events and reason is None and not _empty_completion(harness, cell):
         raise InputError(f"{path}: no events")
     passed = False if grade["status"] == "grader_failure" else grade["success"]
-    prompts: list = [e.get("prompt_tokens") for e in events if e["kind"] == "turn" and not e.get("agent")]
-    known = bool(prompts) and all(type(p) is int and p >= 0 for p in prompts)
-    direct, skipped = _direct_events(events, operation)
+    direct, skipped = _direct_events(events, spec.interface)
+    family = cell.get("family", cell["task"])
     return {"task": cell["task"], "rep": cell.get("rep"), "model": cell["model"],
-            "family": cell.get("family", cell["task"]),
-            "split": "train", "control": False, "passed": None if reason else passed,
-            "turns": len(prompts) or None, **({"invalid_reason": reason} if reason else {}),
-            "tokens": sum(prompts) if known else None, "peak": max(prompts) if known else None,
+            "family": family, "split": "holdout" if family in spec.holdout else "train",
+            "control": cell["task"] in spec.controls, "passed": None if reason else passed,
+            **_measure_usage(events, agent), **({"invalid_reason": reason} if reason else {}),
             "cost_usd": agent["cost_usd"], "seconds": agent.get("wall_s"),
             **({"skipped_shell_commands": skipped} if skipped else {}),
-            "calls": _calls(direct, operation, codes, harness)}
+            "calls": _calls(direct, spec, codes, harness)}
 
 
-def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_format: str | None = None) -> dict:
-    if not operation.strip():
-        raise InputError("empty operation")
+def read_batch(batch: Path) -> list[dict]:
     try:
         cells, missing = report.load_cells(batch)
         report.refuse_mixed_executions(cells, str(batch))
@@ -206,13 +237,28 @@ def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_forma
             raise InputError(f"{batch}: incomplete batch")
     except report.CellFileError as exc:
         raise InputError(str(exc)) from exc
+    return cells
+
+
+def collect_arm(batch: Path, cells: list[dict], arm: str, spec: CollectionSpec, codes: list[int],
+                trace_format: str | None = None, *, check_tasks: bool = True) -> dict:
+    spec.validate()
     selected = [c for c in cells if c["arm"] == arm]
-    rows = [_row(c, batch / c["cell"] / "events.jsonl", operation, codes, trace_format) for c in selected]
+    rows = [_row(c, batch / c["cell"] / "events.jsonl", spec, codes, trace_format) for c in selected]
     if not rows:
         raise InputError(f"{batch}: no cells for {arm}")
+    if check_tasks:
+        spec.validate_tasks(rows)
     executions = sorted({json.dumps([c.get(k) for k in ("model", "model_resolved", "harness", "harness_version")])
                          for c, row in zip(selected, rows, strict=True)
                          if row.get("invalid_reason") != "agent outage" or c.get("model_resolved") is not None})
     return checked({"schema_version": "tool_study.v1", "variant": arm,
-                    "protocol": json.dumps([operation, sorted(codes), executions, trace_format]),
-                    "interface": "mcp" if operation.startswith("mcp__") else "cli", "rows": rows})
+                    "protocol": json.dumps([spec.operation_id or spec.operation, sorted(codes), executions, trace_format]),
+                    "interface": spec.interface, "rows": rows,
+                    **({"operation": spec.operation_id} if spec.operation_id is not None else {})})
+
+
+def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_format: str | None = None,
+            *, spec: CollectionSpec | None = None) -> dict:
+    spec = spec or CollectionSpec("mcp" if operation.startswith("mcp__") else "cli", operation)
+    return collect_arm(batch, read_batch(batch), arm, spec, codes, trace_format)

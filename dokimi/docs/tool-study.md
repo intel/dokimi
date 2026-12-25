@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/tool_study/**
   - dokimi/dokimi/commands/tool_study.py
+  - dokimi/dokimi/schemas/tool_interface.v1.json
   - dokimi/dokimi/schemas/tool_study.v1.json
 ---
 <!--
@@ -11,9 +12,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Improve a CLI, MCP tool, library or skill
 
-Start from a user task with an independent checker. Keep fixtures, tasks, example
-invocations and experimental variants in your content checkout. These commands
-read local evidence and make no model calls. [Tool preference](tool-preference.md)
+Start from a user task with an independent checker. Keep fixtures, tasks and example
+invocations in your content checkout. The study commands use local evidence.
+[Repo run](repo-evaluation-contract.md) executes the agent and checker for each variant.
+[Tool preference](tool-preference.md)
 separately measures which of two equivalent tools a model chooses on its first turn.
 
 ## Inspect the interface and collect evidence
@@ -35,12 +37,14 @@ the changed version. Use separate tasks for discovery, correct arguments, output
 interpretation, recovery after errors and requests that need no tool. Only
 require a particular tool in the checker when using that tool is part of the task.
 
+### Collect and label native traces
+
 For a complete batch of gate tasks, extract each arm by its recorded name.
 Replace the patch label with the one printed by the runner.
 
 ```bash
-python cli.py tools collect results/pilot --arm guidance:raw --operation mcp__catalog__get_release --out base.json
-python cli.py tools collect results/pilot --arm patch:edit.diff@abcd12345678 --operation mcp__catalog__get_release --out edit.json
+python cli.py tools collect results/pilot --arm guidance:raw --operation mcp__catalog__get_release --holdout-family digests --control-task explain-version --out base.json
+python cli.py tools collect results/pilot --arm patch:edit.diff@abcd12345678 --operation mcp__catalog__get_release --holdout-family digests --control-task explain-version --out edit.json
 python cli.py tools benchmark --suite base.json
 python cli.py tools diagnose --suite base.json
 python cli.py tools suggest --suite base.json --purpose "Find a package release." --example "get_release(package='demo', channel='stable')"
@@ -49,6 +53,10 @@ python cli.py tools compare --baseline base.json --candidate edit.json --check -
 
 For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
+Supply public competing routes with repeated `--competitor` flags or an interface
+graph. The most specific registered route wins. Unrecognized subcommands of the
+same executable are counted under an unnamed competitor. The collector records
+only matched public route names and omits invocation arguments.
 This includes a PowerShell call operator before an executable path. The collector
 matches the executable name with or without a Windows `.exe`, `.cmd`, or `.bat` suffix.
 It recognizes `--help` before the end-of-options marker. It counts `-h` as help
@@ -63,12 +71,29 @@ success flags retain their reported outcome without an invented exit code.
 For a custom harness, supply `--trace-converter` with the profile's recorded
 converter name (claude-stream-json, codex-json or copilot-json). The built-in
 profiles include their review variants. For MCP, use a full normalized tool name. Codex events named server.tool
-match the corresponding mcp__server__tool operation. Other MCP calls count as other operations.
+match the corresponding mcp__server__tool operation. Other MCP calls retain their normalized names.
 The [events format](events-format.md) supplies the call status. A missing status
-stays unknown. A digest alone cannot identify a wrong argument. Main-thread
-prompt totals and peaks cover recorded turns only. Missing turns in the original
-trace can understate usage. Result characters describe the captured output,
-which the runner may clip.
+stays unknown. A digest alone cannot identify a wrong argument.
+
+Use `--interface skill --operation collapse-runs` to match named Skill calls and
+reads of installed `SKILL.md` files in supported agent skill directories. Opening
+the instructions is an observed native skill selection. Use
+`--interface library --operation feed.collapse_runs` to match repository choice
+events from `repo run --candidates` and Python call probes from `repo run --probes`.
+Use the public library operation name as the candidate ID or as the dotted name
+in `py:NAME`. The [repository contract](repo-evaluation-contract.md#41-eventsjsonl)
+describes when harnesses can observe a choice. The independent checker still
+decides whether the task passed.
+
+Freeze whole holdout families and no-tool controls before looking at results. Pass
+the same `--holdout-family` and `--control-task` values for each arm. Unknown
+families and control tasks are input errors. Omitted flags mark every row as
+training and every task as a regular task.
+
+Main-thread prompt totals, output tokens and prompt peaks cover recorded turns.
+A missing token count leaves that aggregate unavailable. The collector uses
+the harness's recorded turn count when the trace has no main-thread turn events.
+Captured tool result characters are a separate measurement and may be clipped.
 
 ## Supply an external study
 
@@ -90,9 +115,7 @@ operation, exit codes, converter and remaining observed executions must match.
 Empty command or tool identifiers from existing trace converters count as trace
 errors. Missing or non-string identifiers raise an input error with the trace line.
 A completed Copilot turn with no recorded tool events keeps an empty call
-list and unknown usage.
-It labels all tasks as training tasks with control false. Assign held-out tasks
-and no-tool controls consistently before selecting a variant.
+list and unknown token usage.
 
 ```json
 {
@@ -112,14 +135,13 @@ and no-tool controls consistently before selecting a variant.
 Use one row per task, model and repeat. Set passed to null for an unavailable
 verdict. Supply ordered calls of kind target, help, other, invalid, preview or
 write. Optional measurements are tokens (cumulative prompt input including
-cache), peak, output, turns, seconds and cost_usd. The schema is
+cache), peak, output (model output tokens), turns, seconds and cost_usd. The schema is
 [tool_study.v1](https://github.com/intel/dokimi/blob/main/dokimi/dokimi/schemas/tool_study.v1.json).
 
 ### Compare names and descriptions across interfaces
 
 Use one interface per study. The accepted values are `cli`, `mcp`, `library` and
-`skill`. For libraries and skills, supply externally graded rows. The collector
-recognizes CLI and MCP traces only. An annotated skill trial can look like this.
+`skill`. An externally annotated skill trial can look like this.
 
 ```json
 {
@@ -179,7 +201,7 @@ python cli.py tools optimize --baseline base.json --candidate edit.json --candid
 
 Optimization ranks previously measured candidates on training data alone.
 It excludes incomplete training comparisons, losses and new control calls,
-then prefers more successes and breaks ties by lower input per success.
+then prefers more successes and breaks ties by lower resource use per success.
 An exact tie between candidates keeps the first. Without a gain or measurable
 saving over baseline, selection remains empty. Only the selected candidate
 gets a held-out comparison. Check the held-out losses, controls and costs before
@@ -211,6 +233,57 @@ status. An unchanged holdout can therefore be free of observed regressions
 while the overall result is inconclusive. This is an observed change, with
 no statistical guarantee. The optimizer never selects a runner-up after
 seeing holdout results. Use fresh families if you tune again.
+
+### Generate and measure interface variants
+
+Store the surface's public operations in a `tool_interface.v1` graph. Each
+operation has a stable `id`, a public `name` and a verified `purpose`. Optional
+`aliases` preserve old invocations, `parent` refers to a discovery group, and
+`alternatives` points to other operations by ID. Wire your CLI, MCP server,
+skill catalog or library adapter to read this graph for names, descriptions and
+discovery. The adapter keeps each ID bound to the same implementation and
+independent task checker in every arm.
+
+```json
+{
+  "schema_version": "tool_interface.v1",
+  "interface": "cli",
+  "operations": [
+    {"id": "feeds", "name": "catalog feeds", "purpose": "Manage feeds"},
+    {"id": "compact", "name": "catalog compact", "purpose": "Collapse consecutive changes", "parent": "feeds"},
+    {"id": "unique", "name": "catalog unique", "purpose": "Remove every duplicate", "parent": "feeds"}
+  ]
+}
+```
+
+Collect a baseline with the graph and the target operation ID. Pass the frozen
+family and control labels used throughout the study.
+
+```bash
+python cli.py tools collect results/pilot --arm guidance:raw --graph interface.json --operation compact --holdout-family heldout-feeds --control-task explain-feed --out base.json
+python cli.py tools variants --suite base.json --graph interface.json --operation compact --patch-path interface.json --out-dir results/interface-variants --json
+```
+
+The generator derives a public name from the verified purpose and retains the old
+name as an alias. It can also clarify the description with observed competitors,
+promote a nested operation and link competing operations to it, or combine the
+edits. It reads first choices from training tasks and omits unchanged or duplicate
+variants. Review the graphs against the product contract before measuring them.
+
+`--patch-path` is the repository-relative path of the graph loaded by the
+interface. The generated patches replace that graph. Each result includes a
+`run_arm` for `repo run --arm` and the exact `recorded_arm` for analysis.
+Run the baseline and chosen patches against the same pinned source, tasks,
+models and budgets. Pass each completed arm and its graph to the batch optimizer.
+
+```bash
+python cli.py tools optimize-batch results/pilot-variants --arm guidance:raw --graph interface.json --operation compact --holdout-family heldout-feeds --control-task explain-feed --candidate-arm "$recorded_arm" "$candidate_graph" --tie-breaker output --check --json
+```
+
+Repeat `--candidate-arm` for each tested variant. Batch optimization collects
+the arms, resolves each variant's current name and aliases to the stable target,
+and applies the same training and holdout rules as `tools optimize`. A CI step
+can run this command directly against a graded batch and use its exit code.
 
 ## Separate the answer from a required action
 

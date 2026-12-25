@@ -9,6 +9,7 @@
     "schema_version": {"const": "tool_study.v1"},
     "protocol": {"$ref": "#/$defs/name"},
     "interface": {"enum": ["cli", "mcp", "library", "skill"]},
+    "operation": {"$ref": "#/$defs/name"},
     "intervention": {"$ref": "#/$defs/name"},
     "variant": {"$ref": "#/$defs/name"},
     "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/row"}}

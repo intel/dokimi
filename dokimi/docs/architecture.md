@@ -431,7 +431,10 @@ artifact with per-arm rollups and baseline deltas;
 
 ## Tool choice
 
-[Interface studies](tool-study.md) use graded trials and tool events to compare CLI, MCP, library and skill variants.
+[Interface studies](tool-study.md) collect graded trials and tool events for CLI, MCP,
+library and skill variants. The interface graph links stable operation IDs to public
+names. The experiment module generates graph patches for repository run arms and
+compares the selected variant on held-out task families.
 
 `dokimi/tool_preference.py` is the tool-preference probe. A group is one user
 request with two tools that do the job equally well, plus distractors; the probe
