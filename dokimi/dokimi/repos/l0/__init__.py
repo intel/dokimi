@@ -123,7 +123,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     ``probe`` checks the ``http(s)`` links of the scanned files (``--online``): it gets their ``(file, line, target)``
     and returns the payload's ``online`` block. It adds no claim and changes no count. None makes no request.
 
-    ``resolved_before`` are the claims a ``--baseline`` report resolved (:func:`.resolved_before.resolved_keys`).
+    ``resolved_before`` are the claims a ``--baseline`` report held (:func:`.resolved_before.resolved_keys`).
 
     ``also`` names more files to scan as guidance, by path rather than glob: a file named so that matches nothing
     is no coverage warning.

@@ -124,7 +124,7 @@ def _place(scan: Scan, path: str, keys: tuple[str, ...]) -> str:
 
 def _judge(scan: Scan, span: str, keys: tuple[str, ...], files: list[str], doubt: str, before: bool) -> tuple[str, str] | None:
     """The verdict on ``files``, less a ``pyproject.toml`` that cannot have the table (``[test]`` beside it is an extra),
-    unless the baseline resolved the span (``before``), so a removed table is not taken for one.
+    unless the baseline held the span (``before``), so a removed table is not taken for one.
 
     ``doubt`` says why a file that lacks the table may not be the one meant: ``unresolved`` then, not ``fail``."""
     files = [f for f in files if before or posixpath.basename(f) != PYPROJECT or keys[0] in _STANDARD or keys[0] in read(scan, f).data]

@@ -503,3 +503,14 @@ def test_a_file_a_link_names_after_a_tab_still_turns_the_line_to_it(tmp_path, ca
     # contract: a line that names a file of requirements, "as a link" too, is about that file
     line = 'Deps of [the list](\trequirements.txt "pins"): `cmake`'
     assert one(capsys, tmp_path, line, **{"requirements.txt": ""}) == {}
+
+
+def test_a_version_that_failed_keeps_a_name_that_reads_as_a_file_under_the_next_baseline(tmp_path, capsys):
+    # contract: "or holds as failed or ignored, neither is a name with no `/` that no file or directory of the tree has"
+    head = '[project]\nname = "toy"\nversion = "0.1"\ndependencies = '
+    repo = Repo(capsys, tmp_path, "Deps: `ruamel.yaml>=0.18`\n", head + '["ruamel.yaml>=0.18"]\n')
+    second = tmp_path / "second.json"
+    code, data = repo.again(head + '["ruamel.yaml>=0.19"]\n', "--baseline", str(repo.base), "--out", str(second))
+    assert (code, deps(data)) == (1, {"ruamel.yaml>=0.18": "fail"})
+    code, data = repo.again(head + "[]\n", "--baseline", str(second))
+    assert deps(data) == {"ruamel.yaml>=0.18": "unresolved"}

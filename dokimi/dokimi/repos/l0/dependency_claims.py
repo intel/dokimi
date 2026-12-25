@@ -92,7 +92,7 @@ def _declared(found: list[Declaration], clauses: tuple[str, ...]) -> Verdict:
 
 
 def _verdict(facts: Facts, name: str, clauses: tuple[str, ...], before: bool) -> Verdict | None:
-    """The verdict of one requirement the text calls a dependency, or ``None`` when it is no claim; ``before``: the baseline resolved it."""
+    """The verdict of one requirement the text calls a dependency, or ``None`` when it is no claim; ``before``: the baseline held it."""
     key = normalize(name)
     if key in ("python", facts.own):
         return None
@@ -108,7 +108,7 @@ def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int, str, Facts,
 
     The word is on the line, or on the opening line of the list item it continues or of an item that one is nested in. The
     nearest of those lines that names a file of requirements must name the root ``pyproject.toml``, else it speaks of another.
-    For a span the baseline resolved, a bare name the tree lacks is no such file: a dropped ``ruamel.yaml`` is a project."""
+    For a span the baseline held, a bare name the tree lacks is no such file: a dropped ``ruamel.yaml`` is a project."""
     lines = cache(lambda: lines_of(scan.text(file)))  # read only for a file with a span that may be a requirement
     on, under, head, named = cache(applied), cache(listed), cache(is_head), cache(files_named)  # once per line
 

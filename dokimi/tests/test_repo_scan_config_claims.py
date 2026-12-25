@@ -294,3 +294,17 @@ def test_a_link_hides_nothing_of_the_prose_before_it(tmp_path, capsys, line):
     # contract: only what a link does not show, its destination and title, is left out of the prose
     got = on_line(capsys, tmp_path, line, **{"g.md": ""})
     assert [row[1] for row in got] == ["unresolved"]
+
+
+@pytest.mark.parametrize("ignore, status", [
+    (None, "fail"), ('[[ignore]]\nkind = "toml_table"\npattern = "*mytool*"\nreason = "x"\n', "unresolved_ignored")])
+def test_a_table_that_failed_or_was_ignored_stays_a_claim_under_the_next_baseline(tmp_path, capsys, ignore, status):
+    # contract: "or holds as failed or ignored"
+    root = write_tree(tmp_path / "r", {"AGENTS.md": "`[mytool]` of `pyproject.toml`\n", "pyproject.toml": PYPROJECT + "[mytool]\n"})
+    first, second = str(tmp_path / "a.json"), str(tmp_path / "b.json")
+    scan(capsys, root, None, "--out", first)
+    write_tree(root, {"pyproject.toml": PYPROJECT})
+    scan(capsys, root, ignore, "--baseline", first, "--out", second)
+    code, doc = scan(capsys, root, None, "--fail-on", "fail", "--baseline", second)
+    assert [r[:2] for r in rows(doc["data"])] == [("[mytool]", status)]
+    assert (code, doc["data"]["baseline"]["fixed"], doc["data"]["baseline"]["new"]) == (0, 0, 0)
