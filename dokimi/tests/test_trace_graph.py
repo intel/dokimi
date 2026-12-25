@@ -327,6 +327,28 @@ def test_policy_step_absent_from_the_baseline_is_not_invented():
     assert "test" not in required(rows, "v0", always=frozenset({"test"})).steps_of("t0")
 
 
+@pytest.mark.parametrize("option", ["--margin", "--must-margin"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_trace_graph_cli_refuses_nonfinite_margins(tmp_path, capsys, option, value):
+    from dokimi.cli import parse_args
+    from dokimi.files import InputError
+
+    (tmp_path / "events.jsonl").write_text('{"kind":"command","text":"pytest"}\n', encoding="utf-8")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"task": task, "arm": arm, "reward": 1, "events": "events.jsonl"}
+        for task in ("a", "b")
+        for arm in ("v0", "v1")
+    ]), encoding="utf-8")
+    args = parse_args([
+        "trace", "graph", "gate", str(manifest), "--baseline", "v0",
+        f"{option}={value}", "--boot", "100", "--json",
+    ])
+    with pytest.raises(InputError, match=f"{option} must be finite"):
+        args.func(args)
+    assert not capsys.readouterr().out
+
+
 def test_a_refused_command_adds_no_step():
     # a PreToolUse hook refused this pytest: it ran nothing, so it is not a test step
     ev = {"kind": "command", "text": "pytest -q", "denied": True}

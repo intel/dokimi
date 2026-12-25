@@ -166,6 +166,9 @@ def _labels(value: str) -> frozenset[str]:
 def cmd_trace_graph_gate(args: argparse.Namespace) -> None:
     from dokimi.gate.trace_gate import DEFAULT_OPTIONAL, gate
 
+    for option, margin in (("--margin", args.margin), ("--must-margin", args.must_margin)):
+        if not math.isfinite(margin):
+            _fail(f"{option} must be finite")
     manifest = Path(args.manifest)
     if not manifest.is_file():
         _fail(f"{args.manifest}: not a file")
