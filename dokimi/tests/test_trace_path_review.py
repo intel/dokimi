@@ -148,6 +148,9 @@ def test_function_definitions_do_not_run_body_commands(text, labels):
     ("printf x >(cat | pytest)", ["test"]),
     ('echo "$(pytest -k "unit|integration")" | make all', ["test", "build"]),
     (r"cat <(printf %s \() | pytest -q", ["test"]),
+    ("echo $(pytest >log)", ["test"]),
+    ("cat <(pytest >log)", ["test"]),
+    ("echo answer >$(printf log)", ["author"]),
 ])
 def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels):
     assert command_labels(text) == labels

@@ -306,7 +306,7 @@ def split_substitutions(text: str, *, procs: bool = True, keep_width: bool = Fal
 
 
 def _substitution_word(width: int, keep_width: bool) -> str:
-    return "q" * width if keep_width else _SUB_WORD
+    return "$" + "q" * (width - 1) if keep_width else _SUB_WORD
 
 
 def command_labels(text: str) -> list[str]:
@@ -320,13 +320,14 @@ def command_labels(text: str) -> list[str]:
     for part in split_script(script):
         stages: list[tuple[str, bool]] = []
         for stage in pipe_stages(part.text):
-            if functions.contains(_outer_mask(stage)):
+            outer, bodies = split_substitutions(stage, keep_width=True)
+            if functions.contains(masked(outer)):
                 stages.append(("", False))
                 continue
-            outer, bodies = split_substitutions(stage)
             for body in bodies:
                 labels.extend(command_labels(body))
-            stages.append((outer, writes_output_file(stage)))
+            normalized, _ = split_substitutions(stage)
+            stages.append((normalized, writes_output_file(outer)))
         labels.extend(pipeline_labels(stages))
     return labels
 
