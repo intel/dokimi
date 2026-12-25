@@ -567,7 +567,7 @@ def _head(word: str, args: list[str]) -> Stage:
     """A program and its words; ``python -I -m pip list`` is the program ``pip``."""
     program = program_name(word)
     if PYTHON.fullmatch(program):
-        run = _python_run(tuple(args))
+        run = python_run(tuple(args))
         if run and run[0] == "-m" and run[1] and PIP.fullmatch(run[1][0]):
             return "pip", run[1][1:]
     return ("pip" if PIP.fullmatch(program) else program), tuple(args)
@@ -596,7 +596,7 @@ def _shell_script(prog: str, args: tuple[str, ...]) -> str | None:
     return None
 
 
-def _python_run(args: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
+def python_run(args: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
     """What a python runs: ``("-c", the code and the words after it)``, ``("-m", the module and the words after it)``,
     or None for a script. Its options are read up to the first word that is not one, as python reads them."""
     i = 0
@@ -755,7 +755,7 @@ def _option_names(word: str, values: frozenset[str] = frozenset()) -> set[str]:
 
 def _calls(args: tuple[str, ...], probe: Probe) -> bool:
     """Whether the code of a ``python -c`` one-liner calls the probe's name; a string that only spells the call is no call."""
-    run = _python_run(args)
+    run = python_run(args)
     if probe.call is None or run is None or run[0] != "-c" or not run[1]:
         return False
     code = run[1][0]

@@ -50,6 +50,20 @@ def without_redirects(part: str) -> str:
     return _outside_quotes(part, _REDIRECT)
 
 
+_FILE_OUTPUT = re.compile(r"(?:\d+|&)?(?:>>|>\||>)(?!&)\s*")
+
+
+def writes_output_file(part: str) -> bool:
+    """Whether a redirect opens an output file other than the literal /dev/null."""
+    scan = masked(part)
+    for redirect in _REDIRECT.finditer(scan):
+        if output := _FILE_OUTPUT.match(redirect.group()):
+            target = part[redirect.start() + output.end():redirect.end()]
+            if target not in {"/dev/null", "'/dev/null'", '"/dev/null"'}:
+                return True
+    return False
+
+
 def may_fail_redirect(part: str) -> bool:
     """Whether ``part`` has a redirect that may fail to open (``</missing``, ``>dir/f``), so its command may not run: any
     but one to ``/dev/null`` or a standard descriptor (:data:`_SAFE_REDIRECT`)."""

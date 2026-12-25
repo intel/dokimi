@@ -51,6 +51,9 @@ def test_cpp_compilers_are_build_commands(text):
     ("printf '%s' answer > answer.md", ["author"]),
     ("printf '%s' answer >>answer.md", ["author"]),
     ("echo answer >/dev/null", []),
+    ("echo answer >| /dev/null", []),
+    ("echo answer >'/dev/null'", []),
+    ("echo answer >/dev/null.log", ["author"]),
     ("echo '>' answer.md", []),
     ("echo answer 2>&1", []),
 ])
@@ -78,6 +81,7 @@ def test_only_real_heredocs_hide_lines(text, labels):
     ("cat input | bash -lc 'make all && pytest -q'", ["build", "test"]),
     ("bash -lc 'echo answer > answer.md' > log", ["author"]),
     ("bash -lc 'pytest -q' >|log", ["test"]),
+    ("pytest | /usr/bin/tee test.log", ["test"]),
     (r"echo \>|pytest", ["test"]),
     (r"echo \||pytest", ["test"]),
 ])
@@ -95,4 +99,22 @@ def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels)
     ("sed -f'script.sed' 'w input'", ["other"]),
 ])
 def test_sed_reads_attached_scripts_as_option_values(text, labels):
+    assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("python -I -m pytest", ["test"]),
+    ("python3.11 -m pytest", ["test"]),
+    ("python3.13 -X dev -m build", ["build"]),
+    ("python3.11 script.py -m pytest", ["run"]),
+    ("python script.py '--help'", ["run"]),
+    ("python --help", ["inspect"]),
+    ("python -m pytest --help", ["inspect"]),
+    ("bash -c 'echo answer' >answer.md", ["author"]),
+    ("bash -c 'echo answer' >/dev/null", []),
+    ("bash -c 'pytest -q' runner", ["test"]),
+    ("timeout 60 bash -c 'pytest -q' >out", ["test"]),
+    ("bash -n -c 'pytest -q'", ["other"]),
+])
+def test_interpreter_options_preserve_the_executed_body(text, labels):
     assert command_labels(text) == labels
