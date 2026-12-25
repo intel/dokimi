@@ -6,6 +6,7 @@
 #1747: a SCREAMING_CASE name or a capital-first word after leading underscores (``_FFT_PRIVATE``, ``_Fft``).
 #2075: an acronym with one word after it (``MKLMemory``), the issue's reproduction.
 #2092: a name with ``*`` wildcards (``time_*``), the issue's reproduction (contract §8, identifier claims).
+#2138: an acronym that holds a digit (``UTF8String``), the issue's reproduction.
 """
 
 from __future__ import annotations
@@ -83,6 +84,25 @@ def test_an_acronym_builtin_is_ok_builtin_and_a_plural_acronym_is_no_claim(tmp_p
     agents = "# AGENTS.md\n\n- `IOError` is raised on the `CPUs`, `URLs`, `APIs`, `TODOs`, `PRs`, `DLLs` and `JSONs`.\n"
     files = {"AGENTS.md": agents, ".github/dokimi/scan.toml": 'identifiers = "fail"\n', "pkg/a.py": "x = 1\n"}
     assert _statuses(_run(tmp_path, files, capsys=capsys)[1]) == {"IOError": "ok_builtin"}
+
+
+def test_an_acronym_class_with_a_digit_is_ok_and_fails_once_renamed(tmp_path, capsys):
+    names = ["UTF8String", "HTTP2Server", "X509Name", "D3DDevice"]
+    files = {"AGENTS.md": "# AGENTS.md\n\n" + "".join(f"- `{n}` is a class.\n" for n in names),
+             ".github/dokimi/scan.toml": 'identifiers = "fail"\n',
+             "pkg/a.py": "".join(f"class {n}:\n    pass\n" for n in names)}
+    exit_code, claims = _run(tmp_path, files, "--fail-on", "fail", capsys=capsys)
+    assert (exit_code, _statuses(claims)) == (0, dict.fromkeys(names, "ok"))
+    renamed = {**files, "pkg/a.py": files["pkg/a.py"].replace("class ", "class My")}
+    exit_code, claims = _run(tmp_path, renamed, "--fail-on", "fail", capsys=capsys)
+    assert (exit_code, _statuses(claims)) == (1, dict.fromkeys(names, "fail"))
+
+
+def test_an_encoding_or_platform_name_with_a_digit_keeps_its_reading(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- `UTF8`, `SHA256`, `X86`, `UTF8s`, `CPUs`, `URLs`, `MP3s` and `H2O`.\n"
+    files = {"AGENTS.md": agents, ".github/dokimi/scan.toml": 'identifiers = "fail"\n', "pkg/a.py": "x = 1\n"}
+    exit_code, claims = _run(tmp_path, files, "--fail-on", "fail", capsys=capsys)
+    assert (exit_code, _statuses(claims)) == (0, {"UTF8": "unresolved", "SHA256": "unresolved"})  # ALL_CAPS
 
 
 BENCH = "class TimeFFT:\n    def setup(self):\n        pass\n\n    def {name}(self):\n        pass\n"

@@ -502,9 +502,9 @@ _OLD_IDENT = re.compile(
     r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z][a-z0-9]*_[a-z0-9_]+$|^_+[a-z][a-z0-9_]*$|^[A-Z]\w*[a-z]\w*[A-Z]\w*$"
 )  # the shapes of identifiers.py as one regex; the snake branches take digits and leading underscores (#1738)
 _REF_IDENT = re.compile(
-    _OLD_IDENT.pattern + r"|^_*[A-Z][A-Z0-9_]{3,}$|^_+[A-Z]\w*[a-z]\w*$" + r"|^[A-Z]{2,}[A-Z][a-z]{2,}[A-Za-z0-9]*$"
+    _OLD_IDENT.pattern + r"|^_*[A-Z][A-Z0-9_]{3,}$|^_+[A-Z]\w*[a-z]\w*$" + r"|^[A-Z][A-Z0-9]+[A-Z][a-z]{2,}[A-Za-z0-9]*$"
 )  # and SCREAMING_CASE or a capital-first word with a lowercase letter after leading underscores (#1747), and an
-# acronym with one word after it (#2075); superlinear on long spans, so used on the short ones of the table only
+# acronym, digits allowed (#2138), with one word after it (#2075); superlinear on long spans, so used on the short ones of the table only
 
 _IDENT_TABLE = [
     ("", False),
@@ -617,6 +617,25 @@ _IDENT_TABLE = [
     ("ABCdeé", False),
     ("ABCde!", False),
     ("ÀBCde", False),
+    # #2138: the acronym may hold digits after its first capital; it still ends at the capital that starts the word
+    ("UTF8String", True),
+    ("HTTP2Server", True),
+    ("X509Name", True),
+    ("D3DDevice", True),
+    ("A4Paper", True),
+    ("A1Bcd\n", True),
+    ("A4Pa_x", False),
+    ("4APaper", False),
+    ("A٣Paper", False),
+    ("UTF8string", False),
+    ("A1bcd", False),
+    ("B2Bs", False),
+    ("UTF8s", False),
+    ("MP3s", False),
+    ("H2O", False),
+    ("X86", False),
+    ("UTF8", True),  # SCREAMING_CASE: a capital and three or more capitals or digits
+    ("SHA256", True),
 ]
 
 
@@ -631,10 +650,12 @@ def test_identifier_random_spans_match_old_regex() -> None:
     spans = _random_texts(pieces, 999, longest=10) + _random_texts(["A", "a", "b", "C", "é", "É", "_", "1"], 9990, longest=8)
     spans += ["_" + s for s in _random_texts(["_", "A", "B", "a", "1", "é", "!"], 1747, longest=7)]
     acronyms = ["AB" + s for s in _random_texts(["C", "Cab", "ab", "a", "b", "1", "_", "é", "!"], 2075, longest=7)]
-    spans += acronyms
+    digits = ["A1" + s for s in _random_texts(["C", "Cab", "ab", "a", "2", "_", "é", "!"], 2138, longest=5)]
+    spans += acronyms + digits
     matched = [bool(_REF_IDENT.match(s)) for s in spans]
     assert sum(matched) > CASES // 10
     assert sum(1 for s in acronyms if _REF_IDENT.match(s) and not _OLD_IDENT.match(s)) > CASES // 50
+    assert sum(1 for s in digits if _REF_IDENT.match(s) and not _OLD_IDENT.match(s)) > CASES // 50
     assert sum(1 for s in spans if _REF_IDENT.match(s) and not _OLD_IDENT.match(s)) > CASES // 50
     assert sum(1 for s in spans if _OLD_IDENT.match(s) and not re.match(r"^[A-Z]\w*[a-z]\w*[A-Z]\w*$", s)) > CASES // 50
     assert sum(1 for s in spans if re.match(r"^[A-Z]\w*[a-z]\w*[A-Z]\w*$", s)) > CASES // 50
@@ -656,9 +677,11 @@ def test_identifier_random_spans_match_old_regex() -> None:
     lambda k: "_" * k + "A" + "a" * k + "!",
     lambda k: "ABC" + "a" * k + "!",  # the issue's regex took 0.64 s at k = 8000 on Python 3.13 (#2075)
     lambda k: "ABC" + "aa" + "aB1" * k + "!",
+    lambda k: "A" + "1" * k + "!",
+    lambda k: "A1" * k + "!",
 ], ids=["camel", "lower-run", "alternating", "capitals", "scope", "snake-repeat", "snake",
         "snake-digits-repeat", "leading-underscores", "snake-digits", "underscores-capital",
-        "underscores-word", "acronym-word", "acronym-word-rest"])
+        "underscores-word", "acronym-word", "acronym-word-rest", "acronym-digits", "acronym-digits-repeat"])
 def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is False
@@ -671,7 +694,8 @@ def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-d
     lambda k: "A" * k + "a" * k + "A",
     lambda k: "_" * k + "A" + "a" * k,
     lambda k: "ABC" + "a" * k,
-], ids=["camel", "camel-line-end", "capitals-first", "underscores-word", "acronym-word"])
+    lambda k: "A1" * k + "Baa",
+], ids=["camel", "camel-line-end", "capitals-first", "underscores-word", "acronym-word", "acronym-digits"])
 def test_identifier_check_is_linear_when_the_span_is_a_name(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is True
@@ -726,6 +750,7 @@ def test_wildcard_match_random_words_match_the_regex() -> None:
     ("time_* x", False), ("std::*", False), ("time_fft", False), ("", False),
     ("get_*_name", True), ("batch_size*num_gpus", False), ("MAX_SIZE*2", False), ("get*Name", False),  # a product
     ("ns*::Foo", True), ("a*b_c", False),
+    ("HTTP2*", True), ("X86*", True), ("UTF8Str*", True), ("*8String", True), ("H2*", False), ("*8string", False),  # #2138
 ])
 def test_a_wildcard_name_is_an_identifier_shape_with_a_word_character_beside_each_star(span: str, named: bool) -> None:
     assert _is_wildcard_name(span) is named
