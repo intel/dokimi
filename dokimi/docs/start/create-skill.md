@@ -59,7 +59,7 @@ For automation, add `--json` to the init command. The response lists file paths 
 
 From inside the workspace, use `dokimi skill status parcelbridge --root .` at any point. With `--json`, read `data.stage`, `data.blockers`, `data.next_step`, the artifact paths and any suggested commands. A successful status request can report unfinished work. It checks for unanswered questions, a recorded owner confirmation, draft text, import problems and stale questions. It recognizes saved evidence at the example pilot paths. It cannot verify a human decision, source quality, leak review or which revision produced an existing report. Before importing or piloting, add `--readiness` to check `SKILL.md`, `evals.json` and `brief.md` for [local blockers](../features/skills.md#check-a-product-skill-before-paid-evaluation); it exits 1 when it finds any.
 
-Give the agent both the workspace and the path to the Dokimi checkout. The [product skill intake](../../data/skills/dokimi-design-evals/references/product-skill-intake.md) includes follow-up questions and an export recipe. Use this handoff after a pause.
+Give the agent both the workspace and the path to the Dokimi checkout. The [product skill intake](../../data/skills/design-agent-evals/references/product-skill-intake.md) includes follow-up questions and an export recipe. Use this handoff after a pause.
 
 > Read AUTHORING.md and brief.md. Check skill status and continue from the first unresolved step. Inspect only the sources I authorized. Ask one question at a time about gaps. Have me confirm the scope, checks and permissions. Reserve independent cases with a reviewer. Draft the skill and development cases. Show me the import, leakage review, planned requests and estimated cost. Wait for approval of the data, models and budget before execution.
 
@@ -85,7 +85,7 @@ Record enough information in `brief.md` for another person to verify the rule. F
 | S2 · merchant support interview | A tracking read falls outside purchase recovery (case 3). | Record the sanitized request and the owner’s confirmation. |
 | Gap · original key lost | No verified procedure yet. | Ask the API owner for recovery instructions. Leave this case out of the supported workflow and report the gap. |
 
-In the source register, assign an ID to each authority, including interviews. In the needs table link each case using entries such as `S1 / Recover a ParcelBridge label purchase`, `eval 1` and `dev`. Use `dev / boundary` for the exception, `dev / negative control` for the nearby task and `holdout` for coverage reserved by a reviewer. Keep all private scenario details with the reviewer. The [worked brief](../../data/skills/dokimi-design-evals/references/product-skill-example.md) shows the full tables.
+In the source register, assign an ID to each authority, including interviews. In the needs table link each case using entries such as `S1 / Recover a ParcelBridge label purchase`, `eval 1` and `dev`. Use `dev / boundary` for the exception, `dev / negative control` for the nearby task and `holdout` for coverage reserved by a reviewer. Keep all private scenario details with the reviewer. The [worked brief](../../data/skills/design-agent-evals/references/product-skill-example.md) shows the full tables.
 
 Read the decisions back to the owner. Leave `Owner-confirmed scope and date` blank until approval. Record the confirmed scope and date there, keeping pending or declined decisions in the open decisions table. Ask which failures would block a release and agree on a measurable result before drafting. If you only have docs, mark any inferred user needs as hypotheses and ask for a real request to confirm them.
 
@@ -136,11 +136,11 @@ In this comparison, Dokimi imports each prompt as a question. Each expectation b
 
 ### Optional export from reviewed notes
 
-You can write `evals.json` directly as above. If you interviewed the expert in a separate session and kept [reviewed scenario notes](../../data/skills/dokimi-design-evals/references/product-skill-example.md), export them from the checkout’s `dokimi/` project directory using the activated Python environment. Set `workspace` to the absolute workspace path.
+You can write `evals.json` directly as above. If you interviewed the expert in a separate session and kept [reviewed scenario notes](../../data/skills/design-agent-evals/references/product-skill-example.md), export them from the checkout’s `dokimi/` project directory using the activated Python environment. Set `workspace` to the absolute workspace path.
 
 ```bash
 workspace=/path/to/parcelbridge-workspace
-python data/skills/dokimi-design-evals/scripts/export_answer_cases.py "$workspace/scenarios.md" --skill-name parcelbridge --out "$workspace/reviewed.json"
+python data/skills/design-agent-evals/scripts/export_answer_cases.py "$workspace/scenarios.md" --skill-name parcelbridge --out "$workspace/reviewed.json"
 ```
 
 Inspect the exported prompts and checks. Replace the empty starter `evals.json` with the reviewed export. If you already wrote cases, reconcile the two sets and preserve their IDs. Return to the workspace.
@@ -206,7 +206,7 @@ workspace=/path/to/parcelbridge-workspace
 python -m scripts.compare_skill_pilots "$workspace/results/pilot" "$workspace/results/revised"
 ```
 
-Compare revisions under the same skill name. The helper rejects a name mismatch. Review any baseline drift alongside the candidate changes. The [iteration and delivery guide](../../data/skills/dokimi-design-evals/references/skill-iteration.md) walks through regressions, a fresh holdout, installation and [testing discovery](../features/discovery.md) in a clean agent session. Injection alone measures the value of supplied text.
+Compare revisions under the same skill name. The helper rejects a name mismatch. Review any baseline drift alongside the candidate changes. The [iteration and delivery guide](../../data/skills/design-agent-evals/references/skill-iteration.md) walks through regressions, a fresh holdout, installation and [testing discovery](../features/discovery.md) in a clean agent session. Injection alone measures the value of supplied text.
 
 ### Retest a reviewed change
 

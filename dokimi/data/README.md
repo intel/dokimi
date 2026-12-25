@@ -15,14 +15,18 @@ write to the git-ignored `results/`, `reports/`, and the default scratch dirs
 > content*, while `dokimi/skills/` is the *loader code* for it. The same holds
 > for `data/agent_profiles`.
 
+Install one version of a skill per agent profile. Existing installs and experiments can keep using the original directories (`dokimi-design-evals`, `dokimi-fix-opportunities`, `dokimi-hermes-dream`, and `fastcontext`). For a new Claude Code or Codex profile, choose one task by name, for example
+`npx skills add https://github.com/intel/dokimi/tree/main/dokimi/data/skills/trace-code-path --skill trace-code-path`. For Hermes, see the install command below.
+
 ## Layout
 
 | Path | What it is | Produced by / consumed by |
 | --- | --- | --- |
+| [skills/trace-code-path/](skills/trace-code-path/SKILL.md) | Find the files, symbols and line ranges behind a behavior before making an edit | Code exploration in an agent profile |
 | `skills/fastcontext/SKILL.md` | A product-neutral "explore before you act" skill, used by the explore track and as the skill fixture in examples | `skill:`/`skill-agent:` treatment arms |
-| `skills/dokimi-design-evals/` | A committed skill about dokimi itself: how to design and self-test evals with its commands (`SKILL.md` plus `references/`). It is not product content. | `skill:` arms; `tests/test_bundled_skills.py` checks its loading, links and the commands it names |
-| `skills/dokimi-fix-opportunities/SKILL.md` | A skill about dokimi itself: pull the top `act_now` items of `report opportunities --format json` into a coding agent, apply each `execution_prompt`, re-check and report before/after by `source_key` | `skill:` arms; `tests/test_bundled_skills.py` |
-| [skills/dokimi-hermes-dream/](skills/dokimi-hermes-dream/SKILL.md) | On-demand Dokimi Dream proposals for Hermes profile or wiki memory | Install with [Hermes Skills Hub](../docs/memory.md). The helper requires POSIX, Python 3.11+ and the Dokimi CLI on PATH. |
+| `skills/design-agent-evals/` | A committed skill about dokimi itself: how to design and self-test evals with its commands (`SKILL.md` plus `references/`). It is not product content. | `skill:` arms; `tests/test_bundled_skills.py` checks its loading, links and the commands it names |
+| `skills/resolve-guidance-findings/SKILL.md` | A skill about dokimi itself: pull the top `act_now` items of `report opportunities --format json` into a coding agent, apply each `execution_prompt`, re-check and report before/after by `source_key` | `skill:` arms; `tests/test_bundled_skills.py` |
+| [skills/hermes-memory-review/](skills/hermes-memory-review/SKILL.md) | On-demand Dokimi Dream proposals for Hermes profile or wiki memory | Install with [Hermes Skills Hub](../docs/memory.md). The helper requires POSIX, Python 3.11+ and the Dokimi CLI on PATH. |
 | `agent_profiles/concise_expert.md` | An answer-style persona (terse, code-first) | `profile:` treatment arm |
 | `agent_profiles/generic-expert.md` | Negative control: an expert framing that names no product, to pair with a product persona | `profile:` treatment arm |
 | `explore_tasks/<name>.yaml` | Localization tasks over this repository's own code, with known-good references | `cli.py explore run` |

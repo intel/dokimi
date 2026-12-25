@@ -18,7 +18,7 @@ from dokimi.eval.checklist import ASK_COVERED
 from dokimi.llm import prompt_text
 from scripts import compare_skill_pilots
 
-BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/dokimi-design-evals"
+BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/design-agent-evals"
 NAME = "dokimi-answer-import"
 ANSWERS = {
     "Intended users and recurring task": "Reuse skill-creator cases in Dokimi for a baseline comparison.",

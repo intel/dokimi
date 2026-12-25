@@ -17,7 +17,7 @@ import pytest
 from dokimi.cli import main as dokimi_cli
 
 PROJECT = Path(__file__).resolve().parents[1]
-BUNDLE = PROJECT / "data" / "skills" / "dokimi-hermes-dream"
+BUNDLE = PROJECT / "data" / "skills" / "hermes-memory-review"
 
 
 @pytest.fixture

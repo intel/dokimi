@@ -388,10 +388,10 @@ price estimate exceeds the configured cap or is unavailable.
 Install the on-demand Dream skill with Hermes Skills Hub:
 
 ```bash
-hermes skills install intel/dokimi/dokimi/data/skills/dokimi-hermes-dream
+hermes skills install intel/dokimi/dokimi/data/skills/hermes-memory-review
 ```
 
-The hub installs the helper alongside the instructions. On Linux or macOS, install the Dokimi CLI in an active Python 3.11+ environment with `python -m pip install dokimi==0.3.0`. With that environment on PATH, use the skill to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki. [Skill source](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/dokimi-hermes-dream)
+The hub installs the helper alongside the instructions. On Linux or macOS, install the Dokimi CLI in an active Python 3.11+ environment with `python -m pip install dokimi==0.3.0`. With that environment on PATH, use the skill to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki. [Skill source](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/hermes-memory-review)
 
 ## Review an OpenClaw daily note
 

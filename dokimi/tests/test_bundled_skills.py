@@ -42,7 +42,22 @@ def _broken_links(skill_dir: Path, root: Path = SKILLS) -> list[str]:
 
 
 def test_the_bundle_is_not_empty():
-    assert {d.name for d in BUNDLED} >= {"fastcontext", "dokimi-design-evals", "dokimi-fix-opportunities"}
+    assert {d.name for d in BUNDLED} >= {
+        "fastcontext", "design-agent-evals", "resolve-guidance-findings", "hermes-memory-review", "trace-code-path",
+    }
+
+
+@pytest.mark.parametrize(("previous", "current"), [
+    ("dokimi-design-evals", "design-agent-evals"),
+    ("dokimi-hermes-dream", "hermes-memory-review"),
+])
+def test_previous_direct_installs_ship_the_same_helpers(previous, current):
+    # Hub clients fetch a directory in isolation, so both IDs need actual files.
+    def scripts(slug):
+        return {p.name: p.read_bytes() for p in (SKILLS / slug / "scripts").glob("*.py") if not p.is_symlink()}
+
+    assert scripts(current)
+    assert scripts(previous) == scripts(current)
 
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
@@ -107,7 +122,7 @@ def _harness_names(skill_dir: Path) -> list[str]:
 
 
 def test_the_harness_name_check_reads_the_skills_commands():
-    assert "docker-oracle" in _harness_names(SKILLS / "dokimi-design-evals")
+    assert "docker-oracle" in _harness_names(SKILLS / "design-agent-evals")
 
 
 @pytest.mark.parametrize("text, names", [

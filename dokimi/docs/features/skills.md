@@ -72,7 +72,7 @@ Compare shortening candidates on tokens, knowledge retention, relevance/novelty-
 
 ## Propose edits from failed training answers
 
-The bundled `dokimi-fix-opportunities` workflow can use SkillOpt or GEPA to draft a skill fix. The default mode of `dokimi skill propose` runs one SkillOpt error-analysis batch and writes a draft bundle, a unified diff and a report with the selected question IDs. Every mode retains the seed's frontmatter and regular resource files. Run `dokimi content shorten` alongside it when you also want deletion candidates informed by knowledge retention.
+The bundled `resolve-guidance-findings` workflow can use SkillOpt or GEPA to draft a skill fix. The default mode of `dokimi skill propose` runs one SkillOpt error-analysis batch and writes a draft bundle, a unified diff and a report with the selected question IDs. Every mode retains the seed's frontmatter and regular resource files. Run `dokimi content shorten` alongside it when you also want deletion candidates informed by knowledge retention.
 
 Install the tested [SkillOpt revision](https://github.com/microsoft/SkillOpt/tree/1729976294d07511131d391063da5fce22353d60) in a separate Python environment. Dokimi checks the installed version string (`0.2.0`).
 
