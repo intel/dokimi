@@ -142,7 +142,7 @@
           "line": {"type": "integer", "minimum": 0},
           "status": {"type": "string", "pattern": "^(ok|unresolved|fail)(_[A-Za-z0-9_]+)?$"},
           "source": {"enum": ["framework", "repository"]},
-          "kind": {"description": "Claim kind, such as link, path, identifier, bazel_label or make_target."},
+          "kind": {"description": "Claim kind, such as link, path, identifier, toml_table, dependency, bazel_label or make_target."},
           "claim": {"description": "The text the guidance claims; a repository claim keeps whatever its static output wrote."},
           "why": {},
           "ctx": {},

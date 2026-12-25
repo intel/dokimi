@@ -140,6 +140,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     from dokimi.commands.repo_online import probe_links
     from dokimi.repos.l0.config import apply_baseline
     from dokimi.repos.l0.fragments import fragment_dirs, fragment_note
+    from dokimi.repos.l0.resolved_before import resolved_keys
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
     from dokimi.repos.l0.typecheck import TypecheckError
@@ -157,7 +158,8 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
 
     def scan() -> dict:
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
-                            manifest_files=manifest_files, probe=probe_links if args.online else None)
+                            manifest_files=manifest_files, probe=probe_links if args.online else None,
+                            resolved_before=resolved_keys(base))
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
             apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree), held_dirs=tree_dirs(tree),
                            fragment=fragment_note(fragment_dirs(tree)))

@@ -28,6 +28,7 @@ from .config import apply_config, load_config
 from .core import Claim, Scan
 from .external_links import Probe, external_links
 from .fragments import fragment_dirs, is_fragment
+from .resolved_before import KEY as RESOLVED_BEFORE
 from .typecheck import Check, check_fences
 from .unscanned import SETTINGS_KEY, acknowledged_block, acknowledging, described
 
@@ -115,11 +116,14 @@ def _link_target(tree: RepoTree, path: str) -> tuple[str, ...]:
 def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | None = None,
               typecheck: Check | None = None, also: tuple[str, ...] = (),
               not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] | None = None,
-              probe: Probe | None = None) -> dict[str, Any]:
+              probe: Probe | None = None,
+              resolved_before: frozenset[tuple[str, str, str]] = frozenset()) -> dict[str, Any]:
     """The ``repo_readiness.v1`` payload (without ``schema_version``) for ``tree``.
 
     ``probe`` checks the ``http(s)`` links of the scanned files (``--online``): it gets their ``(file, line, target)``
     and returns the payload's ``online`` block. It adds no claim and changes no count. None makes no request.
+
+    ``resolved_before`` are the claims a ``--baseline`` report held (:func:`.resolved_before.resolved_keys`).
 
     ``also`` names more files to scan as guidance, by path rather than glob: a file named so that matches nothing
     is no coverage warning.
@@ -141,6 +145,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
                 guidance_globs=manifest.guidance_globs,
                 manifest_paths=manifest_files)
+    scan.cached(RESOLVED_BEFORE, lambda: resolved_before)
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
