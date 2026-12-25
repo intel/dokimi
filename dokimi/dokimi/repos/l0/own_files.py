@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from ...artifacts import SCHEMA_VERSIONS
@@ -50,17 +50,19 @@ def _word_pattern(text: str) -> str:
 @dataclass
 class CorpusWords:
     """The words of the corpus: ``every`` one, and for each word only comments hold the ``(file, line)`` of the first
-    such comment (#1863); and the ``namespaces`` (scopes: namespaces, types, Rust modules) its code declares (#2106)."""
+    such comment (#1863); the ``namespaces`` (scopes: namespaces, types, Rust modules) its code declares (#2106); and for each
+    word of the code, comments left out, the files that hold it (``holders``), in the order they were read (#2133)."""
 
     every: set[str]
     in_comment: dict[str, tuple[str, int]]
     namespaces: frozenset[str]
+    holders: dict[str, Sequence[str]]
 
 
 def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
     """The words of the ``(path, text)`` files for the identifier check, read a file at a time; a scan report has none.
     A comment is read by the file's suffix (:func:`comments.split`), and declares no namespace."""
-    code: set[str] = set()
+    holders: dict[str, Sequence[str]] = {}
     placed: dict[str, tuple[str, int]] = {}
     spaces: set[str] = set()
     for path, text in files:
@@ -68,9 +70,20 @@ def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
             continue
         pattern = _word_pattern(text)
         rest, notes = comments.split(path, text)
-        code.update(re.findall(pattern, rest))
+        _hold(holders, path, set(re.findall(pattern, rest)))
         spaces.update(namespaces.declared(path, rest))
         for line, note in notes:
             for word in re.findall(pattern, note):
                 placed.setdefault(word, (path, line))
-    return CorpusWords(code | placed.keys(), {w: at for w, at in placed.items() if w not in code}, frozenset(spaces))
+    return CorpusWords(holders.keys() | placed.keys(), {w: at for w, at in placed.items() if w not in holders}, frozenset(spaces), holders)
+
+
+def _hold(holders: dict[str, Sequence[str]], path: str, words: set[str]) -> None:
+    """Add ``path`` to the files of each of ``words``. Most words have one file: they share one tuple, and only a second file makes a list."""
+    alone = (path,)
+    for word in words:
+        held = holders.setdefault(word, alone)
+        if isinstance(held, list):
+            held.append(path)
+        elif held is not alone:
+            holders[word] = [*held, path]
