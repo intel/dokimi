@@ -29,6 +29,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
+from dokimi.repos.shell_redirects import without_redirects
 from dokimi.repos.shell_split import close_of, split_script
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
@@ -50,7 +51,7 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
                            r"\s+(?:-\S+\s+)*(?:install|add|sync|env\s+create)\b")),
     ("test", re.compile(r"\b(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|go\s+test|cargo\s+test"
                         r"|bazel\s+test|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|mvn\s+test|gradle\s+test"
-                        r"|make\s+(?:(?:-[CfIjoW]\s*\S+|-\S+)\s+)*(?:check|test)|python3?\s+-m\s+(?:pytest|unittest))\b")),
+                        r"|python3?\s+-m\s+(?:pytest|unittest))\b")),
     ("build", re.compile(r"\b(?:make|cmake|ninja|bazel\s+build|go\s+build|cargo\s+build|mvn|gradle|tsc|gcc|g\+\+"
                          r"|clang\+*|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)\b")),
     ("run", re.compile(r"(?:^|\s)(?:python3?|node|java|ruby|perl)\s|(?:^|\s)(?:bash|sh)\s+[^-\s]|(?:^|\s)\./\S")),
@@ -130,6 +131,34 @@ def sed_writes(command: str) -> bool:
     return inplace or any(SED_W_CMD.search(s) for s in scripts)
 
 
+_MAKE_VALUE_OPTIONS = frozenset({
+    "--directory", "--file", "--makefile", "--include-dir", "--old-file", "--assume-old",
+    "--new-file", "--assume-new", "--what-if", "--eval",
+})
+_MAKE_TEST_GOALS = frozenset({"check", "test"})
+
+
+def _make_runs_tests(args: list[str]) -> bool:
+    """Recognize explicit goals without backtracking over option operands."""
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            return any(goal in _MAKE_TEST_GOALS for goal in words)
+        if word in _MAKE_TEST_GOALS:
+            return True
+        if word in _MAKE_VALUE_OPTIONS:
+            next(words, None)
+        elif word.startswith("-") and not word.startswith("--"):
+            for i, option in enumerate(word[1:], 2):
+                if option in "CfIoWE":
+                    if len(word) == i:
+                        next(words, None)
+                    break
+                if option in "jlO":
+                    break  # a separate optional value is never a test goal
+    return False
+
+
 def phase_of(part: str) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
     text = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
@@ -151,6 +180,12 @@ def phase_of(part: str) -> str | None:
     if words[0] in INSPECT_HEADS:  # it names a tool and does not run it
         return "author" if REDIRECT.search(scan) else "inspect"  # a write after it is still an author step
     for label, pattern in PHASES:
+        if label == "test" and words[0].rsplit("/", 1)[-1] == "make":
+            try:
+                if _make_runs_tests(shlex.split(without_redirects(head))[1:]):
+                    return "test"
+            except ValueError:
+                pass  # an unbalanced quote makes the goals unknown
         if pattern.search(scan):
             return label
     return "other"
