@@ -64,13 +64,13 @@ def matches(scan: Scan, rx: re.Pattern[str], is_dir: bool, pre: str = "") -> lis
 
 
 def anywhere(scan: Scan, rel: str) -> list[str]:
-    """Every tree path the glob ``rel`` names below any directory (a ``rel`` with no ``/``: by its name alone), where ``--baseline`` looks for a moved file."""
+    """Every tree path the glob ``rel`` names below any directory (a ``rel`` with no ``/``: by its name alone), where ``--baseline`` looks for a moved file.
+
+    Only the directories (or links to one) if ``rel`` ends in ``/``, as in :func:`matches`."""
     pat = posixpath.normpath(rel)
-    if "/" in pat:
-        rx = glob_regex("**/" + pat)
-        return [x for x in scan._every() if rx.match(x)]
-    rx = glob_regex(pat)
-    return [x for x in scan._every() if rx.match(posixpath.basename(x))]
+    deep = "/" in pat
+    rx = glob_regex("**/" + pat if deep else pat)
+    return [x for x in scan._every() if rx.match(x if deep else posixpath.basename(x)) and (not rel.endswith("/") or scan._is_dir(x))]
 
 
 def verdict(scan: Scan, bases: list[str], rel: str, file: str, near: tuple[str, ...]) -> tuple[str, str]:

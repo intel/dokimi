@@ -222,6 +222,16 @@ def test_a_moved_guess_is_found_though_the_glob_now_matches_in_a_directory_it_re
     assert repo.claim(claim)["status"] == "ok"
 
 
+@pytest.mark.parametrize(("claim", "gone", "new", "closer"), [
+    ("m*/", "a/m1/x", "z/m1", "b/m9/x"),
+    ("src/m*/", "a/src/m1/x", "z/src/m1", "b/src/m9/x"),
+], ids=["bare", "suffix"])
+def test_a_directory_glob_is_not_satisfied_by_a_file_named_like_the_gone_directory(tmp_path, capsys, claim, gone, new, closer):
+    repo = Repo(tmp_path, capsys, {"b/AGENTS.md": f"See `{claim}`.\n", gone: ""})
+    assert repo.change([gone], [new, closer])[0] == 1
+    assert repo.claim(claim)["status"] == "fail_regressed"
+
+
 def test_a_suffix_glob_whose_nearest_file_was_deleted_fails_though_a_farther_match_has_its_name(tmp_path, capsys):
     repo = Repo(tmp_path, capsys, {"b/AGENTS.md": "See `src/k*.hpp`.\n", "a/x/src/k.hpp": "", "b/y/src/k.hpp": ""})
     assert repo.claim("src/k*.hpp").get("matches") == ["b/y/src/k.hpp"]
