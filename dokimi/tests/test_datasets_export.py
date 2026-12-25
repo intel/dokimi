@@ -354,6 +354,98 @@ def test_export_parquet(tmp_path):
     assert primary.exists()
 
 
+@pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
+@pytest.mark.parametrize("fmt", ["parquet", "hf"])
+@pytest.mark.parametrize("categories", [(None, "usage", None), ("usage", None, "setup")])
+def test_export_sparse_question_columns(tmp_path, fmt, categories):
+    """#2330: docs/architecture.md:522-524 exports must retain fields listed on the card."""
+    from datasets import load_from_disk
+    from pyarrow.parquet import read_table
+
+    questions = [{"id": f"q{i}", "text": "x"} for i in range(len(categories))]
+    for question, category in zip(questions, categories, strict=True):
+        if category is not None:
+            question["category"] = category
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps({"schema_version": "questions.v1", "questions": questions}))
+    out = tmp_path / "out"
+    path = export_artifact("questions", src, out, fmt=fmt)
+    rows = read_table(path).to_pylist() if fmt == "parquet" else list(load_from_disk(str(path)))
+
+    assert "- `category`" in (out / "README.md").read_text()
+    assert [(row["id"], row["category"]) for row in rows] == [
+        (question["id"], question.get("category")) for question in questions
+    ]
+
+
+def _mixed_source_ref_questions() -> dict:
+    """A valid questions.v2 set whose later-only ``source_ref`` mixes JSON scalar types."""
+    return {
+        "schema_version": "questions.v2",
+        "questions": [
+            {"id": "q1", "question": "one"},
+            {"id": "q2", "question": "two", "source_ref": 42},
+            {"id": "q3", "question": "three", "source_ref": "section-three"},
+        ],
+    }
+
+
+def test_export_jsonl_keeps_mixed_later_only_source_ref(tmp_path):
+    """JSONL keeps original JSON types when a later-only extension field mixes scalars."""
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps(_mixed_source_ref_questions()))
+    primary = export_artifact("questions", src, tmp_path / "out", fmt="jsonl")
+    rows = [json.loads(line) for line in primary.read_text(encoding="utf-8").splitlines()]
+
+    assert "source_ref" not in rows[0]
+    assert rows[1]["source_ref"] == 42
+    assert rows[2]["source_ref"] == "section-three"
+
+
+@pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
+@pytest.mark.parametrize("fmt", ["parquet", "hf"])
+def test_export_mixed_later_only_source_ref(tmp_path, fmt):
+    """#2330: mixed later-only scalars must export; incompatible values are JSON strings."""
+    from datasets import load_from_disk
+    from pyarrow.parquet import read_table
+
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps(_mixed_source_ref_questions()))
+    out = tmp_path / "out"
+    path = export_artifact("questions", src, out, fmt=fmt)
+    rows = read_table(path).to_pylist() if fmt == "parquet" else list(load_from_disk(str(path)))
+
+    assert "- `source_ref`" in (out / "README.md").read_text()
+    assert [row["id"] for row in rows] == ["q1", "q2", "q3"]
+    # Documented representation: json.dumps of each non-null value, None for the missing first row.
+    assert [row["source_ref"] for row in rows] == [
+        None,
+        json.dumps(42, ensure_ascii=False),
+        json.dumps("section-three", ensure_ascii=False),
+    ]
+
+
+@pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
+@pytest.mark.parametrize("fmt", ["parquet", "hf"])
+def test_export_keeps_compatible_numeric_column_typed(tmp_path, fmt):
+    """``int`` mixed with ``float`` stays numeric: Arrow represents that combination as float."""
+    from datasets import load_from_disk
+    from pyarrow.parquet import read_table
+
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps({
+        "schema_version": "questions.v2",
+        "questions": [
+            {"id": "q1", "question": "one", "weight": 1},
+            {"id": "q2", "question": "two", "weight": 1.5},
+        ],
+    }))
+    path = export_artifact("questions", src, tmp_path / "out", fmt=fmt)
+    rows = read_table(path).to_pylist() if fmt == "parquet" else list(load_from_disk(str(path)))
+
+    assert [row["weight"] for row in rows] == [1.0, 1.5]
+
+
 def test_flatten_task_runs_lifts_metrics_to_columns():
     data = {
         "schema_version": "task_runs.v1",

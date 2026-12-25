@@ -112,12 +112,43 @@ def to_jsonl(rows: list[dict], path: Path) -> None:
     write_chunks_atomic(path, (json_utf8_bytes(json.dumps(row, ensure_ascii=False) + "\n") for row in rows))
 
 
+def _scalar_kind(value: object) -> type:
+    """Arrow kind of a scalar. ``bool`` is not an ``int`` (``isinstance(True, int)``)."""
+    if isinstance(value, bool):
+        return bool
+    if isinstance(value, int):
+        return int
+    if isinstance(value, float):
+        return float
+    return type(value)
+
+
+def _arrow_compatible(values: list) -> bool:
+    """True when Arrow can type the non-null values, including ``int`` mixed with ``float``."""
+    kinds = {_scalar_kind(value) for value in values if value is not None}
+    return len(kinds) <= 1 or kinds <= {int, float}
+
+
+def _column_values(values: list) -> list:
+    """Keep an Arrow-compatible column typed; JSON-encode mixed incompatible scalars."""
+    if _arrow_compatible(values):
+        return values
+    # Mixed scalars become JSON strings so Parquet/HF writers do not raise ArrowInvalid.
+    return [None if value is None else json.dumps(value, ensure_ascii=False) for value in values]
+
+
+def _columns(rows: list[dict]) -> dict[str, list]:
+    # Dataset.from_list infers columns from only the first row. Keep first-seen order.
+    names = dict.fromkeys(key for row in rows for key in row)
+    return {name: _column_values([row.get(name) for row in rows]) for name in names}
+
+
 def to_parquet(rows: list[dict], path: Path) -> None:
     from datasets import Dataset
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    Dataset.from_list(rows).to_parquet(str(path))
+    Dataset.from_dict(_columns(rows)).to_parquet(str(path))
 
 
 def to_hf(rows: list[dict], out_dir: Path) -> None:
@@ -125,7 +156,7 @@ def to_hf(rows: list[dict], out_dir: Path) -> None:
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    Dataset.from_list(rows).save_to_disk(str(out_dir))
+    Dataset.from_dict(_columns(rows)).save_to_disk(str(out_dir))
 
 
 def dataset_card(kind: str, source: Path, n_rows: int, columns: list[str], *,
