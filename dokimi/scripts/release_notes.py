@@ -98,14 +98,25 @@ def parse(markdown: str) -> Section:
                    lead_text)
 
 
+def fragment_entries(text: str) -> dict[str, list[str]]:
+    """The entries per category of a fragment, without comments; a bullet that holds only a comment is none.
+
+    ``text`` is parsed as written: with a comment gone first, what follows it on its line reads as a fence or a bullet.
+    """
+    found: dict[str, list[str]] = {}
+    for heading, entries in parse(text).categories.items():
+        shown = (uncommented(entry).strip() for entry in entries)
+        found.setdefault(uncommented(heading).strip(), []).extend(e for e in shown if e not in ("", "-", "*"))
+    return found
+
+
 def fragment_categories(directory: Path) -> dict[str, int]:
     """Entries per category over the fragments in ``directory`` (``README.md`` and templates excluded)."""
     counts: dict[str, int] = {}
     for path in sorted(directory.glob("*.md")):
         if path.name == "README.md":
             continue
-        text = uncommented(path.read_text(encoding="utf-8"))
-        for name, entries in parse(text).categories.items():
+        for name, entries in fragment_entries(path.read_text(encoding="utf-8")).items():
             counts[name] = counts.get(name, 0) + len(entries)
     return counts
 

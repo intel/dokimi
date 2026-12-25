@@ -45,8 +45,11 @@ _INLINE = re.compile(
     r"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|<!--(?:-?>|.*?-->)", re.DOTALL)
 
 
-# A closed HTML comment in raw HTML.
-_CLOSED = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
+# What in raw HTML holds no open comment: a closed one, a script, style or textarea element, a tag and its attributes.
+_CLOSED = re.compile(
+    r"<!--(?:-?>|.*?-->)|<(script|style|textarea)(?=[\s/>]).*?(?:</\1\s*>|\Z)"
+    r"|<[A-Za-z][^\s/<>]*(?:\s+[^\s\"'=<>/]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*\s*/?>",
+    re.DOTALL | re.IGNORECASE)
 
 
 def _strip(rows: list[str], code_spans: bool = False) -> tuple[list[str], set[int]]:

@@ -291,6 +291,7 @@ _SHOWN = {
 
 @pytest.mark.parametrize("shown, more", _SHOWN.values(), ids=_SHOWN)
 def test_a_comment_opener_in_code_hides_no_entry_and_a_real_comment_still_does(tmp_path, shown, more):
+    """#2303: each reader of a fragment."""
     import release_notes
 
     rel = "dokimi/changelog.d/x.md"
@@ -302,6 +303,7 @@ def test_a_comment_opener_in_code_hides_no_entry_and_a_real_comment_still_does(t
 
 
 def test_a_leadless_entry_is_printed_with_the_text_of_its_code_span(tmp_path):
+    """#2303: only comments are removed."""
     rel = "dokimi/changelog.d/x.md"
     _write(tmp_path, rel, "### Fixed\n\n- write `<!--` to hide\n\n<!-- note -->\n")
     assert ccf.leadless_entries([("A", rel)], root=tmp_path) == [f"{rel}: - write `<!--` to hide"]
@@ -309,10 +311,12 @@ def test_a_leadless_entry_is_printed_with_the_text_of_its_code_span(tmp_path):
 
 @pytest.mark.parametrize("code", ["```sh\npip install x\n```", "    pip install x"])
 def test_an_entry_that_is_only_code_is_content(code):
+    """#2303: only comments are removed."""
     assert ccf.has_content(f"### Fixed\n\n{code}\n")
 
 
 def test_a_comment_in_a_heading_or_in_an_entry_is_removed(tmp_path):
+    """#2303: a real comment is removed wherever it is."""
     import release_notes
 
     rel = "dokimi/changelog.d/x.md"
@@ -321,16 +325,41 @@ def test_a_comment_in_a_heading_or_in_an_entry_is_removed(tmp_path):
     assert ccf.leadless_entries([("A", rel)], root=tmp_path) == [f"{rel}: - no  lead"]
 
 
+@pytest.mark.parametrize("line", ["<!-- c --> ```", "<!-- c --> - x", "- <!-- todo -->"],
+                         ids=["fence-after-a-comment", "bullet-after-a-comment", "bullet-of-a-comment"])
+def test_removing_a_comment_adds_and_hides_no_entry(tmp_path, line):
+    """#2303: what follows a comment on its line stays raw HTML."""
+    import release_notes
+
+    rel = "dokimi/changelog.d/x.md"
+    _write(tmp_path, rel, f"### Fixed\n\n{line}\n\n- no lead\n")
+    assert release_notes.fragment_categories(tmp_path / "dokimi/changelog.d") == {"Fixed": 1}
+    assert ccf.leadless_entries([("A", rel)], root=tmp_path) == [f"{rel}: - no lead"]
+
+
+@pytest.mark.parametrize("html", ['<div title="<!--">x</div>', '<script>\nvar s = "<!--";\n</script>'],
+                         ids=["attribute", "script"])
+def test_an_opener_inside_a_tag_or_a_script_hides_no_entry(tmp_path, html):
+    """#2303: such a ``<!--`` opens no comment."""
+    import release_notes
+
+    _write(tmp_path, "x.md", f"### Fixed\n\n{html}\n\n- **One.** a.\n\n<!-- note -->\n")
+    assert release_notes.fragment_categories(tmp_path) == {"Fixed": 1}
+
+
 def test_an_unclosed_comment_block_hides_the_rest_of_the_fragment(tmp_path):
+    """#2303: as CommonMark renders it."""
     import release_notes
 
     _write(tmp_path, "x.md", "### Fixed\n\n- **One.** a.\n\n<!-- open\n\n- **Two.** b.\n")
     assert release_notes.fragment_categories(tmp_path) == {"Fixed": 1}
     assert not ccf.has_content("### Fixed\n\n<!-- open\n\n- **Two.** b.\n")
+    assert not ccf.has_content("### Fixed\n\n<!-- a --> <!-- b\n\n- hidden\n\n-->\n")
 
 
 @pytest.mark.parametrize("html", ["<!-- a --> <!-- b", "<details>\n<!-- start"])
 def test_a_comment_an_html_block_leaves_open_hides_up_to_its_end(tmp_path, html):
+    """#2303: the rule the changelog is read by."""
     import release_notes
 
     _write(tmp_path, "x.md", f"### Added\n\n{html}\n\n- hidden\n\n-->\n\n- **Real.** x.\n")

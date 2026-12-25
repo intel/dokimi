@@ -177,6 +177,12 @@ def test_an_escaped_comment_opener_opens_nothing():
     assert cr._has_entry("Write \\<!-- literally.\n\n- Real entry.")
 
 
+@pytest.mark.parametrize("html", ['<a title="<!--">\nx</a>', "<style>\n/* <!-- */\n</style>"])
+def test_an_opener_inside_a_tag_or_a_raw_text_element_opens_nothing(html):
+    """#2303: such a ``<!--`` opens no comment in the changelog either."""
+    assert cr._has_entry(f"{html}\n\n- Real entry.")
+
+
 def test_a_comment_opened_on_the_heading_hides_nothing(tmp_path):
     """A heading is one line: CommonMark reads ``<!--`` on it as text, so the bullet after it is an entry."""
     text = "## [0.2.0] <!-- draft\n- Real entry\n-->\n\n## [0.1.0]\n- Old entry\n"
