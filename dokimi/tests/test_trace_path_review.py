@@ -19,3 +19,19 @@ from dokimi.repos.trace_path import command_labels
 ])
 def test_make_distinguishes_goals_from_option_values(text, label):
     assert command_labels(text) == [label]
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("touch pytest", ["author"]),
+    ("git add pytest.ini", ["other"]),
+    ("git commit -m pytest", ["other"]),
+    ("python program.py pytest", ["run"]),
+    ("copy-data make test", ["other"]),
+    ("ls > pytest", ["author"]),
+    ("command -v pytest", ["inspect"]),
+    (".venv/bin/pytest -q", ["test"]),
+    ("uv run pytest -q", ["test"]),
+    ("sudo -n python -m pytest", ["test"]),
+])
+def test_phase_uses_the_executed_command(text, labels):
+    assert command_labels(text) == labels

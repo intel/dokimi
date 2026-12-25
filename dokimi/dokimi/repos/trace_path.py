@@ -29,7 +29,8 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
-from dokimi.repos.shell_redirects import without_redirects
+from dokimi.repos.probes import command_words
+from dokimi.repos.shell_redirects import masked, without_redirects
 from dokimi.repos.shell_split import close_of, split_script
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
@@ -43,31 +44,25 @@ HEREDOC = re.compile(r"<<-?\s*['\"]?\w+['\"]?")
 QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 DEV_NULL = re.compile(r"\d*>>?\s*/dev/null|&>\s*/dev/null|\d*>&\d+")
 
-# First match wins. ``test`` comes before ``build`` so that ``make test`` is a test.
+# Match the executable at the start of each command view, never a tool name in its operands.
 PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("inspect", re.compile(r"(?:^|\s)(?:--version|-V|--help)(?:\s|$)")),
-    ("checkout", re.compile(r"\bgit\s+(?:clone|checkout|fetch|switch|pull|worktree)\b")),
-    ("install", re.compile(r"\b(?:pip3?|uv|conda|mamba|apt(?:-get)?|npm|pnpm|yarn|brew|cargo|poetry|bundle|gem)"
-                           r"\s+(?:-\S+\s+)*(?:install|add|sync|env\s+create)\b")),
-    ("test", re.compile(r"\b(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|go\s+test|cargo\s+test"
-                        r"|bazel\s+test|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|mvn\s+test|gradle\s+test"
-                        r"|python3?\s+-m\s+(?:pytest|unittest))\b")),
-    ("build", re.compile(r"\b(?:make|cmake|ninja|bazel\s+build|go\s+build|cargo\s+build|mvn|gradle|tsc|gcc|g\+\+"
-                         r"|clang\+*|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)\b")),
-    ("run", re.compile(r"(?:^|\s)(?:python3?|node|java|ruby|perl)\s|(?:^|\s)(?:bash|sh)\s+[^-\s]|(?:^|\s)\./\S")),
-    ("author", re.compile(r"\d*>{1,2}(?!&)|\btee\b|\bsed\s+-i|\bpatch\b|\bgit\s+apply\b|\bcp\b|\bmv\b|\btouch\b"
-                          r"|\bchmod\b|\brm\b")),
-    ("inspect", re.compile(r"\b(?:git\s+(?:status|log|diff|show|blame|branch|ls-files)|ls|find|grep|rg|wc|file|stat"
-                           r"|tree|which|nproc|uname|env|pwd|lscpu|readlink|diff|cmp|id)\b")),
+    ("checkout", re.compile(r"git\s+(?:clone|checkout|fetch|switch|pull|worktree)(?!\S)")),
+    ("install", re.compile(r"(?:pip|uv(?:\s+pip)?|conda|mamba|apt(?:-get)?|npm|pnpm|yarn|brew|cargo|poetry|bundle|gem)"
+                           r"\s+(?:-\S+\s+)*(?:install|add|sync|env\s+create)(?!\S)")),
+    ("test", re.compile(r"(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|(?:go|cargo|bazel|mvn|gradle)\s+test"
+                        r"|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|python3?\s+-m\s+(?:pytest|unittest))(?!\S)")),
+    ("build", re.compile(r"(?:make|cmake|ninja|(?:bazel|go|cargo)\s+build|mvn|gradle|tsc|gcc|g\+\+"
+                         r"|clang\+*|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)\b(?!\S)")),
+    ("run", re.compile(r"(?:python3?|node|java|ruby|perl)\s|(?:bash|sh)\s+[^-\s]")),
+    ("author", re.compile(r"(?:tee|patch|git\s+apply|cp|mv|touch|chmod|rm)(?!\S)")),
+    ("inspect", re.compile(r"(?:git\s+(?:status|log|diff|show|blame|branch|ls-files)|ls|find|grep|rg|wc|file|stat"
+                           r"|tree|which|nproc|uname|env|pwd|lscpu|readlink|diff|cmp|id)(?!\S)")),
 )
 READ_ONLY = re.compile(r"^\s*(?:cat|head|tail|nl|less|more)\b|^\s*sed(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*n\b")
 # a read command that writes is not a pure read: a redirect (checked with quotes masked)
 REDIRECT = re.compile(r"\d*>{1,2}(?!&)")
 # a sed ``w`` command: at the start, after ``;``, ``{``, ``}``, or right after an address or s flags
 SED_W_CMD = re.compile(r"(?:^|[;{}!]|[/\d$])[gpiImMe\d]*w(?:\s|$)")
-# a sed command behind a wrapper (``xargs -0 sed``, ``/usr/bin/sed``): the word where sed starts
-SED_WORD = re.compile(r"(?:^|\s)(?:\S*/)?sed(?=\s|$)")
-SED_WRAPPERS = frozenset({"xargs", "sudo", "env", "nice", "nohup", "time", "command"})
 # stages of a pipeline that do real work; a tee after one of them logs it and adds nothing
 PIPE_WORK = frozenset({"checkout", "install", "test", "build", "run"})
 TEE = re.compile(r"^[\s&(]*(?:sudo\s+)?tee\b")  # ``|&`` leaves ``&`` at the start of the stage
@@ -165,30 +160,35 @@ def phase_of(part: str) -> str | None:
     head = HEREDOC.sub(" ", text)  # the operator goes; a redirect after it stays
     while (prefix := PREFIX.match(head)):
         head = head[prefix.end():]
-    words = head.split()
+    writes = REDIRECT.search(DEV_NULL.sub(" ", masked(head))) is not None
+    try:
+        words = shlex.split(without_redirects(head))
+    except ValueError:
+        return "other"
     if not words or words[0] in NOISE:
         return None
-    unquoted = DEV_NULL.sub(" ", head)
-    scan = QUOTED.sub('""', unquoted)
-    if words[0] == "sed" or words[0] in SED_WRAPPERS or words[0].endswith("/sed"):
-        found = SED_WORD.search(head)  # sed may sit behind a wrapper: its own words decide
-        if found and sed_writes(head[found.start():].lstrip()):
+
+    for argv in command_words(words):
+        program, args = argv[0], argv[1:]
+        command = shlex.join(argv)
+        if program in NOISE:
+            return None
+        if program == "sed" and sed_writes(command):
             return "author"
-    if READ_ONLY.match(scan):
-        # a pure read is no step, whatever file it names (pytest.ini, ./src/x.py); a read that writes is an author step
-        return "author" if REDIRECT.search(scan) else None
-    if words[0] in INSPECT_HEADS:  # it names a tool and does not run it
-        return "author" if REDIRECT.search(scan) else "inspect"  # a write after it is still an author step
-    for label, pattern in PHASES:
-        if label == "test" and words[0].rsplit("/", 1)[-1] == "make":
-            try:
-                if _make_runs_tests(shlex.split(without_redirects(head))[1:]):
-                    return "test"
-            except ValueError:
-                pass  # an unbalanced quote makes the goals unknown
-        if pattern.search(scan):
-            return label
-    return "other"
+        if READ_ONLY.match(command):
+            return "author" if writes else None
+        if program in INSPECT_HEADS or (program == "command" and args[:1] == ["-v"]):
+            return "author" if writes else "inspect"
+        if any(arg in {"--version", "-V", "--help"} for arg in args):
+            return "inspect"
+        if program == "make" and _make_runs_tests(args):
+            return "test"
+        for label, pattern in PHASES:
+            if pattern.match(command):
+                return "author" if writes and label == "inspect" else label
+    if words[0].startswith("./"):
+        return "run"
+    return "author" if writes else "other"
 
 
 WRAPPED = re.compile(r"""^\s*(?:bash|sh|zsh)\s+-l?c\s+(?:'(?P<s>[^']*)'|"(?P<d>(?:[^"\\]|\\.)*)")\s*$""", re.S)
