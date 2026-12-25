@@ -21,6 +21,7 @@ from markdown_it import MarkdownIt
 from markdown_it.common.html_blocks import block_names
 from markdown_it.token import Token
 
+from dokimi.commands.skill_create import improvement_target
 from dokimi.external.validate import DESCRIPTION_MAX
 from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict
 from dokimi.runs.bundle import safe_path
@@ -456,12 +457,30 @@ def run(root: Path, name: str) -> int:
     skill_path = root / "skills" / name / "SKILL.md"
     evals_path = root / "evals.json"
     brief_path = root / "brief.md"
+    try:
+        brief = _read(brief_path, root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        brief = None
+        brief_errors = [f"cannot read {brief_path.name}: {exc}"]
+    else:
+        try:
+            target = improvement_target(brief.splitlines())
+        except ValueError as exc:
+            print(f"brief.md: {exc}", file=sys.stderr)
+            return 1
+        if not target:
+            print("brief.md: Choose an Improvement target with the owner before a skill pilot.", file=sys.stderr)
+            return 1
+        if target != "skill":
+            print(f"brief.md: Improvement target is {target}. Follow skill status before planning a skill pilot.",
+                  file=sys.stderr)
+            return 1
     rows, eval_issues = _check_evals(evals_path, root, name)
     eval_ids = None if eval_issues else set(rows)
     checks = {
         skill_path: _markdown_issues(skill_path, root, lambda body: _skill_issues(body, name)),
         evals_path: eval_issues,
-        brief_path: _markdown_issues(brief_path, root, lambda body: _brief_issues(body, eval_ids)),
+        brief_path: brief_errors if brief is None else _brief_issues(brief, eval_ids),
     }
     blocked = False
     for path, issues in checks.items():

@@ -80,6 +80,22 @@ any sources you still need to inspect. On resumption, read the brief and
 artifacts first, update affected claims from new evidence, and continue from the
 open decision. Avoid repeating resolved interview questions.
 
+## Check the product before drafting
+
+Reproduce the task on the supported build without a skill. Confirm one
+`Improvement target` with the owner in `brief.md`. Record the actual result,
+the independent check and the next decision. Use `investigate` when evidence
+is missing. The [product guide](https://intel.github.io/dokimi/start/product-skill/#choose-what-to-improve)
+shows the matching Dokimi commands.
+
+- For `cli` or `mcp`, inspect the saved interface and compare graded tasks
+  before and after one change. Include an unrelated request.
+- For `library`, verify the return value, errors and resulting state with
+  executable checks against both revisions. For `docs`, replay the corrected
+  example on a clean installation.
+- If the change solves the need, stop. Only proceed for `skill` when the
+  owner confirms a remaining workflow decision on the working product.
+
 ## Draft the skill and cases
 
 Write `skills/NAME/SKILL.md` with a matching `name` and a description that

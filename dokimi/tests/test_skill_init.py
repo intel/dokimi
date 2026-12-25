@@ -25,6 +25,10 @@ def test_skill_init_creates_only_the_scaffold(tmp_path):
     result = run_main(["skill", "init", name, "--out-dir", out.name], cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert "AUTHORING.md" in result.stdout and "interview" in result.stdout
+    assert "without a skill" in result.stdout
+    guide = (out / "AUTHORING.md").read_text(encoding="utf-8")
+    assert guide.index("Improvement target") < guide.index("## Write the skill")
+    assert "dokimi tools compare" in guide and "Call the API directly" in guide
 
     assert {entry.name for entry in out.iterdir()} == {"AUTHORING.md", "brief.md", "skills", "evals.json"}
     assert {entry.name for entry in (out / "skills").iterdir()} == {name}

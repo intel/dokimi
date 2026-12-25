@@ -59,7 +59,8 @@ def cmd_skill_init(args: argparse.Namespace) -> None:
     paths = create_workspace(name, out_dir)
     evals_path = out_dir / "evals.json"
 
-    prompt = "Read AUTHORING.md and interview me about one real user request. Record the evidence in brief.md."
+    prompt = ("Read AUTHORING.md and interview me about one real user request. Record the evidence in brief.md. "
+              "Check the task without a skill and help me choose what to improve first.")
     if args.json:
         data = {"skill_name": name, "out_dir": str(out_dir), "agent_prompt": prompt}
         cli_output.emit_leaf("skill init", data, artifacts={

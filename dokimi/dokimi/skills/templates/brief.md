@@ -17,8 +17,16 @@ SPDX-License-Identifier: Apache-2.0
 - Tool, workspace, publishing, and model-provider permissions:
 - Sensitive inputs and approved substitutes:
 - Evidence to verify:
+- Improvement target:
 - Owner-confirmed scope and date:
 - Current state and next question:
+
+## Product baseline
+
+- Supported build, delivery profile and task without a skill:
+- Expected result, observed result and independent check:
+- Proposed change, comparison and unchanged control:
+- Remaining need and owner decision after retest:
 
 ## Source register
 

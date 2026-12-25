@@ -18,11 +18,11 @@ from dokimi.files import InputError
 
 QUESTIONS = {
     "Intended users and recurring task": "What is one recent user request, in the user's words?",
-    "Observable success and current failure": "What went wrong and how can you verify success?",
+    "Observable success and current failure": "What went wrong without a skill and how can you verify success?",
     "Product and owner": "Which product and owner can confirm the workflow?",
     "Supported versions, environments, and prerequisites": "Which versions and prerequisites matter?",
     "Boundary or failure": "What change to the input or state would require different advice?",
-    "Out-of-scope work and stop conditions": "What similar request should the skill leave alone?",
+    "Out-of-scope work and stop conditions": "Which similar request should stay unaffected?",
     "Tool, workspace, publishing, and model-provider permissions": "What may the agent read, run, share or send?",
     "Sensitive inputs and approved substitutes": "What needs redaction and what can replace it?",
     "Evidence to verify": "Which approved sources and revisions can the agent check?",
@@ -31,9 +31,24 @@ QUESTIONS = {
 
 
 HANDOFF = (
-    "Read AUTHORING.md and brief.md. Verify the sources, resolve remaining questions and ask for "
-    "confirmation before drafting SKILL.md and evals.json. Ask before any paid calls."
+    "Read AUTHORING.md and brief.md. Verify the task without a skill. Ask for owner confirmation of the "
+    "Improvement target and scope before editing. Run skill status again. Fix a CLI, MCP tool, library or "
+    "documentation issue at its source. Draft SKILL.md and evals.json only for a remaining workflow need. "
+    "Ask before any paid calls."
 )
+
+
+def improvement_target(lines: list[str]) -> str:
+    """Return an empty target for undecided briefs. Legacy briefs keep the skill path."""
+    prefix = "- Improvement target:"
+    values = [line.removeprefix(prefix).strip().casefold() for line in lines if line.startswith(prefix)]
+    if not values:
+        return "" if "## Product baseline" in lines else "skill"
+    if values == [""]:
+        return ""
+    if len(values) != 1 or values[0] not in {"cli", "mcp", "library", "docs", "skill", "investigate"}:
+        raise InputError("Use one Improvement target field with cli, mcp, library, docs, skill or investigate.")
+    return values[0]
 
 
 def register_create(skill_sub) -> None:

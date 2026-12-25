@@ -74,6 +74,7 @@ def _confirm_scope(workspace, interview, example):
     confirmation = "- Owner-confirmed scope and date:"
     scope, blank, _ = interview.partition(confirmation + "\n")
     assert blank
+    scope = scope.replace("- Improvement target:\n", "- Improvement target: skill\n")
     handoff = example.split(confirmation)[1].split("## Example `skills/")[0]
     approval, state, tables = handoff.replace("### ", "## ").partition("- Current state and next question:")
     assert state
