@@ -443,6 +443,8 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None | Literal[False]]
     ("eval check", "--suite"): {**_SOURCE_HERE, "--manifest": None},
     ("repo run", "--manifest"): {**_SOURCE_HERE, **_RUN_FILLERS},
     ("repo run", "--suite"): {**_SOURCE_HERE, **_RUN_FILLERS, "--manifest": None},
+    **{("repo run", name): {**_SOURCE_HERE, **_RUN_FILLERS} for name in ("--harness", "--manifest-file")},
+    ("repo run", "source"): _RUN_FILLERS,
     ("catalog check", "--jsonl"): {"--per-skill": []},
     ("catalog list", "--subjects-root"): {"--kind": ["subject"]},
     ("catalog list", "--intents"): {"--domain": ["x"]},
@@ -479,12 +481,12 @@ GIT_DIRS: set[tuple[str, str]] = {
 }
 
 # Additional entries live in tests/cli_fault_fixtures.py to keep this file within its length cap.
-cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
+cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS, GIT_DIRS, ROLES)
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 38
-ALLOWLIST_DIGEST = "af9ecbcbc9bd"
+ALLOWLIST_ROWS = 32
+ALLOWLIST_DIGEST = "592b69c6970b"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -780,6 +782,8 @@ def _write_good_content(path: Path, param: Param) -> None:
         path.write_bytes(content)
     else:
         path.write_text(content, encoding="utf-8")
+    if (param.command, param.name) in cli_fault_fixtures.EXECUTABLE:
+        path.chmod(0o700)
 
 
 def _commit(target: Path) -> None:
@@ -800,8 +804,8 @@ def _git_env() -> dict[str, str]:
 def _typed(param: Param, value: str, root: Path) -> str:
     """``value`` as it is typed: relative to the working directory for an `IN_TREE` parameter."""
     if (param.command, param.name) in IN_TREE and value.startswith(str(root) + os.sep):
-        return os.path.relpath(value, root)
-    return value
+        value = os.path.relpath(value, root)
+    return value + cli_fault_fixtures.TYPED_SUFFIX.get((param.command, param.name), "")
 
 
 def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
@@ -915,7 +919,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "eval judge wording": _SCORES_REPLY,
         "eval score panel": _SCORES_REPLY,
         "eval score pointwise": _SCORES_REPLY,
-    }.get(command, "{}")
+    }.get(command, cli_fault_fixtures.RESPONSES.get(command, "{}"))
     adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:
         if git:
@@ -923,6 +927,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
                 (tools / "git").symlink_to(git)
             except (OSError, NotImplementedError):  # no symlink privilege: a copy of the executable serves
                 shutil.copy2(git, tools / Path(git).name)
+        cli_fault_fixtures.add_tools(command, tools)
         if git and command in GIT_ROOT and param and (command, param.name) in WHEN_TESTING:
             subprocess.run([git, "init", "-q", str(root)], check=True, capture_output=True, env=_git_env())
             for name, text in ROOT_FILES.items():

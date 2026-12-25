@@ -1,15 +1,1 @@
-{
- "dokimi/eval/agent_runner.py": 1,
- "dokimi/external/skillopt.py": 1,
- "dokimi/harnesses/agent_sandbox.py": 1,
- "dokimi/harnesses/benchflow.py": 1,
- "dokimi/harnesses/claude_json.py": 3,
- "dokimi/harnesses/skill_treatment.py": 1,
- "dokimi/novelty/all_vs_all.py": 1,
- "dokimi/novelty/retest.py": 1,
- "dokimi/report/eval_io.py": 1,
- "dokimi/repos/cli_traces.py": 2,
- "dokimi/repos/events.py": 1,
- "dokimi/repos/manifest.py": 1,
- "dokimi/scorecard/install.py": 1
-}
+{}

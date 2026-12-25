@@ -345,18 +345,17 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
     from dokimi.repos.replay import DEFAULT_PROMPT, History, Options, build_all
     from dokimi.repos.workspace import source_git_dir
 
-    from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree, open_listed
+    from ._shared import cache_dir_from_args
+    from .repo import _manifest_or_exit, open_listed
+    from .tasks_inputs import read_prompt_file, task_source
 
-    source = parse_source(args)
+    source = task_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
     try:
         prs = _read_pull_requests(args.threads)
-        prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_PROMPT
-        if not prompt:
-            raise ValueError(f"the prompt file {args.prompt_file} is empty")
+        prompt = read_prompt_file(args.prompt_file, DEFAULT_PROMPT)
         tree = open_listed(source, cache_dir_from_args(args))
-        manifest = manifest_for_tree(tree, args)
+        manifest = _manifest_or_exit(tree, args)
         opts = Options(out=Path(args.out), window=args.window, prompt=prompt, force=args.force, fetch=source.remote)
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
     except InputError:  # see cmd_repo_tasks_check (#826)
@@ -385,18 +384,17 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     from dokimi.repos.replay.authoring_prs import build_all
     from dokimi.repos.workspace import source_git_dir
 
-    from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree, open_listed
+    from ._shared import cache_dir_from_args
+    from .repo import _manifest_or_exit, open_listed
+    from .tasks_inputs import read_prompt_file, task_source
 
-    source = parse_source(args)
+    source = task_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
     try:
         prs = _read_pull_requests(args.prs, "mergeCommit", "pull request file")
-        text = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_INSTRUCTION
-        if not text:
-            raise ValueError(f"the prompt file {args.prompt_file} is empty")
+        text = read_prompt_file(args.prompt_file, DEFAULT_INSTRUCTION)
         tree = open_listed(source, cache_dir_from_args(args))
-        manifest = manifest_for_tree(tree, args)
+        manifest = _manifest_or_exit(tree, args)
         opts = Options(out=Path(args.out), max_lines=args.max_lines, instruction=text, force=args.force,
                        fetch=source.remote)
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)

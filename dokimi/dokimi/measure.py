@@ -41,3 +41,9 @@ def as_float(value: Any, bound: float = math.inf) -> float | None:
     except OverflowError:  # an int too large for a float
         return None
     return num if math.isfinite(num) and abs(num) <= bound else None
+
+
+def row_metrics(row: dict[str, Any]) -> dict[str, Any]:
+    """A result row's ``metrics`` when it is an object, else ``{}`` (a ``null`` or a list reports nothing)."""
+    metrics = row.get("metrics")
+    return metrics if isinstance(metrics, dict) else {}
