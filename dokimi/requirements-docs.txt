@@ -11,3 +11,6 @@ mkdocs-gen-files>=0.5
 mkdocs-literate-nav>=0.6
 # scripts/docs/hooks.py checks each page's lists against a CommonMark parse.
 markdown-it-py>=3
+# Render the generated API reference as Markdown after MkDocs resolves cross-references.
+beautifulsoup4>=4.12,<5
+markdownify>=1.2,<2

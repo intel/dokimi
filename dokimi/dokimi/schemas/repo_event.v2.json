@@ -12,6 +12,7 @@
     "denied": {"type": "boolean", "description": "The call was refused and never ran."},
     "mcp_arguments_sha256": {"type": "string", "maxLength": 71, "pattern": "^sha256:[0-9a-f]{64}$", "description": "On a Claude Code MCP tool event, the SHA-256 digest of the compact, key-sorted JSON input."},
     "searched": {"type": "array", "items": {"type": "string"}, "description": "On a command event, the workspace paths its grep, egrep, fgrep, rg or git grep parts named as files, in a search that showed lines; on a Claude Code Grep tool event, its path when output_mode was content. Absent when it searched none."},
+    "globbed": {"type": "array", "items": {"type": "string"}, "description": "On a command event, the glob operands of its cat, head, tail, nl or sed -n parts (.claude/skills/x/*), as workspace paths with the cd before the part applied: no read event, as their files are not known. Absent when it named none."},
     "target": {"type": "string", "description": "A probe event's target: what the command asked the host for (cpu, gpu, os, memory, packages, env, network)."},
     "candidate": {"description": "The candidate named by a choice event."},
     "act": {"description": "On a choice event, install, import, use or remove."},

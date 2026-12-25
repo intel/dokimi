@@ -14,7 +14,7 @@ from dokimi.external.similar import SimilarResult
 ARTIFACT_KIND = "catalog_similar"
 SCHEMA = SCHEMA_VERSIONS[ARTIFACT_KIND]
 MARKDOWN_CLUSTER_LIMIT = 20  # clusters in the Markdown table; the JSON sidecar keeps every cluster
-CHAIN_WARN_SIZE = 20  # a cluster this large is usually a chain of links, not a family of similar skills
+CHAIN_WARN_SIZE = 20  # a cluster this large may still be a chain of links; check its edges
 
 
 def _copies_by_rep(result: SimilarResult) -> dict[int, list[int]]:
@@ -84,8 +84,8 @@ def to_markdown(result: SimilarResult, skipped: Sequence[tuple[str, str]] = ()) 
         lines.append(f"| {c.cluster_id} | {len(c.representatives)} | {copies} | {names} | "
                      f"{', '.join(c.top_terms)} | {c.max_cosine:.2f} |")
     if ranked and len(ranked[0].representatives) > CHAIN_WARN_SIZE:
-        lines.append(f"\nThe largest cluster has {len(ranked[0].representatives)} skills: connected components chain "
-                     "through shared terms. Read its edges in the JSON, or rerun with --same-domain.")
+        lines.append(f"\nThe largest cluster has {len(ranked[0].representatives)} skills, which may be a chain of "
+                     "shared terms. Read its edges in the JSON, or rerun with --same-domain.")
     if len(ranked) > MARKDOWN_CLUSTER_LIMIT:
         lines.append(f"\n{len(ranked) - MARKDOWN_CLUSTER_LIMIT} more clusters in the JSON.")
     return "\n".join(lines) + "\n"

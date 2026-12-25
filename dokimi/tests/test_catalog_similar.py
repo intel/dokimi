@@ -12,9 +12,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from dokimi.external import similar, similar_copies, similar_render
 from dokimi.external.similar import Unit
+from dokimi.files import InputError
 
 PORT_BODY = " ".join(f"Port the fallback wrapper call number {n} to the device queue." for n in range(14))
 OTHER_BODY = " ".join(f"Benchmark the serving latency run number {n} with the load generator." for n in range(14))
@@ -501,3 +503,78 @@ def test_cluster_max_cosine_visits_edges_twice_even_with_many_components():
     clusters = similar._clusters(units, edges, list(range(len(units))), plan, matrix, terms)
     assert [cluster.max_cosine for cluster in clusters] == [0.7, 0.5]
     assert edges.visits == 2 * len(edges)
+
+
+def _chain(cosines: list[list[float]]):
+    """Rows whose pairwise cosines are *cosines* (a positive definite matrix with a unit diagonal)."""
+    return sparse.csr_matrix(np.linalg.cholesky(np.asarray(cosines)))
+
+
+def _cluster_reps(matrix, edges):
+    n = matrix.shape[0]
+    units = [_unit(f"s{i}", "text") for i in range(n)]
+    plan = similar_copies.CopyPlan(tuple(range(n)), ("original",) * n)
+    accepted = [similar.Edge(a, b, float((matrix[a] @ matrix[b].T).toarray()[0, 0]), 0, ()) for a, b in edges]
+    clusters = similar._clusters(units, accepted, list(range(n)), plan, matrix, [""] * matrix.shape[1])
+    return [(c.representatives, round(c.max_cosine, 6)) for c in clusters]
+
+
+def test_average_linkage_splits_a_chain_at_its_weak_link():
+    matrix = _chain([[1, .6, 0, 0], [.6, 1, .3, 0], [0, .3, 1, .6], [0, 0, .6, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (2, 3)]) == [((0, 1), 0.6), ((2, 3), 0.6)]
+
+
+def test_average_linkage_counts_the_cosine_of_pairs_that_were_not_accepted():
+    # A family of four linked only as a chain: every other pair is as close, so it stays one cluster.
+    matrix = _chain([[1, .4, .4, .4], [.4, 1, .4, .4], [.4, .4, 1, .4], [.4, .4, .4, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (2, 3)]) == [((0, 1, 2, 3), 0.4)]
+
+
+def test_average_linkage_drops_a_group_without_an_accepted_pair():
+    # 0 and 2 are the closest pair but were not accepted; 1 links to both too weakly to join them.
+    matrix = _chain([[1, .3, .9], [.3, 1, .1], [.9, .1, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2)]) == []
+
+
+def test_average_linkage_keeps_only_members_with_an_accepted_pair_in_the_group():
+    matrix = _chain([
+        [1, .6, .6, .5, .3],
+        [.6, 1, .6, .5, 0],
+        [.6, .6, 1, .5, 0],
+        [.5, .5, .5, 1, .3],
+        [.3, 0, 0, .3, 1],
+    ])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (3, 4), (0, 4)]) == [((0, 1, 2), 0.6)]
+
+
+def test_average_linkage_guards_a_large_connected_component_before_allocating(monkeypatch):
+    count = 4097
+    units = [_unit(f"s{i}", "text") for i in range(count)]
+    rep_ids = list(range(count))
+    plan = similar_copies.CopyPlan(tuple(rep_ids), ("original",) * count)
+    edges = [similar.Edge(i, i + 1, 0.4, 0, ()) for i in range(count - 1)]
+    matrix = sparse.eye(count, format="csr")
+
+    def reject_dense(*args, **kwargs):
+        pytest.fail("attempted a dense allocation for an oversized component")
+
+    monkeypatch.setattr(sparse.csr_matrix, "toarray", reject_dense)
+    with pytest.raises(InputError, match=r"4097 representatives.*4096.*partition"):
+        similar._clusters(units, edges, rep_ids, plan, matrix, [])
+
+
+def test_link_min_is_recorded_and_changes_the_split():
+    shared = "Port NumPy arrays to dpnp. Use when migrating NumPy arrays."
+    units = [_unit(f"s/{extra}", f"{shared} {extra}", f"{extra} " * 20) for extra in ("alpha", "beta", "gamma")]
+    joined = similar.similar(units)
+    assert joined.params["link_min"] == similar.LINK_MIN and [len(c.members) for c in joined.clusters] == [3]
+    assert similar.similar(units, link_min=0.999).clusters == ()
+
+
+def test_a_file_saved_before_link_min_still_validates():
+    from dokimi.artifacts import validate_artifact
+
+    fixture = Path(__file__).parent / "fixtures" / "artifacts" / "catalog_similar.v1.json"
+    old = json.loads(fixture.read_text(encoding="utf-8"))
+    del old["params"]["link_min"]
+    validate_artifact("catalog_similar", old)
