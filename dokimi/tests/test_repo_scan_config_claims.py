@@ -261,3 +261,20 @@ def test_a_link_below_a_link_to_a_directory_that_cannot_be_followed_is_unresolve
     got = {claim: (status, why) for claim, status, why in rows(scan(capsys, root, None)[1]["data"])}
     assert got["[project]"][0] == "ok"
     assert got["[x]"][0] == "unresolved" and got["[x]"][1].startswith("link/c.toml was not read (") and reason in got["[x]"][1]
+
+
+@pytest.mark.parametrize("line, table, delete, status", [
+    ("`[mytool]` of `pyproject.toml`", "[mytool]", False, "fail"),
+    ("Set `[tool.toy]`.", "[tool.toy]", True, "fail_regressed"),
+])
+def test_a_table_the_baseline_resolved_still_fails_once_what_made_it_a_claim_is_gone(tmp_path, capsys, line, table, delete, status):
+    # contract: "unless the `--baseline` report resolved the span" and "except that a span the `--baseline` report resolved is `unresolved`"
+    root, base = tmp_path / "r", str(tmp_path / "base.json")
+    write_tree(root, {"AGENTS.md": f"{line}\n", "pyproject.toml": f"{PYPROJECT}{table}\n"})
+    assert scan(capsys, root, None, "--fail-on", "fail", "--out", base)[0] == 0
+    if delete:
+        (root / "pyproject.toml").unlink()
+    else:
+        write_tree(root, {"pyproject.toml": PYPROJECT})
+    code, doc = scan(capsys, root, None, "--fail-on", "fail", "--baseline", base)
+    assert (code, [r[:2] for r in rows(doc["data"])]) == (1, [(table, status)])

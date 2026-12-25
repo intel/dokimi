@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ..source_errors import SourceError
 from .dependencies import PYPROJECT
 from .dependency_cues import doubted, names_toml_by_backslash
+from .resolved_before import was_resolved
 
 if TYPE_CHECKING:
     from .claim import Claim
@@ -120,11 +121,12 @@ def _place(scan: Scan, path: str, keys: tuple[str, ...]) -> str:
     return f"{path}:{line}" if line else path
 
 
-def _judge(scan: Scan, span: str, keys: tuple[str, ...], files: list[str], doubt: str) -> tuple[str, str] | None:
-    """The verdict on ``files``, less a ``pyproject.toml`` that cannot have the table (``[test]`` beside it is an extra).
+def _judge(scan: Scan, span: str, keys: tuple[str, ...], files: list[str], doubt: str, before: bool) -> tuple[str, str] | None:
+    """The verdict on ``files``, less a ``pyproject.toml`` that cannot have the table (``[test]`` beside it is an extra),
+    unless the baseline resolved the span (``before``), so a removed table is not taken for one.
 
     ``doubt`` says why a file that lacks the table may not be the one meant: ``unresolved`` then, not ``fail``."""
-    files = [f for f in files if posixpath.basename(f) != PYPROJECT or keys[0] in _STANDARD or keys[0] in read(scan, f).data]
+    files = [f for f in files if before or posixpath.basename(f) != PYPROJECT or keys[0] in _STANDARD or keys[0] in read(scan, f).data]
     if not files:
         return None
     for f in files:
@@ -136,16 +138,18 @@ def _judge(scan: Scan, span: str, keys: tuple[str, ...], files: list[str], doubt
     return ("unresolved", f"{why}; {doubt}") if doubt else ("fail", why)
 
 
-def _verdict(scan: Scan, span: str, keys: tuple[str, ...], named: list[Claim], bases: list[str]) -> tuple[str, str] | None:
+def _verdict(scan: Scan, span: str, keys: tuple[str, ...], named: list[Claim], bases: list[str], before: bool) -> tuple[str, str] | None:
     """Judge a table on the files the ``path`` claims ``named`` of its line resolved to, else on the nearest ``pyproject.toml``."""
     if named:
         files = list(dict.fromkeys(c.match for c in named if c.match and scan.is_file(c.match)))
         exact = all(c.status == "ok" and c.match in files for c in named)
-        return _judge(scan, span, keys, files, "" if exact else "a TOML file the line names was only guessed or not found")
+        return _judge(scan, span, keys, files, "" if exact else "a TOML file the line names was only guessed or not found", before)
     near = next((p for b in bases if scan.is_file(p := posixpath.join(b, PYPROJECT))), None)
-    if near is None or keys[0] not in _UNNAMED:
+    if keys[0] not in _UNNAMED:
         return None
-    return _judge(scan, span, keys, [near], "the line names no TOML file, so it may mean another")
+    if near is None:
+        return ("unresolved", f"no {PYPROJECT} from the guidance file's directory up") if before else None
+    return _judge(scan, span, keys, [near], "the line names no TOML file, so it may mean another", before)
 
 
 def check(scan: Scan, file: str, pieces: Pieces, bases: list[str], claims: list[Claim]) -> None:
@@ -161,5 +165,6 @@ def check(scan: Scan, file: str, pieces: Pieces, bases: list[str], claims: list[
             continue
         if n not in named and names_toml_by_backslash(ctx):  # not the nearest `pyproject.toml`
             continue
-        if (keys := _keys(span)) and (got := _verdict(scan, span, keys, named.get(n, []), bases)):
+        before = was_resolved(scan, file, "toml_table", span)
+        if (keys := _keys(span)) and (got := _verdict(scan, span, keys, named.get(n, []), bases, before)):
             scan.add(file, n, "toml_table", span, *doubted(scan, file, n, span, got), ctx)
