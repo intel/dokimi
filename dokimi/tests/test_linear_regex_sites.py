@@ -503,6 +503,7 @@ _OLD_IDENT = re.compile(
 )  # the shapes of identifiers.py as one regex; the snake branches take digits and leading underscores (#1738)
 _REF_IDENT = re.compile(
     _OLD_IDENT.pattern + r"|^_*[A-Z][A-Z0-9_]{3,}$|^_+[A-Z]\w*[a-z]\w*$" + r"|^[A-Z][A-Z0-9]+[A-Z][a-z]{2,}[A-Za-z0-9]*$"
+    + r"|^_+[a-z]\w*[A-Z]\w*$"  # a lowercase-first word with a capital after leading underscores (#2139)
 )  # and SCREAMING_CASE or a capital-first word with a lowercase letter after leading underscores (#1747), and an
 # acronym, digits allowed (#2138), with one word after it (#2075); superlinear on long spans, so used on the short ones of the table only
 
@@ -592,6 +593,21 @@ _IDENT_TABLE = [
     ("_Ab C", False),
     ("_ÀbC", False),
     ("_Aé", False),
+    # #2139: a lowercase-first word with a capital, after leading underscores
+    ("_fooBar", True),
+    ("__getItem", True),
+    ("_fooBAR", True),
+    ("_foo_Bar", True),
+    ("_aB\n", True),
+    ("_aéB", True),
+    ("fooBar", False),
+    ("_fooBar!", False),
+    ("_foo Bar", False),
+    ("_éaB", False),
+    ("_1aB", False),
+    ("_aÉ", False),
+    ("_foo", True),  # the snake_case branch, as before
+    ("_mm256_loadu_pd", True),
     # #2075: an acronym of two or more capitals, then a capital that starts a word of two or more lowercase letters
     ("MKLMemory", True),
     ("HTTPServer", True),
@@ -675,13 +691,16 @@ def test_identifier_random_spans_match_old_regex() -> None:
     lambda k: "a" + "1" * k + "_" + "9" * k + "!",
     lambda k: "_" * k + "A!",
     lambda k: "_" * k + "A" + "a" * k + "!",
+    lambda k: "_" + "a" * k + "!",
+    lambda k: "_" + "aA" * k + "!",
     lambda k: "ABC" + "a" * k + "!",  # the issue's regex took 0.64 s at k = 8000 on Python 3.13 (#2075)
     lambda k: "ABC" + "aa" + "aB1" * k + "!",
     lambda k: "A" + "1" * k + "!",
     lambda k: "A1" * k + "!",
 ], ids=["camel", "lower-run", "alternating", "capitals", "scope", "snake-repeat", "snake",
         "snake-digits-repeat", "leading-underscores", "snake-digits", "underscores-capital",
-        "underscores-word", "acronym-word", "acronym-word-rest", "acronym-digits", "acronym-digits-repeat"])
+        "underscores-word", "private-lower", "private-mixed", "acronym-word", "acronym-word-rest",
+        "acronym-digits", "acronym-digits-repeat"])
 def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is False
@@ -693,9 +712,11 @@ def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-d
     lambda k: "A" + "a" * k + "A" * k + "\n",
     lambda k: "A" * k + "a" * k + "A",
     lambda k: "_" * k + "A" + "a" * k,
+    lambda k: "_a" + "A" * k,
     lambda k: "ABC" + "a" * k,
     lambda k: "A1" * k + "Baa",
-], ids=["camel", "camel-line-end", "capitals-first", "underscores-word", "acronym-word", "acronym-digits"])
+], ids=["camel", "camel-line-end", "capitals-first", "underscores-word", "private-mixed", "acronym-word",
+        "acronym-digits"])
 def test_identifier_check_is_linear_when_the_span_is_a_name(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is True
@@ -751,6 +772,7 @@ def test_wildcard_match_random_words_match_the_regex() -> None:
     ("get_*_name", True), ("batch_size*num_gpus", False), ("MAX_SIZE*2", False), ("get*Name", False),  # a product
     ("ns*::Foo", True), ("a*b_c", False),
     ("HTTP2*", True), ("X86*", True), ("UTF8Str*", True), ("*8String", True), ("H2*", False), ("*8string", False),  # #2138
+    ("_get*", True), ("_foo*", True), ("_fooB*", True), ("_foo_*Bar", True), ("foo_*Bar", False),  # #2139
 ])
 def test_a_wildcard_name_is_an_identifier_shape_with_a_word_character_beside_each_star(span: str, named: bool) -> None:
     assert _is_wildcard_name(span) is named

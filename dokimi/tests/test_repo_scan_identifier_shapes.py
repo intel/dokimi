@@ -7,6 +7,7 @@
 #2075: an acronym with one word after it (``MKLMemory``), the issue's reproduction.
 #2092: a name with ``*`` wildcards (``time_*``), the issue's reproduction (contract §8, identifier claims).
 #2138: an acronym that holds a digit (``UTF8String``), the issue's reproduction.
+#2139: a lowercase-first word with a capital after leading underscores (``_fooBar``).
 """
 
 from __future__ import annotations
@@ -54,6 +55,18 @@ def test_a_private_screaming_or_camel_name_is_ok_while_the_code_has_it_and_fails
     exit_code, claims = _run(tmp_path, renamed, "--fail-on", "fail", capsys=capsys)
     assert _statuses(claims) == {"_FFT_PRIVATE": "unresolved", "_Fft": "fail"}  # ALL_CAPS: maybe read outside
     assert exit_code == 1
+
+
+def test_a_private_lowercase_first_mixed_name_is_ok_and_fails_once_renamed(tmp_path, capsys):
+    names = ["_fooBar", "__getItem", "_fooBAR"]
+    files = {"AGENTS.md": "# AGENTS.md\n\n" + "".join(f"- `{n}` is a helper.\n" for n in names),
+             ".github/dokimi/scan.toml": 'identifiers = "fail"\n',
+             "pkg/a.py": "".join(f"def {n}():\n    pass\n" for n in names)}
+    exit_code, claims = _run(tmp_path, files, "--fail-on", "fail", capsys=capsys)
+    assert (exit_code, _statuses(claims)) == (0, dict.fromkeys(names, "ok"))
+    renamed = {**files, "pkg/a.py": files["pkg/a.py"].replace("def ", "def my")}
+    exit_code, claims = _run(tmp_path, renamed, "--fail-on", "fail", capsys=capsys)
+    assert (exit_code, _statuses(claims)) == (1, dict.fromkeys(names, "fail"))
 
 
 def test_a_missing_private_all_caps_name_is_unresolved_as_one_without_the_underscore(tmp_path, capsys):

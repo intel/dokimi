@@ -38,6 +38,13 @@ def _is_private_word(span: str) -> bool:
     return rest != word and bool(_UPPER.match(rest)) and bool(_WORD.fullmatch(rest)) and _LOWER.search(rest, 1) is not None
 
 
+def _is_private_mixed(span: str) -> bool:
+    """``^_+[a-z]\\w*[A-Z]\\w*$``: underscores, then a lowercase-first word with a capital (``_fooBar``, ``__getItem``) (#2139)."""
+    word = span[:-1] if span.endswith("\n") else span  # `$` also matches before a final line end
+    rest = word.lstrip("_")
+    return rest != word and bool(_LOWER.match(rest)) and bool(_WORD.fullmatch(rest)) and _UPPER.search(rest) is not None
+
+
 def _is_acronym_word(span: str) -> bool:
     """``^[A-Z][A-Z0-9]+[A-Z][a-z]{2,}[A-Za-z0-9]*$``: an acronym whose last capital starts a word (``MKLMemory``, ``UTF8String``).
 
@@ -57,7 +64,9 @@ def is_identifier(span: str) -> bool:
     A snake_case name may hold digits after its first letter and may start with underscores
     (``fft_2d``, ``bench_fft1d``, ``_check_alignment``, ``__all__``); a plain word, ``_`` and ``type_`` are not names.
     A SCREAMING_CASE name may start with underscores (``_FFT_PRIVATE``), and so may a capital-first word with a
-    lowercase letter (``_Fft``, ``__Fft2D``). A CamelCase name may start with an acronym and have one word
-    after it (``MKLMemory``, ``HTTPServer``); the acronym may hold digits (``UTF8String``, ``X509Name``).
+    lowercase letter (``_Fft``, ``__Fft2D``) or a lowercase-first word with a capital (``_fooBar``).
+    A CamelCase name may start with an acronym and have one word after it (``MKLMemory``, ``HTTPServer``); the
+    acronym may hold digits (``UTF8String``, ``X509Name``).
     """
-    return bool(_SHAPES.match(span)) or _is_camel(span) or _is_private_word(span) or _is_acronym_word(span)
+    return (bool(_SHAPES.match(span)) or _is_camel(span) or _is_private_word(span) or _is_private_mixed(span)
+            or _is_acronym_word(span))
