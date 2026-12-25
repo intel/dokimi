@@ -26,27 +26,27 @@ def _claims(root, files: dict[str, str], guidance: str = "AGENTS.md") -> dict[st
 def test_a_path_and_a_glob_below_an_unnamed_directory_name_the_match_nearest_the_guidance_file(tmp_path):
     got = _claims(tmp_path, {"b/AGENTS.md": "- Kernel in `src/k.hpp` and `src/k*.hpp`.\n", **KERNELS}, "b/AGENTS.md")
     assert got["src/k.hpp"] == ("ok_suffix", BELOW + "2 match(es), e.g. b/y/src/k.hpp", "b/y/src/k.hpp")
-    assert got["src/k*.hpp"] == ("ok_suffix", BELOW + "e.g. b/y/src/k.hpp", "")
+    assert got["src/k*.hpp"] == ("ok_suffix", BELOW + "2 match(es), e.g. b/y/src/k.hpp", "")
 
 
 def test_a_directory_the_list_item_names_comes_before_the_guidance_files_own(tmp_path):
     text = "- `c/` holds `src/k.hpp` and `src/k*.hpp`.\n"
     got = _claims(tmp_path, {"b/AGENTS.md": text, **KERNELS, "c/z/src/k.hpp": "x\n"}, "b/AGENTS.md")
     assert got["src/k.hpp"][2] == "c/z/src/k.hpp"
-    assert got["src/k*.hpp"][1] == BELOW + "e.g. c/z/src/k.hpp"
+    assert got["src/k*.hpp"][1] == BELOW + "3 match(es), e.g. c/z/src/k.hpp"
 
 
 def test_a_match_inside_a_submodule_comes_last(tmp_path):
     modules = '[submodule "m"]\n\tpath = b/y\n\turl = https://example.invalid/m.git\n'
     got = _claims(tmp_path, {".gitmodules": modules, "b/AGENTS.md": "See `src/k.hpp` and `src/k*.hpp`.\n", **KERNELS}, "b/AGENTS.md")
     assert got["src/k.hpp"][2] == "a/x/src/k.hpp"
-    assert got["src/k*.hpp"][1] == BELOW + "e.g. a/x/src/k.hpp"
+    assert got["src/k*.hpp"][1] == BELOW + "2 match(es), e.g. a/x/src/k.hpp"
 
 
 def test_equally_near_matches_keep_path_order(tmp_path):
     got = _claims(tmp_path, {"AGENTS.md": "See `src/k.hpp` and `src/k*.hpp`.\n", **KERNELS})
     assert got["src/k.hpp"][2] == "a/x/src/k.hpp"
-    assert got["src/k*.hpp"][1] == BELOW + "e.g. a/x/src/k.hpp"
+    assert got["src/k*.hpp"][1] == BELOW + "2 match(es), e.g. a/x/src/k.hpp"
 
 
 @pytest.mark.parametrize("claim", ["src/kern/", "src/k*/"])

@@ -181,6 +181,16 @@ def test_a_single_guessed_match_that_moved_under_its_name_is_the_same_file(tmp_p
     assert repo.change([gone], [new])[0] == code
 
 
+def test_a_suffix_glob_whose_nearest_file_was_deleted_fails_though_a_farther_match_has_its_name(tmp_path, capsys):
+    repo = Repo(tmp_path, capsys, {"b/AGENTS.md": "See `src/k*.hpp`.\n", "a/x/src/k.hpp": "", "b/y/src/k.hpp": ""})
+    assert repo.claim("src/k*.hpp").get("matches") == ["b/y/src/k.hpp"]
+    code, data = repo.change(["b/y/src/k.hpp"])
+    claim = repo.claim("src/k*.hpp")
+    assert code == 1 and data["baseline"]["new"] == 1 and (claim["status"], claim.get("matches")) == ("fail_regressed", ["b/y/src/k.hpp"])
+    assert claim["why"] == ("resolved at the baseline to b/y/src/k.hpp, which the tree no longer holds; resolves now to a/x/src/k.hpp; "
+                            "below a directory the text does not name; 1 match(es), e.g. a/x/src/k.hpp")
+
+
 def test_an_ok_glob_names_its_directory_so_a_file_of_the_same_name_elsewhere_is_another(tmp_path, capsys):
     repo = Repo(tmp_path, capsys, {"sub/AGENTS.md": "See `docs/*.md`.\n", "sub/docs/a.md": "", "docs/a.md": ""})
     assert repo.claim("docs/*.md").get("matches") == ["sub/docs/a.md"]
@@ -216,3 +226,11 @@ def test_a_baseline_that_lists_no_files_for_a_glob_turns_nothing(matches):
     payload = {"claims": [{**claim, "matches": ["src/a.hpp"]}]}
     assert apply_baseline(payload, {"claims": [{**claim, **matches}]}, "base.json", files=["src/a.hpp"])["new"] == 0
     assert payload["claims"][0]["status"] == "ok"
+
+
+def test_a_suffix_glob_of_a_baseline_older_than_its_count_is_not_turned():
+    claim = {"file": "b/AGENTS.md", "line": 1, "kind": "path", "claim": "src/k*.hpp", "status": "ok_suffix", "source": "framework"}
+    payload = {"claims": [{**claim, "why": "below a directory the text does not name; 1 match(es), e.g. a/x/src/k.hpp", "matches": ["a/x/src/k.hpp"]}]}
+    old = {**claim, "why": "below a directory the text does not name; e.g. b/y/src/k.hpp"}
+    assert apply_baseline(payload, {"claims": [old]}, "base.json", files=["a/x/src/k.hpp"])["new"] == 0
+    assert payload["claims"][0]["status"] == "ok_suffix"

@@ -21,14 +21,14 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import bare_names, branches, braces, dotted_names, generated, glob_claims, own_repo, workflows
+from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
 from .config_paths import config_fail
 from .claim import MATCHES_CAP, Claim
 from .dependencies import note_of, noted, recorded
 from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
-from .glob_claims import _FILLS, _fill, glob_regex
+from .glob_claims import _FILLS, _fill, glob_regex, matches as glob_matches, verdict as glob_verdict
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
@@ -286,7 +286,7 @@ class Scan:
         held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = glob_claims.verdict(self, bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
+        verdict = glob_verdict(self, bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
         return self._as_branch(p, verdict)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -379,7 +379,7 @@ class Scan:
 
     def _glob_hits(self, pat: str, real: str) -> list[str]:
         """The files and directories below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
-        return glob_claims.matches(self, glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
+        return glob_matches(self, glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
 
     def _probes(self, pat: str, pre: str = "") -> list[str]:
         """Files the glob ``pat`` names below the literal prefix ``pre``, to ask the ``.gitignore`` about: a probe of a few names, not every one.

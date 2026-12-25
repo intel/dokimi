@@ -82,7 +82,7 @@ def verdict(scan: Scan, bases: list[str], rel: str, file: str, near: tuple[str, 
     if parent:
         if hits := bare_names.nearest(scan, matches(scan, glob_regex("*/" + pat), is_dir), file, near):
             scan.glob_hit, scan.glob_files = hits[0], bare_names.as_near(scan, hits, file, near)
-            return "ok_suffix", f"below a directory the text does not name; e.g. {hits[0]}"
+            return "ok_suffix", f"below a directory the text does not name; {len(hits)} match(es), e.g. {hits[0]}"
     elif bare := _bare(scan, pat, is_dir, file, near):
         return bare
     return _nowhere(scan, bases, pat, is_dir)
