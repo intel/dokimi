@@ -23,6 +23,32 @@ If the brief is empty, start by asking **“What is one real task you want an ag
 4. **Uncertainty.** When sources conflict, check the version, environment, and date. Ask the owner which applies and record the decision and evidence. If a source is unavailable or a claim is still unsupported, mark the gap and ask what could resolve it. Omit unsupported instructions and checks, or explicitly limit them to verified conditions. Use actual evidence for commands, defaults, examples, and outcomes.
 5. **Confirmation.** Summarize priority needs, scope, sources, candidate scenarios, and unresolved gaps. Agree which errors block a release and what improvement would justify the cost. Ask the owner to confirm or correct the summary before treating it as approved. Write the confirmed scope and date in the matching brief field only after approval. If you pause, record the current state and next question in `brief.md`. On resumption, start there and revisit only open items or changed facts.
 
+## Choose what to improve before drafting
+
+Ask the owner to show where the task first fails **without a skill**. With permission, reproduce it on a pinned build and a sanitized fixture. Write the inputs, expected outcome, actual effect and independent checker under Product baseline. A command can exit successfully and still produce the wrong result. Check the saved state or output.
+
+Record one value on the `- Improvement target:` line and confirm it with the owner. Run `dokimi skill status {{skill_name}} --root . --json` again. When a target points away from the skill, leave the draft and skill evals alone.
+
+| Target | Next action |
+| --- | --- |
+| `cli` or `mcp` | Inspect saved help with `dokimi tools inspect --cli help.txt` or a saved tools/list result with `dokimi tools inspect --mcp inventory.json`. Use `dokimi tools diagnose` on graded trials. Compare the original with one change using `dokimi tools compare`. |
+| `library` | Call the API directly. Check outputs, errors and side effects on both versions. Validate the verifier with a known good and a plausible wrong implementation. Measure the same tasks without helpers. |
+| `docs` | Reproduce the outdated example on a clean installation. Correct the example and verify it against the supported version. |
+| `investigate` | Record the missing evidence and who can verify it. Pause until the owner can choose a change. |
+| `skill` | Identify the remaining decision that needs guidance on a working product. Continue below. |
+
+Check which interfaces your installed Dokimi accepts. Run this with the Python environment that provides `dokimi`.
+
+```bash
+python -c "import json, importlib.resources as r; print(json.loads(r.files('dokimi').joinpath('schemas', 'tool_study.v1.json').read_text(encoding='utf-8'))['properties']['interface']['enum'])"
+```
+
+Reserve unseen task families before testing. If the list includes `library`, supply externally graded trials from the verifier. Otherwise compare the verifier results directly. `dokimi tools collect` reads CLI and MCP traces only. For supported interfaces, use `dokimi tools optimize` to select among measured variants on training tasks and check the winner on the reserved families. Treat an inconclusive result as a reason to gather more evidence.
+
+For a product or documentation fix, keep the original task, environment, checker and unrelated control fixed. Record the changed revision, wins, regressions and unknowns. Check an unseen task family before shipping. For an existing AI-Ready finding, keep its ID and preview the recheck with `dokimi recheck` and `--dry-run`. Get approval before executing code, changing a product or paying for sessions.
+
+If the fix solves the task, record the outcome and stop. If a workflow gap remains, agree on a new scope with the owner, set the target to `skill` and use the fixed version as the baseline. [Product comparison guide](https://intel.github.io/dokimi/start/product-skill/#choose-what-to-improve)
+
 ## Write the skill and its evals
 
 Turn the confirmed needs into representative scenarios. Write the prompt as a user would, with enough approved input to answer it. Avoid cues from the skill description or answer key. Cover the common task, a meaningful boundary or failure, and a negative control with a nearby request where product guidance should add no value or would interfere. Use the brief to link each case to its need and evidence.
@@ -79,7 +105,7 @@ Check the routes, estimate and permissions with the owner. Allow for two answers
 
 ## Decide and hand off
 
-Read `results/pilot/pilot.md` and compare the paired answers with each check. Examine gains, regressions, controls, errors and judge disagreements. Resolve missing evidence before drawing conclusions. For a focused revision, rerun the checks and pilot with unchanged questions and model settings. If the evaluation changes, rerun both revisions. In a Dokimi checkout, follow `data/skills/dokimi-design-evals/references/skill-iteration.md` to compare saved pilots and test installation.
+Read `results/pilot/pilot.md` and compare the paired answers with each check. Examine gains, regressions, controls, errors and judge disagreements. Resolve missing evidence before drawing conclusions. If both arms fail, recheck the product before asking an optimizer to rewrite the skill. For a focused revision, rerun the checks and pilot with unchanged questions and model settings. If the evaluation changes, rerun both revisions. In a Dokimi checkout, follow `data/skills/dokimi-design-evals/references/skill-iteration.md` to compare saved pilots and test installation.
 
 Freeze the candidate. Have the reviewer import the reserved cases separately and check for leakage. Repeat planning and approval with the new questions and a fresh output directory for the holdout. If those results guide another edit, reserve fresh cases. Test discovery on in-scope and unrelated requests in fresh sessions with the intended agent. The pilot injects text directly.
 

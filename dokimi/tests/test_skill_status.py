@@ -10,7 +10,7 @@ import json
 import pytest
 from cli_inprocess import run_main
 
-from dokimi.commands.skill_create import QUESTIONS
+from dokimi.commands.skill_create import QUESTIONS, improvement_target
 
 _NAME = "parcelbridge"
 _PRIVATE = "workspace private content for redaction"
@@ -41,7 +41,9 @@ def _note(root, field, value):
     path.write_text(text, encoding="utf-8")
 
 
-def _finish_interview(root, *, confirmed=True):
+def _finish_interview(root, *, confirmed=True, target="skill"):
+    if target:
+        _note(root, "Improvement target", target)
     for field in QUESTIONS:
         _note(root, field, _PRIVATE)
     if confirmed:
@@ -262,3 +264,128 @@ def test_status_compares_upgraded_questions_and_reports_missing_legacy_metadata(
     question["metadata"] = "bad"
     path.write_text(json.dumps(data), encoding="utf-8")
     assert _status(workspace)["data"]["blockers"][0]["code"] == "questions_invalid"
+
+
+@pytest.mark.parametrize(("target", "stage", "commands"), [
+    ("cli", "improve_product", ["tools inspect", "tools compare"]),
+    ("mcp", "improve_product", ["tools inspect", "tools compare"]),
+    ("library", "improve_product", ["eval check", "agent run"]),
+    ("docs", "improve_docs", ["release check", "recheck"]),
+    ("investigate", "investigate", []),
+])
+def test_product_decision_precedes_skill_work(workspace, target, stage, commands, fake_llm):
+    _finish_interview(workspace, target=target)
+    result = _status(workspace)
+    assert result["data"]["stage"] == stage
+    assert result["data"]["improvement_target"] == target
+    if target == "cli":
+        assert "CLI help with --cli" in result["data"]["next_step"]
+    if target == "mcp":
+        assert "MCP tools/list inventory with --mcp" in result["data"]["next_step"]
+    assert not result["data"]["blockers"]
+    assert [step["argv"] for step in result["next"]] == [
+        ["dokimi", *command.split(), "--help"] for command in commands
+    ]
+    for step in result["next"]:
+        assert not step["spends"]
+        assert run_main(step["argv"][1:], cwd=workspace).returncode == 0
+    check = run_main(["skill", "status", _NAME, "--root", ".", "--readiness"], cwd=workspace)
+    assert check.returncode == 1
+    assert target in check.stderr and "draft" not in check.stderr and _PRIVATE not in check.stderr
+    assert not fake_llm.requests
+
+
+def test_revisit_product_after_pilot_and_return_for_residual_need(workspace):
+    _finish_interview(workspace)
+    _draft(workspace)
+    _write_evals(workspace)
+    _import(workspace)
+    pilot = workspace / "results/pilot/reference-scored.arms.v1.json"
+    pilot.parent.mkdir(parents=True)
+    pilot.write_text(_SCORED, encoding="utf-8")
+    assert _status(workspace)["data"]["stage"] == "review_pilot"
+    brief = workspace / "brief.md"
+    initial = brief.read_text(encoding="utf-8")
+    brief.write_text(initial.replace("target: skill", "target: library"), encoding="utf-8")
+    assert _status(workspace)["data"]["stage"] == "improve_product"
+    brief.write_text(initial, encoding="utf-8")
+    assert _status(workspace)["data"]["stage"] == "review_pilot"
+    assert pilot.read_text(encoding="utf-8") == _SCORED
+
+
+def test_choose_target_before_drafting_and_resume_legacy_briefs(workspace):
+    _finish_interview(workspace, target=None)
+    brief = workspace / "brief.md"
+    for line in ("- Improvement target:\n", "## Product baseline"):
+        result = _status(workspace)
+        assert result["data"]["stage"] == "choose_target"
+        assert result["data"]["blockers"][0]["code"] == "target_missing"
+        assert not result["next"]
+        check = run_main(["skill", "status", _NAME, "--root", ".", "--readiness"], cwd=workspace)
+        assert check.returncode == 1 and "Improvement target" in check.stderr
+        brief.write_text(brief.read_text(encoding="utf-8").replace(line, ""), encoding="utf-8")
+    assert _status(workspace)["data"]["stage"] == "draft_skill"
+
+
+@pytest.mark.parametrize("example", [
+    "```markdown\n- Improvement target: docs\n```",
+    "<!--\n- Improvement target: docs\n-->",
+])
+def test_status_uses_the_target_outside_saved_examples(workspace, example):
+    _finish_interview(workspace)
+    brief = workspace / "brief.md"
+    brief.write_text(brief.read_text(encoding="utf-8") + f"\n\n{example}\n", encoding="utf-8")
+
+    assert _status(workspace)["data"]["stage"] == "draft_skill"
+
+
+@pytest.mark.parametrize("example", [
+    "~~~markdown\n## Product baseline\n~~~",
+    "<!--\n## Product baseline\n-->",
+])
+def test_product_baseline_in_example_does_not_change_legacy_status(workspace, example):
+    _finish_interview(workspace, target=None)
+    brief = workspace / "brief.md"
+    legacy = brief.read_text(encoding="utf-8").replace("- Improvement target:\n", "").replace("## Product baseline", "")
+    brief.write_text(legacy + f"\n\n{example}\n", encoding="utf-8")
+
+    assert _status(workspace)["data"]["stage"] == "draft_skill"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_status_preserves_the_target_after_html_details(workspace, legacy):
+    _finish_interview(workspace, target="cli")
+    brief = workspace / "brief.md"
+    content = brief.read_text(encoding="utf-8")
+    if legacy:
+        content = content.replace("## Product baseline\n", "")
+    details = "<details>\n<summary>Evidence</summary>\nVerified the current command.\n</details>\n"
+    brief.write_text(content.replace("- Improvement target:", details + "- Improvement target:"), encoding="utf-8")
+
+    data = _status(workspace)["data"]
+    assert data["stage"] == "improve_product"
+    assert data["improvement_target"] == "cli"
+
+
+@pytest.mark.parametrize("value", [_PRIVATE, "cli\n- Improvement target: skill", "skill\n- Improvement target:"])
+def test_invalid_target_stops_without_suggesting_a_skill(workspace, value):
+    _finish_interview(workspace, target=value)
+    status = _status(workspace)
+    assert status["data"]["blockers"][0]["code"] == "invalid_target"
+    assert not status["next"]
+    result = run_main(["skill", "status", _NAME, "--root", ".", "--readiness"], cwd=workspace)
+    assert result.returncode == 1 and "Improvement target" in result.stderr
+    assert _PRIVATE not in result.stderr
+
+
+def test_product_work_needs_evidence_and_confirmation(workspace):
+    assert _status(workspace)["data"]["stage"] == "interview"
+    _finish_interview(workspace, confirmed=False, target="cli")
+    status = _status(workspace)
+    assert status["data"]["stage"] == "confirm_scope"
+    assert "without a skill" in status["data"]["next_step"]
+
+
+def test_blank_target_has_an_explicit_undecided_value():
+    assert improvement_target(["- Improvement target:  "]) == ""
+    assert improvement_target(["- Improvement target:  Library  "]) == "library"

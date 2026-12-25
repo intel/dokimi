@@ -145,6 +145,7 @@ def test_agent_can_complete_the_interview_through_stdin(tmp_path, monkeypatch, f
     assert doc["data"]["field"] is None and doc["data"]["question"] is None
     prompt = doc["data"]["agent_prompt"]
     assert "AUTHORING.md" in prompt and "confirmation" in prompt and "paid" in prompt
+    assert "without a skill" in prompt and "Improvement target" in prompt
     assert prompt in _interview(tmp_path, monkeypatch, "", "--resume-from", str(brief)).stdout
     frozen = brief.read_bytes()
     replay = _interview(tmp_path, monkeypatch, "extra answer", *submit)

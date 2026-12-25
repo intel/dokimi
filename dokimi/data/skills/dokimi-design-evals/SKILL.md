@@ -6,7 +6,10 @@ description: Design, review or repair evals for a skill or repository before a D
 
 To author a product skill, follow the [product skill intake](references/product-skill-intake.md).
 Interview the owner, inspect product evidence, and record approved scenarios
-outside the skill directory. Export the reviewed scenarios to `evals.json` and
+outside the skill directory. Test the task without guidance first. If the CLI,
+MCP tool, library or published example fails, verify a fix there with the same
+task and controls. Stop if it solves the problem. For a remaining workflow
+decision, use the corrected product as the baseline. Export the reviewed scenarios to `evals.json` and
 have an independent reviewer reserve cases before tuning. Use the task workflow
 below when success requires a verifiable change to a workspace.
 
