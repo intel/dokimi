@@ -229,12 +229,12 @@ successes can still win with missing resource data or higher costs.
 The selected field records the training winner even if it fails on holdout.
 The optional check exits 0 only for complete held-out evidence with no
 regression and either a gain or a saving on the chosen resource. It exits 1
-on an observed regression and 3 for incomplete evidence, no winner or no
-held-out improvement. The nested holdout comparison keeps its own regression
-status. An unchanged holdout can therefore be free of observed regressions
-while the overall result is inconclusive. This is an observed change, with
-no statistical guarantee. The optimizer never selects a runner-up after
-seeing holdout results. Use fresh families if you tune again.
+on an observed regression, including when other holdout pairs are missing or
+ungraded. It exits 3 for incomplete evidence without an observed regression,
+no winner or no held-out improvement. The nested holdout comparison keeps its
+own status and lists any missing pairs or regressions. This is an observed
+change, with no statistical guarantee. The optimizer never selects a runner-up
+after seeing holdout results. Use fresh families if you tune again.
 
 ### Generate and measure interface variants
 

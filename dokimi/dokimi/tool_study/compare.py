@@ -173,10 +173,14 @@ def compare(base: dict, candidate: dict) -> dict:
             **result, "status": _status(result), "models": by_model}
 
 
+def _observed_regression(report: dict) -> bool:
+    return bool(report["losses"] or report["new_overcalls"] or report.get("violations"))
+
+
 def _status(report: dict) -> str:
     if report["unpaired"] or report["ungraded"] or not report["pairs"]:
         return "inconclusive"
-    if report["losses"] or report["new_overcalls"] or report.get("violations"):
+    if _observed_regression(report):
         return "regression"
     return "no_observed_regression"
 
@@ -226,7 +230,7 @@ def optimize(base: dict, candidates: list[dict], tie_breaker: str = "tokens") ->
     if selected is None:
         return result
     report = compare(holdout, _split(selected, "holdout"))
-    status = report["status"]
+    status = "regression" if _observed_regression(report) else report["status"]
     if status == "no_observed_regression" and not _improves(report, tie_breaker):
         status = "inconclusive"
     return {**result, "selected": selected["variant"], "holdout": report, "status": status}

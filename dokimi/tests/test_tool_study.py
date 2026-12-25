@@ -828,6 +828,35 @@ def test_checked_optimization_requires_holdout_improvement(tmp_path, capsys):
     assert check(3)["data"]["holdout"]["unpaired"]
 
 
+@pytest.mark.parametrize("incomplete", ["unpaired", "ungraded"])
+@pytest.mark.parametrize(("before", "after", "reason"), [
+    ({"passed": True}, {"passed": False}, "losses"),
+    ({"control": True, "calls": []}, {"calls": [dict(kind="other", ok=True)]}, "new_overcalls"),
+    ({"passed": False, "policy": "forbidden", "calls": [dict(kind="target", role="requested", ok=True)]},
+     {"calls": []}, "violations"),
+])
+def test_checked_optimization_reports_regression_with_incomplete_holdout(tmp_path, capsys,
+                                                                        before, after, reason, incomplete):
+    base = load(str(FIXTURE))
+    base["rows"].append(dict(base["rows"][1], task="incomplete-pair"))
+    base["rows"][1].update(before)
+    candidate = {**deepcopy(base), "variant": "candidate"}
+    candidate["rows"][0]["passed"] = True
+    candidate["rows"][1].update(after)
+    if incomplete == "unpaired":
+        candidate["rows"].pop()
+    else:
+        candidate["rows"][-1]["passed"] = None
+    a, b = tmp_path / "base", tmp_path / "candidate"
+    a.write_text(json.dumps(base))
+    b.write_text(json.dumps(candidate))
+    report = invoke(capsys, "optimize", "--baseline", a, "--candidate", b, "--check", code=1)
+    assert report["verdict"] == "fail"
+    holdout = report["data"]["holdout"]
+    assert holdout[reason] and holdout[incomplete]
+    assert holdout["status"] == "inconclusive"
+
+
 @pytest.mark.parametrize(("surface", "target", "other", "events"), [
     ("skill", "compact", "unique", [
         dict(kind="read", path=r".agents\skills\unique\SKILL.md", rc=0),
