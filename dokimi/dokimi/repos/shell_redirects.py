@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .shell_words import _stdout_after_stderr
+from .shell_words import _stdout_after_stderr, _unquote
 
 # a redirect that leaves what a printing command shows on stdout: 2>&1, >&2, 2>/dev/null. A stdout discard
 # (>/dev/null, 1>/dev/null, &>/dev/null) is not one of them: no content reaches the agent, so no read.
@@ -50,7 +50,8 @@ def without_redirects(part: str) -> str:
     return _outside_quotes(part, _REDIRECT)
 
 
-_FILE_OUTPUT = re.compile(r"(?:\d+|&)?(?:>>|>\||>)(?!&)\s*")
+_FILE_OUTPUT = re.compile(r"(?:(?P<combined>>&) | (?:\d+|&)?(?:>>|>\||>)(?!&))[ \t]*", re.X)
+_DESCRIPTOR_TARGET = re.compile(r"(?:[0-9]+-?|-)")
 
 
 def writes_output_file(part: str) -> bool:
@@ -58,8 +59,9 @@ def writes_output_file(part: str) -> bool:
     scan = masked(part)
     for redirect in _REDIRECT.finditer(scan):
         if output := _FILE_OUTPUT.match(redirect.group()):
-            target = part[redirect.start() + output.end():redirect.end()]
-            if target not in {"/dev/null", "'/dev/null'", '"/dev/null"'}:
+            raw_target = part[redirect.start() + output.end():redirect.end()]
+            target = _unquote(raw_target) or raw_target
+            if target != "/dev/null" and not (output["combined"] and _DESCRIPTOR_TARGET.fullmatch(target)):
                 return True
     return False
 

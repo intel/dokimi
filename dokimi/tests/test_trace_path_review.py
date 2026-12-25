@@ -61,6 +61,21 @@ def test_noise_only_counts_when_it_opens_an_output_file(text, labels):
     assert command_labels(text) == labels
 
 
+@pytest.mark.parametrize(("target", "labels"), [
+    (">&answer.md", ["author"]),
+    (">& answer.md", ["author"]),
+    (">&'answer draft.md'", ["author"]),
+    (">&/dev/null", []),
+    ("2>&1", []),
+    (">&'1'", []),
+    (">&1-", []),
+    (">&-", []),
+    ("1>&answer.md", []),
+])
+def test_combined_output_distinguishes_files_from_descriptors(target, labels):
+    assert command_labels(f"echo answer {target}") == labels
+
+
 @pytest.mark.parametrize(("text", "labels"), [
     ("echo '<<EOF'\npytest -q", ["test"]),
     ('echo "<<EOF"\npytest -q', ["test"]),
