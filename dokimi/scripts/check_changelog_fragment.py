@@ -35,6 +35,7 @@ from typing import Any
 # Run as a script, sys.path[0] is scripts/; loaded by path or with PYTHONSAFEPATH, it is not.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _git_z import git_z  # noqa: E402
+from check_release import uncommented  # noqa: E402  - after the sys.path line that finds this sibling script
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = "dokimi/dokimi/"
@@ -44,7 +45,6 @@ FRAGMENTS = "dokimi/changelog.d/"
 NOT_FRAGMENTS = {"README.md"}
 # The template wraps every section in an HTML comment; scriv drops comments, so
 # a fragment committed unedited contributes nothing to the changelog.
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # The template's example bullet, left in under an uncommented category.
 _PLACEHOLDER = re.compile(r"^\s*- \*\*Short bold summary\*\*.*?(?=^\s*$|^\s*[-#]|\Z)",
                           re.MULTILINE | re.DOTALL)
@@ -117,7 +117,7 @@ def has_content(text: str) -> bool:
     an entry, not just a category."""
     return any(
         line.strip() and not line.strip().startswith("#")
-        for line in _PLACEHOLDER.sub("", _COMMENT.sub("", text)).splitlines()
+        for line in _PLACEHOLDER.sub("", uncommented(text)).splitlines()
     )
 
 
@@ -139,7 +139,7 @@ def leadless_entries(changed: list[tuple[str, str]], root: Path = REPO) -> list[
     for path in fragment_paths(changed):
         if not (root / path).is_file():
             continue
-        text = _PLACEHOLDER.sub("", _COMMENT.sub("", (root / path).read_text(encoding="utf-8")))
+        text = _PLACEHOLDER.sub("", uncommented((root / path).read_text(encoding="utf-8")))
         for entries in parse(text).categories.values():
             found += [f"{path}: {entry.splitlines()[0][:80]}" for entry in entries if not has_lead(entry)]
     return found

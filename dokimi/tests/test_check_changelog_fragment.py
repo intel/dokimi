@@ -277,3 +277,61 @@ def test_leadless_entries_ignore_comments_and_the_template_example(tmp_path):
     assert ccf.leadless_entries([CODE, ("A", rel)], root=tmp_path) == []
     _write(tmp_path, rel, "### Changed\n\n- **Short bold summary** — the rest.\n\n- no lead\n")
     assert ccf.leadless_entries([CODE, ("A", rel)], root=tmp_path) == [f"{rel}: - no lead"]
+
+
+#: #2303: text that shows a ``<!--`` and opens no comment, with the number of entries it adds to the one after it.
+_SHOWN = {
+    "fence": ("```html\n<!-- an open one\n```", 0),
+    "quoted-fence": ("> ```html\n> <!-- an open one\n> ```", 0),
+    "list-fence": ("- **Zero.** z.\n\n  ```html\n  <!-- an open one\n  ```", 1),
+    "indented": ("    <!-- an open one", 0),
+    "code-span": ("Write `<!--` to open one.", 0),
+}
+
+
+@pytest.mark.parametrize("shown, more", _SHOWN.values(), ids=_SHOWN)
+def test_a_comment_opener_in_code_hides_no_entry_and_a_real_comment_still_does(tmp_path, shown, more):
+    import release_notes
+
+    rel = "dokimi/changelog.d/x.md"
+    text = f"### Fixed\n\n{shown}\n\n- no lead\n\n<!--\n- hidden\n-->\n"
+    _write(tmp_path, rel, text)
+    assert release_notes.fragment_categories(tmp_path / "dokimi/changelog.d") == {"Fixed": 1 + more}
+    assert ccf.leadless_entries([("A", rel)], root=tmp_path) == [f"{rel}: - no lead"]
+    assert ccf.has_content(text)
+
+
+def test_a_leadless_entry_is_printed_with_the_text_of_its_code_span(tmp_path):
+    rel = "dokimi/changelog.d/x.md"
+    _write(tmp_path, rel, "### Fixed\n\n- write `<!--` to hide\n\n<!-- note -->\n")
+    assert ccf.leadless_entries([("A", rel)], root=tmp_path) == [f"{rel}: - write `<!--` to hide"]
+
+
+@pytest.mark.parametrize("code", ["```sh\npip install x\n```", "    pip install x"])
+def test_an_entry_that_is_only_code_is_content(code):
+    assert ccf.has_content(f"### Fixed\n\n{code}\n")
+
+
+def test_a_comment_in_a_heading_or_in_an_entry_is_removed(tmp_path):
+    import release_notes
+
+    rel = "dokimi/changelog.d/x.md"
+    _write(tmp_path, rel, "### Added <!-- new -->\n\n- no <!-- c --> lead\n")
+    assert release_notes.fragment_categories(tmp_path / "dokimi/changelog.d") == {"Added": 1}
+    assert ccf.leadless_entries([("A", rel)], root=tmp_path) == [f"{rel}: - no  lead"]
+
+
+def test_an_unclosed_comment_block_hides_the_rest_of_the_fragment(tmp_path):
+    import release_notes
+
+    _write(tmp_path, "x.md", "### Fixed\n\n- **One.** a.\n\n<!-- open\n\n- **Two.** b.\n")
+    assert release_notes.fragment_categories(tmp_path) == {"Fixed": 1}
+    assert not ccf.has_content("### Fixed\n\n<!-- open\n\n- **Two.** b.\n")
+
+
+@pytest.mark.parametrize("html", ["<!-- a --> <!-- b", "<details>\n<!-- start"])
+def test_a_comment_an_html_block_leaves_open_hides_up_to_its_end(tmp_path, html):
+    import release_notes
+
+    _write(tmp_path, "x.md", f"### Added\n\n{html}\n\n- hidden\n\n-->\n\n- **Real.** x.\n")
+    assert release_notes.fragment_categories(tmp_path) == {"Added": 1}

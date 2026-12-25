@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_release import _markup, release_notes  # noqa: E402  - after the sys.path line that finds this sibling script
+from check_release import _markup, release_notes, uncommented  # noqa: E402  - after the sys.path line that finds this sibling script
 
 PROJECT = Path(__file__).resolve().parents[1]
 GITHUB_LIMIT = 125_000
@@ -39,7 +39,6 @@ MAJOR_FROM_1 = ("Breaking", "Removed")
 MINOR_FROM_1 = ("Changed", "Deprecated", "Added")
 _BULLET = re.compile(r"^( {0,3})[-*] (?=\S)")
 _LEAD = re.compile(r"^[-*] \*\*(.+?)\*\*")
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _HEADING = re.compile(r"^### (\S.*?)\s*$")
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 LEAD_FALLBACK = 160
@@ -105,7 +104,7 @@ def fragment_categories(directory: Path) -> dict[str, int]:
     for path in sorted(directory.glob("*.md")):
         if path.name == "README.md":
             continue
-        text = _COMMENT.sub("", path.read_text(encoding="utf-8"))
+        text = uncommented(path.read_text(encoding="utf-8"))
         for name, entries in parse(text).categories.items():
             counts[name] = counts.get(name, 0) + len(entries)
     return counts
