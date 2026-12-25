@@ -124,15 +124,16 @@ def test_required_steps_need_all_passing_baseline_runs_and_a_fatal_absence():
     assert req.steps_of("t2") == frozenset()
 
 
-def test_control_arm_absence_does_not_make_a_step_fatal():
+def test_control_arm_does_not_count_as_absence_evidence():
     trials = [
         _run("t", "v0", 1.0, ["test"]),
-        _run("t", "none", 1.0, ["build"]),  # the no-skill arm lacks test and passes: excluded from absence
-        _run("t", "v1", 0.0, ["build"]),  # a candidate without test fails: fatal
+        _run("t", "none", 1.0, ["build"]),
+        _run("t", "none", 1.0, ["build"]),
+        _run("t", "v1", 0.0, ["build"]),
     ]
     assert required(trials, "v0", control="none").steps_of("t") == {"test"}
-    # counted as evidence, the passing control run is half of the lacking runs: at most half pass, still fatal
-    assert required(trials, "v0", control="x").steps_of("t") == {"test"}
+    # Counting both passing runs makes the absence non-fatal (two of three pass).
+    assert required(trials, "v0", control="x").steps_of("t") == frozenset()
 
 
 def test_required_order_only_when_every_passing_baseline_run_agrees():
