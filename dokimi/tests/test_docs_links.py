@@ -226,6 +226,7 @@ def test_link_whose_text_is_inline_code_is_checked(tmp_path):
     ("[`foo`](x.md)", ["x.md"]),
 ], ids=["nested-backtick", "link-in-span", "three-backticks", "over-a-line-end", "indented-code", "code-as-text"])
 def test_links_are_read_outside_code_as_commonmark_delimits_it(tmp_path, text, links):
+    """#2324: code is what CommonMark reads as code."""
     doc = tmp_path / "d.md"
     doc.write_text(text + "\n", encoding="utf-8")
     assert _relative_links(doc) == links
