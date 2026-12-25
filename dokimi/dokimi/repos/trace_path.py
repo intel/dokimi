@@ -166,13 +166,13 @@ def phase_of(part: str) -> str | None:
     except ValueError:
         return "other"
     if not words or words[0] in NOISE:
-        return None
+        return "author" if writes else None
 
     for argv in command_words(words):
         program, args = argv[0], argv[1:]
         command = shlex.join(argv)
         if program in NOISE:
-            return None
+            return "author" if writes else None
         if program == "sed" and sed_writes(command):
             return "author"
         if READ_ONLY.match(command):

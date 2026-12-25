@@ -44,3 +44,15 @@ def test_phase_uses_the_executed_command(text, labels):
 ])
 def test_cpp_compilers_are_build_commands(text):
     assert command_labels(text) == ["build"]
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("echo answer > answer.md", ["author"]),
+    ("printf '%s' answer > answer.md", ["author"]),
+    ("printf '%s' answer >>answer.md", ["author"]),
+    ("echo answer >/dev/null", []),
+    ("echo '>' answer.md", []),
+    ("echo answer 2>&1", []),
+])
+def test_noise_only_counts_when_it_opens_an_output_file(text, labels):
+    assert command_labels(text) == labels
