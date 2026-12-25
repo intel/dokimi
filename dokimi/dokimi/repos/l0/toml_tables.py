@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .dependencies import PYPROJECT
+from .dependency_cues import doubted
 
 if TYPE_CHECKING:
     from .claim import Claim
@@ -155,4 +156,4 @@ def check(scan: Scan, file: str, pieces: Pieces, bases: list[str], claims: list[
         if not _TABLE.fullmatch(span) or _is_value(span):
             continue
         if (keys := _keys(span)) and (got := _verdict(scan, span, keys, named.get(n, []), bases)):
-            scan.add(file, n, "toml_table", span, *got, ctx)
+            scan.add(file, n, "toml_table", span, *doubted(scan, file, n, span, got), ctx)

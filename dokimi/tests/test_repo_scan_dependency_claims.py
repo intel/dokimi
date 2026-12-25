@@ -323,3 +323,13 @@ def test_an_ignore_entry_settles_a_failed_dependency(tmp_path, capsys):
     toml = '[[ignore]]\nkind = "dependency"\npattern = "numpy*"\nreason = "the next release"\n'
     assert deps(scan(capsys, root, None)[1]["data"]) == {"numpy>=2": "fail"}
     assert deps(scan(capsys, root, toml)[1]["data"]) == {"numpy>=2": "unresolved_ignored"}
+
+
+@pytest.mark.parametrize("line", [
+    "Never add a dependency on `numpy<2`.", "Never pin a required `numpy<2`.", "Deps: never `numpy<2`.",
+    "The build does not use a dependency on `numpy<2`."])
+def test_a_wrong_version_the_sentence_denies_does_not_fail(tmp_path, capsys, line):
+    # contract: "may say the thing is not there. It then carries no `dependency` field"
+    claim = one(capsys, tmp_path, line)["numpy<2"]
+    assert (claim["status"], claim["why"], "dependency" in claim) == (
+        "unresolved", f"pyproject.toml requires numpy>=1.26 ({RUNTIME}); a negation stands before the span, so the line may not say it is there", False)

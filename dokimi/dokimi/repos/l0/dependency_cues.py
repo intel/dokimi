@@ -4,15 +4,19 @@
 """Which code spans the prose of a guidance file calls dependencies (#2089), contract §8.
 
 A line is read as tokens, ``§0``, ``§1``, ... for its code spans. A dependency word applies to a list of them when it
-labels it (``deps:``), leads to it (``requires``) or says of it that it is one (``is required``).
+labels it (``deps:``), leads to it (``requires``) or says of it that it is one (``is required``). A negation before a span leaves a claim that would fail ``unresolved``, a table's too.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 from .markdown_masks import masked
+
+if TYPE_CHECKING:
+    from .core import Scan
 
 _SPAN = re.compile(r"`+[^`]*`+")  # :func:`masked` has blanked each code span a single backtick does not delimit
 _LINK = re.compile(r"\]\([^()]*(?:\([^()]*\)[^()]*)*\)|\]\[[^][]*\]")  # a destination and its title, or a reference label
@@ -88,9 +92,13 @@ def _cue(token: str) -> str:
     return word if word in _CUES else ""
 
 
+def _denies(tokens: list[str]) -> bool:
+    return any(t.lower() in _NEGATIONS or t.lower().endswith("n't") for t in tokens)
+
+
 def _negated(tokens: list[str], at: int) -> bool:
     """Whether the word at ``at`` is denied: ``does not require``, ``no longer requires``."""
-    return any(t.lower() in _NEGATIONS or t.lower().endswith("n't") for t in tokens[max(0, at - 2):at])
+    return _denies(tokens[max(0, at - 2):at])
 
 
 def _labels(tokens: list[str]) -> Iterator[tuple[int, str]]:
@@ -149,6 +157,21 @@ def applied(line: str) -> frozenset[str]:
                 if (_goes_on(tokens[end:end + 1]) and (label < start or _leads(tokens, start))) or _is_said_of(tokens, start, end):
                     found.update(_in(tokens, start, end, spans))
     return frozenset(found)
+
+
+def denied(line: str, span: str) -> bool:
+    """Whether a negation stands before ``span`` in its sentence of ``line``, one of :func:`lines_of`: ``Never add``."""
+    sentences, spans = _read(line, asides=True)
+    return any(t.startswith("§") and spans[int(t[1:])] == span and _denies(tokens[:at])
+               for tokens in sentences for at, t in enumerate(tokens))
+
+
+def doubted(scan: Scan, file: str, n: int, span: str, verdict: tuple[str, str]) -> tuple[str, str]:
+    """``verdict`` of ``span`` on line ``n``; a ``fail`` is ``unresolved`` where a negation stands before the span."""
+    status, why = verdict
+    if status != "fail" or not denied(scan.cached(f"prose:{file}", lambda: lines_of(scan.text(file)))[n - 1], span):
+        return verdict
+    return "unresolved", f"{why}; a negation stands before the span, so the line may not say it is there"
 
 
 def listed(line: str) -> frozenset[str]:

@@ -204,3 +204,29 @@ def test_an_ignore_entry_settles_a_missing_table(tmp_path, capsys):
     files = {"AGENTS.md": f"- {LINE}\n", "pyproject.toml": "[project]\n"}
     assert [r[1] for r in tables(capsys, tmp_path, files)] == ["fail"]
     assert [r[1] for r in tables(capsys, tmp_path, files, toml)] == ["unresolved_ignored"]
+
+
+@pytest.mark.parametrize("line", [
+    "Never add `[tool.black]` to `pyproject.toml`.", "Do not add a `[tool.black]` table to `pyproject.toml`.",
+    "There is no `[tool.black]` table in `pyproject.toml`.", "Don't add `[tool.black]` to `pyproject.toml`."])
+def test_a_missing_table_the_sentence_denies_does_not_fail(tmp_path, capsys, line):
+    # contract: "A `toml_table` or `dependency` claim that would be `fail` is `unresolved`"
+    why = "pyproject.toml has no table [tool.black]; a negation stands before the span, so the line may not say it is there"
+    assert on_line(capsys, tmp_path, line) == [("[tool.black]", "unresolved", why)]
+
+
+@pytest.mark.parametrize("line", [
+    "Set it in `[tool.black]` of `pyproject.toml`, not in `setup.cfg`.", "Do not use `tox.ini`. Use `[tool.black]` of `pyproject.toml`."])
+def test_a_negation_after_the_span_or_in_another_sentence_leaves_the_fail(tmp_path, capsys, line):
+    # contract: "stands anywhere before the span in its sentence on the same line"
+    assert [row[:2] for row in on_line(capsys, tmp_path, line)] == [("[tool.black]", "fail")]
+
+
+def test_a_removed_table_a_negated_line_names_still_regresses(tmp_path, capsys):
+    # contract: "`--baseline` makes it `fail_regressed` when it resolved there"
+    root = write_tree(tmp_path / "r", {"AGENTS.md": "Never edit `[tool.toy-ci]` of `pyproject.toml`.\n", "pyproject.toml": PYPROJECT})
+    base = str(tmp_path / "base.json")
+    scan(capsys, root, None, "--out", base)
+    write_tree(root, {"pyproject.toml": PYPROJECT.replace("toy-ci", "ci")})
+    code, doc = scan(capsys, root, None, "--fail-on", "fail", "--baseline", base)
+    assert (code, [row[1] for row in rows(doc["data"])]) == (1, ["fail_regressed"])

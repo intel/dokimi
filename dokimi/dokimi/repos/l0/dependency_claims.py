@@ -12,7 +12,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from .dependencies import PYPROJECT, group_requirements, normalize, own_name, requirements, split_name
-from .dependency_cues import applied, files_named, is_head, lines_of, listed
+from .dependency_cues import applied, doubted, files_named, is_head, lines_of, listed
 from .resolved_before import was_resolved
 from .toml_tables import read
 
@@ -135,5 +135,6 @@ def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
         facts = scan.cached("dependency_facts", lambda: _facts(scan))
         got = speaks(n, span, facts) and _verdict(facts, parts[0], clauses, was_resolved(scan, file, "dependency", span))
         if got:
-            scan.add(file, n, "dependency", span, got[0], got[1], ctx)
-            scan.claims[-1].dependency = got[2]
+            status, why = doubted(scan, file, n, span, got[:2])
+            scan.add(file, n, "dependency", span, status, why, ctx)
+            scan.claims[-1].dependency = got[2] if status == got[0] else None
