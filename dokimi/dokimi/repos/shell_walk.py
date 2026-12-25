@@ -53,6 +53,11 @@ _LONG_VALUE = {
 }
 
 
+def without_heredocs(script: str) -> str:
+    """Remove heredoc operators and bodies while retaining nearby shell commands."""
+    return _HEREDOC.sub(lambda match: match.group(3), script)
+
+
 def unwrap_shell(command: str) -> str:
     """The script of ``/usr/bin/bash -lc '<script>'`` (how Codex reports a command), else ``command``."""
     m = _BASH_WRAP.match(command.strip())
@@ -145,7 +150,7 @@ def _walk_script(script: str, cwd: str) -> tuple[list[str], _Walk]:
     previous = ""
     # a line continuation is removed, not made a space (``cat AGENTS\<newline>.md`` reads AGENTS.md); a heredoc body
     # is input, not commands
-    script = _HEREDOC.sub(lambda m: m.group(3), _CONTINUATION.sub("", script))
+    script = without_heredocs(_CONTINUATION.sub("", script))
     known: Functions = {}
     walk = _Walk(plain_path(cwd) if cwd else "", define(known, script), known)
     for part, after, in_subshell, outer in split_script(script):

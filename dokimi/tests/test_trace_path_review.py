@@ -56,3 +56,15 @@ def test_cpp_compilers_are_build_commands(text):
 ])
 def test_noise_only_counts_when_it_opens_an_output_file(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("echo '<<EOF'\npytest -q", ["test"]),
+    ('echo "<<EOF"\npytest -q', ["test"]),
+    ("cat <<< EOF\npytest -q", ["test"]),
+    ("echo $((1 << 2))\npytest -q", ["test"]),
+    ("cat <<-'EOF' >answer.md\n\tpytest -q\n\tEOF", ["author"]),
+    ("cat <<'EOF'\npytest -q\nEOF\nmake all", ["build"]),
+])
+def test_only_real_heredocs_hide_lines(text, labels):
+    assert command_labels(text) == labels

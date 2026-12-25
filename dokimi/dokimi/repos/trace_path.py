@@ -32,6 +32,7 @@ from typing import Any
 from dokimi.repos.probes import command_words
 from dokimi.repos.shell_redirects import masked, without_redirects
 from dokimi.repos.shell_split import close_of, split_script
+from dokimi.repos.shell_walk import without_heredocs
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
@@ -40,7 +41,6 @@ LEAD = re.compile(r"^(?:do|then|else|if|elif|while|until)\s+")  # a condition is
 # commands that look up or print a name and never run it: ``grep -rn pytest`` is no test run
 INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "type", "cat", "head", "tail", "less",
                            "more", "ls", "wc", "file", "stat", "diff", "cmp", "sort", "cut", "awk", "readlink"})
-HEREDOC = re.compile(r"<<-?\s*['\"]?\w+['\"]?")
 QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 DEV_NULL = re.compile(r"\d*>>?\s*/dev/null|&>\s*/dev/null|\d*>&\d+")
 
@@ -156,8 +156,7 @@ def _make_runs_tests(args: list[str]) -> bool:
 
 def phase_of(part: str) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
-    text = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
-    head = HEREDOC.sub(" ", text)  # the operator goes; a redirect after it stays
+    head = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
     while (prefix := PREFIX.match(head)):
         head = head[prefix.end():]
     writes = REDIRECT.search(DEV_NULL.sub(" ", masked(head))) is not None
@@ -192,26 +191,6 @@ def phase_of(part: str) -> str | None:
 
 
 WRAPPED = re.compile(r"""^\s*(?:bash|sh|zsh)\s+-l?c\s+(?:'(?P<s>[^']*)'|"(?P<d>(?:[^"\\]|\\.)*)")\s*$""", re.S)
-
-
-HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
-
-
-def strip_heredocs(text: str) -> str:
-    """The command with each heredoc body removed: its head stays, the lines up to the delimiter go."""
-    lines = text.split("\n")
-    out: list[str] = []
-    end: str | None = None
-    for line in lines:
-        if end is not None:
-            if line.strip() == end:
-                end = None
-            continue
-        out.append(line)
-        match = HEREDOC_OPEN.search(line)
-        if match:
-            end = match.group(2)
-    return "\n".join(out)
 
 
 def _outer_mask(text: str) -> str:
@@ -350,7 +329,7 @@ def command_labels(text: str) -> list[str]:
     A command substitution is labelled as a command of its own, ahead of the command it sits in.
     """
     labels: list[str] = []
-    for part in split_script(strip_heredocs(text)):
+    for part in split_script(without_heredocs(text)):
         wrapped = WRAPPED.match(part.text)
         if wrapped:
             labels.extend(command_labels(wrapped.group("s") if wrapped.group("s") is not None
