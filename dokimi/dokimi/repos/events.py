@@ -25,7 +25,8 @@ subagent made carries ``agent``: the id of the parent's tool call that started i
 
 A shell command that only prints files (:func:`~dokimi.repos.shell_walk.shell_reads`) also gives a
 ``read`` event per file, before its ``command`` event: a Codex or Copilot shell command, and
-Claude Code's ``Bash`` tool. Claude Code keeps the shell's directory from one ``Bash`` call to the
+Claude Code's ``Bash`` tool. A glob operand of such a command gives no ``read`` event: its ``command`` event lists it in
+``globbed``, a relative one left out as a relative read is after the shell moved. Claude Code keeps the shell's directory from one ``Bash`` call to the
 next, so once any call ran a ``cd`` in that shell (not in a subshell, a pipeline or a background
 job), or called a function that it defined with a ``cd`` in its body, later relative
 reads are not recorded, the parent's and every subagent's alike: subagents may
@@ -56,8 +57,9 @@ from dokimi.digest import digest_text
 from dokimi.measure import is_finite
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
+from .shell_walk import standalone_command
 from .turn_events import claude_events, usage_remainder
-from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path
+from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path, shown_read
 
 TRACE_FORMATS = ("claude-stream-json", "codex-json", "copilot-json", "text")
 
@@ -92,11 +94,15 @@ class _BashCall:
 
     text: str
     event: dict[str, Any]  # its command event
+    background: bool = False  # the tool result acknowledges launch instead of waiting for completion
     named: list[str] = field(default_factory=list)  # the files its command prints, from the start directory
-    reads: list[dict[str, Any]] = field(default_factory=list)  # their read events, put before the command event
+    reads: list[dict[str, Any]] = field(default_factory=list)  # their read events: ``before`` the command event, ``after`` it
+    before: list[dict[str, Any]] = field(default_factory=list)  # the reads named before its first glob operand (all, without one)
+    after: list[dict[str, Any]] = field(default_factory=list)  # the reads named after it
     moves: bool = False  # the command may leave its shell in another directory
     unknown: int = 0  # the relative files it named after a directory change it could not follow, in itself
     searched: list[tuple[str, str]] = field(default_factory=list)  # the files its searches show lines of: as named, relative
+    globbed: list[tuple[str, str]] = field(default_factory=list)  # its printers' glob operands: as named, relative
     result: str | None = None  # "ok", "error" or "denied"; None while nothing came back
     silent: bool = False  # the result came back with no text: no search of it showed a line
 
@@ -122,7 +128,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
             continue
         try:
             rec = json.loads(line)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or a number past the digit limit
             out.dropped_lines += 1
             out.errors.append(f"line {n}: not JSON")
             continue
@@ -140,6 +146,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
         except (AttributeError, TypeError) as exc:  # valid JSON of an unexpected shape
             out.dropped_lines += 1
             out.errors.append(f"line {n}: unexpected shape ({exc})")
+    out.completed_read_paths.update(e["path"] for e in out.events if shown_read(e) and e.get("rc") == 0 and e.get("path"))
     _walk_bash(out, stream)
     _settle_bash(out, stream.bash.values())
     _settle_grep(out, stream)
@@ -150,6 +157,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
     if out.usage_scope:  # the result's totals, closed against the turns of the same scope
         from dokimi.harnesses.claude_json import reported_counts
         reported = reported_counts(out.final_record or {})
+        out.output_tokens_complete = "output" in reported
         totals = {"input": out.input_tokens, "output": out.output_tokens,
                   "cache_read": out.cache_read_tokens, "cache_write": out.cache_write_tokens}
         totals = {field: total if field in reported else None for field, total in totals.items()}  # an omitted total is unknown
@@ -167,12 +175,15 @@ def _apply_result(out: Transcript, block: dict[str, Any], stream: _Stream) -> No
     # A PreToolUse hook that refuses the call (exit 2) comes back as an error result
     # naming the hook; the command never ran, so it has no rc.
     denied = bool(block.get("is_error")) and bool(_HOOK_DENIAL.match(output or ""))
+    call = stream.bash.get(id(result_of))
     if denied:
         _deny(stream, tool_id)
-    elif (call := stream.bash.get(id(result_of))) is not None:
+    elif call is not None:
         call.result = "error" if block.get("is_error") else "ok"
         call.silent = output == ""
     _record_result(result_of, output, bool(block.get("is_error")), denied)
+    if result_of["kind"] == "command" and (call is None or not call.background):
+        out.command_results.append(result_of)
 
 
 def _record_result(event: dict[str, Any], output: str | None, failed: bool, denied: bool) -> None:
@@ -212,7 +223,7 @@ def _deny(stream: _Stream, tool_id: Any) -> None:
 
 def _walk_bash(out: Transcript, stream: _Stream) -> None:
     """Each Bash call's command walked (:func:`~dokimi.repos.shell_walk.shell_walk`), once every result and denial
-    is in, in the trace's order, and a read event put before its command event for each file it names. Each call is
+    is in, in the trace's order, and a read event put before its command event for each file it names (:func:`_with_reads`). Each call is
     walked alone: Claude Code starts it in a new shell, which keeps the directory but no function an earlier call
     defined (``cat() { echo hi; }``, then ``cat AGENTS.md``, reads the file)."""
     for call in stream.bash.values():
@@ -220,9 +231,16 @@ def _walk_bash(out: Transcript, stream: _Stream) -> None:
         call.named, call.moves, call.unknown = walked.reads, walked.moved, walked.unknown
         call.reads = [_read(call.event, p, stream.workdir) for p in call.named]
         call.searched = [(p, relative_path(p, stream.workdir)) for p in walked.searched]
+        call.globbed = [(p, relative_path(p, stream.workdir)) for p in walked.globbed]
+        call.before, call.after = walked.split(call.reads)
     if stream.bash:
-        out.events[:] = [e for event in out.events
-                         for e in (*(stream.bash[id(event)].reads if id(event) in stream.bash else ()), event)]
+        out.events[:] = [e for event in out.events for e in _with_reads(event, stream.bash.get(id(event)))]
+
+
+def _with_reads(event: dict[str, Any], call: _BashCall | None) -> list[dict[str, Any]]:
+    """A Bash call's command event between its read events: those its command names before its first glob operand come
+    before it, the others after it, so that ``skills_used`` finds a glob and a read in the order the command shows them."""
+    return [event] if call is None else [*call.before, event, *call.after]
 
 
 def _read(event: dict[str, Any], path: str, workdir: str | None) -> dict[str, Any]:
@@ -242,7 +260,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
       ``cd``: :func:`~dokimi.repos.cli_traces._failed_read`) drops its reads;
     - after a call that was not denied and may have moved its shell, only absolute reads are known, in
       every agent: a subagent may share the parent's shell;
-    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``).
+    - else the reads get ``rc`` 0, since a failure does not say which file failed (``cat a missing``). A successful,
+      dedicated foreground call's reads are recorded as confirmed for strict scoring.
 
     ``out.unknown_reads`` counts the relative reads of the calls neither denied nor failed as above whose directory
     was not known: dropped after a move, or after a directory change in the call that the walker could not follow
@@ -251,10 +270,12 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
     moved = False  # the shell may have left its start directory
     dropped: set[int] = set()
     for call in calls:
-        failed = call.result == "error" and _failed_read(call.text, 1)
+        failed = call.result == "error" and _failed_read(call.text, 1, exit_known=False)
+        confirmed = bool(call.reads) and call.result == "ok" and not call.background and standalone_command(call.text)
         if call.result != "denied":
             out.unknown_reads += 0 if failed else call.unknown
             _note_searched(call, moved)  # it drops a failed one-file search itself, but keeps a failed pipeline's
+            _note_globbed(call, moved)
         for read, path in zip(call.reads, call.named, strict=True):
             unknown = moved and not path.startswith("/")  # the shell's directory is not known, nor the file
             if call.result == "denied":  # kept after a move too, with no path when it was relative
@@ -264,6 +285,8 @@ def _settle_bash(out: Transcript, calls: Iterable[_BashCall]) -> None:
                 out.unknown_reads += not failed  # dropped as its directory was not known, not as it failed
             elif call.result:
                 read["rc"] = 0
+                if confirmed:
+                    out.completed_read_paths.add(read["path"])
         moved |= call.moves and call.result != "denied"
     if dropped:
         out.events[:] = [e for e in out.events if id(e) not in dropped]
@@ -287,6 +310,14 @@ def _note_searched(call: _BashCall, moved: bool) -> None:
     kept = [] if call.silent or no_match else [rel for raw, rel in call.searched if not (moved and not raw.startswith("/"))]
     if kept:
         call.event["searched"] = kept
+
+
+def _note_globbed(call: _BashCall, moved: bool) -> None:
+    """Put the glob operands of the call's printers on its command event: not a relative one after the shell moved. A failed call
+    keeps them, as its error does not say that no file was shown (:func:`~dokimi.repos.cli_traces.failed_glob`)."""
+    kept = [rel for raw, rel in call.globbed if not (moved and not raw.startswith("/"))]
+    if kept:
+        call.event["globbed"] = kept
 
 
 def _deny_read(read: dict[str, Any], unknown: bool) -> None:
@@ -326,7 +357,9 @@ def _tool_use(out: Transcript, block: dict[str, Any], t: float | None, agent: st
     if agent:
         event["agent"] = agent
     if block.get("name") == _SHELL_TOOL:
-        stream.bash[id(event)] = _BashCall(str(event["text"]), event)
+        args = block.get("input")
+        background = isinstance(args, dict) and args.get("run_in_background") is True
+        stream.bash[id(event)] = _BashCall(str(event["text"]), event, background=background)
     elif event.get("searched") and not _absolute(str(block["input"].get("path"))):
         stream.relative_greps.add(id(event))
     if block.get("name") in _AGENT_TOOLS:

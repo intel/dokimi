@@ -147,10 +147,10 @@ def _generate_history(args: argparse.Namespace) -> None:
     from dokimi.repos.source import GitTree, is_shallow
     from dokimi.repos.workspace import source_git_dir
 
-    from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree
-    from ._shared import run_errors
+    from ._shared import cache_dir_from_args, run_errors
+    from .repo import _manifest_or_exit
     from .repo_run import refuse_typed
+    from .tasks_inputs import read_prompt_file, task_source
 
     try:
         if args.subject == "":
@@ -158,25 +158,25 @@ def _generate_history(args: argparse.Namespace) -> None:
         subject = re.compile(DEFAULT_SUBJECT if args.subject is None else args.subject, re.I)
     except (re.error, OverflowError, RecursionError) as exc:
         raise InputError(f"--subject {args.subject!r} is not a regular expression: {exc}") from None
-    source = parse_source(args)
+    source = task_source(args)
     if not source.rev:
         raise InputError(f"pin the revision whose history to read: {args.source}@<rev> (a branch, tag or SHA)")
     refuse_typed(source, args)  # before the prompt file: a source refusal is not masked by an unreadable one
     try:
-        text = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_INSTRUCTION
-        if not text:
-            raise ValueError(f"the prompt file {args.prompt_file} is empty")
+        text = read_prompt_file(args.prompt_file, DEFAULT_INSTRUCTION)
         tree = open_source(source, cache_dir_from_args(args))
         if not isinstance(tree, GitTree):  # a pinned source always opens as a git tree; kept for the type
             raise ValueError(f"{tree.label} is not a git revision")
-        manifest = manifest_for_tree(tree, args)
+        manifest = _manifest_or_exit(tree, args)
         opts = Options(out=Path(args.out), max_lines=args.max_lines, instruction=text, force=args.force)
         git_dir = source_git_dir(source, tree, cache_dir_from_args(args))
         if is_shallow(git_dir):
-            raise InputError("history generation needs a full clone; run git fetch --unshallow")
+            raise ValueError("history generation needs a full clone; run git fetch --unshallow")  # exit 1: not an input
         h = History(git_dir)
         commits, n_read, n_merges = first_parent(h, tree.sha, args.commits, subject)
         outcomes = build_all(h, manifest, commits, opts, dry_run=args.dry_run)
+    except InputError:  # a ValueError: the prompt file or manifest is a bad input (2), not a failed run (1)
+        raise
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -229,13 +229,14 @@ def add_parser(eval_tasks_sub, positive_int) -> None:
         "history, no pull request file needed. Exits 2 on a usage error, among them a malformed source, an unpinned remote, a local source "
         "that is not a directory or a --cache-dir that is not a usable directory (so is a $DOKIMI_REPO_CACHE, without the flag). With graph, also 2 on an index that does not read or matches no file "
         "of the source, and 1 when no target of the index gave a task, the tasks cannot be written or the source "
-        "cannot be resolved at the revision. With replay or prs, also 2 when the threads or pull request file cannot be read or parsed, and "
-        "1 when no pull request gave a task, a task cannot "
-        "be written, the source cannot be opened, or the threads or pull request file holds no pull request, or "
-        "the manifest or the prompt file cannot be used. With history, 2 on an unpinned source or a --subject that is empty or not a "
-        "regular expression, and 1 when no commit gave a task, a task cannot be written, the source is a shallow "
-        "clone, or the source's history, the "
-        "manifest or the prompt file cannot be used")
+        "cannot be resolved at the revision. With replay, prs or history, also 2 when a local source directory "
+        "cannot be read, or the prompt file or the manifest (--manifest, --manifest-file or the default path) "
+        "cannot be used. With replay or prs, also 2 when the threads or pull request file cannot be read or parsed, "
+        "and 1 when no pull request gave a task, a task cannot be written, the source cannot be opened or git cannot "
+        "read the manifest from it, or the threads or pull request file holds no pull request. With history, 2 on an "
+        "unpinned source or a --subject that is empty or not a regular expression, and 1 when no commit gave a task, "
+        "a task cannot be written, the source cannot be opened, is a shallow clone, or git cannot read its history or "
+        "the manifest from it")
     gen_p.add_argument("source", help=SOURCE_HELP)
     gen_p.add_argument("--from", required=True, choices=SOURCES, dest="from_kind",
                        help="What the tasks are built from: graph (a code index), history (the source's commits), prs "

@@ -27,26 +27,19 @@ catalog show | --intents | empty | exit 0
 eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused
 eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at first use, so the run is not refused
 
-# Cases of `eval tasks generate` that its --from replay entries of tests/cli_faults.py reach (#2021): a source, manifest
-# file or prompt file it cannot use ends in a `✗` line and exit 1, as its help and the contract (§4.6) say; docs/quickstart.md asks for 2.
-eval tasks generate | source | unreadable | exit 1: `✗ '<dir>' is a directory that cannot be searched`
-eval tasks generate | --manifest | missing | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest | directory | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest | unreadable | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest | dangling-link | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest | empty | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest | invalid-utf8 | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest | truncated-json | exit 1: the manifest is refused with a `✗` line
-eval tasks generate | --manifest-file | missing | exit 1: the manifest file is refused with a `✗` line
-eval tasks generate | --manifest-file | directory | exit 1: the manifest file is refused with a `✗` line
-eval tasks generate | --manifest-file | unreadable | exit 1: the manifest file is refused with a `✗` line
-eval tasks generate | --manifest-file | dangling-link | exit 1: the manifest file is refused with a `✗` line
-eval tasks generate | --prompt-file | missing | exit 1: the prompt file is refused with a `✗` line
-eval tasks generate | --prompt-file | directory | exit 1: the prompt file is refused with a `✗` line
-eval tasks generate | --prompt-file | unreadable | exit 1: the prompt file is refused with a `✗` line
-eval tasks generate | --prompt-file | dangling-link | exit 1: the prompt file is refused with a `✗` line
-eval tasks generate | --prompt-file | empty | exit 1: the prompt file is refused with a `✗` line
-eval tasks generate | --prompt-file | invalid-utf8 | exit 1: the prompt file is refused with a `✗` line
+# Cases reached once #2192 gave the remaining parameters a good value.
+eval leak | --proposer | json-list | exit 3: an empty list gives the proposer no test item, an inconclusive check that writes the lock
+eval score reference | -o | directory | exit 5 with a traceback, after the answers were scored
+eval score reference | -o | unwritable-parent | exit 5 with a traceback, after the answers were scored
+eval tasks propose | --map | missing | exit 0, nothing on stderr: a map that is not there is read as no map
+eval tasks propose | --map | dangling-link | exit 0, nothing on stderr: a map that is not there is read as no map
+explore run | --repo-root | missing | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+explore run | --repo-root | not-a-directory | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+explore run | --repo-root | unreadable | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+explore run | --repo-root | dangling-link | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
+recheck | --cwd | unreadable | exit 3: a retest that cannot start there is reported INCONCLUSIVE
+repo fetch | source | unreadable | exit 1: git cannot enter the pinned directory, reported as a failed resolution
+subjects run | --tasks-root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 
 # Commands none of whose path parameters the harness reaches yet.
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input

@@ -95,6 +95,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "visibility_query_families": "visibility_query_families.v1",
     "visibility_review": "visibility_review.v1",
     "visibility_journey": "visibility_journey.v1",
+    "visibility_split_manifest": "visibility_split_manifest.v1",
     "agent_run": "agent_run.v1",
     "eval_controls": "eval_controls.v1",
     "answer_key": "answer_key.v1",
@@ -174,7 +175,8 @@ INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "ski
                                          "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
                                          "memory_event", "memory_snapshot", "memory_dream",
-                                         "context_trace_summary", "tool_study", "visibility_journey"})
+                                         "context_trace_summary", "tool_study", "visibility_journey",
+                                         "visibility_split_manifest"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")

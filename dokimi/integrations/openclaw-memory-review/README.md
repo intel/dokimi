@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 An owner-operated CLI plugin reviews daily notes for one standing preference, the line
 `- Default report format: PDF` (or another format) in the workspace's `MEMORY.md`.
-It shows a source quote and a diff. The operator can approve or undo the edit.
+It shows a source quote and a diff. The operator can approve, reject, or undo the edit.
 Use it with a private, locally owned file workspace on POSIX with exclusive access
 during writes. The lock serializes plugin commands. Other file editors and remote
 memory providers do not participate in that lock.
@@ -22,7 +22,7 @@ python3 -m venv .venv-openclaw
 export DOKIMI_PYTHON="$PWD/.venv-openclaw/bin/python"
 cd dokimi/integrations/openclaw-memory-review
 npm pack
-openclaw plugins install ./dokimi-memory-review-0.1.1.tgz --force --accept-capabilities
+openclaw plugins install ./dokimi-memory-review-0.1.2.tgz --force --accept-capabilities
 openclaw memory-review --help
 ```
 
@@ -48,6 +48,16 @@ openclaw memory-review prepare --workspace "$WORKSPACE" --date 2026-12-20 --mode
 openclaw memory-review approve --workspace "$WORKSPACE" --id "$PROPOSAL_ID"
 openclaw memory-review undo --workspace "$WORKSPACE" --id "$PROPOSAL_ID"
 ```
+
+To decline a pending change, run `openclaw memory-review reject --workspace "$WORKSPACE" --id "$PROPOSAL_ID"`.
+The owner's rejection settles this date for the revisions of the sources the model
+reviewed. Scheduled retries return `rejected` without a diff or model call,
+including after a checkpoint, a model switch, or an unrelated new daily note.
+Approval of a draft covered by the rejection is refused. Editing a reviewed
+source or supplying a previously unseen policy with `--context-date` allows
+another review. A later dated request can also be reviewed on its own date.
+For drafts from 0.1.1, the saved inventory supplies the source revisions. Rejection
+leaves MEMORY.md intact. Use undo for a previously approved edit.
 
 For a reference such as “as agreed with Finance”, a model may return
 `needs-context`. Supply the date of the actual policy to retry:

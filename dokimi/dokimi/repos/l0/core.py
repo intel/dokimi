@@ -21,7 +21,7 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
+from . import bare_names, branches, braces, dotted_names, generated, named_elements, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import note_of, noted, recorded
@@ -532,9 +532,8 @@ class Scan:
         tgt = decoded(target.strip("<>"))  # as CommonMark reads it: `https\://x` is a URL (#2278)
         if tgt.startswith(("#", "mailto:")):
             return
-        own = self.own_link(tgt)
         guessed, splits = False, 1
-        if own:
+        if own := self.own_link(tgt):
             tgt, guessed, splits = own
         elif re.match(r"^[a-z][a-z0-9+.-]*:", tgt):
             return  # another site; not checked offline
@@ -662,6 +661,7 @@ class Scan:
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
             self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
+        named_elements.check(self, file, pieces, ancestors(file))
         for fence in pieces.fences:
             self.check_fence(file, fence)
         ci_claims.check(self, file, pieces)
