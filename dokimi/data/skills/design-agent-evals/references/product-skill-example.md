@@ -93,7 +93,7 @@ or inspecting files the model produces.
 
 ## Convert and verify
 
-From the Dokimi project directory, run `python cli.py eval import evals.json --format skill-creator-evals --out questions.json`, substituting the paths for this run.
+From the target workspace, run `dokimi eval import evals.json --format skill-creator-evals --out questions.json`, substituting the paths for this run.
 Read the import report and resolve skipped records. Match each source row to a
 question by ID and compare the reply criteria in `grading.checks` with the
 original requirements. A row with no explicit requirements can fall back to its

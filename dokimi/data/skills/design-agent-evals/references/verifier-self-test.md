@@ -1,14 +1,14 @@
 # Verifier self-test
 
 Run these before any paid agent run. None of them calls a model, except the
-judge check. Commands run from the dokimi project directory.
+judge check. Run the installed Dokimi CLI from the target workspace.
 
 ## 1. Schema and paths
 
 Repository tasks (`repo-eval.yaml` + `task.json`):
 
 ```bash
-python cli.py eval check --schema-only <source> --manifest <path/to/repo-eval.yaml> --fail-on warn
+dokimi eval check --schema-only <source> --manifest <path/to/repo-eval.yaml> --fail-on warn
 ```
 
 Harbor tasks: there is no validate command. `eval tasks list` only shows that the
@@ -25,25 +25,25 @@ out as `verifier/` + `oracle/`, but the Harbor-backed arms (`codex`,
 the task will run in the paid arms.
 
 ```bash
-python cli.py eval tasks list --tasks-root <tasks-root>
+dokimi eval tasks list --tasks-root <tasks-root>
 ```
 
 ## 2. Oracle passes, untouched workspace fails, isolation
 
 Repository tasks: one command does all three (null, oracle, the agent cannot
-read tasks or source; `docs/repo-evaluation-contract.md` §4.3). It exits 1 on
+read tasks or source; [repository evaluation contract](https://intel.github.io/dokimi/repo-evaluation-contract/) §4.3). It exits 1 on
 any broken or unsupported task.
 
 ```bash
-python cli.py eval check <source> --manifest <path/to/repo-eval.yaml> --task <id>
+dokimi eval check <source> --manifest <path/to/repo-eval.yaml> --task <id>
 ```
 
 Harbor tasks: oracle and isolation have harnesses; expect `pass_rate: 1.0`
 from the oracle and a clean probe.
 
 ```bash
-python cli.py tasks run --tasks-root <tasks-root> --tasks <id> --harness docker-oracle --out results/oracle.json
-python cli.py tasks run --tasks-root <tasks-root> --tasks <id> --harness docker-probe --out results/probe.json
+dokimi tasks run --tasks-root <tasks-root> --tasks <id> --harness docker-oracle --out results/oracle.json
+dokimi tasks run --tasks-root <tasks-root> --tasks <id> --harness docker-probe --out results/probe.json
 ```
 
 **Manual for Harbor:** there is no null harness. Copy the task directory to a
@@ -53,7 +53,7 @@ verifier runs on the untouched workspace with the harness's own mounts. Expect
 `pass_rate: 0.0`.
 
 ```bash
-python cli.py tasks run --tasks-root <scratch-root> --tasks <id> --harness docker-oracle --out results/null.json
+dokimi tasks run --tasks-root <scratch-root> --tasks <id> --harness docker-oracle --out results/null.json
 ```
 
 A task that passes the oracle but also passes untouched does not discriminate.
@@ -110,7 +110,7 @@ rubric judge is not covered by this command. Check that judge by hand: run it on
 a known-good and a degraded answer you wrote, and have a person read the scores.
 
 ```bash
-python cli.py eval judge validate --answers <answers.json> --sequential --strict
+dokimi eval judge validate --answers <answers.json> --sequential --strict
 ```
 
 Then have a person review a sample of judged cells against the rubric and

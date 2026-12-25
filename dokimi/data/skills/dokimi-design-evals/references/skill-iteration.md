@@ -34,13 +34,13 @@ skill for copied answers or near-duplicate cases.
 
 ## Rerun and compare development pilots
 
-From the checkout’s `dokimi/` project directory, use the activated Python
-environment. Replace `WORKSPACE` and `NAME`. Use the question snapshot, routes
+From the target workspace, use the installed Dokimi CLI. Replace `WORKSPACE`
+and `NAME`. Use the question snapshot, routes
 and output limit from the earlier run. These routes match the author guide.
 
 ```bash
-python cli.py eval leak WORKSPACE/skills/NAME WORKSPACE/results/pilot/questions.json
-python cli.py skill pilot --skill WORKSPACE/skills/NAME --questions WORKSPACE/results/pilot/questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --max-output-tokens 1024 --out-dir WORKSPACE/results/revised
+dokimi eval leak WORKSPACE/skills/NAME WORKSPACE/results/pilot/questions.json
+dokimi skill pilot --skill WORKSPACE/skills/NAME --questions WORKSPACE/results/pilot/questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --max-output-tokens 1024 --out-dir WORKSPACE/results/revised
 ```
 
 Review leak findings and the plan. After approval of the data, models and
@@ -48,8 +48,10 @@ budget, repeat the pilot with `--execute --max-usd 1.00`, substituting the
 approved limit. The limit gates the estimate. Billing can exceed it. For an
 independent repeat, unset `DOKIMI_RESPONSE_CACHE` first.
 
-Compare the saved runs locally with
-`python -m scripts.compare_skill_pilots WORKSPACE/results/pilot WORKSPACE/results/revised`.
+The pilot comparison helper lives in the Dokimi source checkout. From that
+checkout's `dokimi/` project directory, run
+`python -m scripts.compare_skill_pilots WORKSPACE/results/pilot WORKSPACE/results/revised`
+with absolute workspace paths.
 
 Use the same skill name for both revisions. The comparison reads the saved
 artifacts locally and prints Markdown. It checks
@@ -74,8 +76,8 @@ model settings. Have the reviewer import their reserved cases separately,
 review the import report, run the leak check and plan a fresh paired pilot.
 
 ```bash
-python cli.py eval import PRIVATE/holdout-evals.json --out PRIVATE/questions.json
-python cli.py eval leak WORKSPACE/skills/NAME PRIVATE/questions.json
+dokimi eval import PRIVATE/holdout-evals.json --out PRIVATE/questions.json
+dokimi eval leak WORKSPACE/skills/NAME PRIVATE/questions.json
 ```
 
 Repeat the pilot plan with `--questions PRIVATE/questions.json` and

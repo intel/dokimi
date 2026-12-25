@@ -56,8 +56,6 @@ def collect(root, layout):
         for name in ("wiki", "notes"):
             if os.path.lexists(root / name):
                 paths.extend(tree(root / name))
-    if not paths:
-        raise ValueError(f"no {layout} notes at {root}")
     return {p.relative_to(root).as_posix(): read_note(p) for p in paths}
 
 
@@ -80,6 +78,8 @@ def freeze(args):
     if target.is_relative_to(root):
         raise ValueError("choose an output directory outside the source")
     notes = collect(root, args.layout)
+    if not notes:
+        raise ValueError(f"no {args.layout} notes at {root}")
     if collect(root, args.layout) != notes:
         raise ValueError("notes changed during capture; retry")
     mapping = {name: topic_name(name) for name in sorted(notes)}
@@ -120,6 +120,26 @@ def manifest(root):
     if any(topic_name(name) != topic for name, topic in doc["paths"].items()):
         raise ValueError("invalid snapshot path mapping")
     return doc
+
+
+def verify_live(args):
+    frozen = manifest(args.current)
+    expected = {
+        name: read_note(args.current / "store" / topic)
+        for name, topic in frozen["paths"].items()
+    }
+    actual = collect(args.source, frozen["layout"])
+    added = sorted(actual.keys() - expected.keys())
+    removed = sorted(expected.keys() - actual.keys())
+    modified = sorted(
+        name for name in expected.keys() & actual.keys() if expected[name] != actual[name]
+    )
+    return {
+        "status": "drift" if added or removed or modified else "matches",
+        "added": added,
+        "removed": removed,
+        "modified": modified,
+    }
 
 
 def cli(*args, source_paths=None):
@@ -252,6 +272,9 @@ def main():
     snap.add_argument("layout", choices=["hermes", "hermes-wiki"])
     snap.add_argument("source", type=Path)
     snap.add_argument("out", type=Path)
+    live = sub.add_parser("verify-live", help="compare active notes with a reviewed snapshot")
+    live.add_argument("current", type=Path)
+    live.add_argument("source", type=Path)
     for command in ("brief", "diff", "preview", "propose"):
         p = sub.add_parser(command)
         p.add_argument("before", type=Path)
@@ -279,8 +302,15 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        result = freeze(args) if args.command == "freeze" else check(args)
+        if args.command == "freeze":
+            result = freeze(args)
+        elif args.command == "verify-live":
+            result = verify_live(args)
+        else:
+            result = check(args)
         print(json.dumps(result, indent=2, ensure_ascii=False))
+        if args.command == "verify-live" and result["status"] == "drift":
+            raise SystemExit(1)
     except (ValueError, OSError, KeyError) as exc:
         parser.exit(2, f"dokimi dream skill: {exc}\n")
 

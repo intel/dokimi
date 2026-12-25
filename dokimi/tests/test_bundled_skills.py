@@ -25,7 +25,7 @@ from dokimi.frontmatter import parse_frontmatter
 SKILLS = Path(__file__).resolve().parents[1] / "data" / "skills"
 BUNDLED = sorted(d for d in SKILLS.iterdir() if (d / "SKILL.md").is_file())
 LINK = re.compile(r"\]\(<?([^)#<>\s][^)#<>]*?)>?(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)")
-JUDGE_VALIDITY = re.compile(r"python cli\.py eval judge validate[^`\n]*")
+JUDGE_VALIDITY = re.compile(r"dokimi eval judge validate[^`\n]*")
 SHELL_BLOCK = re.compile(r"^[ \t]*```(?:bash|sh|shell)\s*\n(.*?)^[ \t]*```", re.M | re.S)
 
 
@@ -81,14 +81,14 @@ def test_bundled_skill_links_stay_inside_and_resolve(skill_dir):
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
 def test_bundled_skill_shell_blocks_run_only_cli_commands(skill_dir):
-    # Guidance fixes run in the target repository, where Dokimi's cli.py is absent.
-    guidance = skill_dir.name in {"dokimi-fix-opportunities", "resolve-guidance-findings"}
-    prefix = "dokimi " if guidance else "python cli.py "
+    # Bundled CLI examples run in the target repository, without a local cli.py.
     other = []
     for doc in sorted(skill_dir.rglob("*.md")):
-        for block in SHELL_BLOCK.findall(doc.read_text(encoding="utf-8")):
+        instructions = doc.read_text(encoding="utf-8")
+        assert "python cli.py " not in instructions, doc.relative_to(SKILLS)
+        for block in SHELL_BLOCK.findall(instructions):
             lines = [ln.strip() for ln in re.sub(r"\\\r?\n", " ", block).splitlines()]
-            other += [ln for ln in lines if ln and not ln.startswith(("#", prefix))]
+            other += [ln for ln in lines if ln and not ln.startswith(("#", "dokimi "))]
     assert other == []
 
 
@@ -97,7 +97,7 @@ def test_bundled_skill_judge_validity_commands_fail_on_an_inconclusive_run(skill
     # Without --strict an inconclusive judge-validity run exits 3 (test_judge_validity).
     for doc in sorted(skill_dir.rglob("*.md")):
         for command in JUDGE_VALIDITY.findall(doc.read_text(encoding="utf-8")):
-            args = build_parser().parse_args(shlex.split(command)[2:])
+            args = build_parser().parse_args(shlex.split(command)[1:])
             assert args.strict, f"{doc.relative_to(SKILLS)}: {command}"
 
 
