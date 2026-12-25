@@ -55,7 +55,7 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
                         r"|(?:npm|yarn|pnpm)\s+(?:run\s+)?test)(?!\S)")),
     ("build", re.compile(r"(?:make|cmake|ninja|(?:bazel|go|cargo)\s+build|mvn|gradle|tsc|gcc|g\+\+"
                          r"|clang(?:\+\+)?|meson|configure|npm\s+run\s+build)(?!\S)")),
-    ("run", re.compile(r"(?:node|java|ruby|perl)\s|(?:bash|sh)\s+[^-\s]")),
+    ("run", re.compile(r"(?:bash|sh)\s+[^-\s]")),
     ("author", re.compile(r"(?:tee|patch|git\s+apply|cp|mv|touch|chmod|rm)(?!\S)")),
     ("inspect", re.compile(r"(?:git\s+(?:status|log|diff|show|blame|branch|ls-files)|ls|find|grep|rg|wc|file|stat"
                            r"|tree|which|nproc|uname|env|pwd|lscpu|readlink|diff|cmp|id)(?!\S)")),
@@ -95,6 +95,20 @@ _MAKE_VALUE_OPTIONS = frozenset({
 _MAKE_TEST_GOALS = frozenset({"check", "test"})
 _INFO_OPTIONS = frozenset({"--version", "-V", "--help"})
 _PYTHON_MODULE_PHASES = {"pytest": "test", "unittest": "test", "build": "build"}
+_RUNTIME_VALUE_OPTIONS = {
+    "node": frozenset({"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader"}),
+    "java": frozenset({"-cp", "-classpath", "--class-path", "-p", "--module-path", "--add-modules", "--limit-modules",
+                       "--add-reads", "--add-exports", "--add-opens", "--patch-module", "--source"}),
+    "ruby": frozenset({"-e", "-I", "-r", "-C", "-F", "-E"}),
+    "perl": frozenset({"-e", "-E", "-I", "-F", "-M", "-m"}),
+}
+_JAVA_APPLICATION = frozenset({"-jar", "-m", "--module"})
+_RUNTIME_INLINE_CODE = {
+    "node": frozenset({"-e", "--eval", "-p", "--print"}),
+    "java": frozenset(),
+    "ruby": frozenset({"-e"}),
+    "perl": frozenset({"-e", "-E"}),
+}
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -129,12 +143,31 @@ def _python_phase(args: list[str]) -> str:
     return "run"
 
 
+def _runtime_phase(program: str, args: list[str]) -> str:
+    """Read interpreter options up to the application entry point."""
+    words = iter(args)
+    for word in words:
+        if not word.startswith("-") or word in {"-", "--"}:
+            break
+        if word in _INFO_OPTIONS:
+            return "inspect"
+        if program == "java" and word.partition("=")[0] in _JAVA_APPLICATION:
+            break
+        if word.partition("=")[0] in _RUNTIME_INLINE_CODE[program]:
+            break
+        if word in _RUNTIME_VALUE_OPTIONS[program]:
+            next(words, None)
+    return "run"
+
+
 def _executable_phase(program: str, args: list[str], command: str, writes: bool) -> str | None:
     """The phase of a known executable, if this command view supplies one."""
     if program in INSPECT_HEADS or (program == "command" and args[:1] == ["-v"]):
         return "author" if writes else "inspect"
     if PYTHON.fullmatch(program) and args:
         return _python_phase(args)
+    if program in _RUNTIME_VALUE_OPTIONS and args:
+        return _runtime_phase(program, args)
     if _INFO_OPTIONS.intersection(args):
         return "inspect"
     if program == "make" and _make_runs_tests(args):

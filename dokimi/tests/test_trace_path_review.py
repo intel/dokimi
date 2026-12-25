@@ -203,3 +203,23 @@ def test_sed_distinguishes_write_commands_from_literal_script_text(script, label
 ])
 def test_interpreter_options_preserve_the_executed_body(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("node app.js --help", ["run"]),
+    ("node --require setup.js app.js --version", ["run"]),
+    ("node -- --help", ["run"]),
+    ("node -e 'console.log(1)' -- --help", ["run"]),
+    ("node --eval='console.log(1)' app.js --help", ["run"]),
+    ("node --trace-warnings --help", ["inspect"]),
+    ("node --require setup.js --help", ["inspect"]),
+    ("ruby app.rb --help", ["run"]),
+    ("ruby -I lib --version", ["inspect"]),
+    ("perl app.pl --help", ["run"]),
+    ("perl -I lib --version", ["inspect"]),
+    ("java -cp classes Main --help", ["run"]),
+    ("java -cp classes --help", ["inspect"]),
+    ("java -jar app.jar --version", ["run"]),
+])
+def test_runtime_help_flags_only_count_before_the_application(text, labels):
+    assert command_labels(text) == labels
