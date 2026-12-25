@@ -63,6 +63,7 @@ class Pieces:
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
     strong: set[int] = field(default_factory=set)  # indexes in ``spans`` of a bold name at the head of a list item, a path span only
     dropped: list[tuple[int, int]] = field(default_factory=list)  # (index in ``spans`` it came before, line) of a code span left out for repeating a bold name
+    prose: list[tuple[int, int, str, str]] = field(default_factory=list)  # (line, first line of its paragraph or heading, masked text, line text) of each such line, for :mod:`.next_to`
 
 
 class _Paragraph:
@@ -326,6 +327,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
                 fence.lines.append((n, body))
             continue
         _nest(items, line, n, out)
+        out.prose.append((n, paragraphs.get(n - 1, n - 1) + 1, seen, line))
         prose = _SPAN_RE.sub("", seen)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))

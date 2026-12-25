@@ -106,7 +106,8 @@ def _read_sources(scan: Scan) -> tuple[list[Source], dict[str, str]]:
     return [*_hook_sources(scan), *_filter_sources(scan, flows)], {f: skipped[f] for f in scan.files if f in skipped}
 
 
-def _load(scan: Scan, path: str) -> Any:
+def load(scan: Scan, path: str) -> Any:
+    """The YAML document of ``path``, each string a :class:`_Str` with its line; None when it is not valid."""
     text = scan.text(path)
     try:
         return yaml.load(text, Loader=_Loader)  # nosec B506 - a SafeLoader subclass
@@ -116,7 +117,7 @@ def _load(scan: Scan, path: str) -> Any:
 
 def _hook_sources(scan: Scan) -> list[Source]:
     """The ``--branch`` names and ``--pattern`` regexes of each ``no-commit-to-branch`` hook, in file order."""
-    doc = _load(scan, PRE_COMMIT) if PRE_COMMIT in scan.file_set else None
+    doc = load(scan, PRE_COMMIT) if PRE_COMMIT in scan.file_set else None
     repos = doc.get("repos") if isinstance(doc, dict) else None
     hooks = [h for r in repos if isinstance(r, dict) for h in _list(r.get("hooks"))] if isinstance(repos, list) else []
     out: list[Source] = []
@@ -294,7 +295,7 @@ def _filter_sources(scan: Scan, flows: list[str]) -> list[Source]:
     """
     out: list[Source] = []
     for path in flows:
-        doc = _load(scan, path)
+        doc = load(scan, path)
         on = (doc[True] if True in doc else doc.get("on")) if isinstance(doc, dict) else None  # YAML 1.1: `on` is true
         specs = [(e, on.get(e)) for e in _EVENTS] if isinstance(on, dict) else []  # `on: push` has no filters
         out += [Source(p.removeprefix("!"), _filter_regex(p), f"branch filter of on.{event} ({path}:{getattr(p, 'line', 0)})")
