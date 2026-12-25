@@ -911,3 +911,44 @@ def test_a_self_judged_run_with_the_flag_says_its_scores_are_inflated(tmp_path):
 def test_the_inflated_scores_warning_stays_out_for_a_different_judge(tmp_path):
     result = _analyze(tmp_path, allow_self_judge=True)
     assert not any("scores are inflated" in w for w in result.artifact["warnings"])
+
+def test_claim_review_is_optional_in_older_artifacts(tmp_path):
+    artifact = _analyze(tmp_path).artifact
+    assert artifact["run_config"]["attribution_scoring"] == "strict"
+    assert len(artifact["claim_profiles"]["by_atom"]) == 2
+    assert all(p["statement"] and p["span_ids"] for p in artifact["claim_profiles"]["by_atom"].values())
+    markdown = render_novelty_markdown(artifact)
+    assert "Claim review (strict)" in markdown
+    assert "before removing it" in markdown
+    del artifact["claim_profiles"]
+    validate_artifact("novelty", dict(artifact, schema_version="novelty.v1"))
+    assert "Claim review (strict)" not in render_novelty_markdown(artifact)
+
+
+def test_placebo_substantive_is_reported_only_with_the_control(tmp_path):
+    artifact = _analyze(tmp_path, arms=("no_artifact", "full", "placebo"),
+                        placebo_text="Lemon cake: fold the egg whites in slowly, then bake.").artifact
+    counts = artifact["claim_profiles"]["strict_placebo_substantive"]
+    assert counts["n_scored_triples"] > 0
+    assert 0 <= counts["n_added"] <= counts["n_both_controls_answered"] <= counts["n_scored_triples"]
+    assert "graded triples excluding reversals" in render_novelty_markdown(artifact)
+    del artifact["claim_profiles"]["strict_placebo_substantive"]
+    validate_artifact("novelty", dict(artifact, schema_version="novelty.v1"))
+    assert "graded triples excluding reversals" not in render_novelty_markdown(artifact)
+
+
+def test_strict_attribution_detects_an_added_qualifier():
+    extractor, answerer, _ = _clients()
+
+    def grade(prompt, system):
+        label = "correct_complete" if "INFORMED" in prompt else "correct_missing_qualifier"
+        return json.dumps({"verdict": label}), None
+
+    result = analyze(
+        SKILL, AnalyzeConfig(artifact_ref="text:example", concurrency=1),
+        extractor=extractor, answerer=answerer, judge=LLMClient(model="judge", transport=grade),
+    )
+    assert result.artifact["paired"]["lenient"]["redundant"] == 1
+    assert result.artifact["paired"]["strict"]["added"] == 1
+    assert result.artifact["categories"]["novel_useful"] == 2
+    assert any(a.label == "added" for a in result.attributions)

@@ -187,6 +187,10 @@ lists are where edits start: **dead weight** (dim spans by token cost) and **sol
 (spans that are the only source of something). `annotated.html` does not list them: read
 `views.sole_carriers` and `views.dead_weight` in `novelty.json`; `novelty.md` gives their counts.
 
+Read `claim_profiles` to see where questions about the same rule disagree. If there is a
+placebo arm, `strict_placebo_substantive` counts strict additions when both controls
+attempted an answer. Test the action on a task that exercises the rule before editing it.
+
 With `--include-resources`, `bundle.by_source` says which *file* carried the knowledge. A
 reference whose atoms are all `redundant` is a file the model already knows; one full of
 `added` may belong where the agent will actually read it; one marked `not read` was lost to

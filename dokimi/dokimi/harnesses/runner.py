@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import hashlib
-from itertools import product
 import re
 from dataclasses import dataclass, field, replace
+import random
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
@@ -56,6 +57,24 @@ class TaskSuiteRunner:
 
     journal: TaskJournal | None = field(default=None, repr=False)
 
+    order_seed: int | None = None
+
+    def _schedule(self, task_name: str, repeats: int) -> Iterator[tuple[str, int]]:
+        """Optionally rotate a shuffled order so every arm occupies every position."""
+        if self.order_seed is None:
+            for harness in self.harnesses:
+                for rep in range(1, repeats + 1):
+                    yield harness, rep
+            return
+        rng = random.Random(f"{self.order_seed}:{task_name}")
+        order = self.harnesses.copy()
+        for rep in range(1, repeats + 1):
+            shift = (rep - 1) % len(order)
+            if not shift:
+                rng.shuffle(order)
+            for harness in order[shift:] + order[:shift]:
+                yield harness, rep
+
     def validate_harnesses(self) -> None:
         """Build every harness id once; a bad id (e.g. a missing skill path)
         raises ``ValueError`` before any cell has run and been paid for."""
@@ -87,7 +106,8 @@ class TaskSuiteRunner:
                 if callable(preflight) and type(harness) not in checked:
                     checked.add(type(harness))
                     preflight()
-        cells = product(self.tasks, self.harnesses, range(1, repeats + 1))
+        cells = ((task, harness, rep) for task in self.tasks
+                 for harness, rep in self._schedule(task.name, repeats))
         for task, harness_id, rep in cells:
             row = self._cell_with_receipt(task, harness_id, rep)
             if repeats > 1:

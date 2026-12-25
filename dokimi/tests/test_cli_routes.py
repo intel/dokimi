@@ -114,6 +114,7 @@ PAID_PATHS = {
     ("arms", "matrix-run"),
     ("subjects", "run"),
     ("tasks", "run"),
+    ("tasks", "ablate"),
     ("agent", "run"),
     ("explore", "run"),
     ("catalog", "trigger-probe"),

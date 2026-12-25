@@ -1144,6 +1144,51 @@ python cli.py tasks run --tasks-root <content-checkout>/evaluation/harbor/tasks 
   treatment whose plugin is missing from the session's `init` event fails the
   cell (`solver_error`), in this arm too.
 
+### Test one claim deletion
+
+Use `python cli.py tasks ablate` when an author wants to know whether a
+specific rule changes a verifier outcome. Pick tasks whose verifier checks the
+action required by that rule. For instance, to test a rule about publishing
+speedups, inspect the release artifact for an unsupported speedup. Verify that
+the untouched task fails and its oracle passes. Avoid repeating the rule in
+the task prompt.
+
+Choose a non-overlapping passage in the same file, similar in length and
+structure but unrelated to the tested action, as a deletion control. Count
+lines from 1, including frontmatter. Both ends of each range are inclusive.
+For a reference file, pass its relative Markdown path via `--source`.
+
+```bash
+python cli.py tasks ablate --tasks-root <checkout>/evaluation/harbor/tasks \
+  --tasks <rule-specific-task> --skill <checkout>/skills/<skill-name> \
+  --claim-id rule-17 --category mixed --target-lines 24:25 --control-lines 40:41 \
+  --model <claude-model> --reps 3 --out-dir results/claim-17-preview --dry-run
+```
+
+The category records the strict probe result for that model. Use `redundant`
+for already known, `mixed` for disagreement and the default `unmeasured`
+when no corresponding probes are available. Review the three copies under
+`variants/` for residual duplicates, broken Markdown and unintended changes.
+Omit `--dry-run` and use a fresh output directory for a paid run. Three repeats
+cost twelve agent runs per task. The same Claude Code sandbox runs with no
+skill, the full skill, the target removed and the control removed.
+
+By default, each harness runs all its repeats together. With `--order-seed 56`
+the runner shuffles the four arms per task and rotates their positions across
+successive repeats. Use four repeats for a complete cycle with each arm in
+each position once. The artifact records the seed and lists results in
+execution order. Check that the agent read any edited reference file in
+the full condition. Loading the skill alone cannot establish that.
+
+The `claim_ablation` block in the regular task artifact records the claim,
+category, original file digest, deleted ranges and sizes, and harness IDs.
+The report compares only complete four-arm blocks paired by task and repeat.
+It averages repeats within a task before weighting each represented task
+equally. Inspect missing blocks and skill invocation counts before interpreting
+effects. Compare the full-minus-claim difference with the full-minus-control
+difference. Small differences on a few tasks cannot establish that an edit
+is safe. Repetitions of one task do not cover additional behaviors.
+
 ### Report and raw data
 
 `tasks run` writes a Markdown report next to `--out` (override with

@@ -264,7 +264,8 @@ def _print_null_check(output: dict) -> bool:
     return ok
 
 
-TASKS_RUN_KIND = "tasks run"  # the cli_output.v1 kind of this leaf
+TASKS_RUN_KIND = "tasks run"
+TASKS_ABLATE_KIND = "tasks ablate"
 
 
 def cmd_tasks_run(args: argparse.Namespace) -> None:
@@ -285,7 +286,7 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
         if "output" in result:
             _emit_tasks_document(args, result, complete=False)
         elif isinstance(exc.code, str):  # a preflight refusal (a missing bench or Compose): no output, one reason
-            cli_output.emit_leaf(TASKS_RUN_KIND, None, status="failed", reason=exc.code)
+            cli_output.emit_leaf(args.cli_kind, None, status="failed", reason=exc.code)
         raise
     _emit_tasks_document(args, result, complete=True)
 
@@ -306,7 +307,7 @@ def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bo
     elif args.dry_run:
         reason = "dry run: no model was called; the artifact and report were written"
     cost = cli_output.cost_of() if args.dry_run else task_run_cost(output, command_template=args.command_template)
-    cli_output.emit_leaf(TASKS_RUN_KIND, output, status="complete" if complete else "failed", reason=reason,
+    cli_output.emit_leaf(args.cli_kind, output, status="complete" if complete else "failed", reason=reason,
                          cost=cost, artifacts=result.get("artifacts") or None, error=error, next_steps=next_steps)
 
 
@@ -325,7 +326,59 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
 
     tasks = _select_tasks(args)
 
-    harnesses = [h.strip() for h in args.harnesses.split(",") if h.strip()]
+    ablation = _prepare_task_ablation(args) if args.tasks_cmd == "ablate" else None
+    harnesses = _task_harnesses(args, ablation)
+    runner = TaskSuiteRunner(
+        tasks=tasks,
+        harnesses=harnesses,
+        model=args.model,
+        baseline_harness=args.baseline_harness,
+        output_root=Path(args.output_dir),
+        command_template=args.command_template,
+        dry_run=args.dry_run,
+        repeats=args.repeats,
+        network=tuple(args.network),
+        order_seed=args.order_seed if ablation else None,
+    )
+    try:
+        runner.validate_harnesses()
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    try:
+        from .tasks_checkpoint import run_matrix
+        output = run_matrix(runner, getattr(args, "resume", False))
+    except PreflightError as exc:
+        # A missing tool (bench, Compose v2): one line, not a traceback.
+        raise SystemExit(f"Error: {exc}") from None
+    if ablation:
+        output["claim_ablation"] = ablation
+    _save_task_matrix(args, result, output)
+    _print_summary(output)
+    null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
+    _check_completion(output, dry_run=args.dry_run)
+    if not null_ok:
+        sys.exit(EXIT_FAILURE)
+
+
+def _prepare_task_ablation(args: argparse.Namespace) -> dict:
+    from dokimi.harnesses.claim_ablation import prepare_ablation
+
+    try:
+        ablation = prepare_ablation(
+            Path(args.skill), Path(args.output_dir), claim_id=args.claim_id,
+            category=args.category, source=args.source,
+            target_lines=args.target_lines, control_lines=args.control_lines,
+        )
+    except (ValueError, OSError) as exc:
+        raise InputError(str(exc)) from exc
+    if args.order_seed is not None:
+        ablation["order_seed"] = args.order_seed
+    return ablation
+
+
+def _task_harnesses(args: argparse.Namespace, ablation: dict | None) -> list[str]:
+    harnesses = (list(ablation["arms"].values()) if ablation else
+                 [h.strip() for h in args.harnesses.split(",") if h.strip()])
     if not harnesses:
         raise InputError("No harnesses selected. Pass --harness codex,claude-code.")
     _refuse_repeats("harness", harnesses)
@@ -338,27 +391,10 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
         print(f"WARNING: {mismatch}; their pass rates come from different sandboxes and "
               "should not be compared", file=sys.stderr)
 
-    runner = TaskSuiteRunner(
-        tasks=tasks,
-        harnesses=harnesses,
-        model=args.model,
-        baseline_harness=args.baseline_harness,
-        output_root=Path(args.output_dir),
-        command_template=args.command_template,
-        dry_run=args.dry_run,
-        repeats=args.repeats,
-        network=tuple(args.network),
-    )
-    try:
-        runner.validate_harnesses()
-    except ValueError as exc:
-        raise InputError(str(exc)) from exc
-    try:
-        from .tasks_checkpoint import run_matrix
-        output = run_matrix(runner, getattr(args, "resume", False))
-    except PreflightError as exc:
-        # A missing tool (bench, Compose v2): one line, not a traceback.
-        raise SystemExit(f"Error: {exc}") from None
+    return harnesses
+
+
+def _save_task_matrix(args: argparse.Namespace, result: dict, output: dict) -> None:
     artifacts: dict[str, str] = {}
     result.update(output=output, artifacts=artifacts)
 
@@ -383,12 +419,6 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
         raise InputError(f"cannot write {out_md}: {exc} (the artifact is saved at {out_json})") from exc
     print(f"Saved task run report:   {out_md}")
     artifacts["report"] = str(out_md)
-
-    _print_summary(output)
-    null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
-    _check_completion(output, dry_run=args.dry_run)
-    if not null_ok:
-        sys.exit(EXIT_FAILURE)
 
 
 def register(sub, positive_int, eval_sub) -> None:
@@ -488,3 +518,26 @@ def register(sub, positive_int, eval_sub) -> None:
     cli_flags.add(run_p, "output", "--json", action="store_true",
                   help="Print cli_output.v1 on stdout (the run's output under data)")
     run_p.set_defaults(func=cmd_tasks_run, emits_cli_output=True, cli_kind=TASKS_RUN_KIND)
+    ablate = tasks_sub.add_parser("ablate", help="Compare one rule deletion with a matched control")
+    ablate.add_argument("--tasks", required=True, help="Comma-separated claim-specific task names or paths")
+    ablate.add_argument("--tasks-root", help=_TASKS_ROOT_HELP)
+    ablate.add_argument("--skill", required=True, help="Skill directory or SKILL.md")
+    ablate.add_argument("--claim-id", required=True, help="Source claim identifier")
+    ablate.add_argument("--category", default="unmeasured",
+                        choices=("added", "redundant", "degraded", "still_missing", "mixed", "unmeasured"),
+                        help="Strict probe outcome for this model (redundant means already known)")
+    ablate.add_argument("--source", default="SKILL.md", help="Markdown path relative to the skill")
+    ablate.add_argument("--target-lines", required=True, help="Rule to delete, e.g. 12 or 12:14 inclusive")
+    ablate.add_argument("--control-lines", required=True, help="Matched unrelated passage, same syntax")
+    ablate.add_argument("--model", required=True, help="Claude model passed to all four harnesses")
+    cli_flags.add(ablate, "output", "--out-dir", dest="output_dir", required=True,
+                  help="New directory for variants and task runs")
+    cli_flags.add(ablate, "reps", "--reps", type=positive_int, default=1, dest="repeats",
+                  help="Run each task under every arm this many times")
+    ablate.add_argument("--order-seed", type=int,
+                        help="Shuffle and rotate the four arms within each task across repeats")
+    ablate.add_argument("--dry-run", action="store_true", help="Prepare variants without invoking agents")
+    cli_flags.add(ablate, "output", "--json", action="store_true", help="Print the result in cli_output.v1")
+    ablate.set_defaults(func=cmd_tasks_run, all=False, baseline_harness="docker-claude",
+                        command_template=None, out_json=None, out_md=None, network=(),
+                        emits_cli_output=True, cli_kind=TASKS_ABLATE_KIND)

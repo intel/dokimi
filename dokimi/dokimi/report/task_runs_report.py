@@ -393,10 +393,42 @@ def _cell_detail_section(c: _RunContext, tasks: list[str], cell: dict) -> list[s
     return lines
 
 
+def _ablation_section(data: dict[str, Any]) -> list[str]:
+    from dokimi.harnesses.claim_ablation import paired_effects
+
+    lines: list[str] = []
+    study = data["claim_ablation"]
+    effect = paired_effects(data)
+    lines.extend([
+        "## Claim ablation", "",
+        f"Claim `{study['claim_id']}` ({study['category']}) in `{study['source']}`. "
+        f"Target lines {study['target_lines']} ({study['target_bytes']} bytes), "
+        f"control lines {study['control_lines']} ({study['control_bytes']} bytes).", "",
+        f"{effect['complete']}/{effect['planned']} complete four-arm blocks across "
+        f"{effect['tasks']} scored tasks. Each task has equal weight.", "",
+    ])
+    rates = effect["rates"]
+    if not rates:
+        lines.append("No complete scored blocks. No behavioral effect can be estimated.")
+    else:
+        lines.extend(["| Arm | Pass rate | Full minus arm |", "| --- | ---: | ---: |"])
+        for role, rate in rates.items():
+            lines.append(f"| {role} | {rate:.1%} | {rates['full'] - rate:+.1%} |")
+        lines.extend(["", "A positive full-minus-claim difference indicates fewer verifier "
+                      "passes after deletion. A small difference cannot establish equivalence."])
+    lines.append("")
+    return lines
+
+
 def render_task_runs_report(data: dict[str, Any]) -> str:
     """Render a ``task_runs.v1`` artifact as Markdown."""
     c = _run_context(data)
     lines = _header_lines(c)
+    if "claim_ablation" in data:
+        lines += _ablation_section(data)
+        if any(row.get("metrics", {}).get("dry_run") for row in c.rows):
+            lines.append("Dry run. No agent behavior was measured.")
+            return "\n".join(lines)
     lines += _headline_section(c)
     tasks, cell = _aggregate_cells(c.rows)
     lines += _difficulty_section(c, tasks, cell)

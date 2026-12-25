@@ -99,6 +99,27 @@
       "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
       "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
     },
+    "claim_ablation": {
+      "type": "object",
+      "required": ["claim_id", "category", "source", "source_sha256", "target_lines",
+                   "control_lines", "target_bytes", "control_bytes", "arms"],
+      "properties": {
+        "claim_id": {"type": "string", "minLength": 1},
+        "category": {"enum": ["added", "redundant", "degraded", "still_missing", "mixed", "unmeasured"]},
+        "source": {"type": "string"},
+        "source_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "order_seed": {"type": "integer"},
+        "target_lines": {"type": "string"},
+        "control_lines": {"type": "string"},
+        "target_bytes": {"type": "integer", "minimum": 1},
+        "control_bytes": {"type": "integer", "minimum": 1},
+        "arms": {
+          "type": "object",
+          "required": ["no_skill", "full", "minus_claim", "minus_control"],
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
     "generated_at": {
       "type": "string"
     },

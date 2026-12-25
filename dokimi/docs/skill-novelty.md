@@ -16,6 +16,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # What does this content add to a model?
 
+A task comparison measures how an agent performs with a skill. A knowledge probe asks
+which details the model can reproduce with and without the text. An agent may state a
+rule from memory and still need a reminder to follow it during a task.
+
 Dokimi asks a model the same question with and without the artifact, grades both answers, and traces the result back to the source passage. You can measure a skill, a documentation page or another local text file.
 
 ## Plan a first measurement
@@ -50,27 +54,51 @@ flowchart LR
     O1 --> V[span / topic / term attribution]
     O2 --> V
     O3 --> V
+    O4 --> V
     V --> R[annotated view + scorecard block]
 ```
 
 ## The four outcomes
 
-Every knowledge atom in the artifact gets probed twice against the same model — once with no
-artifact in context, once with it — and both answers are graded by a *different* model. The outcome
-is one of four, and they are exhaustive:
+The same model answers each probe once with no artifact in context and once with it.
+By default a different model grades both answers. Each successfully graded pair has
+one of four transitions.
 
-| outcome | meaning | what to do about it |
+| outcome | meaning | next check |
 |---|---|---|
-| **added** | wrong without the artifact, right with it | this is the artifact's reason to exist — protect it |
-| **redundant** | right both ways | delete it, for this model tier |
-| **degraded** | right without, wrong with | a real defect: the text is overriding correct prior knowledge |
-| **still_missing** | wrong both ways | the artifact says it but the model does not pick it up — rephrase or promote it |
+| **added** | wrong without the artifact, right with it | identify the detail supplied and check the placebo |
+| **redundant** | right both ways | compare task behavior with and without the reminder |
+| **degraded** | right without, wrong with | investigate conflicts, the key and grading |
+| **still_missing** | wrong both ways | verify the source, the expected answer and accessibility of the rule |
 
-Because the probes are paired per atom, the comparison is robust even when the judge's absolute
-calibration is not. That distinction matters: two independent judges in the study agreed on a 6-way
-verdict scale only 66% of the time, but 85% on the correct-ish binary collapse. **Trust the signs
-and the rankings; do not trust the second decimal of a level.** Every number is therefore reported
-twice, under a lenient and a strict grading.
+### Reviewing a claim across questions
+
+Both `content novelty analyze` and `content novelty probe` store each probed atom under
+`claim_profiles.by_atom`. The analysis also includes the original statement and its
+cited `span_ids`. The `probes` list keeps the question, kind, strict and lenient
+transitions and strict placebo result. A failed or missing pair has no transitions.
+For example, a direct question might be `redundant` while a paraphrase is `added`.
+The claim then has `mixed: true` and `next_check: review_probes`. Review the particular
+condition or qualifier the model missed. A single paired question cannot establish
+agreement across wordings.
+
+`n_mixed` counts atoms with at least two distinct strict transitions among the
+`n_multi` atoms with at least two paired questions. This includes reversals so a failure to
+resist a false premise remains visible. `excluding_reversals` reports both counts again
+using only regular questions, matching the population of the main paired table.
+`strict_added_by_placebo` partitions that table's strict additions into correct placebo
+answers, incorrect attempts, abstentions and unavailable controls (absent or failed).
+A placebo abstention offers weaker evidence than an incorrect attempt.
+When placebo runs exist, `strict_placebo_substantive` counts probes with three graded arms,
+excluding reversals. It reports how many have both controls answered and how many have two
+incorrect controls and a complete full-context answer. Blank responses and
+abstentions do not count as answered. This subset describes the probes on
+which both controls attempted an answer.
+
+The `next_check` field suggests what to examine. To evaluate an edit, compare the full
+skill with the same skill missing only that rule, repeat on tasks requiring the action,
+and inspect the action directly. Check order and prerequisites in execution traces for
+procedural instructions. Keep critical constraints protected while testing.
 
 ## Reading the output: what each label is, and who decided it
 
@@ -95,15 +123,16 @@ one that goes from `partially_correct` to `correct_complete` is strict `added` a
 `redundant`, the case where the model had the gist and the artifact supplied the exact qualifier,
 value or ordering. Strict `added` is usually the larger (0.363 against 0.209 lenient on
 `claude-opus-5`) but not always (0.266 against 0.293 on `nemotron-nano-12b`;
-[evidence §3](skill-novelty-evidence.md)). **Prefer strict for any decision.** Strict `added`
+[evidence §3](skill-novelty-evidence.md)). **Use strict grading when exact recall matters.** Strict `added`
 ranks *models* inside one artifact in the order of their measured task delta: ρ 0.625 over 12
 (artifact, model) cells grouped by their 4 artifacts, and +0.875 with all four artifacts positive
 on the re-run; lenient gave 0.000 within an artifact ([§10.8](skill-novelty-evidence.md),
 [§10.15](skill-novelty-evidence.md)). It does not rank *artifacts*: pooled over the 24 cells of
 §10.15 ρ is −0.052, and 13 artifacts ranked inside one model give −0.446. §10.8's pooled 0.620,
-over the same 12 cells, is superseded by that re-run. The two graders' bias also runs in opposite
-directions under the two scorings (+7.7pp strict, −11.6pp lenient), so **quote no `added`
-difference below 0.15** ([§10.21](skill-novelty-evidence.md)).
+over the same 12 cells, is superseded by that re-run. The difference between the two judges ran in opposite
+directions under the two scorings (+7.7 percentage points strict, −11.6 lenient).
+`added` differences of that order are sensitive to judge choice in this study
+([§10.21](skill-novelty-evidence.md)).
 
 ### Content categories (one axis measured, one judged)
 
@@ -115,8 +144,10 @@ difference below 0.15** ([§10.21](skill-novelty-evidence.md)).
 plus `scaffolding` (structure, navigation, restated headings, workflow framing: text that cannot
 be right or wrong) and `harmful_conflicting` (below), which overrides the other five.
 
-- **Known vs new is measured.** It comes from the atom's paired probes under lenient grading,
+- **Known vs new is measured.** It comes from the atom's regular paired probes under strict grading,
   taking the worst outcome in the order `degraded` → `added` → `still_missing` → `redundant`.
+  This priority sets span colors, content categories and shortening weights.
+  `run_config.attribution_scoring` records the choice. Older runs used lenient grading.
   `redundant` or `degraded` means known. An atom that was never probed counts as new, which is
   the direction that does not claim the model knew something nobody asked it. The model is never
   asked whether it knew something.
@@ -133,10 +164,10 @@ be right or wrong) and `harmful_conflicting` (below), which overrides the other 
   carries over. Known vs new is read off the paired probes instead, so its error is the probe
   grading's: two judges agreed on 85% of verdicts on the correct-ish binary collapse (above).
 
-- **Inert is not "safe to delete".** The `drop-inert 0.60` candidate, which cuts inert text under
-  a 0.60 token budget (the suffix is a budget, as for every §10.6 candidate, not "all inert atoms
-  at once"), was non-inferior on pooled data (+0.005, CI [−0.045, +0.057]) and *worse* on
-  `nemotron-nano-12b` for `dpnp-quickstart` ([§10.6](skill-novelty-evidence.md)).
+- **Test removal of inert text on tasks.** The `drop-inert 0.60` candidate, with a token budget
+  of 0.60, had a pooled task-score difference of +0.005 (95% CI [−0.045, +0.057]).
+  It scored lower for `nemotron-nano-12b` on `dpnp-quickstart`. The pooled comparison did
+  not establish safe removal for individual rules ([§10.6](skill-novelty-evidence.md)).
 
 - An atom the value judge did not answer for gets no category. The artifact says how many
   (`N of M atoms got no need/scaffolding verdict`, split into calls that failed, rows the reply
@@ -460,11 +491,11 @@ Read it in this order:
 - `id`, `statement`, `question`, `answer`, `kind`, `tags`, `span_ids` and `faithfulness` (`supported`, `distorted`, `unsupported` or `unchecked`), as in `atoms.json`.
 - `needed`, `scaffolding`, `conflict` and `conflict_why`: the value judge's verdict and the conflict check. `needed` and `scaffolding` are `null` for an atom the value judge gave no answer, even when a detected conflict names it (`conflict` and the category `harmful_conflicting` stay). All four are `null` for an atom with no verdict, and for every atom of a run with `--no-classify` or a tier without classification. `conflict` and `conflict_why` are also `null` for an atom the conflict check never compared with anything (the "not checked for conflicts" warning in `novelty.json`, with `conflict_coverage.pairs_compared` below `pairs_total`): `null` is "not checked", `false` is "checked, no conflict".
 - `outcome.lenient` and `outcome.strict`: the atom's worst paired outcome (`degraded`, then `added`, `still_missing`, `redundant`) under each scoring; `null` for an atom with no usable pair.
-- `category`: the content category from the judged axes and the lenient outcome (never the strict one); with no usable pair it is `novel_*`, from the judged axes alone, so a `null` `outcome` still gives `novel_useful` or `novel_inert`; `null` without a verdict.
+- `category`: the content category from the judged axes and the strict outcome; with no usable pair it is `novel_*`, from the judged axes alone, so a `null` `outcome` still gives `novel_useful` or `novel_inert`; `null` without a verdict.
 
-Top level: `artifact_ref`, `ref_digest` (the artifact revision), `model`, `with_arm` and `conflicts` (the pairs, as `a`, `b`, `why` with atom ids). To check the grader, filter the rows on `outcome.lenient` and `category`, for example `redundant` outcomes with category `known_inert`, and read each row's `statement` and `span_ids` against the spans. The file is always written, so a file left by an earlier run into the same output is replaced.
+Top level: `artifact_ref`, `ref_digest` (the artifact revision), `model`, `with_arm` and `conflicts` (the pairs, as `a`, `b`, `why` with atom ids). To check the grader, filter the rows on `outcome.strict` and `category`, for example `redundant` outcomes with category `known_inert`, and read each row's `statement` and `span_ids` against the spans. The file is always written, so a file left by an earlier run into the same output is replaced.
 
-`content novelty view --novelty novelty.json --atoms novelty.atoms.json --atom-verdicts novelty.atom_verdicts.json` re-renders the annotated view with outcome and category colours and no model call. Pass the `novelty.atoms.json` of the same run: atom ids hash the statement, so an `atoms.json` from a separate `content novelty atoms` call holds the same ids only when the extractor worded every atom the same. It exits 2 when the file's `artifact_ref`, `ref_digest`, `model`, `run_id` or `analysis_digest` differs from the `--novelty` artifact's (a `novelty.json` with no `run_id` differs from a file that has one; `analysis_digest` is the digest of the `novelty.json` payload without `schema_version`, `run_id`, `dokimi_version` and `dokimi_commit`, so two analyses that share a `DOKIMI_RUN_ID` still differ), or when it names an atom `--atoms` does not hold or cites other `span_ids` for an atom than `--atoms` does (an atoms file extracted again from an edited source keeps the ids and moves the spans). It also exits 2 when the `--atoms` file's `bundle.measured_digest` differs from the `--novelty` artifact's `ref_digest`; an atoms file that records no such digest is not checked against it.
+`content novelty view --novelty novelty.json --atoms novelty.atoms.json --atom-verdicts novelty.atom_verdicts.json` re-renders the annotated view with outcome and category colours and no model call. It follows `run_config.attribution_scoring` and uses lenient grading for older records that omit it. Pass the `novelty.atoms.json` of the same run: atom ids hash the statement, so an `atoms.json` from a separate `content novelty atoms` call holds the same ids only when the extractor worded every atom the same. It exits 2 when the file's `artifact_ref`, `ref_digest`, `model`, `run_id` or `analysis_digest` differs from the `--novelty` artifact's (a `novelty.json` with no `run_id` differs from a file that has one; `analysis_digest` is the digest of the `novelty.json` payload without `schema_version`, `run_id`, `dokimi_version` and `dokimi_commit`, so two analyses that share a `DOKIMI_RUN_ID` still differ), or when it names an atom `--atoms` does not hold or cites other `span_ids` for an atom than `--atoms` does (an atoms file extracted again from an edited source keeps the ids and moves the spans). It also exits 2 when the `--atoms` file's `bundle.measured_digest` differs from the `--novelty` artifact's `ref_digest`; an atoms file that records no such digest is not checked against it.
 
 Add `--atom-labels labels.csv` (it needs `--atom-verdicts`) to see the known and new shares per label of your own. The file has one row per atom: `skill` (the artifact ref, its `skill:` prefix optional), `atom_id` (the `id` of an atom of `--atoms`, as in the verdicts file) and `label`; it is JSON lines, or CSV with a header when the name ends in `.csv`. A JSON label can be a string or a finite number. Numbers use the parsed numeric value as text (`1.10` becomes `1.1` and `1e2` becomes `100.0`). Quote the label to preserve its spelling. The reserved labels `all` and `unlabelled` are matched case-insensitively. The table escapes embedded line breaks. An atom with no label row is counted under `unlabelled`, and labels that match no atom of the run are counted in a `WARNING`. `known` is a category starting `known_`, `new` one starting `novel_`, `other` the rest (`scaffolding`, `harmful_conflicting`); the shares are over the atoms that have a category, and `uncat.` counts the atoms with none: the probed atoms that got no category and, in a capped run, the atoms of `--atoms` outside the sample (a label on one of those raises no warning). The table is printed after the view is saved; nothing is written back to the artifacts.
 
@@ -476,10 +507,10 @@ then rendered as the artifact's own text with colour:
 | colour (label) | meaning |
 |---|---|
 | green (`added`) | carries `added` knowledge — the artifact's value |
-| grey (`redundant`, `inert`) | `redundant`: an atom the model already answered without the artifact (this wins over `still_missing`); or `inert`: no atom has a measured outcome and one is judged inert or scaffolding (this wins over an unprobed atom judged useful) — candidate for deletion |
+| grey (`redundant`, `inert`) | `redundant`: an atom the model already answered without the artifact (this wins over `still_missing`); or `inert`: no atom has a measured outcome and one is judged inert or scaffolding (this wins over an unprobed atom judged useful) — check behavior before editing |
 | red (`harmful`, `degraded`) | carries a `harmful_conflicting` or `degraded` atom |
 | amber (`protected`) | **protected**: expresses a negation, version gate, ordering constraint, or threshold |
-| blue (`still_missing`) | states something the model got wrong with and without it, and nothing it already knew — rephrase or promote it |
+| blue (`still_missing`) | states something the model got wrong with and without it, and nothing it already knew — verify the source and key before rephrasing |
 | plain (`unscored`) | carries atoms with no measured outcome and none judged inert or scaffolding: unprobed atoms judged useful (including atoms whose probe runs all errored), atoms the value judge did not answer for, or atoms outside a capped run's sample — so no colour is claimed |
 | hatched (`unread`) | no extraction call could read it, so what it carries is unknown — not dead weight |
 | dim (`empty`) | carries no extracted atom at all |
@@ -564,9 +595,10 @@ spans is pinned yet, so an unsampled atom cited by two spans keeps one of them. 
 `greedy_value` or `random` cut that drops an unsampled fact is still built, scored and listed, but
 not chosen.
 
-Rule of thumb from the measurements: a safety-pinned strategy at 0.60 token fraction held
-`protection = 1.000` with knowledge 0.81–0.96, and pooled across the behavioural sweep every
-shortener tested was non-inferior to the full package at a 0.05 task-score margin.
+At a 0.60 token fraction, the strategy that kept protected spans had `protection = 1.000`
+and knowledge retention of 0.81–0.96. In the pooled task study, all shorteners' confidence
+intervals stayed above the retrospective −0.05 margin. The task study did not establish
+safe removal of individual rules.
 
 **Is any of this better than a generic prompt compressor?** Measured against LLMLingua-2 at the same
 achieved token count on four artifacts, with both sides scored by the same retention oracle: span
@@ -586,14 +618,13 @@ the protection axis at any configuration.**
 Two limits on that rule, both measured:
 
 - **Per artifact it is unproven.** With 7–8 tasks per (artifact, model) cell the 95% interval is
-  ~0.32 task-score points wide, so 44 of 60 individual cells were inconclusive. Pooled evidence
-  licenses a shortening *policy*; it does not license a specific cut without running that cut.
+  ~0.32 task-score points wide, so 44 of 60 individual cells were inconclusive. Evaluate a
+  specific cut using tasks that exercise the affected rule.
 
 - **The verdict does not transfer across model tiers.** Of 20 (artifact, candidate) pairs measured on
   three models each, only 9 agreed; the smallest model was the worst-hit in 9 of 20, and the same
-  candidate was non-inferior on a frontier model and *worse* on a small one. Small models need the
-  redundancy you can take away from large ones, so a shortening decision must name the tier it was
-  measured on and include the weakest deployed tier.
+  candidate could score lower on a smaller model even when the frontier model's interval stayed
+  above the pooled margin. Report the model used and test the weakest deployed tier before editing.
 
 ### 4. What the artifact should *not* teach
 
@@ -650,9 +681,9 @@ Prior knowledge of public material is roughly **double** that of local contracts
 the artifact's contribution runs the other way. The weakest model knew *no* local contract at all
 (strict `K0` 0.000). Two authoring consequences:
 
-- **Conceptual prose is the first thing to cut.** It is the half the model already has. Explaining
-  what a cache miss is spends tokens; stating this stack's exact flag, threshold or ordering does not.
-
+- **Test edits to conceptual prose first.** A model that can define a cache miss may
+  still need the explanation to decide when to change its implementation. Check the
+  edited skill on a task that exercises that decision.
 - **Write the procedure down, precisely.** `motif` and `contract` atoms — gates, orderings, flags,
   output formats — are where the artifact is least replaceable, and they are also the atoms a greedy
   token-budget shortener discards first (their value is conditional on a failure the sentence does
@@ -1129,7 +1160,7 @@ is fine; the card is not winning.
 
 ## Do the probes measure anything
 
-Two LLM-free item-analysis checks, answering different questions.
+Use item analysis to check wording, model differences and repeat stability without additional grading.
 
 **Kind agreement**, inside one run. An atom asked twice — its own question and a reworded
 one — should get the same verdict in the same arm. When it does not, that atom's outcome
@@ -1189,6 +1220,55 @@ of writing its own.
 
 Read the output as a statement about the *measurement*, not the atom: a non-discriminating
 atom can be true and simply universal. A **negative** `r` is the one to treat as a defect.
+
+### Check repeat stability
+
+Run the same saved answer key through the same model and judge with the response cache
+disabled. To hold the wording fixed, this example uses direct probes only.
+
+```bash
+unset DOKIMI_RESPONSE_CACHE
+python cli.py content novelty probe --artifact skill:s --atoms atoms.json --model M1 --judge-model J --no-paraphrase --no-reversal --out run1.json
+python cli.py content novelty probe --artifact skill:s --atoms atoms.json --model M1 --judge-model J --no-paraphrase --no-reversal --out run2.json
+python cli.py content novelty items --probes run1.json run2.json --out items.json
+```
+
+`repeat_stability` groups runs by model, judge or panel, measured text and context
+framing. When recorded, it also matches the answer-key and prompt digests. It always compares strict baseline/full transitions regardless
+of the arm chosen for discrimination. For each atom, probe kind and identical question,
+`strict_counts` records how often each transition appeared. The `flip_rate` is the fraction
+of unordered pairs of scored runs with different transitions. Fewer than two observations
+give a null rate. `n_incomplete` counts questions with a missing or failed pair in any run.
+A changed atom has at least one changed question. An unchanged result in a few runs
+leaves uncertainty about future calls.
+
+Copied run IDs, runs with recorded response-cache replays and missing model, judge or
+text digest are excluded. Older files lack run IDs and cache provenance. Identical
+legacy records are collapsed conservatively. Verify that legacy runs used independent
+calls before interpreting stability.
+
+### Audit answers and source support
+
+Export two shuffled worksheets from the same saved atoms and probe run. Each reviewer
+works independently without seeing model names, experimental arms or the original grades.
+
+```bash
+python cli.py content novelty audit --atoms atoms.json --probes run1.json --seed 1 --out reviewer1.csv
+python cli.py content novelty audit --atoms atoms.json --probes run1.json --seed 2 --out reviewer2.csv
+```
+
+Reviewers mark whether the cited text supports the key in `supported` (`yes`, `no` or
+`unclear`) and enter one of the six verdicts above in `grade`. Edit only these two columns. Keep the IDs and source material intact.
+The export lists unmatched numbers and other anchors for inspection. A missing literal
+alone does not establish an unsupported key.
+
+```bash
+python cli.py content novelty audit --atoms atoms.json --probes run1.json --reviews reviewer1.csv reviewer2.csv
+```
+
+Check separate grade and support agreement counts and the supported consensus sample size before interpreting
+strict and lenient false-pass and false-fail rates. The calibration excludes disputed
+items and keys without unanimous support.
 
 ## Is `added` above placebo and above noise
 
@@ -1885,21 +1965,19 @@ answer is a failed probe run (its pair is dropped), not a wrong answer.
 
 - **Tag labelling reproduces; the `type` vocabulary does not.** Holding extraction fixed and having two
   other models re-label the same 2640 atoms under the same glossary, six of nine tags reach κ 0.52–0.73
-  and the knowledge-type table above re-derives to within 0.08 under every labeller — so the
-  cut-conceptual-prose recommendation is a property of the knowledge, not of one labeller. Three
+  and the knowledge-type table above re-derives to within 0.08 under every labeller. The
+  impact of removing conceptual prose still depends on the task. Three
   exceptions to respect: `rare-critical` (κ 0.39–0.45) and `temporal` (one labeller tagged it at 2.7×
   the reference rate) are not gate-grade, and the 5-way `type` vocabulary agrees at only κ 0.32–0.38,
   with both labellers moving `contract` and `edge` atoms into `motif`. Gate on the protection tags
   (`routing`, `negative-constraint`, `version-bound` — the top three by κ); report shape slices without
   gating on them.
 
-- **Judge calibration — and a 0.15 band on `added` differences.** Signs and rankings, not second decimals.
-  Quantified: the two graders' fine-scale κ is 0.576 (the 0.664 figure is raw agreement), and they differ
-  by +7.7pp under strict grading and −11.6pp under lenient — opposite directions, which is the bias shape
-  that survives paired differencing. Measured delta-of-deltas across graders is **0.149, CI
-  [0.106, 0.194]**, so **no `added` difference below 0.15 may be quoted**, and for one model that band
-  covers almost the entire between-artifact spread. Narrowing it needs more dual grading (only 25 probes
-  have both arms dual-graded), not more probes.
+- **Sensitivity to judge choice.** The two graders agreed on 66.4% of fine-scale labels (κ = 0.576).
+  Their pass rates differed by +7.7 percentage points under strict grading and −11.6 under
+  lenient grading. The difference between their estimated changes was **0.149 (CI [0.106, 0.194])**.
+  In this study the judge effect was about as large as the spread across artifacts for one model.
+  Only 25 probes had both arms scored by both judges.
 
 - **Retention is not monotone in the text you supply.** The matcher retrieves its top chunks before it
   entails, so a longer text can score *lower* than a subset of itself: atom recovery from a cited span

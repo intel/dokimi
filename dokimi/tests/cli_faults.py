@@ -59,6 +59,11 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
     ("tasks run", "--all"): [],
+    ("tasks ablate", "--tasks"): ["demo"],
+    ("tasks ablate", "--target-lines"): ["5"],
+    ("tasks ablate", "--control-lines"): ["6"],
+    ("tasks ablate", "--dry-run"): [],
+    ("content novelty audit", "--out"): ["audit.csv"],
     ("arms run", "--arm"): ["baseline"],
     ("arms matrix-run", "--arm"): ["baseline"],
     ("arms run", "--matrix-cell"): ["c"],
@@ -83,6 +88,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
 # checkout, and an installed package refuses every row the same way before the parameter under test is reached.
 ALWAYS_GIVEN: set[tuple[str, str]] = {
     ("explore run", "--tasks-root"),
+    ("tasks ablate", "--tasks-root"),
     ("benchmark run", "--registry"),
     ("benchmark preflight", "--registry"),
     ("benchmark batch", "--registry"),
@@ -107,6 +113,8 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("content novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
+    ("tasks ablate", "--tasks"),
+    ("tasks ablate", "--source"),
     ("trace consistency", "--arm"),
     ("answers generate", "--name"),
     ("arms run", "--name"),
@@ -161,6 +169,9 @@ ROLES: dict[tuple[str, str], str] = {
     ("memory dream", "--repo"): "dir-reader",
     ("skill drift", "--skill"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
+    ("tasks ablate", "--skill"): "dir-reader",
+    ("content novelty audit", "--atoms"): "file-reader",
+    ("content novelty audit", "--probes"): "file-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
     ("content novelty probe", "--artifact"): "file-reader",
@@ -225,6 +236,11 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
     ("content novelty probe", "--atoms"): '{"atoms": []}',
+    ("content novelty audit", "--atoms"):
+        '{"atoms":[{"id":"a","answer":"yes","span_ids":["s"]}],"spans":[{"id":"s","text":"yes"}]}',
+    ("content novelty audit", "--probes"):
+        '{"model":"m","runs":[{"atom_id":"a","question":"Q?","probe_kind":"direct",'
+        '"arm":"full","response":"yes","verdict":"correct_complete"}]}',
 }
 
 
@@ -382,6 +398,8 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
     ("memory dream", "--repo"): {"README.md": "x\n"},
     ("memory dream", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("eval inspect", "path"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
+    ("tasks ablate", "--tasks-root"): {"demo/task.toml": "[metadata]\n", "demo/instruction.md": "Do it.\n"},
+    ("tasks ablate", "--skill"): {"SKILL.md": "---\nname: skill\ndescription: d\n---\nRule\nControl\n"},
     ("tasks regrade", "--task"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
         "## A1 — scikit-learn-intelex\n| **All** | 1 | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) |\n"},
