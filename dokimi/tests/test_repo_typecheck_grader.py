@@ -57,6 +57,8 @@ def test_listed_file_that_type_checks_passes(tmp_path):
     # values of our own: a state an earlier grade in this process left behind cannot hide a missing restore
     sys.setrecursionlimit(3456)
     gc.set_threshold(1234, 5, 6)
+    # Some Python 3.14 patch releases ignore the third threshold.
+    expected_thresholds = gc.get_threshold()
     gc.disable()
     gc.collect()
     try:
@@ -70,7 +72,7 @@ def test_listed_file_that_type_checks_passes(tmp_path):
     assert result["n_errors"] == 0
     assert result["n_suppressions"] == 0
     assert result["tool_version"] == PINNED
-    assert left[:3] == (3456, (1234, 5, 6), False)
+    assert left[:3] == (3456, expected_thresholds, False)
     assert left[3] < 1000  # a grade leaves 26k-188k objects in cycles unless it collects them itself
 
 

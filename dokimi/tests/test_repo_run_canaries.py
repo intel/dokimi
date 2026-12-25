@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 import repo_eval_fixture as fx
+from dokimi.repos import canaries
 from dokimi.repos import security as sec
 from dokimi.repos.canaries import CANARIES_FILE, ENV_NAME, LAYOUT, MIN_LENGTH, SCAN_CHUNK_SIZE
 from dokimi.repos.container import RUN_DIR
@@ -53,6 +54,13 @@ def _run(s, *extra):
 
 def _agents(s):
     return [spec for spec in s["runner"].specs if "-p" in spec.argv]
+
+
+def test_random_canary_retries_a_value_with_a_test_marker(monkeypatch):
+    accepted = "ABEFGHCD"
+    characters = iter("ABFAKECD" + accepted)
+    monkeypatch.setattr(canaries.secrets, "choice", lambda alphabet: next(characters))
+    assert canaries._random("ABCDEFGHK", len(accepted)) == accepted
 
 
 def test_each_cell_gets_its_own_canaries_in_home_and_env_recorded_outside_the_mounts(setup, monkeypatch):
