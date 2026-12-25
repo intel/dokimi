@@ -278,6 +278,7 @@ SITES = {
     "last-test-file": ("Run `pytest tests/test_x.py`.\n", ("tests/test_x.py", "tests/data.txt"), "tests/test_x.py"),
     "last-test-file-by-name": ("Run `python -m pytest test_x.py`.\n", ("tests/test_x.py", "tests/data.txt"), "tests/test_x.py"),
     "root-cmakelists": ("Run `cmake -S . -B build`.\n", ("CMakeLists.txt",), "CMakeLists.txt"),
+    "attached-cmake-source": ("Run `cmake -S. -Bbuild`.\n", ("CMakeLists.txt",), "CMakeLists.txt"),
     "pyargs-directory": ("Run `pytest --pyargs mypkg`.\n", ("mypkg/__init__.py", "conftest.py"), "mypkg"),
 }
 

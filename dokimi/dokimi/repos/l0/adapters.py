@@ -778,9 +778,10 @@ def run_command(scan: Scan, file: str, line: int, toks: list[str], text: str) ->
     """Check a command by the adapter its first word names; when that adapter is off, keep the place (#1750)."""
     if (entry := COMMANDS.get(toks[0])) is not None and entry[0] in scan.adapters:
         entry[1](scan, file, line, toks, text)
-    elif entry is not None and _names_something(toks):
-        note_off(scan, entry[0], file, line)
-        declined.by_adapter(scan, lambda: entry[1](scan, file, line, toks, text))
+    elif entry is not None:
+        if _names_something(toks):
+            note_off(scan, entry[0], file, line)
+        declined.by_adapter(scan, lambda: entry[1](scan, file, line, toks, text))  # also `cmake -S.`, which names a source in an option
 
 
 def _names_something(toks: list[str]) -> bool:
