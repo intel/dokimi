@@ -59,8 +59,8 @@ def placed(pieces: Pieces) -> list[Placed]:
 
 
 def _delimiter(row: str) -> bool:
-    """The row of a table under its header (``|---|:-:|``); a table of one column needs no ``|`` in it (``:-``)."""
-    return "-" in row and not row.strip("|:- \t")
+    """The row of a table under its header (``|---|:-:|``, ``:-`` for one column): dashes alone are paragraph text."""
+    return ("|" in row or ":" in row) and "-" in row and not row.strip("|:- \t")
 
 
 def _near(rx: re.Pattern[str], text: str) -> set[int]:
