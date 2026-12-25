@@ -162,6 +162,8 @@ dokimi repo reach /path/to/your/repository --harness claude-code --model YOUR_MO
 
 `--harness` takes a built-in profile (`claude-code`, the default, `codex` or `copilot`) or a profile YAML. Replace `YOUR_MODEL_ID` with a model supported by that harness. `--dry-run` validates and prints the plan; it calls no harness and produces no loading evidence. After reviewing the plan, credentials and budget, rerun without `--dry-run` to execute the paid probe. The [conformance matrix](../reach-matrix.md) tests fixture scenarios and is background evidence, not a substitute for probing your own repository. Loading depends on harness, file location and task activity; seeing a file in the repository is not evidence of delivery.
 
+The default `--scenarios root,cwd,read` includes a root probe and two probes for each nested guidance directory. One starts in the nested directory. The other starts at the root and reads a probe file in that directory.
+
 **Result of the executed probe:** loading evidence for the tested scenarios. Fix discovery before judging whether unseen content helps.
 
 ## 3. Measure the effect on real work

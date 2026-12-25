@@ -10,13 +10,17 @@ import hashlib
 import json
 import math
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
 from dokimi import process, records
+from dokimi.artifacts import ArtifactValidationError
 from dokimi.digest import digest_text
+from dokimi.eval.question_text import question_text_of
+from dokimi.eval.reference_checks import UNSUPPORTED
+from dokimi.eval.reference_run import SCORER, grading_by_id, questions_digest
 from dokimi.external import skillopt_worker
 from dokimi.external.script_checks import python_syntax_problem
 from dokimi.files import InputError, read_json_input_bytes
@@ -24,6 +28,7 @@ from dokimi.frontmatter import parse_frontmatter_strict
 from dokimi.llm import LLM
 from dokimi.metrics.example_runner import extract_examples
 from dokimi.metrics.usage import UsageRecord
+from dokimi.questions.artifact import load_questions
 from dokimi.skills.formats import lint_agent_skill
 from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS, Skill, load_skill
 from dokimi.spend import Spend
@@ -97,7 +102,51 @@ def _example(row: records.Record, arm: str, context_hash: str) -> Example:
             "feedback": feedback, "score": aggregate}
 
 
+def _training_gradings(path: Path, run: records.Run) -> dict[str, Mapping[str, Any]]:
+    try:
+        questions = load_questions(path, flag="--training-questions").questions
+    except ArtifactValidationError as exc:
+        raise InputError(f"--training-questions: {exc}") from exc
+    if len(run.records) != len(questions) or {row.key: row.question_text for row in run} != {
+        str(question["id"]): question_text_of(question) for question in questions
+    }:
+        raise InputError("--training-questions must contain the exact question IDs and text in --training")
+    meta = run.meta.get("reference_scoring")
+    if not isinstance(meta, Mapping) or meta.get("questions_sha256") != questions_digest(questions):
+        raise InputError("--training-questions must match the grading digest stamped by reference scoring")
+    try:
+        return grading_by_id(list(questions))
+    except ValueError as exc:
+        raise InputError(f"--training-questions: {exc}") from exc
+
+
+def _failed_checks(score: records.Score, grading: Mapping[str, Any] | None) -> str:
+    if grading is None:
+        raise InputError("Failed reference verdict requires the matching --training-questions file")
+    results = score.raw.get("checks")
+    checks = grading["checks"]
+    if not isinstance(results, list) or len(results) != len(checks):
+        raise InputError("Reference check results do not align with the training grading")
+    failures = []
+    # mutation-ok[flip-bool]: the explicit length check above already rejects unequal lists.
+    for check, result in zip(checks, results, strict=True):
+        weight = check.get("weight", 1)
+        if (not isinstance(result, Mapping) or result.get("type") != check["type"]
+                or result.get("weight", 1) != weight):
+            raise InputError("Reference check results do not align with the training grading")
+        if result.get("passed") is False and weight > 0 and check["type"] != UNSUPPORTED:
+            feedback_check = {key: check[key] for key in ("type", "negate") if key in check}
+            # The skill-creator importer's fallback criterion is the expected answer.
+            if "criterion" in check and check.get("native") != "expected_output":
+                feedback_check["criterion"] = check["criterion"]
+            failures.append({"check": feedback_check, "score": result.get("score"), "detail": result.get("detail", "")})
+    if not failures:
+        raise InputError("Failed reference verdict has no failed checks")
+    return json.dumps({"failed_checks": failures}, ensure_ascii=False)
+
+
 def _training(training: Path, skill: Skill, max_examples: int, *,
+              training_questions: Path | None = None,
               check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[list[Example], str]:
     raw, data = read_json_input_bytes(training, flag="--training")
     run = records.read(data, source=str(training))
@@ -106,6 +155,7 @@ def _training(training: Path, skill: Skill, max_examples: int, *,
         raise InputError(f"--training must be a judged arms.v1 artifact with the {arm!r} arm")
     if check_training is not None:
         check_training({row.key: row.question_text for row in run})
+    gradings = _training_gradings(training_questions, run) if training_questions is not None else {}
     context_hash = digest_text(skill.as_context())
     failures = []
     for row in run:
@@ -113,10 +163,19 @@ def _training(training: Path, skill: Skill, max_examples: int, *,
             raise InputError(f"--training question {row.key!r} must be an answer task with nonempty question text")
         try:
             example = _example(row, arm, context_hash)
+            score = row.scores[arm]
+            if score.raw.get("scorer") == SCORER:
+                passed = score.raw.get("passed")
+                if not isinstance(passed, bool):
+                    raise FailedEvaluation("Missing reference verdict")
+                if passed:
+                    continue
+                example["feedback"] = _failed_checks(score, gradings.get(row.key))
+            elif example["score"] >= _PASS_SCORE:
+                continue
         except InputError as exc:
             raise InputError(f"--training question {row.key!r}: {exc}") from exc
-        if example["score"] < _PASS_SCORE:
-            failures.append(example)
+        failures.append(example)
     failures.sort(key=lambda example: (example["score"], example["id"]))
     return failures[:max_examples], hashlib.sha256(raw).hexdigest()
 
@@ -274,12 +333,14 @@ def _validate_limits(max_examples: int, edit_budget: int) -> None:
 
 
 def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model: LLM,
-            max_examples: int, edit_budget: int,
+            max_examples: int, edit_budget: int, training_questions: Path | None = None,
             check_training: Callable[[dict[str, str]], None] | None = None) -> ProposalResult:
     """Write a proposal report and any draft, retaining usage and rejection reasons."""
     _validate_limits(max_examples, edit_budget)
     skill, seed = _load_seed(skill_path, out)
-    examples, training_hash = _training(training, skill, max_examples, check_training=check_training)
+    examples, training_hash = _training(
+        training, skill, max_examples, training_questions=training_questions, check_training=check_training,
+    )
     if len(json.dumps(examples, ensure_ascii=False)) + len(skill.body) > _PROMPT_CHARS:
         raise InputError("Training evidence exceeds the input budget; reduce --max-examples")
     rejections: tuple[str, ...] = ()

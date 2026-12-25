@@ -12,7 +12,7 @@ from dokimi.cli import build_parser
 from dokimi.commands import visibility as command
 from dokimi.files import InputError
 from dokimi.report.visibility_report import render_visibility_report
-from dokimi.visibility_workflow import artifact_digest, parse_requests
+from dokimi.visibility_workflow import artifact_digest, audit_control_repairs, parse_requests
 
 
 EXCERPT = dict(path='README.md', start_line=1, end_line=1)
@@ -372,3 +372,138 @@ def test_fit_requires_distinct_routes(tmp_path, bundle_path):
                   '--out', tmp_path / 'run.json')
     with pytest.raises(InputError, match='different model routes'):
         args.func(args)
+
+
+@pytest.mark.parametrize(('generator', 'auditor'), [
+    ('anthropic/claude-sonnet-5-5', 'anthropic/anthropic/claude-sonnet-5-5'),
+    ('openai/gpt-4o', 'openai/openai/gpt-4o'),
+])
+def test_repair_audit_requires_distinct_resolved_routes(tmp_path, bundle_path, monkeypatch, generator, auditor):
+    review = _review(tmp_path, bundle_path, monkeypatch, 'disputed')
+    calls = []
+    _install(monkeypatch, lambda model, prompt: calls.append(model))
+    output = tmp_path / 'audited.json'
+    args = _parse('repair-controls', bundle_path, '--review', review, '--model', generator, '--judge', auditor,
+                  '--out', output)
+    with pytest.raises(InputError, match='different model route'):
+        args.func(args)
+    assert not calls
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(('case', 'verdict'), [
+    ('confirmed', 'confirmed'),
+    ('wrong_quote', 'unknown'),
+    ('short_quote', 'unknown'),
+    ('partial_word_at_start', 'unknown'),
+    ('partial_word_at_end', 'unknown'),
+    ('wrong_range', 'unknown'),
+    ('bad_ref', 'unknown'),
+    ('workaround', 'rejected'),
+    ('uncertain_with_workaround', 'rejected'),
+    ('unknown_route', 'unknown'),
+    ('rejected', 'rejected'),
+    ('invalid_judgment', None),
+    ('same_model', None),
+    ('no_candidates', None),
+])
+def test_repair_audit_gates_replacement(tmp_path, bundle_path, monkeypatch, case, verdict):
+    review = _review(tmp_path, bundle_path, monkeypatch, 'agreed' if case == 'no_candidates' else 'disputed')
+    candidate = 'Which endpoint fetches two known IDs in one call without a network connection?'
+    before = load_artifact('visibility_scenarios', bundle_path)
+    calls = []
+
+    def respond(model, prompt):
+        calls.append(model)
+        if model == 'repair':
+            return [dict(scenario_id='bad', negative_control=candidate)]
+        data = json.loads(prompt.split('\n', 1)[1])
+        assert data['candidates']['bad'] == dict(positive=DRAFT['discovery_prompt'],
+                                               previous=DRAFT['negative_control'], candidate=candidate)
+        row = dict(scenario_id='bad', verdict='confirmed', changed_requirement='Offline operation',
+                   alternative='Batch lookup over the network', alternative_fit='blocked',
+                   reason='The alternate route needs a connection',
+                   evidence_ref=EXCERPT, quote='known IDs and a\nnetwork connection.')
+        overrides = {
+            'wrong_quote': dict(quote='No network is needed'),
+            'short_quote': dict(quote='network connection'),
+            'partial_word_at_start': dict(quote='atch lookups require known IDs'),
+            'partial_word_at_end': dict(quote='known IDs and a network connec'),
+            'wrong_range': dict(evidence_ref=dict(EXCERPT, start_line=2, end_line=2)),
+            'bad_ref': dict(evidence_ref=['README.md', 1, 1]),
+            'workaround': dict(alternative_fit='full'),
+            'uncertain_with_workaround': dict(verdict='unknown', alternative_fit='full', reason='Could not tell'),
+            'unknown_route': dict(alternative_fit='unknown'),
+            'rejected': dict(verdict='rejected'),
+        }
+        row.update(overrides.get(case, {}))
+        if case == 'invalid_judgment':
+            del row['reason']
+        return [row]
+
+    _install(monkeypatch, respond)
+    output = tmp_path / 'audited.json'
+    model = 'repair' if case == 'same_model' else 'auditor'
+    args = _parse('repair-controls', bundle_path, '--review', review, '--model', 'openai/repair',
+                  '--judge', f'openai/{model}', '--out', output)
+    if case in {'same_model', 'invalid_judgment'}:
+        with pytest.raises(InputError, match='different model route|Invalid negative control audit'):
+            args.func(args)
+        assert not output.exists()
+        assert calls == ([] if case == 'same_model' else ['repair', 'auditor'])
+        return
+    args.func(args)
+    after = load_artifact('visibility_scenarios', output)
+    assert load_artifact('visibility_scenarios', bundle_path) == before
+    repair = after['control_repair']
+    assert repair['audit']['model'] == 'auditor'
+    assert after['scenarios'][1] == before['scenarios'][1]
+    if case == 'no_candidates':
+        assert calls == repair['audit']['results'] == repair['scenario_ids'] == []
+        return
+    assert calls == ['repair', 'auditor']
+    audit, = repair['audit']['results']
+    assert audit['candidate'] == candidate
+    assert audit['verdict'] == verdict
+    if case == 'uncertain_with_workaround':
+        assert audit['reason'] == 'A documented alternative meets every requirement. Could not tell'
+    assert repair['scenario_ids'] == (['bad'] if verdict == 'confirmed' else [])
+    assert after['scenarios'][0] == (dict(before['scenarios'][0], negative_control=candidate)
+                                    if verdict == 'confirmed' else before['scenarios'][0])
+    assert ('quote' in audit) == (case not in {
+        'wrong_quote', 'short_quote', 'partial_word_at_start', 'partial_word_at_end', 'wrong_range', 'bad_ref',
+    })
+
+
+@pytest.mark.parametrize('bad_ref', [
+    dict(path='LOCAL.md', start_line=41, end_line=41),
+    dict(path='README.md', start_line=40, end_line=40),
+], ids=['wrong_path', 'adjacent_line'])
+def test_repair_audit_uses_cited_lines_and_restores_only_held_controls(bundle_path, bad_ref):
+    bundle = load_artifact('visibility_scenarios', bundle_path)
+    quote = 'Lookups require a network connection.'
+    bundle['evidence'] = [
+        dict(path='README.md', start_line=40, end_line=41, text=f'Batch lookups are supported.\n{quote}'),
+        dict(path='LOCAL.md', start_line=40, end_line=41, text='Local records are supported.\nA batch can use local IDs.'),
+    ]
+    originals = bundle['scenarios']
+    candidates = [
+        dict(originals[0], negative_control='Which endpoint fetches two IDs without a network connection?'),
+        dict(originals[1], negative_control='Which CLI queries remote records without a network connection?'),
+    ]
+    bundle['scenarios'] = candidates
+    verdict = dict(
+        verdict='confirmed', changed_requirement='Offline operation', alternative='Batch lookup',
+        alternative_fit='blocked', reason='The documented route needs a connection', quote=quote,
+    )
+    judgments = [
+        dict(verdict, scenario_id='bad', evidence_ref=bad_ref),
+        dict(verdict, scenario_id='good', evidence_ref=dict(path='README.md', start_line=41, end_line=41)),
+    ]
+
+    confirmed, held = audit_control_repairs(bundle, originals, ['good', 'bad'], lambda _: json.dumps(judgments))
+
+    assert (confirmed['scenario_id'], confirmed['verdict'], confirmed['quote']) == ('good', 'confirmed', quote)
+    assert (held['scenario_id'], held['verdict']) == ('bad', 'unknown')
+    assert 'quote' not in held
+    assert bundle['scenarios'] == [originals[0], candidates[1]]

@@ -174,6 +174,7 @@ def _coverage(args: argparse.Namespace) -> dict:
     """The run: prices first, then the two calls, then the table and ``--out``. Returns what happened; the human
     lines are printed here. ``stop`` is the message of a run that failed (exit 1), ``cap_stop`` says it was the cap."""
     from dokimi.novelty.client import SpendCapReached
+    from dokimi.eval_coverage import unread_evals_notes
     from dokimi.skill_coverage import (
         check_budget, coverage_report, extract_requirements, load_checks, map_requirements,
         read_skill, render_markdown,
@@ -186,8 +187,11 @@ def _coverage(args: argparse.Namespace) -> dict:
             raise ValueError(f"{evals} does not exist")
         skill = read_skill(Path(args.skill))
         checks = load_checks(evals)
+        unread = unread_evals_notes(evals)
         if not checks:
-            raise ValueError(f"no evals.json rows or task tests under {evals}")
+            raise ValueError("; ".join([f"no evals.json rows or task tests under {evals}", *unread]))
+        for note in unread:
+            print(f"Warning: {note}", file=sys.stderr)
         check_budget(checks)  # refuse before the first paid call
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc

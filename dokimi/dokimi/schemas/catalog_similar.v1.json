@@ -34,6 +34,7 @@
         "trigger_min": {"type": "number"},
         "cosine_strong": {"type": "number"},
         "mutual": {"type": "boolean"},
+        "link_min": {"type": "number", "description": "Mean cosine at which average linkage stops merging. Absent from files saved before average linkage, whose clusters are whole connected components."},
         "trigger_max_df": {"$ref": "#/$defs/rate"}
       }
     },

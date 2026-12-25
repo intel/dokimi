@@ -196,7 +196,9 @@ CI additionally holds a PR to:
   (default `journeys-result.json`, plus `.md`); see
   [traceability](docs/user-journeys/traceability.md#what-the-check-enforces).
 - **Docs build** — `mkdocs build --strict`, from `dokimi/`. `make dev` already
-  installs its packages and `make ci-local` runs it; by hand, install them with
+  installs its packages with Python 3.13, and `make ci-local` runs it. The docs
+  dependency lock targets Python 3.11.5 and later, the range supported by the
+  patched SoupSieve dependency. To install the docs dependencies by hand, use
   `pip install --no-deps -r requirements.lock.txt -r requirements-docs.lock.txt`. It fails on
   a link or `#anchor` between pages that does not resolve, on a link into the
   source tree whose file does not exist (an anchor into such a file is not
