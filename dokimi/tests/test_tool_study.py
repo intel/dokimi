@@ -8,31 +8,16 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from tool_study_cli import FIXTURE, invoke
 
 from dokimi import process
-from dokimi.artifacts import schema_errors
-from dokimi.cli import build_parser
 from dokimi.files import InputError
 from dokimi.tool_study.collect import collect
 from dokimi.tool_study.compare import benchmark, checked, compare, load, optimize
 from dokimi.tool_study.contracts import route
 from dokimi.tool_study.rules import diagnose, inspect_mcp
 
-FIXTURE = Path(__file__).parent / "fixtures" / "artifacts" / "tool_study.v1.json"
 GRAPH = FIXTURE.with_name("tool_interface.v1.json")
-
-
-def invoke(capsys, *args, code=0):
-    parsed = build_parser().parse_args(["tools", *map(str, args), "--json"])
-    if code:
-        with pytest.raises(SystemExit) as caught:
-            parsed.func(parsed)
-        assert caught.value.code == code
-    else:
-        parsed.func(parsed)
-    doc = json.loads(capsys.readouterr().out)
-    assert schema_errors("cli_output.v1", doc) == []
-    return doc
 
 
 def test_cli_inspects_saved_evidence(tmp_path, capsys):
@@ -801,60 +786,6 @@ def test_choose_resource_without_reselecting_on_holdout(resource):
     assert optimize(base, [quick, compact], resource)["selected"] == "compact"
     with pytest.raises(InputError, match="tie breaker"):
         optimize(base, [quick], "unknown")
-
-
-def test_checked_optimization_requires_holdout_improvement(tmp_path, capsys):
-    base = load(str(FIXTURE))
-    base["interface"] = "skill"
-    for row in base["rows"]:
-        row.update(passed=True, turns=4)
-    candidate = {**deepcopy(base), "variant": "name + note"}
-    a, b = tmp_path / "base", tmp_path / "candidate"
-    a.write_text(json.dumps(base))
-    args = ("optimize", "--baseline", a, "--candidate", b, "--tie-breaker", "turns", "--check")
-
-    def check(code):
-        b.write_text(json.dumps(candidate))
-        return invoke(capsys, *args, code=code)
-
-    assert check(3)["data"]["selected"] is None
-    candidate["rows"][0]["turns"] = 2
-    assert check(3)["verdict"] == "inconclusive"
-    candidate["rows"][1]["turns"] = 2
-    assert check(0)["verdict"] == "pass"
-    candidate["rows"][1]["passed"] = False
-    assert check(1)["verdict"] == "fail"
-    candidate["rows"].pop()
-    assert check(3)["data"]["holdout"]["unpaired"]
-
-
-@pytest.mark.parametrize("incomplete", ["unpaired", "ungraded"])
-@pytest.mark.parametrize(("before", "after", "reason"), [
-    ({"passed": True}, {"passed": False}, "losses"),
-    ({"control": True, "calls": []}, {"calls": [dict(kind="other", ok=True)]}, "new_overcalls"),
-    ({"passed": False, "policy": "forbidden", "calls": [dict(kind="target", role="requested", ok=True)]},
-     {"calls": []}, "violations"),
-])
-def test_checked_optimization_reports_regression_with_incomplete_holdout(tmp_path, capsys,
-                                                                        before, after, reason, incomplete):
-    base = load(str(FIXTURE))
-    base["rows"].append(dict(base["rows"][1], task="incomplete-pair"))
-    base["rows"][1].update(before)
-    candidate = {**deepcopy(base), "variant": "candidate"}
-    candidate["rows"][0]["passed"] = True
-    candidate["rows"][1].update(after)
-    if incomplete == "unpaired":
-        candidate["rows"].pop()
-    else:
-        candidate["rows"][-1]["passed"] = None
-    a, b = tmp_path / "base", tmp_path / "candidate"
-    a.write_text(json.dumps(base))
-    b.write_text(json.dumps(candidate))
-    report = invoke(capsys, "optimize", "--baseline", a, "--candidate", b, "--check", code=1)
-    assert report["verdict"] == "fail"
-    holdout = report["data"]["holdout"]
-    assert holdout[reason] and holdout[incomplete]
-    assert holdout["status"] == "inconclusive"
 
 
 @pytest.mark.parametrize(("surface", "target", "other", "events"), [
