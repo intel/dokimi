@@ -30,7 +30,8 @@ from collections.abc import Iterable
 from typing import Any
 
 from dokimi.repos.probes import command_words, python_run
-from dokimi.repos.shell_redirects import without_redirects, writes_output_file
+from dokimi.repos.shell_functions import FunctionDefinition
+from dokimi.repos.shell_redirects import masked, without_redirects, writes_output_file
 from dokimi.repos.shell_sed import sed_script_writes, sed_scripts
 from dokimi.repos.shell_split import close_of, split_script
 from dokimi.repos.shell_walk import without_heredocs
@@ -41,6 +42,7 @@ NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
                     "then", "do", "else", "elif", "[", "[[", "test", "read"})  # guards and loop plumbing, no step
 LEAD = re.compile(r"^(?:do|then|else|if|elif|while|until)\s+")  # a condition is a command: read what follows
+FUNCTION_LEAD = re.compile(r"^(?:[\s(]|(?:do|then|else|if|elif|while|until|time|\{|!)(?=\s))*")
 # commands that look up or print a name and never run it: ``grep -rn pytest`` is no test run
 INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "type", "cat", "head", "tail", "less",
                            "more", "ls", "wc", "file", "stat", "diff", "cmp", "sort", "cut", "awk", "readlink"})
@@ -187,7 +189,7 @@ def _wrapped_script(stage: str) -> str | None:
 
 
 def _outer_mask(text: str) -> str:
-    """``text`` with quoted text and every ``$( ... )`` or backtick span blanked (same length)."""
+    """``text`` with quoted text and substitution spans blanked (same length)."""
     unquoted = QUOTED.sub(lambda m: " " * len(m.group(0)), text)  # a ``$(`` inside quotes opens nothing
     chars = list(unquoted)
     depth = 0  # open ``$(`` levels
@@ -198,7 +200,7 @@ def _outer_mask(text: str) -> str:
         if ch == "`":
             in_tick = not in_tick
             chars[i] = " "
-        elif depth == 0 and not in_tick and unquoted.startswith("$(", i):
+        elif depth == 0 and not in_tick and unquoted.startswith(("$(", "<(", ">("), i) and not _escaped(unquoted, i):
             depth = 1
             chars[i] = chars[i + 1] = " "
             i += 1
@@ -331,12 +333,29 @@ def command_labels(text: str) -> list[str]:
     A command substitution is labelled as a command of its own, ahead of the command it sits in.
     """
     labels: list[str] = []
-    for part in split_script(without_shell_continuations(without_heredocs(text, exact=True))):
-        outer, bodies = split_substitutions(part.text)
-        for body in bodies:
-            labels.extend(command_labels(body))
-        labels.extend(pipeline_labels(pipe_stages(outer)))
+    functions = FunctionDefinition()
+    script = without_shell_continuations(without_heredocs(text, exact=True))
+    for part in split_script(script):
+        stages: list[str] = []
+        for stage in pipe_stages(part.text):
+            if _in_function_definition(functions, stage):
+                stages.append("")
+                continue
+            outer, bodies = split_substitutions(stage)
+            for body in bodies:
+                labels.extend(command_labels(body))
+            stages.append(outer)
+        labels.extend(pipeline_labels(stages))
     return labels
+
+
+def _in_function_definition(functions: FunctionDefinition, stage: str) -> bool:
+    scan = _outer_mask(masked(stage))
+    if not (functions.depth or functions.head or functions.subshell):
+        prefix = FUNCTION_LEAD.match(scan)
+        if prefix:
+            scan = scan[prefix.end():]
+    return functions.contains(scan, scan.count("(") - scan.count(")"))
 
 
 def event_labels(event: dict[str, Any]) -> list[str]:

@@ -94,6 +94,36 @@ def test_only_real_heredocs_hide_lines(text, labels):
 
 
 @pytest.mark.parametrize(("text", "labels"), [
+    ("python -m \\\npytest -q", ["test"]),
+    ("py\\\ntest -q", ["test"]),
+    ('"py\\\ntest" -q', ["test"]),
+    ("echo ready &\\\n& pytest", ["test"]),
+    ("bash -c 'py\\\ntest -q'", ["test"]),
+    ("echo ready # comment \\\npytest -q", ["test"]),
+    ("echo ready \\\\\npytest -q", ["test"]),
+    ("'py\\\ntest' -q", ["other"]),
+    ("cat <<'EOF'\nE\\\nOF\npytest -q\nEOF\nmake all", ["build"]),
+])
+def test_shell_continuations_only_join_active_pairs(text, labels):
+    assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("f() {\npytest -q\n}", []),
+    ("function f { pytest | tee log; }; make all", ["build"]),
+    ("f()\n{\necho $(pytest);\n}\nmake all", ["build"]),
+    ("f() (\necho \")\"; pytest\n)\nmake all", ["build"]),
+    ("f() {\n{ pytest; };\n} | make all", ["build"]),
+    ("if true; then f() { pytest; }; fi; make all", ["build"]),
+    ("{ f() { pytest; }; }; make all", ["build"]),
+    ("(f() { pytest; }); make all", ["build"]),
+    ("{ pytest; }; make all", ["test", "build"]),
+])
+def test_function_definitions_do_not_run_body_commands(text, labels):
+    assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
     ("bash -lc 'pytest -q' > test.log", ["test"]),
     ("bash -lc 'pytest -q' 2>err.log", ["test"]),
     ("cat input | bash -lc 'pytest -q'", ["test"]),
@@ -104,6 +134,8 @@ def test_only_real_heredocs_hide_lines(text, labels):
     ("pytest | /usr/bin/tee test.log", ["test"]),
     (r"echo \>|pytest", ["test"]),
     (r"echo \||pytest", ["test"]),
+    ("cat <(printf x | pytest)", ["test"]),
+    ("printf x >(cat | pytest)", ["test"]),
 ])
 def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels):
     assert command_labels(text) == labels
@@ -119,24 +151,6 @@ def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels)
     ("sed -f'script.sed' 'w input'", ["other"]),
 ])
 def test_sed_reads_attached_scripts_as_option_values(text, labels):
-    assert command_labels(text) == labels
-
-
-@pytest.mark.parametrize(("text", "labels"), [
-    ("python -I -m pytest", ["test"]),
-    ("python3.11 -m pytest", ["test"]),
-    ("python3.13 -X dev -m build", ["build"]),
-    ("python3.11 script.py -m pytest", ["run"]),
-    ("python script.py '--help'", ["run"]),
-    ("python --help", ["inspect"]),
-    ("python -m pytest --help", ["inspect"]),
-    ("bash -c 'echo answer' >answer.md", ["author"]),
-    ("bash -c 'echo answer' >/dev/null", []),
-    ("bash -c 'pytest -q' runner", ["test"]),
-    ("timeout 60 bash -c 'pytest -q' >out", ["test"]),
-    ("bash -n -c 'pytest -q'", ["other"]),
-])
-def test_interpreter_options_preserve_the_executed_body(text, labels):
     assert command_labels(text) == labels
 
 
@@ -158,15 +172,18 @@ def test_sed_distinguishes_write_commands_from_literal_script_text(script, label
 
 
 @pytest.mark.parametrize(("text", "labels"), [
-    ("python -m \\\npytest -q", ["test"]),
-    ("py\\\ntest -q", ["test"]),
-    ('"py\\\ntest" -q', ["test"]),
-    ("echo ready &\\\n& pytest", ["test"]),
-    ("bash -c 'py\\\ntest -q'", ["test"]),
-    ("echo ready # comment \\\npytest -q", ["test"]),
-    ("echo ready \\\\\npytest -q", ["test"]),
-    ("'py\\\ntest' -q", ["other"]),
-    ("cat <<'EOF'\nE\\\nOF\npytest -q\nEOF\nmake all", ["build"]),
+    ("python -I -m pytest", ["test"]),
+    ("python3.11 -m pytest", ["test"]),
+    ("python3.13 -X dev -m build", ["build"]),
+    ("python3.11 script.py -m pytest", ["run"]),
+    ("python script.py '--help'", ["run"]),
+    ("python --help", ["inspect"]),
+    ("python -m pytest --help", ["inspect"]),
+    ("bash -c 'echo answer' >answer.md", ["author"]),
+    ("bash -c 'echo answer' >/dev/null", []),
+    ("bash -c 'pytest -q' runner", ["test"]),
+    ("timeout 60 bash -c 'pytest -q' >out", ["test"]),
+    ("bash -n -c 'pytest -q'", ["other"]),
 ])
-def test_shell_continuations_only_join_active_pairs(text, labels):
+def test_interpreter_options_preserve_the_executed_body(text, labels):
     assert command_labels(text) == labels

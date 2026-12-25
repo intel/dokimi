@@ -32,7 +32,7 @@ _SOURCES = frozenset({"source", "."})  # named by a body only as a command's wor
 
 
 GROUP_OPEN = re.compile(r"(?:^|[\s;&|(])\{(?=\s|$)")  # a brace group opens: ``{`` as a word
-GROUP_CLOSE = re.compile(r"(?:^|\s)\}(?=\s|$|[;&|])")
+GROUP_CLOSE = re.compile(r"(?:^|\s)\}(?=\s|$|[;&|)])")
 _FUNCTION_HEAD = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[^\s(){}=$`]+\s*\(\s*\))\s*")  # ``f()``, ``function f``
 _FUNCTION_DEF = re.compile(_FUNCTION_HEAD.pattern + r"\{(?=\s|$)")  # a definition opening its body: ``f() {``, ``function f {``
 # ``f() (`` or ``function f (`` (no ``()``: bash takes the ``(`` as the body's), a definition whose body is a subshell
