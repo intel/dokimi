@@ -26,7 +26,7 @@ SKILLS = Path(__file__).resolve().parents[1] / "data" / "skills"
 BUNDLED = sorted(d for d in SKILLS.iterdir() if (d / "SKILL.md").is_file())
 LINK = re.compile(r"\]\(<?([^)#<>\s][^)#<>]*?)>?(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)")
 JUDGE_VALIDITY = re.compile(r"python cli\.py eval judge validate[^`\n]*")
-SHELL_BLOCK = re.compile(r"^```(?:bash|sh|shell)\s*\n(.*?)^```", re.M | re.S)
+SHELL_BLOCK = re.compile(r"^[ \t]*```(?:bash|sh|shell)\s*\n(.*?)^[ \t]*```", re.M | re.S)
 
 
 def _broken_links(skill_dir: Path, root: Path = SKILLS) -> list[str]:
@@ -81,12 +81,14 @@ def test_bundled_skill_links_stay_inside_and_resolve(skill_dir):
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
 def test_bundled_skill_shell_blocks_run_only_cli_commands(skill_dir):
-    # test_docs_code_refs resolves `python cli.py` lines; a raw `docker run` drifts from a harness.
+    # Guidance fixes run in the target repository, where Dokimi's cli.py is absent.
+    guidance = skill_dir.name in {"dokimi-fix-opportunities", "resolve-guidance-findings"}
+    prefix = "dokimi " if guidance else "python cli.py "
     other = []
     for doc in sorted(skill_dir.rglob("*.md")):
         for block in SHELL_BLOCK.findall(doc.read_text(encoding="utf-8")):
             lines = [ln.strip() for ln in re.sub(r"\\\r?\n", " ", block).splitlines()]
-            other += [ln for ln in lines if ln and not ln.startswith(("#", "python cli.py "))]
+            other += [ln for ln in lines if ln and not ln.startswith(("#", prefix))]
     assert other == []
 
 
