@@ -94,6 +94,8 @@ _MAKE_VALUE_OPTIONS = frozenset({
     "--new-file", "--assume-new", "--what-if", "--eval",
 })
 _MAKE_TEST_GOALS = frozenset({"check", "test"})
+_INFO_OPTIONS = frozenset({"--version", "-V", "--help"})
+_PYTHON_MODULE_PHASES = {"pytest": "test", "unittest": "test", "build": "build"}
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -115,6 +117,33 @@ def _make_runs_tests(args: list[str]) -> bool:
                 if option in "jlO":
                     break  # a separate optional value is never a test goal
     return False
+
+
+def _python_phase(args: list[str]) -> str:
+    if args[0] in _INFO_OPTIONS:
+        return "inspect"
+    invocation = python_run(tuple(args))
+    if invocation and invocation[0] == "-m" and invocation[1]:
+        module, *module_args = invocation[1]
+        if phase := _PYTHON_MODULE_PHASES.get(module):
+            return "inspect" if _INFO_OPTIONS.intersection(module_args) else phase
+    return "run"
+
+
+def _executable_phase(program: str, args: list[str], command: str, writes: bool) -> str | None:
+    """The phase of a known executable, if this command view supplies one."""
+    if program in INSPECT_HEADS or (program == "command" and args[:1] == ["-v"]):
+        return "author" if writes else "inspect"
+    if PYTHON.fullmatch(program) and args:
+        return _python_phase(args)
+    if _INFO_OPTIONS.intersection(args):
+        return "inspect"
+    if program == "make" and _make_runs_tests(args):
+        return "test"
+    for label, pattern in PHASES:
+        if pattern.match(command):
+            return "author" if writes and label == "inspect" else label
+    return None
 
 
 def phase_of(part: str) -> str | None:
@@ -139,27 +168,8 @@ def phase_of(part: str) -> str | None:
             return "author"
         if READ_ONLY.match(command):
             return "author" if writes else None
-        if program in INSPECT_HEADS or (program == "command" and args[:1] == ["-v"]):
-            return "author" if writes else "inspect"
-        info_options = {"--version", "-V", "--help"}
-        if PYTHON.fullmatch(program) and args:
-            if args[0] in info_options:
-                return "inspect"
-            invocation = python_run(tuple(args))
-            if invocation and invocation[0] == "-m" and invocation[1]:
-                module = invocation[1][0]
-                if module in {"pytest", "unittest"}:
-                    return "inspect" if any(arg in info_options for arg in invocation[1][1:]) else "test"
-                if module == "build":
-                    return "inspect" if any(arg in info_options for arg in invocation[1][1:]) else "build"
-            return "run"
-        if any(arg in info_options for arg in args):
-            return "inspect"
-        if program == "make" and _make_runs_tests(args):
-            return "test"
-        for label, pattern in PHASES:
-            if pattern.match(command):
-                return "author" if writes and label == "inspect" else label
+        if label := _executable_phase(program, args, command, writes):
+            return label
     if words[0].startswith("./"):
         return "run"
     return "author" if writes else "other"
