@@ -18,7 +18,7 @@ import posixpath
 import re
 import shlex
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
@@ -27,12 +27,14 @@ from .shell_functions import GROUP_CLOSE, GROUP_OPEN, FunctionDefinition, Functi
 from .shell_redirects import (
     bare, closed_fds, copied_fds, masked, may_fail_redirect, reopened_fds, without_redirects, without_stderr,
 )
-from .shell_search import Searched, cuts_lines, passes_through, prints_nothing, search_program, searched_files
+from .shell_glob import Globbed, glob_words, is_glob, pattern
+from .shell_search import PIPE as _PIPE, Searched, first_stage, passes_through, prints_nothing, search_program, searched_files
 from .shell_sed import sed_files
 from .shell_split import split_script
 from .shell_words import (ASSIGN, _DIRS, _KEYWORDS, _case_closes, _case_opens, _cd, _command_words, _loses, _past_time_options, _run_name,
                           _runs_dir, _time_keyword, _unquoted, _stdout_after_stderr)
 
+T = TypeVar("T")
 _BASH_WRAP = re.compile(r"^(?:/\S*/)?(?:ba|z)?sh -lc (.+)$", re.S)
 _PRINTERS = {"cat", "head", "tail", "nl", "sed"}
 _CONTINUATION = re.compile(r"\\\n")
@@ -41,7 +43,6 @@ _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?^[ \t]*
                           re.compile(r"^(.*)$", re.M), re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*", re.S), word=2,
                           before=" \t", after=" \t\r", quote=1, empty=re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n(?:[^\n]*\n)*?^[\t\r]*$", re.M))
 _GLOB = re.compile(r"[*?\[]|\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}")  # a pathname or brace expansion, unquoted
-_PIPE = re.compile(r"(?<!\|)\|(?!\|)")  # a pipe, not ||
 _STDOUT_FILE = re.compile(r"&>>?|(?<![\w&>])1?>>?(?!&)|(?<![\w&>])1?>&(?!\d)")  # a group's stdout to a file: not the agent's
 # the values of long options that take a separate word (``head --lines 5``), by command
 _LONG_VALUE = {
@@ -68,8 +69,13 @@ def unwrap_shell(command: str) -> str:
 def shell_reads(script: str, cwd: str = "") -> list[str]:
     """Files a command only prints: ``cat a b``, ``head -n 5 a``, ``sed -n '1,80p' a``, ``nl -ba a``.
 
-    A pipeline or a redirect is not a read of its arguments (``cat a > b`` writes b), so it gives nothing;
-    each ``&&`` / ``;`` / ``||`` / ``&`` / newline part is read on its own. ``cwd`` is the directory the
+    A redirect is not a read of its arguments (``cat a > b`` writes b), so it gives nothing, and nor is a pipeline,
+    unless the printing command is its first stage and every later stage passes its lines on: a ``head`` or ``tail`` that
+    :func:`~dokimi.repos.shell_search.cuts_lines` accepts, or a bare ``cat`` (``cat a | head -80``, ``head -n 100 a | cat``;
+    not ``cat a | wc -l``, ``cat a | grep x``, ``cat a | sed -n 1,80p``, ``! cat a | head``, nor such a pipeline backgrounded,
+    ``cat a | head &``, whose output may come after the command returned). A glob operand (``cat .claude/skills/x/*``) is no
+    read, as its files are not known: :func:`shell_walked` hands it over in ``globbed``.
+    Each ``&&`` / ``;`` / ``||`` / ``&`` / newline part is read on its own. ``cwd`` is the directory the
     script starts in, relative to the workspace root. ``cd`` moves it for the parts that follow: a
     relative path is joined to it and normalised (no ``.`` or ``..``). The directory is unknown (a
     relative read is not recorded) after ``cd -``, a bare ``cd``, a ``cd`` to a computed path, a
@@ -91,7 +97,7 @@ def shell_reads(script: str, cwd: str = "") -> list[str]:
     and ``command cd x`` or ``builtin cd x`` runs the builtin past a function ``cd``. A brace group (``{ cd $(pwd); }``,
     ``{ { cd x; }; }`` too) or an ``&&`` / ``||`` list that is backgrounded, or a piped
     group, runs in a subshell, so the directory is restored after it; the reads of a
-    group whose output feeds a pipe after it is dropped, as a pipeline is not a read here; a group whose stdout is
+    group whose output feeds a pipe after it are dropped, as only a printing command's own pipeline is followed; a group whose stdout is
     redirected to a file or /dev/null is dropped, as that output is not shown to the agent. ``--help`` and
     ``--version`` print and open no file. A function definition is skipped whole, its ``{`` on a later line too
     (``f()\\n{``). Absolute paths are kept.
@@ -122,6 +128,12 @@ class Walked(NamedTuple):
     moved: bool
     unknown: int
     searched: list[str]
+    globbed: list[str]
+    glob_at: int = 0  # how many of ``reads`` the script names before its first glob operand (all of them without one)
+
+    def split(self, items: list[T]) -> tuple[list[T], list[T]]:
+        """``items`` (one per read) split where the first glob operand stands among the reads: the command event goes between."""
+        return items[:self.glob_at], items[self.glob_at:]
 
 
 def standalone_command(script: str) -> bool:
@@ -134,10 +146,15 @@ def standalone_command(script: str) -> bool:
 def shell_walked(script: str, cwd: str = "") -> Walked:
     """:func:`shell_walk`, and the files the script's ``grep`` / ``rg`` / ``git grep`` commands search and show lines of
     (:mod:`~dokimi.repos.shell_search`), with the same ``cd`` rules as the reads, from ``cwd``. A relative one at a
-    directory not known is dropped, and is not in ``unknown``. A search is no read: ``reads`` holds none."""
+    directory not known is dropped, and is not in ``unknown``. A search is no read: ``reads`` holds none. ``globbed``: the
+    glob operands of its printing commands (``cat .claude/skills/x/*``; ``cd sub && cat *`` gives ``sub/*``), resolved and
+    dropped by the same rules as a read, unquoted (:func:`~dokimi.repos.shell_glob.pattern`), and in neither ``reads`` nor ``unknown``."""
     found, walk = _walk_script(script, cwd)
-    return Walked([p for p in found if not isinstance(p, Searched)], walk.shell_moved, walk.unknown,
-                  [str(p) for p in found if isinstance(p, Searched)])
+    reads = [p for p in found if not isinstance(p, (Searched, Globbed))]
+    first_glob = next((n for n, p in enumerate(found) if isinstance(p, Globbed)), len(found))
+    return Walked(reads, walk.shell_moved, walk.unknown, [str(p) for p in found if isinstance(p, Searched)],
+                  [str(p) for p in found if isinstance(p, Globbed)],
+                  len([p for p in found[:first_glob] if not isinstance(p, Searched)]))
 
 
 def _walk_script(script: str, cwd: str) -> tuple[list[str], _Walk]:
@@ -172,9 +189,11 @@ def _walk_script(script: str, cwd: str) -> tuple[list[str], _Walk]:
         walk.track_state(part, words, after)  # ``export POSIXLY_CORRECT=1; head f -n 0``
         if words:
             out.extend(walk.command(words, after, chained, _time_keyword(part)))
-        if not words and (stage := _search_stage(part, walk.functions)) is not None:  # ``grep x AGENTS.md | head``: the search's lines reach the agent
+        elif (stage := first_stage(part, walk.functions)) is not None:  # ``grep x AGENTS.md | head``: its lines reach the agent
             walk.cut = True
-            out.extend(walk.piped(walk.words(stage, after, staged=True), _time_keyword(part)))
+            out.extend(walk.piped(stage, after, _time_keyword(part)))
+        else:
+            out.extend(walk.globbing(part, _time_keyword(part)))
     walk.chain(previous, False)  # a list backgrounded at the end (``cd sub && make &``) ran in a subshell too
     return out, walk
 
@@ -213,7 +232,7 @@ class _Walk:
         self.passthru = False  # a search printed every line (``rg --passthru``): its exit 1 is no sign it showed none
         self.last_start = 0  # where in the found paths the script's last non-empty part began
         self.unknown = 0  # the relative files printing commands named at a directory not known
-        self.cut = False  # the last part is a search piped into head or tail: its exit may be the pipeline's, under pipefail
+        self.cut = False  # the last part is a search or printer piped on (first_stage): its exit may be the pipeline's, under pipefail
         # the states ``POSIXLY_CORRECT`` may be in here, each (set in this shell, exported: every later command is run
         # with it): more than one when a command that changes it ran only perhaps
         self.posix = _POSIX_OFF
@@ -409,8 +428,7 @@ class _Walk:
         name = _run_name(words[0], via_env)
         if name is None:
             return []
-        skipped = before[:len(before) - len(words)]  # ``POSIXLY_CORRECT=1 head``
-        posix = frozenset(_posix_set(skipped, is_set and exported and not array) for is_set, exported, _, _, array in self.posix)
+        posix = self.posix_for(before, words)
         if words[0] in self.functions and not bypassed:  # ``cat() { ...; }; \cat a`` runs the function: no read
             if words[0] in self.dirs:  # a ``cd() { ...; }``, or a body naming one: definitions are found script-wide
                 self.lose(after != "&")
@@ -431,27 +449,62 @@ class _Walk:
         search = search_program(name, args)
         return self.searching(*search, chdir) if search else []
 
-    def piped(self, words: list[str], timed: bool) -> list[str]:
-        """The files a search shows lines of when it is the first stage of ``grep x f | head`` (:func:`_search_stage`);
-        no other command of a pipeline counts, and neither does a ``cd``. A keyword before the search (``if grep x f | head``)
-        is dropped, but not ``!``, which inverts the exit."""
+    def posix_for(self, before: list[str], words: list[str]) -> frozenset[bool]:
+        """Whether ``POSIXLY_CORRECT`` may be set for the command ``words``, past the wrapper words of ``before`` (``POSIXLY_CORRECT=1 head``)."""
+        skipped = before[:len(before) - len(words)]
+        return frozenset(_posix_set(skipped, is_set and exported and not array) for is_set, exported, _, _, array in self.posix)
+
+    def printer(self, words: list[str], timed: bool) -> tuple[str, list[str], bool, frozenset[bool]] | None:
+        """``(name, arguments, chdir, posix)`` of the command ``words`` runs, for a pipeline's first stage or a part with a
+        glob, where a ``cd`` is not followed; None for a call of a shell function the script defines, or after ``!``,
+        which inverts the exit. A keyword before it (``if grep x f | head``) is dropped."""
         while words and words[0] in _KEYWORDS:
             if words[0] == "!":
-                return []
+                return None
             words = words[1:]
+        before = words
         words, via_env, chdir, bypassed = _command_words(words, timed, self.functions)
         name = _run_name(words[0], via_env) if words else None
-        search = search_program(name, words[1:]) if name and (bypassed or words[0] not in self.functions) else None
-        return self.searching(*search, chdir) if search else []
+        if name is None or (words[0] in self.functions and not bypassed):
+            return None
+        return name, words[1:], chdir, self.posix_for(before, words)
+
+    def piped(self, stage: str, after: str, timed: bool) -> list[str]:
+        """What the first stage of ``grep x f | head`` or ``cat f | head`` shows (:func:`~dokimi.repos.shell_search.first_stage`);
+        no other command of a pipeline counts, and neither does a ``cd``. A printing command's pipeline that is backgrounded
+        (``after`` is ``&``) shows nothing here: its output may come after the command returned."""
+        words = self.words(stage, after, staged=True)
+        if not words:
+            return [] if after == "&" else self.globbing(stage, timed)
+        run = self.printer(words, timed)
+        if run is None or (after == "&" and run[0] in _PRINTERS):
+            return []
+        return self.shown(*run)
+
+    def globbing(self, part: str, timed: bool) -> list[str]:
+        """The glob operands of a printing command whose words have a glob (:func:`~dokimi.repos.shell_glob.glob_words`), as
+        :class:`~dokimi.repos.shell_glob.Globbed` paths, resolved as :meth:`named` resolves a file, among its other operands
+        as reads (``cat x/SKILL.md y/*``), in the order the command names them; a glob at a directory not known is dropped,
+        and not counted in ``unknown``, which counts the reads."""
+        words = glob_words(without_stderr(part)) or []
+        while words[:1] == ["{"]:
+            words = words[1:]
+        run = self.printer(words, timed) if words else None
+        if run is None or run[0] not in _PRINTERS:
+            return []
+        name, args, chdir, posix = run
+        out: list[str] = []
+        for f in _printed_files(name, args, posix):
+            if f.startswith("/") or (self.here is not None and not chdir):
+                out.append(Globbed(self.resolve(pattern(f))) if is_glob(f) else self.resolve(f))
+            elif not is_glob(f):
+                self.unknown += 1
+        return out
 
     def printed(self, name: str, args: list[str], chdir: bool, posix: frozenset[bool] = frozenset({False})) -> list[str]:
         """The files a printing command reads; ``unknown`` counts those it names at a directory not known. ``posix``: whether
         the command may be run with ``POSIXLY_CORRECT`` set (True), unset (False), or either, when it is not known."""
-        if _asks_for_help(args):  # ``cat --help AGENTS.md`` prints the help and opens no file
-            return []
-        if all(prints_nothing(name, args, p) for p in posix):  # ``head -n 0 AGENTS.md`` prints no line in each state
-            return []
-        files = sed_files(args) if name == "sed" else _print_files(name, args)
+        files = _printed_files(name, args, posix)
         known = self.named(files, chdir)
         self.unknown += len(files) - len(known)
         return known
@@ -696,12 +749,12 @@ def _print_files(cmd: str, args: list[str]) -> list[str]:
     return files
 
 
-def _search_stage(part: str, functions: Functions) -> str | None:
-    """The first stage of a pipeline whose other stages all only cut its lines (:func:`~dokimi.repos.shell_search.cuts_lines`:
-    ``grep x AGENTS.md | head -n 20``), else None: the lines of a search that only ``head`` or ``tail`` cut still reach the agent."""
-    cuts = [m.start() for m in _PIPE.finditer(masked(part))]
-    stages = [part[a:b] for a, b in zip([0, *(c + 1 for c in cuts)], [*cuts, len(part)], strict=True)]
-    return stages[0] if cuts and all(cuts_lines(without_stderr(s.removeprefix("&")), functions) for s in stages[1:]) else None  # the ``&`` of ``|&`` is no word
+def _printed_files(name: str, args: list[str], posix: frozenset[bool]) -> list[str]:
+    """The files the printing command ``name`` prints: none for ``--help`` or ``--version`` (``cat --help AGENTS.md`` opens
+    no file), nor for a count that prints no line in each state ``posix`` may be in (``head -n 0 AGENTS.md``)."""
+    if _asks_for_help(args) or all(prints_nothing(name, args, p) for p in posix):
+        return []
+    return sed_files(args) if name == "sed" else _print_files(name, args)
 
 
 def _ungrouped(text: str) -> str:
