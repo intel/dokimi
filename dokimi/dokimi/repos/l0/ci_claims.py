@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from . import precommit_hooks, versions, workflow_jobs
 from .next_to import placed
 
-if TYPE_CHECKING:
+if TYPE_CHECKING:  # mutation-ok[negate-condition]: annotations only, never evaluated, so these imports at run time change nothing
     from .core import Scan
     from .markdown import Pieces
 

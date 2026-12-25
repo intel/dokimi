@@ -12,6 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.repos.l0 import ci_claims
+from dokimi.repos.l0.core import Scan
+from dokimi.repos.l0.markdown import split
+from dokimi.repos.source import WorkTree
 from tests import deep_yaml
 from tests.scan_toml_helpers import scan, write_tree
 
@@ -51,6 +55,15 @@ def test_a_removed_one_word_hook_regresses_against_the_baseline_only(tmp_path, c
     assert _hooks(capsys, root) == (0, [("pylint", "unresolved", f"{GONE}; one word may name a hook of another tool")])
     code, claims = _hooks(capsys, root, "--baseline", base)
     assert (code, [s for _, s, _ in claims]) == (1, ["fail_regressed"])
+
+
+def test_the_ci_claims_of_a_file_hold_its_job_and_its_hook(tmp_path):
+    """Section 8 of the contract: a job and a hook the guidance names are claims of the same file."""
+    text = "The `gone-hook` hook, and the `lint` job.\n"
+    root = write_tree(tmp_path, {".github/workflows/ci.yml": "jobs:\n  lint: {}\n", CONFIG: BOTH})
+    found = Scan(WorkTree(root), frozenset({"pre-commit"}))
+    ci_claims.check(found, "AGENTS.md", split(text))
+    assert [(c.kind, c.claim, c.status) for c in found.claims] == [("job", "lint", "ok"), ("precommit_hook", "gone-hook", "fail")]
 
 
 def test_an_ignore_entry_settles_a_failing_hook(tmp_path, capsys):
