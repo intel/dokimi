@@ -290,6 +290,33 @@ def test_checkpoint_lock_covers_report_publication(
         assert json.loads(decisions.read_bytes())['status'] == 'matched'
 
 
+def test_failed_request_resumes_with_remaining_usd(question_inputs, tmp_path, monkeypatch, capsys):
+    questions, reference = question_inputs
+    data = json.loads(questions.read_text())
+    data['questions'] = [dict(data['questions'][0], id=f'q{i}', text=f'Question {i}?') for i in range(4)]
+    questions.write_text(json.dumps(data), encoding='utf-8')
+    monkeypatch.setattr(visibility_review_run, 'list_cost_usd', lambda *_: .02)
+    args = ['review-questions', questions, '--intents', reference, '--out', tmp_path / 'out.json',
+            '--model', 'openai/fake-first', '--checkpoint', tmp_path / 'private', '--json']
+    first = llm.FakeAdapter(llm.Reply(QUESTION_VERDICT, UsageRecord(cost_usd=.01)), RuntimeError('rate limit'))
+    with llm.use_adapter(first):
+        assert cli(monkeypatch, *args, '--max-usd', 5) == 3
+    assert len(first.requests) == 2
+    capsys.readouterr()
+
+    adapter = fake_responder(QUESTION_VERDICT)
+    with llm.use_adapter(adapter):
+        # The first charge, failed reservation and next request together need $0.05.
+        assert cli(monkeypatch, *args, '--resume', '--max-usd', .04) == 3
+        assert adapter.requests == []
+        capsys.readouterr()
+        assert cli(monkeypatch, *args, '--resume', '--max-usd', 5) == 0
+        assert len(adapter.requests) == 3
+    resumed = json.loads(capsys.readouterr().out)
+    assert resumed['cost']['calls'] == 5 and resumed['cost']['spent_usd'] == .04
+    assert not resumed['cost']['priced'] and resumed['data']['review_run']['unknown_cost_calls'] == 1
+
+
 def test_interrupted_reservation_is_charged_to_call_cap(review_inputs, tmp_path, monkeypatch, capsys):
     out, checkpoint = tmp_path / 'out.json', tmp_path / 'private'
     with llm.use_adapter(llm.FakeAdapter(KeyboardInterrupt())):

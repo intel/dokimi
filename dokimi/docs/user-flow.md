@@ -461,8 +461,9 @@ Use a new `--checkpoint` directory for the first invocation, then repeat
 the same inputs and add `--resume`. Only one invocation can write outputs
 using a given checkpoint at a time. The checkpoint binds the content,
 rubric, model routes and sampling settings. Each prior attempt counts
-against the call cap. A priced reservation from an interrupted attempt
-reduces the remaining USD budget while its actual charge stays unknown.
+against the call cap. On resume, a priced reservation from a failed or
+interrupted attempt reduces the remaining USD budget while its actual
+charge stays unknown.
 Older checkpoints without saved estimates use the current list-price
 reservation. Failed and interrupted attempts can be tried again when the
 budget permits. Only valid verdicts are reused. The private checkpoint

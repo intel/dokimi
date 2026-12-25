@@ -199,7 +199,7 @@ def _attempt(client: LLM, trial: Trial) -> tuple[dict[str, Any], UsageRecord | N
 def _restore_spend(budget: SpendCap, plan: ReviewPlan, records: list[dict[str, Any]]) -> None:
     prices = {attempt.key: attempt.price for attempt in plan.attempts}
     for row in records:
-        if row['status'] == 'reserved':
+        if row['status'] != 'complete' and row['cost_usd'] is None:
             budget.restore_interrupted(row.get('reserved_usd', prices[row['key']]))
         else:
             budget.add_call(UsageRecord(cost_usd=row['cost_usd']))
