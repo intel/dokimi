@@ -76,8 +76,10 @@ The [events format](events-format.md) supplies the call status. A missing status
 stays unknown. A digest alone cannot identify a wrong argument.
 
 Use `--interface skill --operation collapse-runs` to match named Skill calls and
-reads of installed `SKILL.md` files in supported agent skill directories. Opening
-the instructions is an observed native skill selection. Use
+reads of installed `SKILL.md` files in supported agent skill directories. The
+collector also matches normalized shell read patterns against the declared skill
+names in the graph or collection flags. Opening the instructions counts as an
+observed native skill selection. Use
 `--interface library --operation feed.collapse_runs` to match repository choice
 events from `repo run --candidates` and Python call probes from `repo run --probes`.
 Use the public library operation name as the candidate ID or as the dotted name

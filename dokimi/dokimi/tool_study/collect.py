@@ -19,7 +19,7 @@ from dokimi.repos.shell_redirects import masked
 from dokimi.repos.transcript import TRACE_NOTICES
 
 from .compare import checked
-from .study_spec import CollectionSpec, library_event, skill_event
+from .study_spec import CollectionSpec, library_event, skill_event, skill_globs
 
 
 _FORMATS = {"claude-code": "claude-stream-json", "codex": "codex-json", "codex-review": "codex-json",
@@ -138,6 +138,10 @@ def _named_call(kind: str, name: str | None) -> dict:
     return {"kind": kind, **({"name": name} if name is not None else {})}
 
 
+def _operation_call(name: str, spec: CollectionSpec) -> dict:
+    return _named_call("target" if name in spec.targets else "other", name)
+
+
 def _identify(event: dict, spec: CollectionSpec, harness: str) -> dict | None:
     if spec.interface == "cli":
         return _cli_call(event, spec)
@@ -145,12 +149,15 @@ def _identify(event: dict, spec: CollectionSpec, harness: str) -> dict | None:
         name = _mcp_name(event, harness)
     else:
         name = skill_event(event) if spec.interface == "skill" else library_event(event)
-    return None if name is None else _named_call("target" if name in spec.targets else "other", name)
+    return _operation_call(name, spec) if name is not None else None
 
 
 def _calls(events: list[dict], spec: CollectionSpec, codes: list[int], harness: str) -> list[dict]:
     calls = []
     for event in events:
+        if spec.interface == "skill" and event["kind"] == "command":
+            calls.extend(dict(_operation_call(name, spec), ok=None, chars=None) for name in skill_globs(event, spec))
+            continue
         call = _identify(event, spec, harness)
         if call is None:
             continue

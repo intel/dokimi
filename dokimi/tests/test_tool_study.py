@@ -829,6 +829,19 @@ def test_native_collection_names_competitors_and_measures_output(tmp_path, capsy
     assert "secret-argument" not in dest.read_text()
 
 
+def test_collect_skill_shell_patterns_preserve_order_and_match_declared_names(tmp_path, capsys):
+    _native(tmp_path, "codex", [
+        dict(kind="command", text="cat skill files", globbed=[".agents/skills/{unique,compact,unlisted}/SKILL.md"], rc=1),
+        dict(kind="command", text="cat refused", globbed=[".claude/skills/*/SKILL.md"], denied=True),
+    ], passed=True)
+    output = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--interface", "skill", "--operation", "compact",
+           "--competitor", "unique", "--out", output)
+    calls = load(str(output))["rows"][0]["calls"]
+    assert calls == [dict(kind="other", name="unique", ok=None, chars=None),
+                     dict(kind="target", name="compact", ok=None, chars=None)]
+
+
 @pytest.mark.parametrize(("surface", "old", "new"), [
     ("mcp", "mcp__feed__compact", "mcp__feed__collapse_consecutive_changes"),
     ("library", "feed.compact", "feed.collapse_consecutive_changes"),
@@ -881,7 +894,7 @@ def test_interface_variants_apply_and_optimize_a_batch(tmp_path, capsys):
     applied = process.git("apply", "--whitespace=error", candidate["patch"], cwd=tmp_path)
     assert applied.ok, applied.stderr
     changed = json.loads(interface.read_text())
-    assert changed == json.loads(Path(candidate["graph"]).read_text())
+    assert interface.read_bytes() == Path(candidate["graph"]).read_bytes()
     assert process.git("apply", "-R", candidate["patch"], cwd=tmp_path).ok
     assert interface.read_bytes() == original
     _, compact, unique = changed["operations"]

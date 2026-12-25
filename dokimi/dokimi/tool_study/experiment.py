@@ -10,7 +10,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 
-from dokimi.artifacts import save_artifact
+from dokimi.artifacts import save_artifact, stamp
 from dokimi.atomic_write import write_bytes_atomic
 from dokimi.files import InputError, refuse_device
 from dokimi.repos.workspace import PrepError, parse_arm
@@ -46,7 +46,7 @@ def _patch(old: bytes, new: bytes, path: str) -> bytes:
 
 
 def _graph_bytes(graph: dict) -> bytes:
-    return (json.dumps(graph, indent=2, ensure_ascii=True) + "\n").encode("utf-8", errors="strict")
+    return json.dumps(stamp("tool_interface", graph), indent=2).encode("ascii")
 
 
 def write_variants(graph_path: Path, target: str, study: dict, out_dir: Path, patch_path: str | None) -> dict:

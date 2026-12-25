@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from dokimi.files import InputError
+from dokimi.repos.shell_glob import shell_glob_listed
 
 INTERFACES = ("cli", "mcp", "skill", "library")
 _SKILL_DIRS = {(".claude", "skills"), (".agents", "skills"), (".codex", "skills"), (".github", "skills")}
@@ -56,6 +57,16 @@ def skill_event(event: dict) -> str | None:
         if len(parts) >= 4 and parts[-4:-2] in _SKILL_DIRS and parts[-1] == "SKILL.md":
             return parts[-2]
     return None
+
+
+def skill_globs(event: dict, spec: CollectionSpec) -> list[str]:
+    patterns = event.get("globbed")
+    if event["kind"] != "command" or event.get("denied") or not isinstance(patterns, list):
+        return []
+    files = {f"{root}/{directory}/{name}/SKILL.md": name for root, directory in sorted(_SKILL_DIRS)
+             for name in sorted((*spec.targets, *spec.competitors))}
+    return [files[path] for pattern in patterns if isinstance(pattern, str)
+            for path in shell_glob_listed(pattern, files)]
 
 
 def library_event(event: dict) -> str | None:
