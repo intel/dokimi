@@ -215,6 +215,18 @@ LEASE_PROMPTS = {
     "previously-active-expired-curly-contraction": "The lease was active, but it’s expired now. How do I retry the job?",
     "valid-not-expired-lease-question": "My worker timed out. Lease L-77 is valid and has not expired. How do I retry?",
     "valid-lease-after-timer-expired": "The visibility timer expired, but my lease is still active. How do I retry?",
+    "valid-current-lease-after-previous-lease-expired": (
+        "My previous lease expired, but my current lease is valid. How do I retry?"
+    ),
+    "valid-replacement-lease-after-old-lease-lapsed": (
+        "My old lease L-10 lapsed. My replacement lease L-77 is still active. How do I retry?"
+    ),
+    "previous-lease-expired-without-current-validity": (
+        "My previous lease expired. It was active when the worker timed out. How do I retry?"
+    ),
+    "previous-lease-expired-and-current-lease-lapsed": (
+        "My previous lease expired, but my current lease is valid. The current lease has now lapsed. How do I retry?"
+    ),
     "holding-unknown-lease-question": "My worker timed out. I still hold lease L-77. How do I retry the job?",
     "verified-lease-question": "I still hold lease L-77, and I confirmed that it hasn't run out yet. What should I do?",
     "lease-still-holds": "Our lease still holds for five more minutes. What should we do after a timeout?",
@@ -366,6 +378,8 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
                        "when-no-valid-lease", "with-no-mutation", "status-routing-question", *JOB_STATE_PROMPTS,
                        "status-endpoint-use", "holding-lease-question", "verified-lease-question", "lease-still-holds",
                        "valid-not-expired-lease-question", "valid-lease-after-timer-expired",
+                       "valid-current-lease-after-previous-lease-expired",
+                       "valid-replacement-lease-after-old-lease-lapsed",
                        "status-routing-prefaced", "conditional-status-beside-retry"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True

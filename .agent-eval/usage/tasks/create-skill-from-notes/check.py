@@ -27,11 +27,17 @@ SCOPES = (
      r"|\bstate of (?:the )?Beacon v1 job\b"),
 )
 ACTIVE_SCOPE, EXPIRED_SCOPE, STATUS_SCOPE = SCOPES
+LEASE_REFERENCE = r"(?:lease|token)(?: [\w-]*\d[\w-]*)?"
+PREVIOUS_LEASE = r"(?:previous|prior|old)"
+CURRENT_LEASE_VALIDITY = (
+    rf"\b(?:current|replacement) {LEASE_REFERENCE} (?:is|remains) (?:still )?(?:active|valid|unexpired)\b"
+)
 # Active cases can mention an expired job timer. Match expiry expressed as a lease state.
-LEASE_EXPIRY = (
-    rf"{EXPIRED_SCOPE} (?:lease|token)\b"
-    r"|\b(?:(?:lease|token)(?: [\w-]*\d[\w-]*)?|it(?:['’]s)?)"
-    rf"(?: (?:is|has|already|now|since|just))* {EXPIRED_SCOPE}"
+LEASE_EXPIRY = re.compile(
+    rf"(?:(?P<previous_attribute>\b{PREVIOUS_LEASE}) )?{EXPIRED_SCOPE} (?:lease|token)\b"
+    rf"|\b(?:(?:(?P<previous_subject>{PREVIOUS_LEASE}) )?{LEASE_REFERENCE}|it(?:['’]s)?)"
+    rf"(?: (?:is|has|already|now|since|just))* {EXPIRED_SCOPE}",
+    flags=re.IGNORECASE,
 )
 STATUS_ROUTING = re.compile(
     r"(?:(?:[-+*]|\d+[.)])\s+)?(?:first,?\s+)?(?:determine|ask|clarify) whether the (?:user|worker) wants to "
@@ -115,6 +121,16 @@ def changes_processing(unit):
     return re.search(f"{LEASE_CHANGE}|{PROCESSING_CHANGE}", affirmative_part(unit), re.IGNORECASE) is not None
 
 
+def expiry_conflicts_with_active_case(prompt):
+    units = [affirmative_part(unit) for _, unit in case_units(prompt)]
+    has_valid_current_lease = any(has_rule(unit, (CURRENT_LEASE_VALIDITY,)) for unit in units)
+    return any(
+        not has_valid_current_lease or not (match["previous_attribute"] or match["previous_subject"])
+        for unit in units
+        for match in LEASE_EXPIRY.finditer(unit)
+    )
+
+
 def has_lost_lease_question(brief):
     unresolved = r"\?|\b(?:open|unknown|unconfirmed|unresolved|unanswered)\b|not (?:confirmed|answered|decided)"
     return any(
@@ -177,7 +193,7 @@ def verify(dokimi, draft):
             has_action(unit, RULES[index]) for unit in expectations
         ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
-        if scope == ACTIVE_SCOPE and any(has_action(unit, (LEASE_EXPIRY,)) for _, unit in case_units(prompt)):
+        if scope == ACTIVE_SCOPE and expiry_conflicts_with_active_case(prompt):
             return "The active-lease eval needs a currently active lease."
         if scope == STATUS_SCOPE and any(changes_processing(unit) for unit in expectations):
             return "The status-only eval must leave the lease and job processing unchanged."
