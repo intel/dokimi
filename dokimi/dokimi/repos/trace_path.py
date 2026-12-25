@@ -96,7 +96,7 @@ _MAKE_TEST_GOALS = frozenset({"check", "test"})
 _INFO_OPTIONS = frozenset({"--version", "-V", "--help"})
 _PYTHON_MODULE_PHASES = {"pytest": "test", "unittest": "test", "build": "build"}
 _RUNTIME_VALUE_OPTIONS = {
-    "node": frozenset({"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader",
+    "node": frozenset({"-e", "-pe", "--eval", "-r", "--require", "--import", "--loader",
                        "--experimental-loader", "-C", "--conditions",
                        "--env-file", "--env-file-if-exists", "--icu-data-dir", "--input-type", "--inspect-port"}),
     "java": frozenset({"-cp", "-classpath", "--class-path", "-p", "--module-path", "--add-modules", "--limit-modules",
@@ -107,7 +107,6 @@ _RUNTIME_VALUE_OPTIONS = {
 }
 _JAVA_APPLICATION = frozenset({"-jar", "-m", "--module"})
 _RUNTIME_SHORT_CLUSTERS = {
-    "node": re.compile(r"-[ip]*[ep]"),
     "ruby": re.compile(r"-[adlnpsvw]*[eIrCFE]"),
     "perl": re.compile(r"-[acdnpsTtUvwWX]*[eEIFMm]"),
 }
@@ -152,6 +151,8 @@ def _runtime_phase(program: str, args: list[str]) -> str:
     for word in words:
         if not word.startswith("-") or word in {"-", "--"}:
             break
+        if program == "node" and word.startswith("--"):
+            word = word.replace("_", "-")
         if word in _INFO_OPTIONS:
             return "inspect"
         if program == "java" and word.partition("=")[0] in _JAVA_APPLICATION:
