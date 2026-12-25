@@ -26,9 +26,11 @@ from __future__ import annotations
 import re
 import shlex
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
+from dokimi.repos.probes import command_words
+from dokimi.repos.shell_redirects import without_redirects
 from dokimi.repos.shell_split import close_of, split_script
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
@@ -41,16 +43,17 @@ INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w+['\"]?")
 QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 DEV_NULL = re.compile(r"\d*>>?\s*/dev/null|&>\s*/dev/null|\d*>&\d+")
+TEST_TOOLS = r"pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec"
 
-# First match wins. ``test`` comes before ``build`` so that ``make test`` is a test.
+# First match wins. Make goals are checked separately at the ``test`` phase.
 PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("inspect", re.compile(r"(?:^|\s)(?:--version|-V|--help)(?:\s|$)")),
     ("checkout", re.compile(r"\bgit\s+(?:clone|checkout|fetch|switch|pull|worktree)\b")),
     ("install", re.compile(r"\b(?:pip3?|uv|conda|mamba|apt(?:-get)?|npm|pnpm|yarn|brew|cargo|poetry|bundle|gem)"
                            r"\s+(?:-\S+\s+)*(?:install|add|sync|env\s+create)\b")),
-    ("test", re.compile(r"\b(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|go\s+test|cargo\s+test"
+    ("test", re.compile(rf"\b(?:{TEST_TOOLS}|go\s+test|cargo\s+test"
                         r"|bazel\s+test|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|mvn\s+test|gradle\s+test"
-                        r"|make\s+(?:(?:-[CfIjoW]\s*\S+|-\S+)\s+)*(?:check|test)|python3?\s+-m\s+(?:pytest|unittest))\b")),
+                        r"|python3?\s+-m\s+(?:pytest|unittest))\b")),
     ("build", re.compile(r"\b(?:make|cmake|ninja|bazel\s+build|go\s+build|cargo\s+build|mvn|gradle|tsc|gcc|g\+\+"
                          r"|clang\+*|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)\b")),
     ("run", re.compile(r"(?:^|\s)(?:python3?|node|java|ruby|perl)\s|(?:^|\s)(?:bash|sh)\s+[^-\s]|(?:^|\s)\./\S")),
@@ -130,6 +133,67 @@ def sed_writes(command: str) -> bool:
     return inplace or any(SED_W_CMD.search(s) for s in scripts)
 
 
+_MAKE_VALUE_OPTIONS = frozenset({
+    "--directory", "--file", "--makefile", "--include-dir", "--old-file", "--assume-old",
+    "--new-file", "--assume-new", "--what-if", "--eval",
+})
+_MAKE_TEST_GOAL = re.compile(rf"^(?:check|test)\b|\b(?:{TEST_TOOLS})\b")
+_MAKE_WORD = re.compile(r"\bmake(?=\s)")
+
+
+def _make_test(command: str, scan: str) -> bool | None:
+    """Whether make runs tests, or None to leave classification to the other patterns."""
+    if "make" not in command:
+        return None
+    try:
+        words = shlex.split(without_redirects(command))
+    except ValueError:
+        words = []  # fall back to the quote-masked heuristic for Bash quoting shlex cannot read
+    for program, *args in command_words(words):
+        if program == "make":
+            return any(_is_make_test_goal(goal) for goal in _make_goals(args))
+    # Keep matching make behind an opaque launcher such as docker run. As before,
+    # only the first goal is considered on this path, and quoted words are masked.
+    if match := _MAKE_WORD.search(scan):
+        goals = _make_goals(scan[match.end():].split())
+        if _is_make_test_goal(next(goals, "")):
+            return True
+    return None
+
+
+def _is_make_test_goal(word: str) -> bool:
+    return "=" not in word and _MAKE_TEST_GOAL.search(word) is not None
+
+
+def _short_make_option_takes_value(word: str, following: str) -> bool:
+    """Whether the first value-taking option in a short cluster needs the next word."""
+    for end, option in enumerate(word[1:], 2):
+        if option in "CfIoWEjlO":
+            if end != len(word):
+                return False  # the rest of this word is its value
+            return option in "CfIoWE" or (option == "j" and (
+                following.isdigit() or following.startswith("$") or following in (_SUB_MARK, '""')
+            ))
+    return False
+
+
+def _make_goals(args: list[str]) -> Iterator[str]:
+    """Yield make's positional arguments while consuming option values once."""
+    words = iter(enumerate(args))
+    for index, word in words:
+        if word == "--":
+            yield from (goal for _, goal in words)
+            return
+        if word in _MAKE_VALUE_OPTIONS:
+            next(words, None)
+        elif not word.startswith("-"):
+            yield word
+        elif not word.startswith("--"):
+            following = args[index + 1] if index + 1 < len(args) else ""
+            if _short_make_option_takes_value(word, following):
+                next(words, None)
+
+
 def phase_of(part: str) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
     text = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
@@ -150,7 +214,16 @@ def phase_of(part: str) -> str | None:
         return "author" if REDIRECT.search(scan) else None
     if words[0] in INSPECT_HEADS:  # it names a tool and does not run it
         return "author" if REDIRECT.search(scan) else "inspect"  # a write after it is still an author step
+    return _pattern_phase(head, scan)
+
+
+def _pattern_phase(head: str, scan: str) -> str:
+    """Match the phase table after the command-specific read checks."""
     for label, pattern in PHASES:
+        if label == "test" and (is_make_test := _make_test(head, scan)) is not None:
+            if is_make_test:
+                return "test"
+            continue
         if pattern.search(scan):
             return label
     return "other"

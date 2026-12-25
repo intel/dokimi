@@ -486,6 +486,44 @@ def test_phase_of_runs_only_the_command_word(part, label):
     assert phase_of(part) == label
 
 
+@pytest.mark.parametrize(("text", "label"), [
+    ("make -C test", "build"),
+    ("make -C pytest", "build"),
+    ("make --directory test", "build"),
+    ("make -Csrc -f Makefile.test check", "test"),
+    ("make -j test", "test"),
+    ("make -j 8 check", "test"),
+    ("make --directory src test", "test"),
+    ("make all test", "test"),
+    ('make -f "test makefile" test>log', "test"),
+    ("make -- -f test", "test"),
+    ("sudo -u builder make -C src test", "test"),
+    ("time make check", "test"),
+    ("env CC=cc make test", "test"),
+    ("sudo -u test make -C check", "build"),
+    ("make test-unit", "test"),
+    ("make check-all", "test"),
+    ("make pytest", "test"),
+    ("make run-pytest", "test"),
+    ("make -l2 -Oline check", "test"),
+    ("make test MSG=$'it\\'s'", "test"),
+    ("make test=VALUE", "build"),
+    ("docker run builder make -C src -j 8 test", "test"),
+    ("docker run builder make -j $JOBS test", "test"),
+    ('docker run builder make -j "$JOBS" test', "test"),
+    ("python script.py make all test", "build"),
+    ("make # check", "build"),
+    ("make test # it's quick", "test"),
+    ("/usr/bin/make test", "test"),
+])
+def test_make_distinguishes_goals_from_option_values(text, label):
+    assert command_labels(text) == [label]
+
+
+def test_make_test_with_a_computed_job_count_behind_an_opaque_launcher():
+    assert command_labels("docker run builder make -j $(nproc) test") == ["inspect", "test"]
+
+
 def test_a_task_with_no_passing_baseline_run_is_refused():
     rows = [
         {"task": "t1", "arm": "v0", "reward": 0.0, "path": ["inspect", "test"]},
