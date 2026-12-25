@@ -9,7 +9,7 @@ Copyright (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Improve a CLI or MCP tool
+# Improve a CLI, MCP tool, library or skill
 
 Start from a user task with an independent checker. Keep fixtures, tasks, example
 invocations and experimental variants in your content checkout. These commands
@@ -112,8 +112,49 @@ and no-tool controls consistently before selecting a variant.
 Use one row per task, model and repeat. Set passed to null for an unavailable
 verdict. Supply ordered calls of kind target, help, other, invalid, preview or
 write. Optional measurements are tokens (cumulative prompt input including
-cache), peak, output, seconds and cost_usd. The schema is
+cache), peak, output, turns, seconds and cost_usd. The schema is
 [tool_study.v1](https://github.com/intel/dokimi/blob/main/dokimi/dokimi/schemas/tool_study.v1.json).
+
+### Compare names and descriptions across interfaces
+
+Use one interface per study. The accepted values are `cli`, `mcp`, `library` and
+`skill`. For libraries and skills, supply externally graded rows. The collector
+recognizes CLI and MCP traces only. An annotated skill trial can look like this.
+
+```json
+{
+  "schema_version": "tool_study.v1",
+  "interface": "skill",
+  "protocol": "feed-v1",
+  "variant": "broad names",
+  "rows": [{
+    "task": "preserve changes", "family": "feeds", "model": "example",
+    "rep": 1, "split": "train", "control": false, "turns": 4,
+    "passed": true,
+    "calls": [
+      {"kind": "help", "name": "read instructions", "ok": true},
+      {"kind": "other", "name": "unique", "ok": true},
+      {"kind": "target", "name": "collapse-runs", "ok": true}
+    ]
+  }]
+}
+```
+
+For a feed of A, A, B, A, the task requires A, B, A. Removing all duplicates
+loses the last change. The agent chose the wrong skill first and then repaired
+the result. Record a skill read or an API reference request as help. Record
+applying a skill or invoking a library function as target for a matching operation,
+including a valid alias, or other for a competitor. Use invalid for unrecognized
+invocations. Annotate the optional call name with the public identifier only.
+Keep user arguments and private data out of names.
+
+Benchmark counts the first target or other call in trace order on graded
+non-control attempts, even when help or an invalid request came first.
+A failed invocation can still identify the intended operation. A successful
+call can still fail the task. Diagnose reports the first competitors by name
+with an unnamed group for missing identifiers. Suggest uses training rows only.
+For a library, test a note in the API reference. For skills, test it in the
+description visible before selection. Supply a verified example for a draft.
 
 ## Decide what to test next
 
@@ -143,6 +184,33 @@ An exact tie between candidates keeps the first. Without a gain or measurable
 saving over baseline, selection remains empty. Only the selected candidate
 gets a held-out comparison. Check the held-out losses, controls and costs before
 shipping. Use [the rule ledger](rule-ledger.md) for repeated repository studies.
+
+### Select among measured combinations
+
+Compare the original with a rename, a behavior note and both changes together.
+Keep the verifier, protocol and task IDs fixed. Assign whole families to train
+or holdout before collecting data. Keep paraphrases together. Decide the
+resource priority before looking at results.
+
+```bash
+python cli.py tools optimize --baseline base.json --candidate rename.json --candidate note.json --candidate both.json --tie-breaker cost_usd --check --json
+```
+
+Verified successes come first. Break ties by minimizing the chosen resource
+per success across all attempts, including failures. Choices are input
+`tokens` (the default), `output`, `cost_usd`, `seconds` or model `turns`.
+A missing measurement prevents a savings claim. A candidate with more
+successes can still win with missing resource data or higher costs.
+
+The selected field records the training winner even if it fails on holdout.
+The optional check exits 0 only for complete held-out evidence with no
+regression and either a gain or a saving on the chosen resource. It exits 1
+on an observed regression and 3 for incomplete evidence, no winner or no
+held-out improvement. The nested holdout comparison keeps its own regression
+status. An unchanged holdout can therefore be free of observed regressions
+while the overall result is inconclusive. This is an observed change, with
+no statistical guarantee. The optimizer never selects a runner-up after
+seeing holdout results. Use fresh families if you tune again.
 
 ## Separate the answer from a required action
 

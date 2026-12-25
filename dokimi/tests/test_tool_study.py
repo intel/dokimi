@@ -709,3 +709,78 @@ def test_custom_profile_needs_its_converter(tmp_path, capsys):
     invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "mcp__books__find",
            "--trace-converter", "codex-json", "--out", output)
     assert load(str(output))["rows"][0]["calls"] == [dict(kind="target", ok=None, chars=None)]
+
+
+@pytest.mark.parametrize(("surface", "location"), [
+    ("library", "API reference"), ("skill", "skill description"),
+    ("cli", "operation help"), ("mcp", "tool description"),
+])
+def test_first_competitor_after_help_and_training_scope(surface, location):
+    study = load(str(FIXTURE))
+    study["interface"] = surface
+    train, holdout = study["rows"]
+    train.update(turns=3, calls=[{"kind": "help", "ok": True},
+                                 {"kind": "other", "ok": True, "name": "compact"},
+                                 {"kind": "target", "ok": True, "name": "collapse_runs"}])
+    holdout.update(turns=2, calls=[{"kind": "other", "ok": True, "name": "private"}])
+    metrics = benchmark(checked(study))["all"]
+    assert (metrics["first_other"], metrics["first_target"], metrics["turns_per_success"]) == (2, 0, 5)
+    assert metrics["successful_target_runs"] == 1 and metrics["successes"] == 1
+    suggestion = diagnose(study, True, "Keep transitions", "collapse_runs(rows)")
+    assert suggestion["first_competitors"] == [{"name": "compact", "count": 1}]
+    assert suggestion["drafts"][0]["location"] == location
+    assert "selection" in {r["rule"] for r in suggestion["findings"]}
+    holdout["control"] = True
+    train["calls"].reverse()
+    assert diagnose(study)["first_competitors"] == []
+    assert benchmark(study)["all"]["first_target"] == 1
+    train["calls"][0]["name"] = " "
+    with pytest.raises(InputError):
+        checked(study)
+
+
+@pytest.mark.parametrize("resource", ["turns", "seconds", "output", "cost_usd"])
+def test_choose_resource_without_reselecting_on_holdout(resource):
+    base = load(str(FIXTURE))
+    for row in base["rows"]:
+        row.update(passed=True, **{resource: 3})
+    compact = {**deepcopy(base), "variant": "compact"}
+    quick = {**deepcopy(base), "variant": "quick"}
+    for row in compact["rows"]:
+        row.update(tokens=50, **{resource: 2})
+    quick["rows"][0][resource] = 1
+    quick["rows"][1]["passed"] = False
+    assert optimize(base, [quick, compact])["selected"] == "compact"
+    result = optimize(base, [quick, compact], resource)
+    assert result["selected"] == "quick"
+    assert result["status"] == "regression"
+    quick["rows"][0][resource] = None
+    assert optimize(base, [quick], resource)["status"] == "inconclusive"
+    assert optimize(base, [quick, compact], resource)["selected"] == "compact"
+    with pytest.raises(InputError, match="tie breaker"):
+        optimize(base, [quick], "unknown")
+
+
+def test_checked_optimization_requires_holdout_improvement(tmp_path, capsys):
+    base = load(str(FIXTURE))
+    base["interface"] = "skill"
+    for row in base["rows"]:
+        row.update(passed=True, turns=4)
+    candidate = {**deepcopy(base), "variant": "name + note"}
+    a, b = tmp_path / "base", tmp_path / "candidate"
+    a.write_text(json.dumps(base))
+    args = ("optimize", "--baseline", a, "--candidate", b, "--tie-breaker", "turns", "--check")
+
+    def check(code):
+        b.write_text(json.dumps(candidate))
+        return invoke(capsys, *args, code=code)
+
+    assert check(3)["data"]["selected"] is None
+    candidate["rows"][0]["turns"] = 2
+    assert check(3)["verdict"] == "inconclusive"
+    candidate["rows"][1]["turns"] = 2
+    assert check(0)["verdict"] == "pass"
+    candidate["rows"][1]["passed"] = False
+    assert check(1)["verdict"] == "fail"
+    candidate["rows"].pop()
+    assert check(3)["data"]["holdout"]["unpaired"]

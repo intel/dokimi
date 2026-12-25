@@ -8,7 +8,7 @@
   "properties": {
     "schema_version": {"const": "tool_study.v1"},
     "protocol": {"$ref": "#/$defs/name"},
-    "interface": {"enum": ["cli", "mcp"]},
+    "interface": {"enum": ["cli", "mcp", "library", "skill"]},
     "intervention": {"$ref": "#/$defs/name"},
     "variant": {"$ref": "#/$defs/name"},
     "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/row"}}
@@ -49,6 +49,7 @@
       "additionalProperties": false,
       "required": ["kind", "ok"],
       "properties": {
+        "name": {"$ref": "#/$defs/name"},
         "kind": {"enum": ["target", "help", "other", "invalid", "preview", "write"]},
         "ok": {"type": ["boolean", "null"]},
         "turn": {"type": "integer", "minimum": 0},

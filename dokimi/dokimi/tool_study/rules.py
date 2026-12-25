@@ -11,7 +11,7 @@ from collections import Counter
 from dokimi.files import InputError
 
 from .compare import identity
-from .contracts import graded, route
+from .contracts import first_choice, graded, route
 
 _RULES = {
     "skipped_request": ("Required lookup skipped or another ID tried first", "Label common IDs as examples and require the requested ID first",
@@ -98,8 +98,6 @@ def _preview_before_write(calls: list[dict]) -> bool:
 def _sequence(calls: list[dict]) -> list[str]:
     kinds = [c["kind"] for c in calls]
     flags = []
-    if kinds and kinds[0] == "other":
-        flags.append("selection")
     if "invalid" in kinds or any(c.get("error") == "parse" for c in calls):
         flags.append("arguments")
     if any((c.get("chars") or 0) > 4096 for c in calls):
@@ -122,6 +120,8 @@ def _observations(row: dict) -> list[str]:
     if row["control"]:
         return ["restraint"] if calls else []
     flags = _sequence(calls)
+    if (choice := first_choice(row)) and choice["kind"] == "other":
+        flags.insert(0, "selection")
     if any(c.get("error") == "unknown_command" for c in calls):
         flags.append("unknown_command")
     outcome = route(row)
@@ -144,9 +144,16 @@ def _drafts(surface: str, purpose: str | None, example: str | None) -> list[dict
         return []
     if not purpose or not example or not purpose.strip() or not example.strip():
         raise InputError("provide both --purpose and --example")
-    location = "operation help" if surface == "cli" else "tool description"
+    location = {"cli": "operation help", "mcp": "tool description", "library": "API reference",
+                "skill": "skill description"}[surface]
     return [{"variant": "purpose", "location": location, "text": purpose},
             {"variant": "with-example", "location": location, "text": f"{purpose}\nExample: {example}"}]
+
+
+def _competitors(rows: list[dict]) -> list[dict]:
+    choices = [first_choice(r) for r in rows if not r["control"]]
+    counts = Counter(c.get("name") for c in choices if c and c["kind"] == "other")
+    return [{"name": name, "count": count} for name, count in counts.most_common()]
 
 
 def diagnose(study: dict, suggest: bool = False, purpose: str | None = None, example: str | None = None) -> dict:
@@ -165,4 +172,4 @@ def diagnose(study: dict, suggest: bool = False, purpose: str | None = None, exa
         findings.append(item)
     return {"variant": study["variant"], "scope": "train" if suggest else "all",
             "measured": len(rows), "skipped_shell_commands": sum(r.get("skipped_shell_commands", 0) for r in rows),
-            "findings": findings, "drafts": _drafts(study["interface"], purpose, example)}
+            "first_competitors": _competitors(rows), "findings": findings, "drafts": _drafts(study["interface"], purpose, example)}

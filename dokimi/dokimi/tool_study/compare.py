@@ -12,7 +12,9 @@ from statistics import median
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.files import InputError, read_json_input
 
-from .contracts import graded, labels, route, validate_rows
+from .contracts import first_choice, graded, labels, route, validate_rows
+
+RESOURCES = ("tokens", "cost_usd", "output", "seconds", "turns")
 
 
 def identity(row: dict) -> tuple[str, str, int]:
@@ -63,7 +65,9 @@ def metrics(rows: list[dict]) -> dict:
     successes = sum(r["passed"] for r in measured)
     calls = [c for r in measured for c in r["calls"]]
     first = [i for r in measured if not r["control"] and (i := _first(r)) is not None]
+    choices = [call["kind"] for r in measured if not r["control"] and (call := first_choice(r))]
     return {
+        "first_target": choices.count("target"), "first_other": choices.count("other"),
         "attempts": len(rows), "ungraded": len(rows) - len(measured), "successes": successes,
         "pass_rate": successes / len(measured) if measured else None,
         "controls": sum(r["control"] for r in measured),
@@ -74,7 +78,7 @@ def metrics(rows: list[dict]) -> dict:
         "missing_tokens": sum(r.get("tokens") is None for r in rows),
         "skipped_shell_commands": sum(r.get("skipped_shell_commands", 0) for r in rows),
         **{f"{key}_per_success": _per_success(rows, key, successes)
-           for key in ("tokens", "cost_usd", "output", "seconds")},
+           for key in RESOURCES},
     }
 
 
@@ -181,33 +185,48 @@ def _split(study: dict, split: str) -> dict:
     return {**study, "rows": [r for r in study["rows"] if r["split"] == split]}
 
 
-def _rank(report: dict) -> tuple[int, float]:
+def _rank(report: dict, resource: str) -> tuple[int, float]:
     side = report["candidate"]
-    tokens = side["tokens_per_success"]
-    return -side["successes"], tokens if tokens is not None else math.inf
+    value = side[f"{resource}_per_success"]
+    return -side["successes"], value if value is not None else math.inf
 
 
 def saves_input(value: float, baseline: float) -> bool:
     return math.isfinite(value) and math.isfinite(baseline) and value < baseline
 
 
-def optimize(base: dict, candidates: list[dict]) -> dict:
-    """Prefer verified solves, then lower input per success. Never tune on holdout."""
+def _improves(report: dict, resource: str) -> bool:
+    reference = report["baseline"][f"{resource}_per_success"]
+    return bool(report["gains"]) or (reference is not None and saves_input(_rank(report, resource)[1], reference))
+
+
+def _select(trials: list[tuple[dict, dict]], resource: str) -> dict | None:
+    eligible = [(r, c) for r, c in trials if r["status"] == "no_observed_regression" and _improves(r, resource)]
+    if not eligible:
+        return None
+    return min(eligible, key=lambda item: _rank(item[0], resource))[1]
+
+
+def optimize(base: dict, candidates: list[dict], tie_breaker: str = "tokens") -> dict:
+    """Prefer verified solves, then lower resource use per success. Never tune on holdout."""
+    if tie_breaker not in RESOURCES:
+        raise InputError(f"unknown tie breaker: {tie_breaker}")
     if len({c["variant"] for c in candidates}) != len(candidates):
         raise InputError("duplicate candidate name")
     train = _split(base, "train")
-    if not train["rows"] or not _split(base, "holdout")["rows"]:
+    holdout = _split(base, "holdout")
+    if not train["rows"] or not holdout["rows"]:
         raise InputError("optimization requires train and holdout tasks")
     for candidate in candidates:
         validate_rows(base["rows"] + candidate["rows"])
     trials = [(compare(train, _split(c, "train")), c) for c in candidates]
-    eligible = [(r, c) for r, c in trials if r["status"] == "no_observed_regression"]
-    result = {"training": [r for r, _ in trials], "selected": None, "holdout": None}
-    if not eligible:
+    selected = _select(trials, tie_breaker)
+    result = {"training": [r for r, _ in trials], "selected": None, "holdout": None,
+              "tie_breaker": tie_breaker, "status": "inconclusive"}
+    if selected is None:
         return result
-    best, selected = min(eligible, key=lambda item: _rank(item[0]))
-    reference = best["baseline"]["tokens_per_success"]
-    if not best["gains"] and (reference is None or not saves_input(_rank(best)[1], reference)):
-        return result
-    return {**result, "selected": selected["variant"],
-            "holdout": compare(_split(base, "holdout"), _split(selected, "holdout"))}
+    report = compare(holdout, _split(selected, "holdout"))
+    status = report["status"]
+    if status == "no_observed_regression" and not _improves(report, tie_breaker):
+        status = "inconclusive"
+    return {**result, "selected": selected["variant"], "holdout": report, "status": status}

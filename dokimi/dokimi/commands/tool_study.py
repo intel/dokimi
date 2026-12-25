@@ -44,7 +44,7 @@ def _run(args: argparse.Namespace) -> dict:
     if command == "compare":
         return _compare(args)
     if command == "optimize":
-        return optimize(load(args.baseline), [load(p) for p in args.candidate])
+        return optimize(load(args.baseline), [load(p) for p in args.candidate], args.tie_breaker)
     study = load(args.suite)
     if command == "benchmark":
         return benchmark(study)
@@ -84,6 +84,8 @@ def _leaf(sub: argparse._SubParsersAction, command: str, description: str) -> ar
 
 
 def register(sub: argparse._SubParsersAction) -> None:
+    from dokimi.tool_study.compare import RESOURCES
+
     inspect = _leaf(sub, "inspect", "Inspect saved CLI help or an MCP tools/list result without executing the tool")
     source = inspect.add_mutually_exclusive_group(required=True)
     source.add_argument("--cli", help="UTF-8 file containing the captured help text")
@@ -122,4 +124,8 @@ def register(sub: argparse._SubParsersAction) -> None:
             parser.add_argument("--margin-pp", type=float, help="Acceptable quality loss in percentage points for efficiency analysis")
             parser.add_argument("--check", action="store_true", help="Exit 1 on loss, required action violation or new control call, 3 on incomplete evidence")
         else:
+            parser.add_argument("--tie-breaker", choices=RESOURCES, default="tokens",
+                                help="Minimize this resource per success after maximizing verified solves")
+            parser.add_argument("--check", action="store_true",
+                                help="Exit 1 on holdout regression, 3 without an observed holdout improvement")
             parser.add_argument("--candidate", required=True, action="append", help="Candidate tool_study.v1 JSON file, repeat for each variant")
