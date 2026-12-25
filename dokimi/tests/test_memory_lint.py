@@ -490,6 +490,24 @@ def test_an_escaped_ampersand_does_not_link_the_file_the_reference_would_name(me
         ("index-dead-link", 2, "links a&amp;b.md, which is not a file")]
 
 
+@pytest.mark.parametrize(("raw", "text"), [
+    ("a&#1;b.md", "a\ufffdb.md"),  # a control character, not dropped (#2336)
+    ("a&#128;b.md", "a\ufffdb.md"),  # not Windows-1252
+    ("a&#x9F;b.md", "a\ufffdb.md"),
+    ("a&#xFFFF;b.md", "a\ufffdb.md"),  # a noncharacter
+    ("a&#xD800;b.md", "a\ufffdb.md"),  # a surrogate
+    ("a&copyx;b.md", "a&copyx;b.md"),  # an unknown name, though it starts like "&copy"
+])
+def test_a_reference_to_no_character_is_not_dropped_from_a_destination(raw, text):
+    assert decode_link_destination(raw) == text
+
+
+@pytest.mark.parametrize(("name", "dead"), [("ab.md", [2]), ("a\ufffdb.md", [])])
+def test_a_control_character_reference_links_only_a_name_with_the_replacement_character(mem, name, dead):
+    (mem / name).write_text(_entry("ab"))
+    assert _dead(mem, "- [x](a&#1;b.md)\n") == dead
+
+
 def test_explicit_reference_uses_only_its_label(mem):
     assert _dead(mem, "[Display][a]\n\n[a]: a.md\n[Display]: missing.md\n") == []
     assert _dead(mem, "[Display][]\n\n[Display]: missing.md\n") == [4]
