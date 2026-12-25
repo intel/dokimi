@@ -2319,7 +2319,7 @@ span of the same item, on its first line or a continuation line, is read as outs
 description names (``- `ci.yml` — builds the `pyproject.toml` project``) resolves from the guidance file's directory and its ancestors. Only the nearest item above with a code span counts, and none when it
 names no directory or two; an item is nested in the one above when its marker starts at or after that
 item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
-code spans count as the item's, and an unindented fence ends the list. In a block quote the columns are counted from the
+code spans count as the item's, and an unindented fence ends the list. A line that opens more than one item (``- - `x` ``, ``- > - `x` ``) opens each on its own: the code spans of the line are the innermost one's, so a sibling of that item is not read in a directory they name, and a code span on a later line that belongs to an outer one is read as outside a list. In a block quote the columns are counted from the
 quote's content: an item of a quote has the parents it has there (``> - `recipe/` `` then ``>   - `build.sh` ``), a quote
 inside an item keeps that item as the parent of its own items, a quote marker short of an item's content ends the item,
 and the items of a quote end with the quote. A name in a submodule or

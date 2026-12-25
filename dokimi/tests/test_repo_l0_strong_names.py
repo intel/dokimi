@@ -832,6 +832,9 @@ def test_a_deleted_file_named_in_bold_in_a_task_list_or_a_quoted_list_fails_the_
 
 @pytest.mark.parametrize("text, parents", [
     ("> - `recipe/`\n>   - **build.sh**\n", {2: [1]}),
+    ("- > - a\n  > - b\n", {1: [-1], 2: [-1]}),  # two items on one line: the second one of the quote is its sibling
+    ("- - a\n    - b\n", {1: [-1], 2: [1, -1]}),
+    ("- a\n  - - x\n    y\n", {2: [-1, 1]}),  # line 3 is a later line of the item around line 2's, which lists no name there
     ("> - a\n>   - b\n>     - **build.sh**\n", {2: [1], 3: [2, 1]}),
     ("> - `recipe/`\n> - **build.sh**\n", {}),
     ("> - `recipe/`\n>\n>   - **build.sh**\n", {3: [1]}),  # a blank line of the quote keeps its items
@@ -871,6 +874,33 @@ def test_a_continuation_line_of_a_quoted_item_belongs_to_the_item(tmp_path, caps
     assert split("> - `recipe/`\n>\n").item_of == {}
     rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "aaa/build.sh": "", "AGENTS.md": agents}))[1])
     assert rows["build.sh"] == ("path", "ok_basename", 2, "recipe/build.sh")  # the match nearest a directory the item names
+
+
+@pytest.mark.parametrize("name", ["**build.sh**", "`build.sh`"])
+@pytest.mark.parametrize("first, then", [
+    ("- > - ", "  > - "),
+    ("- > > - ", "  > > - "),
+    ("> - - ", ">   - "),
+    ("- - ", "  - "),
+    ("1. - ", "   - "),
+])
+def test_the_sibling_of_an_item_opened_on_another_items_line_is_not_read_in_its_directory(tmp_path, capsys, first, then, name):
+    files = {**BASE, "recipe/README.md": "r\n", "other/build.sh": "", "AGENTS.md": f"{first}`recipe/`\n{then}{name}\n"}
+    del files["recipe/build.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    assert (code, _rows(data)["build.sh"]) == (0, ("path", "ok_basename", 2, "other/build.sh"))
+
+
+@pytest.mark.parametrize("agents, line, status", [
+    ("- > - `recipe/`\n  >   - `build.sh`\n", 2, "fail"),  # a child of the inner item
+    ("- - x\n\n  `recipe/`\n  - `build.sh`\n", 4, "fail"),  # the outer item names the directory on a later line, for its own child
+    ("- `recipe/`\n  - - `a`\n    `build.sh`\n", 3, "ok_basename"),  # a later line of the item around `a`, not the name an item lists
+    ("- - x\n\n  `recipe/`\n- - y\n\n  - `build.sh`\n", 6, "ok_basename"),  # each item around another is an item of its own
+])
+def test_an_item_around_another_on_its_line_keeps_its_own_lines_and_children(tmp_path, capsys, agents, line, status):
+    root = _write(tmp_path / "r", {**BASE, "other/build.sh": "", "AGENTS.md": agents})
+    (root / "recipe/build.sh").unlink()
+    assert _rows(_scan(capsys, root)[1])["build.sh"][:3] == ("path", status, line)
 
 
 @pytest.mark.parametrize("unit", ["- ", "> ", " ", "- > ", "[ ] "])

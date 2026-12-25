@@ -59,9 +59,10 @@ class Pieces:
     # the spans of a path-notation example, and a code span that repeats the bold name of its line: no path claim, but still a workflow a version claim on the line names
     notation: list[tuple[int, str, str]] = field(default_factory=list)
     fences: list[Fence] = field(default_factory=list)
-    parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
-    item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
+    parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> the items it is nested in, nearest first
+    item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
+    outer: int = 0  # how many items hold another item opened on their line: they are named -1, -2, ...
     strong: set[int] = field(default_factory=set)  # indexes in ``spans`` of a bold name at the head of a list item, a path span only
     dropped: list[tuple[int, int]] = field(default_factory=list)  # (index in ``spans`` it came before, line) of a code span left out for repeating a bold name
 
@@ -221,8 +222,10 @@ def _quoted(line: str) -> tuple[str, list[int]]:
 
 
 def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces) -> None:
-    """Track the list items open at ``line`` (``stack`` holds ``(content column, line number, block-quote depth)``) and record the parents of an item.
+    """Track the list items open at ``line`` (``stack`` holds ``(content column, item, block-quote depth)``) and record the parents of an item.
 
+    A line can open several items (``- - x``, ``- > - x``): the innermost one, which holds the line's content, is named by the line
+    number, each one around it by a negative number of its own (``pieces.outer`` counts them).
     An item is nested in the nearest open item whose content it starts at or past; one that starts before it is a sibling.
     A line that is no item closes the items whose content it does not reach (a paragraph or heading at the margin closes the
     list) and continues the deepest one left (``item_of``). A block quote is read in the item its marker is in, and
@@ -234,13 +237,18 @@ def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces) 
         if text.strip() and stack:
             owner = stack[-1][1]
             pieces.item_of[n] = owner
-            if owner in pieces.parents:
+            if owner in pieces.parents:  # never an item around another: its later lines hold no name it lists
                 pieces.parents[n] = pieces.parents[owner]
         return
     pieces.items.add(n)
+    col = _content_col(item)
+    opened = [(col, depth)] + [(at, depth + quotes) for _, _, at, quotes in _opening(text[col:], col)[1]]
+    for at, inside in opened[:-1]:
+        pieces.outer += 1
+        stack.append((at, -pieces.outer, inside))
     if stack:
-        pieces.parents[n] = [ln for _, ln, _ in reversed(stack)]
-    stack.append((_content_col(item), n, depth))
+        pieces.parents[n] = [above for _, above, _ in reversed(stack)]
+    stack.append((opened[-1][0], n, opened[-1][1]))
 
 
 def _close_items(stack: list[tuple[int, int, int]], line: str) -> tuple[str, int]:
