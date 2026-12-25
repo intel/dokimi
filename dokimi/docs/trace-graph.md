@@ -21,8 +21,9 @@ Each event gives zero or more labels on the main thread's path:
 | `edit` | `author` |
 | `tool` | its label from `TOOL_LABELS`: `Skill` is `load_skill`, reads `read`, search tools `search`, editors `author`; other names as they are |
 
-Noise gets no label: `echo`, `cd`, `export`, loop keywords. A pure file read (`cat`, `sed -n`, `head`) gets none,
-because its `read` event carries the step. A read that writes (a redirect, `sed -i`, sed's `w`) is `author`. A heredoc
+Commands such as `echo`, `cd`, and `export` have no label on their own. A pure file read (`cat`, `sed -n`, `head`)
+gets none because its `read` event carries the step. A file output redirect on one of these commands counts as
+`author`, as do `sed -i` and sed's `w` command. A heredoc
 body is not read, only its head. `bash -c '...'` counts as the command it runs. A pipeline is labelled per stage: the first
 stage is its own command, and a later stage counts only when it does real work (`cat log | pytest` is a `test`). A
 later filter (`grep`, `sort`) adds nothing; a later writer (`xargs rm`, `patch`) is `author`, but a `tee` after a stage
@@ -45,19 +46,22 @@ dokimi trace graph gate manifest.json --baseline v0 [--candidate v1] [--require 
 
 `manifest.json` is a list of runs, `{"task", "arm", "reward", "events"}`, with `events` relative to the manifest.
 
-Required steps are inferred per task from labels present in every passing baseline run. A label is required when
-the runs without it have a pass rate of at most one half. Those runs can come from the baseline itself or from
-other arms in the manifest. The candidate being judged and the control arm `none` are excluded from this evidence.
-Adding or removing another arm can change the verdict. A policy step given with `--require` is required whenever
-every passing baseline run has it. A pair of required steps is a required order when every passing baseline run
-has the first before the second.
+Required steps are inferred per task from labels present in every passing baseline run. For labels outside
+`--optional`, there must be runs without the label and their pass rate must be at most one half. Those runs can
+come from the baseline itself or from other arms in the manifest. The candidate being judged and the control
+arm `none` are excluded from this evidence. Adding or removing another arm can change the verdict.
 
-A candidate is accepted when, paired by task, with a bootstrap over tasks:
+A policy step given with `--require` takes precedence over `--optional` and is required whenever every passing
+baseline run has it. A pair of required steps is a required order when every passing baseline run has the first
+before the second.
 
-- reward does not drop by more than `--margin` (0.10, lower bound of the CI);
-- the share of runs keeping every required step does not drop by more than `--must-margin` (0.05);
-- the share of runs keeping every required order does not drop by more than `--must-margin`;
-- excess (non-required labels on the path) falls, with the CI entirely below 0.
+The gate pairs runs by task and bootstraps the differences across tasks. All four checks use the 95%
+confidence intervals.
+
+- reward change has a lower bound above the negative of `--margin` (0.10).
+- required-step retention has a lower bound above the negative of `--must-margin` (0.05).
+- required-order retention has a lower bound above the same negative margin.
+- excess (non-required labels on the path) has an upper bound below zero.
 
 With the default `--require test`, testing is required for a task when every passing baseline run for that task
 contains a test step. The gate measures required-step and required-order retention across the paired tasks,
