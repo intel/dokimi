@@ -548,8 +548,7 @@ def _past_wrapper_args(words: list[str], i: int, wrapper: str) -> int | None:
 
 
 def _launched(words: list[str], i: int) -> int | None:
-    """The index of the program that ``env`` or ``conda run`` / ``uv run`` at ``i`` runs, or None when no program
-    follows its options and assignments."""
+    """The program after ``env``, ``conda run``, ``uv run`` or ``poetry run``, if one follows."""
     program, j = program_name(words[i]), i + 1
     if program == "env":
         while j < len(words) and (words[j].startswith("-") or ASSIGN.match(words[j])):
@@ -558,6 +557,12 @@ def _launched(words: list[str], i: int) -> int | None:
         j = i + 2
         while j < len(words) and words[j].startswith("-"):
             j += 2 if words[j] in _RUN_VALUES else 1
+    elif program == "poetry" and words[i + 1:i + 2] == ["run"]:
+        j = i + 2
+        if j < len(words) and words[j] == "--":
+            j += 1
+        elif j < len(words) and words[j].startswith("-"):
+            return None
     else:
         return None
     return j if j < len(words) else None

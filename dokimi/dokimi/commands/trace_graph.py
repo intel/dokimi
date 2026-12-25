@@ -206,6 +206,8 @@ def cmd_trace_graph_gate(args: argparse.Namespace) -> None:
 def _print_gate(res: dict[str, Any]) -> None:
     verdict = "ACCEPT" if res["accept"] else "REJECT"
     print(f"{verdict}: {res['candidate']} vs {res['baseline']} ({res['tasks']} tasks, paired)")
+    if unapplied := res["unapplied_policy_steps"]:
+        print(f"  warning: --require labels matched no paired task: {', '.join(unapplied)}")
     for name, check in res["checks"].items():
         mark = "ok  " if check["ok"] else "FAIL"
         if name == "excess_shorter":

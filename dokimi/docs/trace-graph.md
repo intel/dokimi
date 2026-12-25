@@ -30,6 +30,8 @@ later filter (`grep`, `sort`) adds nothing; a later writer (`xargs rm`, `patch`)
 that did real work (`pytest | tee log`) logs it and adds nothing, as a redirect after a command does not. Probes,
 denied calls and subagent events are left out.
 
+Tests launched through `poetry run` and `npx jest` or `npx vitest` count as test steps.
+
 The path is the label sequence with repeats collapsed. **hops** = its length, **loops** = hops that revisit a label.
 
 ```
@@ -53,8 +55,9 @@ come from the baseline itself or from other arms in the manifest. The candidate 
 arm `none` are excluded from this evidence. Adding or removing another arm can change the verdict.
 
 A policy step given with `--require` takes precedence over `--optional` and is required whenever every passing
-baseline run has it. A pair of required steps is a required order when every passing baseline run has the first
-before the second.
+baseline run for a task has it. For each candidate, the text report warns when a policy step applies to no paired
+task, and the JSON report lists those labels in `unapplied_policy_steps`. The verdict uses the steps that apply.
+A pair of required steps is a required order when every passing baseline run has the first before the second.
 
 The gate pairs runs by task and bootstraps the differences across tasks. All four checks use the 95%
 confidence intervals.

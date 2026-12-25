@@ -18,6 +18,12 @@ from dokimi.repos.trace_path import command_labels, phase_of, sed_writes, shape,
     [
         ("pytest -q", ["test"]),
         ("python3 -m pytest tests", ["test"]),
+        ("poetry run pytest -q", ["test"]),
+        ("poetry run python -m pytest", ["test"]),
+        ("npx jest", ["test"]),
+        ("npx --yes vitest run", ["test"]),
+        ("poetry run echo pytest", []),
+        ("npx --package jest unrelated", ["other"]),
         ("make test", ["test"]),
         ("make -j8", ["build"]),
         ("cmake --build build && ctest --test-dir build", ["build", "test"]),
@@ -325,6 +331,50 @@ def test_trace_graph_cli_require_overrides_optional(tmp_path, capsys, optional_a
 def test_policy_step_absent_from_the_baseline_is_not_invented():
     rows = _paired(3, cand_path=["author"], base_path=["author"])
     assert "test" not in required(rows, "v0", always=frozenset({"test"})).steps_of("t0")
+
+
+@pytest.mark.parametrize(("baseline_test", "require", "expected_status", "unapplied"), [
+    ("poetry run pytest -q", None, 1, []),
+    ("pytest -q", None, 1, []),
+    ("", None, 0, ["test"]),
+    ("", "", 0, []),
+    ("pytest -q", "test,typo", 1, ["typo"]),
+])
+@pytest.mark.parametrize("as_json", [False, True])
+def test_trace_graph_cli_reports_unapplied_policy_steps(tmp_path, capsys, baseline_test, require, expected_status,
+                                                       unapplied, as_json):
+    from dokimi.cli import parse_args
+
+    commands = {"v0": ["git status", "make", baseline_test, "git diff"], "v1": ["make"]}
+    for arm, steps in commands.items():
+        (tmp_path / f"{arm}.jsonl").write_text(
+            "".join(json.dumps({"kind": "command", "text": step}) + "\n" for step in steps if step),
+            encoding="utf-8",
+        )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"task": task, "arm": arm, "reward": 1, "events": f"{arm}.jsonl"}
+        for task in ("a", "b", "c") for arm in commands
+    ]), encoding="utf-8")
+    argv = ["trace", "graph", "gate", str(manifest), "--baseline", "v0", "--boot", "100"]
+    if require is not None:
+        argv.extend(["--require", require])
+    if as_json:
+        argv.append("--json")
+    args = parse_args(argv)
+    status = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        status = exc.code
+    assert status == expected_status
+    out = capsys.readouterr().out
+    if as_json:
+        assert json.loads(out)["data"][0]["unapplied_policy_steps"] == unapplied
+    else:
+        assert ("matched no paired task" in out) == bool(unapplied)
+        for label in unapplied:
+            assert f"--require labels matched no paired task: {label}" in out
 
 
 @pytest.mark.parametrize(("field", "value"), [

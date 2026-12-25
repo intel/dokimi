@@ -168,6 +168,7 @@ def gate(trials: Iterable[dict[str, Any]], baseline: str, candidate: str, *, mar
         "baseline": baseline,
         "candidate": candidate,
         "tasks": len(tasks),
+        "unapplied_policy_steps": sorted(always.difference(*req.steps.values())),
         "accept": all(c["ok"] for c in checks.values()),
         "checks": checks,
         "deltas": {k: {"mean": v[0], "ci": [v[1], v[2]]} for k, v in stats.items()},
