@@ -184,6 +184,19 @@ def test_a_module_something_else_provides_stays_gone(tmp_path, capsys, module, a
     assert code == 0 and _counts(data) == (0, 0, 0) and data["baseline"]["n_gone"] == 1
 
 
+@pytest.mark.parametrize(("file", "module", "template"), [
+    ("build/tool.py", "build.tool", "tool.py.in"), ("src/build/tool.py", "build.tool", "src/tool.py.in"),
+], ids=["root", "src-root"])
+def test_a_module_a_build_writes_stays_gone_with_no_path_claim_before_it(tmp_path, capsys, file, module, template):
+    root = _tree(tmp_path, f"Run `python -m {module}`.\n", file)
+    base = _base(capsys, root)
+    _delete(root, file)
+    output = template.removesuffix(".in")
+    _write(root, {template: "", "CMakeLists.txt": f"configure_file({template} {output})\n"})
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["baseline"]["n_gone"] == 1
+
+
 def test_a_module_that_moved_to_another_import_root_is_judged_as_before(tmp_path, capsys):
     root = _tree(tmp_path, RUN, "tool.py")
     base = _base(capsys, root)

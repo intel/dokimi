@@ -53,10 +53,11 @@ def _divert(scan: Scan, check: Callable[[], None]) -> None:
     del scan.claims[made:]
 
 
-def _decline(scan: Scan, claim: tuple[str, int, str, str], paths: list[str], target: str, why: str, text: str) -> None:
-    """Note ``claim`` (file, line, kind, text), whose file would be one of ``paths``, with the ``.gitignore`` rule, build rule or declared dependency that explains the miss of ``target``."""
+def _decline(scan: Scan, claim: tuple[str, int, str, str], bases: list[str], paths: list[str], target: str, why: str, text: str) -> None:
+    """Note ``claim`` (file, line, kind, text), whose file would be one of ``paths``, tried from ``bases``, with the ``.gitignore`` rule, build rule or declared dependency that explains the miss of ``target``."""
     if scan.cached(KEY) is None:
         return
+    scan.bases = bases  # a build rule is read below each of them; only `resolve_path` sets them otherwise, and it may not have run
     status, why = noted(scan, target, paths, why, scan._missing(paths, target.endswith("/"), why, "unresolved"))
     _divert(scan, lambda: scan.add(*claim, status, why, text))
 
@@ -66,7 +67,7 @@ def module(scan: Scan, file: str, line: int, name: str, text: str, roots: list[s
     top, rel = name.split(".")[0], name.replace(".", "/")
     if top not in sys.stdlib_module_names:
         paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__main__.py")]
-        _decline(scan, (file, line, "script_path", name), paths, rel, f"no import root holds {top} now", text)
+        _decline(scan, (file, line, "script_path", name), roots, paths, rel, f"no import root holds {top} now", text)
 
 
 def action(scan: Scan, file: str, line: int, kind: str, word: str, text: str) -> None:
@@ -74,13 +75,13 @@ def action(scan: Scan, file: str, line: int, kind: str, word: str, text: str) ->
     name = word.strip().rstrip(".,:;")
     if scan.cached(KEY) is not None and "/" in name.partition("@")[0] and "@" in name:
         paths = [posixpath.normpath(posixpath.join(b, name)) for b in scan.bases]
-        _decline(scan, (file, line, kind, word), paths, name, "it reads as a GitHub Action now", text)
+        _decline(scan, (file, line, kind, word), scan.bases, paths, name, "it reads as a GitHub Action now", text)
 
 
 def suffix_pair(scan: Scan, file: str, line: int, span: str, text: str, bases: list[str]) -> None:
     """``lib32/64``, read as the names ``lib32`` and ``lib64`` when no directory ``lib32`` is at one of ``bases``."""
     paths = [posixpath.normpath(posixpath.join(b, span)) for b in bases]
-    _decline(scan, (file, line, "path", span), paths, span, "it reads as two names now", text)
+    _decline(scan, (file, line, "path", span), bases, paths, span, "it reads as two names now", text)
 
 
 def pytest_word(scan: Scan, file: str, line: int, path: str, verdict: tuple[str, str] | None, module_name: bool, text: str) -> None:
@@ -89,7 +90,7 @@ def pytest_word(scan: Scan, file: str, line: int, path: str, verdict: tuple[str,
         action(scan, file, line, "pytest_path", path, text)
     elif module_name and not verdict[0].startswith("ok"):
         paths = [posixpath.normpath(posixpath.join(b, path)) for b in scan.bases]
-        _decline(scan, (file, line, "pytest_path", path), paths, path, "pytest reads it as a module name now", text)
+        _decline(scan, (file, line, "pytest_path", path), scan.bases, paths, path, "pytest reads it as a module name now", text)
 
 
 def by_adapter(scan: Scan, check: Callable[[], None]) -> None:
