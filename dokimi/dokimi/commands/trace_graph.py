@@ -122,6 +122,7 @@ def load_manifest(manifest: Path) -> list[dict[str, Any]]:
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or not {"task", "arm", "reward", "events"} <= row.keys():
             _fail(f"{manifest}: run {i} needs task, arm, reward and events")
+        task, arm = _manifest_identifiers(row, manifest, i)
         events_path = manifest.parent / str(row["events"])
         if not events_path.is_file():
             _fail(f"{manifest}: run {i}: {events_path} not found")
@@ -134,9 +135,18 @@ def load_manifest(manifest: Path) -> list[dict[str, Any]]:
             _fail(f"{manifest}: run {i}: reward {raw!r} is not a number")
         if not math.isfinite(reward):
             _fail(f"{manifest}: run {i}: reward {raw!r} is not a finite number")
-        out.append({"task": str(row["task"]), "arm": str(row["arm"]), "reward": reward,
+        out.append({"task": task, "arm": arm, "reward": reward,
                     "path": trace_path(_read_events(events_path)), "events": str(row["events"])})
     return out
+
+
+def _manifest_identifiers(row: dict[str, Any], manifest: Path, index: int) -> tuple[str, str]:
+    task, arm = row["task"], row["arm"]
+    if not isinstance(task, str):
+        _fail(f"{manifest}: run {index}: task must be a string")
+    if not isinstance(arm, str):
+        _fail(f"{manifest}: run {index}: arm must be a string")
+    return task, arm
 
 
 def _gate_candidates(args: argparse.Namespace, runs: list[dict[str, Any]]) -> list[str]:

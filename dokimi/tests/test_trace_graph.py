@@ -327,6 +327,36 @@ def test_policy_step_absent_from_the_baseline_is_not_invented():
     assert "test" not in required(rows, "v0", always=frozenset({"test"})).steps_of("t0")
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("task", 1),
+    ("arm", 1),
+    ("task", None),
+    ("arm", False),
+])
+def test_trace_graph_cli_refuses_nonstring_identifiers(tmp_path, capsys, field, value):
+    from dokimi.cli import parse_args
+    from dokimi.files import InputError
+
+    (tmp_path / "baseline.jsonl").write_text(
+        '{"kind":"command","text":"ls; pytest"}\n', encoding="utf-8"
+    )
+    (tmp_path / "candidate.jsonl").write_text(
+        '{"kind":"command","text":"pytest"}\n', encoding="utf-8"
+    )
+    rows = [
+        {"task": task, "arm": arm, "reward": 1, "events": events}
+        for task in ("1", "2")
+        for arm, events in (("1", "baseline.jsonl"), ("v1", "candidate.jsonl"))
+    ]
+    rows[0][field] = value
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    args = parse_args(["trace", "graph", "gate", str(manifest), "--baseline", "1", "--boot", "100", "--json"])
+    with pytest.raises(InputError, match=f"{field} must be a string"):
+        args.func(args)
+    assert not capsys.readouterr().out
+
+
 @pytest.mark.parametrize("option", ["--margin", "--must-margin"])
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
 def test_trace_graph_cli_refuses_nonfinite_margins(tmp_path, capsys, option, value):

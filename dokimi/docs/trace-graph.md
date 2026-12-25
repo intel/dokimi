@@ -44,7 +44,8 @@ dokimi trace graph gate manifest.json --baseline v0 [--candidate v1] [--require 
 
 `--require` defaults to `test`. Pass `--require ''` to drop the policy.
 
-`manifest.json` is a list of runs, `{"task", "arm", "reward", "events"}`, with `events` relative to the manifest.
+`manifest.json` is a list of runs, `{"task", "arm", "reward", "events"}`. Use strings for `task` and `arm`.
+The `events` path is relative to the manifest.
 
 Required steps are inferred per task from labels present in every passing baseline run. For labels outside
 `--optional`, there must be runs without the label and their pass rate must be at most one half. Those runs can
