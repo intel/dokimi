@@ -932,6 +932,7 @@ def test_an_item_that_markdown_it_opens_keeps_its_children(text, parents):
     ("> - Dependencies:\n>   - `numpy<1`", True),  # a quoted item has its parents
     ("- - Dependencies:\n    - `numpy<1`", True),  # nested in the inner item of the line
     ("- - Dependencies:\n  - `numpy<1`", False),  # its sibling
+    ("- Dependencies:\n  - - x\n    `numpy<1`", True),  # a later line of the item around `x`, nested in the label's
     ("Intro\n2. Dependencies:\n   - `numpy<1`", False),  # the label line is text of the paragraph, no item
 ])
 def test_a_dependency_label_applies_to_the_items_nested_under_its_item(tmp_path, capsys, text, claimed):
