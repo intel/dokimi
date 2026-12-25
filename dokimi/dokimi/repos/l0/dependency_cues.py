@@ -33,7 +33,8 @@ _HEADS = _CUES - {"required"}  # may end a list opener with no colon: ``The buil
 _JOINS = frozenset(", and or & +".split())
 _NEGATIONS = frozenset("not no never without".split())
 _PREPOSITIONS = frozenset("for of at in to".split())  # after a noun of a label: ``Requirements for the build:``
-_BEFORE = frozenset("is are be on upon of include includes including at least a an the also both only recent | - – —".split())
+_EXAMPLES = frozenset("include includes including such namely".split())  # after a noun and its comma: ``deps, such as``
+_BEFORE = frozenset("is are be on upon of include includes including namely at least a an the also both only recent | - – —".split())
 _AFTER = frozenset("for to at in on when with from is are as of if by before after during via plus but so and or only also".split())
 _LEAD = frozenset("- + . ) x # > the a an both".split())  # what may stand before a list that is the subject of its clause
 
@@ -117,10 +118,17 @@ def _goes_on(right: list[str]) -> bool:
 
 
 def _leads(tokens: list[str], start: int) -> bool:
-    """Whether a dependency word leads to the list at ``start``: ``requires at least``, ``a dependency on``."""
+    """Whether a dependency word leads to the list at ``start``: ``requires at least``, ``dependencies, such as``."""
     at = start - 1
-    while at >= 0 and tokens[at].lower() in _BEFORE:
-        at -= 1
+    while at >= 0:
+        if tokens[at].lower() in _BEFORE:
+            at -= 1
+        elif [t.lower() for t in tokens[at - 1:at + 1]] == ["such", "as"]:
+            at -= 2
+        elif tokens[at] == "," and tokens[at + 1].lower() in _EXAMPLES and _cue(tokens[at - 1]) in _NOUNS:
+            at -= 1
+        else:
+            break
     return at >= 0 and bool(_cue(tokens[at])) and not _negated(tokens, at)
 
 

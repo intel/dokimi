@@ -333,3 +333,21 @@ def test_a_wrong_version_the_sentence_denies_does_not_fail(tmp_path, capsys, lin
     claim = one(capsys, tmp_path, line)["numpy<2"]
     assert (claim["status"], claim["why"], "dependency" in claim) == (
         "unresolved", f"pyproject.toml requires numpy>=1.26 ({RUNTIME}); a negation stands before the span, so the line may not say it is there", False)
+
+
+@pytest.mark.parametrize("line", [
+    "will pull in the required build dependencies, including `mkl-devel` and `numpy`, and build `mkl_umath`.",
+    "Build dependencies, such as `mkl-devel` and `numpy`, come from conda.", "Build dependencies such as `mkl-devel`, `numpy`.",
+    "Two requirements, namely `mkl-devel` and `numpy`.", "The dependencies, which it lists, include `numpy`. Deps, includes `mkl-devel`, `numpy`."])
+def test_a_dependency_noun_leads_to_the_examples_after_its_comma(tmp_path, capsys, line):
+    # contract: "or after one of the nouns and a comma, `including`, `include`, `includes`, `such as` or `namely`"
+    toml = '[project]\ndependencies = ["numpy", "mkl-devel"]\n'
+    assert set(one(capsys, tmp_path, line, toml)) == {"mkl-devel", "numpy"}
+
+
+@pytest.mark.parametrize("line", [
+    "All checks are required, including `numpy`.", "This is not a dependency, such as `numpy`.",
+    "CI is required for merging, including the `numpy` job.", "Dependencies, including the `numpy` job, are listed."])
+def test_examples_of_something_else_are_no_claim(tmp_path, capsys, line):
+    # contract: "after one of the nouns and a comma" and "names something else"
+    assert one(capsys, tmp_path, line) == {}
