@@ -7,7 +7,8 @@
 (:mod:`dokimi.external.similar_copies`); block each representative on the TF-IDF cosine of its
 description, keeping the top-k neighbours (sparse products, chunked, so no n-by-n matrix is held);
 filter the candidate pairs by that cosine and by the Jaccard overlap of their trigger words, and
-optionally by domain; then take the connected components of the accepted pairs as clusters.
+optionally by domain; then split each connected component of the accepted pairs by average linkage, so
+a chain of pairwise links does not join unrelated skills into one cluster.
 
 Free and static: no model call and no embedding. Measured routing did not follow description
 similarity (#424, 11-06), so every edge is a candidate for a reviewer or a paid routing run, never a
@@ -25,10 +26,13 @@ from typing import Sequence
 
 import numpy as np
 from scipy import sparse
+from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.spatial.distance import squareform
 
 from dokimi.external.description_overlap import STOP_WORDS
 from dokimi.external.granularity import trigger_clauses
 from dokimi.external.similar_copies import CopyPlan, collapse, find_root
+from dokimi.files import InputError
 
 DEFAULT_TOP_K = 10
 COSINE_MIN = 0.25  # TF-IDF cosine of two descriptions below this is not a candidate pair
@@ -36,8 +40,10 @@ TRIGGER_JACCARD_MIN = 0.10  # Jaccard of two skills' trigger words; a pair needs
 TRIGGER_MAX_DF = 0.01  # a trigger word in more than this share of skills is boilerplate ("test", "asks"), not a signal
 TRIGGER_MAX_DF_FLOOR = 5  # ... and never fewer documents than this, so a small catalog keeps its words
 COSINE_STRONG = 0.50  # a pair this close in description needs no shared trigger word (copy-like rewrites)
+LINK_MIN = 0.25  # two groups of a component merge while the mean cosine between their skills is at least this
 TOP_TERMS = 5  # shared terms reported per cluster
 _BLOCK_ROWS = 512  # representatives per sparse product: bounds the dense block to 512 x n
+_MAX_LINK_COMPONENT = 4096  # caps the float64 distance square at 128 MiB before linkage workspace
 _WORD_RE = re.compile(r"\w+")
 
 
@@ -192,6 +198,24 @@ def _components(n: int, edges: Sequence[Edge]) -> dict[int, list[int]]:
     return {root: members for root, members in groups.items() if len(members) > 1}
 
 
+def _average_link(members: Sequence[int], matrix: sparse.csr_matrix, link_min: float) -> list[list[int]]:
+    """Split one component by average linkage on the description cosine of every pair, accepted or not."""
+    if len(members) > _MAX_LINK_COMPONENT:
+        raise InputError(
+            f"catalog similar: a component has {len(members)} representatives, exceeding the "
+            f"average-linkage limit of {_MAX_LINK_COMPONENT}. Rerun with --same-domain if it "
+            "separates the component, or partition the catalog and scan each part separately."
+        )
+    rows = matrix[list(members)]
+    distance = np.clip(1.0 - (rows @ rows.T).toarray(), 0.0, None)
+    condensed = squareform(distance, checks=False)
+    labels = fcluster(linkage(condensed, method="average"), 1.0 - link_min, criterion="distance")
+    groups: dict[int, list[int]] = defaultdict(list)
+    for member, label in zip(members, labels.tolist(), strict=True):
+        groups[label].append(member)
+    return [group for group in groups.values() if len(group) > 1]
+
+
 def _top_terms(members: Sequence[int], matrix: sparse.csr_matrix, terms: list[str]) -> tuple[str, ...]:
     """Terms that more than one representative of the cluster uses, by total TF-IDF weight."""
     sub = matrix[list(members)]
@@ -203,23 +227,29 @@ def _top_terms(members: Sequence[int], matrix: sparse.csr_matrix, terms: list[st
 
 
 def _clusters(units: Sequence[Unit], edges: Sequence[Edge], rep_ids: list[int], plan: CopyPlan,
-              matrix: sparse.csr_matrix, terms: list[str]) -> tuple[Cluster, ...]:
+              matrix: sparse.csr_matrix, terms: list[str], link_min: float = LINK_MIN) -> tuple[Cluster, ...]:
     members_of: dict[int, list[int]] = defaultdict(list)
     for i, rep in enumerate(plan.rep_of):
         members_of[rep].append(i)
     out = []
-    components = _components(len(rep_ids), edges)
-    root_of = {i: root for root, members in components.items() for i in members}
+    groups = [g for members in _components(len(rep_ids), edges).values()
+              for g in _average_link(members, matrix, link_min)]
+    group_of = {i: k for k, members in enumerate(groups) for i in members}
     max_cosine: dict[int, float] = {}
+    linked: set[int] = set()
     for edge in edges:
-        root = root_of[edge.a]
-        max_cosine[root] = max(max_cosine.get(root, 0.0), edge.cosine)
-    for root in sorted(components, key=lambda i: units[rep_ids[components[i][0]]].label):
-        members = components[root]
+        k = group_of.get(edge.a)
+        if k is not None and k == group_of.get(edge.b):
+            max_cosine[k] = max(max_cosine.get(k, 0.0), edge.cosine)
+            linked.update((edge.a, edge.b))
+    # Only keep representatives with an accepted edge to another member of the same group.
+    kept = {k: [i for i in groups[k] if i in linked] for k in max_cosine}
+    for k in sorted(kept, key=lambda k: units[rep_ids[kept[k][0]]].label):
+        members = kept[k]
         representatives = tuple(rep_ids[i] for i in members)
         all_members = tuple(sorted(i for r in representatives for i in members_of[r]))
         top = _top_terms(members, matrix, terms)
-        out.append(Cluster(0, representatives, all_members, top, max_cosine[root]))
+        out.append(Cluster(0, representatives, all_members, top, max_cosine[k]))
     for k, cluster in enumerate(out, start=1):
         cluster.cluster_id = k
     return tuple(out)
@@ -227,7 +257,8 @@ def _clusters(units: Sequence[Unit], edges: Sequence[Edge], rep_ids: list[int], 
 
 def similar(units: Sequence[Unit], *, top_k: int = DEFAULT_TOP_K, same_domain: bool = False,
             cosine_min: float = COSINE_MIN, trigger_min: float = TRIGGER_JACCARD_MIN,
-            cosine_strong: float = COSINE_STRONG, mutual: bool = True) -> SimilarResult:
+            cosine_strong: float = COSINE_STRONG, mutual: bool = True,
+            link_min: float = LINK_MIN) -> SimilarResult:
     """Collapse copies, find candidate pairs, filter them and cluster; ``units`` must be in path order."""
     seconds: dict[str, float] = {}
     started = time.perf_counter()
@@ -243,12 +274,12 @@ def similar(units: Sequence[Unit], *, top_k: int = DEFAULT_TOP_K, same_domain: b
     triggers = drop_boilerplate_triggers([_trigger_words(u.description) for u in representatives])
     edges = _accepted_edges(representatives, cosines, triggers, same_domain=same_domain, trigger_min=trigger_min,
                             cosine_strong=cosine_strong)
-    clusters = _clusters(units, edges, rep_ids, plan, matrix, terms)
+    clusters = _clusters(units, edges, rep_ids, plan, matrix, terms, link_min)
     original_edges = tuple(Edge(rep_ids[e.a], rep_ids[e.b], e.cosine, e.trigger_jaccard, e.shared_triggers)
                            for e in edges)
     seconds["filter_and_cluster"] = time.perf_counter() - started
     params = {"top_k": top_k, "same_domain": same_domain, "cosine_min": cosine_min, "trigger_min": trigger_min,
-              "cosine_strong": cosine_strong, "mutual": mutual,
+              "cosine_strong": cosine_strong, "mutual": mutual, "link_min": link_min,
               "trigger_max_df": TRIGGER_MAX_DF}
     return SimilarResult(units=units, plan=plan, edges=original_edges, clusters=clusters, params=params,
                          seconds={k: round(v, 3) for k, v in seconds.items()})
