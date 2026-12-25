@@ -178,16 +178,14 @@ def test_history_flags_are_refused_with_another_source(toy, tmp_path, extra):
         args.func(args)
 
 
-def test_an_unpinned_source_is_a_usage_error_and_an_empty_prompt_file_exits_1(toy, tmp_path, capsys):
+def test_an_unpinned_source_and_an_empty_prompt_file_are_usage_errors(toy, tmp_path):
     args = build_parser().parse_args(["eval", "tasks", "generate", str(toy["root"]), "--from", "history",
                                       "--out-dir", str(tmp_path / "t")])
     with pytest.raises(InputError, match="pin the revision"):
         args.func(args)
     (tmp_path / "empty.txt").write_text("  \n")
-    with pytest.raises(SystemExit) as exc:
+    with pytest.raises(InputError, match="is empty"):
         _gen(toy["root"], tmp_path / "t", "--prompt-file", str(tmp_path / "empty.txt"))
-    assert exc.value.code == 1
-    assert "is empty" in capsys.readouterr().err
 
 
 def test_a_prompt_with_no_number_keeps_pull_links_and_drops_commit_links():
