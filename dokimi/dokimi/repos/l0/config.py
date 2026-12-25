@@ -314,9 +314,15 @@ def _position(entries: list[tuple[int, str]], place: int, default: int) -> int:
     return next((i for i, (p, _) in enumerate(entries) if p == place), default)
 
 
+def _spends(claim: dict[str, Any]) -> bool:
+    """Whether ``claim`` holds the baseline occurrence of its place: it resolves, or it is put back (#2201) before :func:`_regress` runs."""
+    status = str(claim.get("status", ""))
+    return status_class(status) == "ok" or status == "fail_regressed"
+
+
 def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
-    """Per key, the claims that resolve now and did not fail at the baseline in their own place: a claim that resolves
-    where the baseline held a failure is that failure fixed, and covers no occurrence the baseline resolved."""
+    """Per key, the claims that resolve now, or were put back as ``fail_regressed``, and did not fail at the baseline in their own place:
+    each covers an occurrence the baseline resolved. A claim that resolves where the baseline held a failure is that failure fixed, and covers none."""
     before: dict[tuple[str, str, str], list[str]] = {}
     for c in old:
         before.setdefault(_key(c), []).append(status_class(str(c.get("status", ""))))
@@ -326,7 +332,7 @@ def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
         key = _key(c)
         seen[key] += 1
         classes = before.get(key, [])
-        if status_class(str(c.get("status", ""))) == "ok" and not (seen[key] <= len(classes) and classes[seen[key] - 1] == "fail"):
+        if _spends(c) and not (seen[key] <= len(classes) and classes[seen[key] - 1] == "fail"):
             out[key] += 1
     return out
 
@@ -346,7 +352,7 @@ def _extra_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
 
 def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
         dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
-    """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
+    """Per key, the entries of ``meant`` a claim that :func:`_spends` its place keeps (its own place's), and the places of the
     unresolved claims, whose own entry no other claim takes."""
     used: dict[tuple[str, str, str], set[int]] = defaultdict(set)
     reserved: dict[tuple[str, str, str], set[int]] = defaultdict(set)
@@ -356,7 +362,7 @@ def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str]
         counted[key] += 1
         if _turnable(claim):
             reserved[key].add(counted[key] - 1)
-        elif status_class(str(claim.get("status", ""))) == "ok":
+        elif _spends(claim):
             used[key].update(i for i, (p, _) in enumerate(meant.get(key, [])) if p == counted[key] - 1)
     return used, reserved
 

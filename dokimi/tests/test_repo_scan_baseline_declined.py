@@ -220,6 +220,30 @@ def test_a_new_mention_beyond_those_of_the_baseline_does_not_fail(tmp_path, caps
     assert _counts(_gate(capsys, root, base)[1]) == (1, 0, 0)
 
 
+def test_a_claim_put_back_spends_its_baseline_occurrence_so_a_second_mention_does_not_fail(tmp_path, capsys):
+    root = _tree(tmp_path, "```bash\npython -m tool\n```\n", "tool.py", "sub/tool/env.py")
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    _write(root, {"AGENTS.md": "```bash\npython -m tool\ncd sub\npython -m tool\n```\n"})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    assert _places(data) == [(2, "tool", "fail_regressed"), (4, "tool", "unresolved")]
+
+
+def test_a_later_mention_takes_the_baseline_occurrence_no_claim_put_back_holds(tmp_path, capsys):
+    one, two = "python -m tool\ncd sub\npython -m tool\n", "cd ..\ncd other\npython -m tool\n"
+    root, static = _tree(tmp_path, f"```bash\n{one}```\n", "tool.py", "sub/tool.py", "sub/keep.txt", "other/tool/env.py"), tmp_path / "static.json"
+    base = _base(capsys, root)
+    _delete(root, "tool.py", "sub/tool.py")
+    _write(root, {"AGENTS.md": f"```bash\n{one}{two}```\n"})
+    own = {"file": "AGENTS.md", "line": 4, "kind": "script_path", "claim": "tool", "status": "unresolved_external", "why": "built by the image"}
+    static.write_text(json.dumps({"schema": "repo_static.v1", "claims": [own]}), encoding="utf-8")
+    code, data = _gate(capsys, root, base, "--static", str(static))
+    assert code == 1 and _counts(data) == (2, 0, 0)
+    assert [(c["line"], c["status"], c.get("match")) for c in data["claims"]] == [
+        (2, "fail_regressed", "tool.py"), (4, "unresolved_external", None), (7, "fail_regressed", "sub/tool.py")]
+
+
 def test_a_claim_the_repositorys_own_output_replaces_does_not_come_back(tmp_path, capsys):
     root, static = _tree(tmp_path, RUN, "tool.py"), tmp_path / "static.json"
     base = _base(capsys, root)
