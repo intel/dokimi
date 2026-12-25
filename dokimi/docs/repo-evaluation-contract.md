@@ -1188,12 +1188,12 @@ as it is, so fetch those refs first, for example
 whose revision is still missing is listed and left out.
 
 The command exits 2, before it reads the threads file, on a malformed source,
-an unpinned remote, a local source that is not a directory, a pinned local path inside a repository
-that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory, and also 2 when the threads file cannot be read or parsed (`Error: cannot read the threads file <path>: ...`). It exits 1 when the threads file holds no pull
+an unpinned remote, a local source that is not a directory or a directory that cannot be read, a pinned local path inside a repository
+that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It also exits 2 on an input file it cannot use: a threads file that cannot be read or parsed (`Error: cannot read the threads file <path>: ...`), a `--prompt-file` that is missing, unreadable, empty or not UTF-8, and a manifest (from the tree or `--manifest-file`) that is missing, unreadable or malformed or whose path leaves the source tree. It exits 1 when the threads file holds no pull
 request, when no pull request gave a task (written, or kept from before), and
 on an error that is not one pull request's own: a malformed pull request, a
-source it cannot open, a manifest that is missing or malformed, the prompt file, or a task it cannot write. Each prints
-`✗` and the reason; a `--manifest` path that leaves the source tree exits 2 instead, pinned or not. A git failure while one pull request is built skips that
+source it cannot open (a clone, a fetch, a revision, or a git read of the manifest that fails), or a task it cannot write. Each exit 1 prints
+`✗` and the reason. A git failure while one pull request is built skips that
 pull request with the reason.
 `eval check` then runs the tasks, and two arms measure the guidance
 (§9):
@@ -1397,13 +1397,13 @@ and `headRefOid` it lacks from `origin`; a local repository is read as it is, so
 
 The command prints one line per pull request (`written`, `kept` or `skipped`, with the
 reason or the counts) and a summary. It exits 2, before it reads the pull request file, on a
-malformed source, an unpinned remote, a local source that is not a directory, a pinned local path inside
-a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory, and also 2 when the pull request file cannot be read or parsed (`Error: cannot read the pull request file <path>: ...`). It exits 1 when the pull request file
+malformed source, an unpinned remote, a local source that is not a directory or a directory that cannot be read, a pinned local path inside
+a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It also exits 2 on an input file it cannot use: a pull request file that cannot be read or parsed (`Error: cannot read the pull request file <path>: ...`), a `--prompt-file` that is missing, unreadable, empty or not UTF-8, and a manifest (from the tree or `--manifest-file`) that is missing, unreadable or malformed or whose path leaves the source tree. It exits 1 when the pull request file
 holds no pull request, when no pull request gave a task (written, or kept from before), and on
 an error that is not one pull request's own: a malformed pull request (a `number` that is not
-an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request
+an integer), a source it cannot open (a clone, a fetch, a revision, or a git read of the manifest that fails), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request
 would be authored again), or a task it
-cannot write. Each prints `✗` and the reason; a `--manifest` path that leaves the source tree exits 2 instead, pinned or not. Grading a task needs the manifest's
+cannot write. Each exit 1 prints `✗` and the reason. Grading a task needs the manifest's
 `entry_points.test` (§2).
 
 #### From commits: `eval tasks generate --from history`
@@ -1444,12 +1444,11 @@ python cli.py eval tasks generate ~/repo@main --from history --out-dir ~/repo/.a
   `--prompt-file` and `--dry-run`. Any other source flag given here (`--index`, `--prs`, `--threads`, ...),
   even at its default value, is a usage error (2), `<flag> is for --from <sources>`, and so are
   `--commits` and `--subject` with another source. So is a `--subject` that is empty or does not compile, an
-  unpinned source, and the source errors `--from prs` exits 2 on.
+  unpinned source, and the source, prompt file and manifest errors `--from prs` exits 2 on.
 - It prints how many of the non-merge commits it read the pattern matched, one line per commit
   (`written`, `would write` with `--dry-run`, `kept` or `skipped` with the reason), and a
   summary. It exits 1 when no commit gave a task (written, or kept from before), on a git
-  failure, on a shallow clone (`history generation needs a full clone; run git fetch --unshallow`), and on the errors `--from prs` exits 1 on (a source it cannot open, a missing or
-  malformed manifest, a prompt file that is empty or cannot be read, a task it cannot write),
+  failure, on a shallow clone (`history generation needs a full clone; run git fetch --unshallow`), and on the errors `--from prs` exits 1 on (a source it cannot open, a task it cannot write),
   each with `✗` and the reason.
 
 On dokimi's own history (the newest 60 first-parent commits), 22 subjects match and 15 tasks are
