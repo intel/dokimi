@@ -118,8 +118,9 @@ def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int, str, Facts,
         return not before or "/" in name or name == PYPROJECT or name in scan.by_name
 
     def speaks(n: int, span: str, facts: Facts, before: bool) -> bool:
-        line, opener = lines()[n - 1], max(pieces.item_of.get(n, 0), 0)  # below 0: an item around another, no line of its own
-        above = [lines()[at - 1] for at in (opener, *pieces.parents.get(n, ())) if at > 0]
+        item = pieces.item_of.get(n, 0)  # below 0: an item around another, no line of its own but nested all the same
+        line, opener = lines()[n - 1], max(item, 0)
+        above = [lines()[at - 1] for at in (opener, *pieces.around.get(item, pieces.parents.get(n, ()))) if at > 0]
         for text in (line, *above):
             if files := [f for f in named(text) if other(f, facts, before)]:
                 if PYPROJECT not in files:
