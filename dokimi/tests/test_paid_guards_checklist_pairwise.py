@@ -189,10 +189,10 @@ def test_two_rows_of_one_id_that_answer_different_arms_are_both_read(provider_ca
 
 def test_repeated_rows_of_an_arm_the_run_leaves_out_are_read(provider_calls, tmp_path, monkeypatch):
     """#2286: `--arms` leaves `skill` out, so its two answers are never judged."""
-    answers = _rows_file(tmp_path, ("q1", BOTH), ("q1", {"skill": "two"}))
-    provider_calls.push(*["YES"] * 2)
-    assert _cli(monkeypatch, *_checklist_argv(tmp_path, answers, "q1"), "--arms", "baseline") == 0
-    assert len(provider_calls.calls) == 2
+    answers = _rows_file(tmp_path, ("q1", BOTH), ("q1", {"extra": "three", "skill": "two"}))
+    provider_calls.push(*["YES"] * 4)
+    assert _cli(monkeypatch, *_checklist_argv(tmp_path, answers, "q1"), "--arms", "baseline,extra") == 0
+    assert len(provider_calls.calls) == 4
 
 
 def test_repeated_rows_with_no_expected_points_are_skipped_not_refused(provider_calls, tmp_path, monkeypatch):
