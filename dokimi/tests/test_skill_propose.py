@@ -648,3 +648,48 @@ def test_only_counted_failures_enter_pilot_feedback():
     score.raw["checks"][0]["passed"] = True
     with pytest.raises(InputError, match="no failed checks"):
         skillopt._failed_checks(score, grading)
+
+
+def test_duplicate_inline_answer_cannot_reuse_a_single_training_question(inputs, tmp_path, monkeypatch):
+    """The matching snapshot in docs/features/skills.md must account for every answer."""
+    root, training, out, artifact = inputs
+    row = artifact["answers"][0]
+    row["scores"] = artifact.pop("evaluations")[0]["scores"]
+    artifact["answers"] = [row, row]
+    artifact["total_questions"] = 2
+    questions = [{"id": row["question_id"], "question": row["question_text"],
+                  "grading": {"checks": [{"type": "judge", "criterion": "Explain how to set up the queue"}]}}]
+    artifact["reference_scoring"] = {"questions_sha256": questions_digest(questions)}
+    snapshot = tmp_path / "questions.json"
+    snapshot.write_text(json.dumps(questions), encoding="utf-8")
+    training.write_text(json.dumps(artifact), encoding="utf-8")
+    calls = _worker(monkeypatch)
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")), pytest.raises(InputError, match="exact question IDs and text"):
+        _proposal(root, training, out, training_questions=snapshot)
+    assert calls == []
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("result", [
+    {"type": "match", "passed": False},
+    {"type": "judge", "passed": False, "weight": 0.5},
+    None,
+])
+def test_pilot_result_must_match_both_type_and_weight(result):
+    """A failed score must refer to the same check as the training snapshot."""
+    score = SimpleNamespace(raw={"checks": [result]})
+    with pytest.raises(InputError, match="do not align"):
+        skillopt._failed_checks(score, {"checks": [{"type": "judge"}]})
+
+
+def test_pilot_feedback_preserves_unicode_and_ignores_unsupported_checks():
+    """SkillOpt reads the feedback string directly as a model message."""
+    criterion = "Show the limit in µs"
+    grading = {"checks": [{"type": "unsupported"}, {"type": "judge", "criterion": criterion}]}
+    score = SimpleNamespace(raw={"checks": [
+        {"type": "unsupported", "passed": False, "score": 0},
+        {"type": "judge", "passed": False, "score": 0},
+    ]})
+    feedback = skillopt._failed_checks(score, grading)
+    assert criterion in feedback
+    assert [item["check"]["type"] for item in json.loads(feedback)["failed_checks"]] == ["judge"]
