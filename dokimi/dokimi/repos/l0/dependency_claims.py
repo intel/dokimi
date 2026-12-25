@@ -102,19 +102,25 @@ def _verdict(facts: Facts, name: str, clauses: tuple[str, ...], before: bool) ->
     return "unresolved", facts.problem or f"{PYPROJECT} declares no {name}", None
 
 
-def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int, str, Facts], bool]:
+def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int, str, Facts, bool], bool]:
     """Whether the text calls the span on a line a dependency of this project.
 
     The word is on the line, or on the opening line of the list item it continues or of an item that one is nested in. The
-    nearest of those lines that names a file of requirements must name the root ``pyproject.toml``, else it speaks of another."""
+    nearest of those lines that names a file of requirements must name the root ``pyproject.toml``, else it speaks of another.
+    For a span the baseline resolved, a bare name the tree lacks is no such file: a dropped ``ruamel.yaml`` is a project."""
     lines = cache(lambda: lines_of(scan.text(file)))  # read only for a file with a span that may be a requirement
     on, under, head, named = cache(applied), cache(listed), cache(is_head), cache(files_named)  # once per line
 
-    def speaks(n: int, span: str, facts: Facts) -> bool:
+    def other(name: str, facts: Facts, before: bool) -> bool:
+        if normalize(name) in facts.known:  # `ruamel.yaml` is a project
+            return False
+        return not before or "/" in name or name == PYPROJECT or name in scan.by_name
+
+    def speaks(n: int, span: str, facts: Facts, before: bool) -> bool:
         line, opener = lines()[n - 1], pieces.item_of.get(n)
         above = [lines()[at - 1] for at in (*((opener,) if opener else ()), *pieces.parents.get(n, ()))]
         for text in (line, *above):
-            if files := [f for f in named(text) if normalize(f) not in facts.known]:  # `ruamel.yaml` is a project
+            if files := [f for f in named(text) if other(f, facts, before)]:
                 if PYPROJECT not in files:
                     return False
                 break
@@ -133,7 +139,8 @@ def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
         if parts is None or (n, span) in taken or (clauses := _clauses(parts[1])) is None:
             continue
         facts = scan.cached("dependency_facts", lambda: _facts(scan))
-        got = speaks(n, span, facts) and _verdict(facts, parts[0], clauses, was_resolved(scan, file, "dependency", span))
+        before = was_resolved(scan, file, "dependency", span)
+        got = speaks(n, span, facts, before) and _verdict(facts, parts[0], clauses, before)
         if got:
             status, why = doubted(scan, file, n, span, got[:2])
             scan.add(file, n, "dependency", span, status, why, ctx)

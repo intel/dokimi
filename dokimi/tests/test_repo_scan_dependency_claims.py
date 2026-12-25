@@ -103,6 +103,47 @@ def test_a_dropped_requirement_with_a_version_regresses(tmp_path, capsys):
     assert (code, deps(data)) == (0, {"numpy>=1.26": "unresolved"})
 
 
+@pytest.mark.parametrize("line, span", [
+    ("Deps: `ruamel.yaml>=0.18`", "ruamel.yaml>=0.18"),
+    ("Deps: `ruamel.yaml>=0.18`, `numpy>=1.26`", "numpy>=1.26"),
+    ("Deps: `ruamel.yaml`, `numpy`", "numpy"),
+    ("Deps (ruamel.yaml): `numpy>=1.26`", "numpy>=1.26"),
+    ("- Deps of `ruamel.yaml>=0.18`:\n  - `numpy>=1.26`", "numpy>=1.26"),
+])
+def test_a_dropped_dependency_whose_name_reads_as_a_file_still_regresses(tmp_path, capsys, line, span):
+    # contract: "so dropping `ruamel.yaml` from the file does not drop the claim", also from the next baseline
+    head = '[project]\nname = "toy"\nversion = "0.1"\ndependencies = '
+    repo = Repo(capsys, tmp_path, f"{line}\n", head + '["ruamel.yaml>=0.18", "numpy>=1.26"]\n')
+    assert deps(repo.first[1]["data"])[span] == "ok"
+    second = tmp_path / "second.json"
+    code, data = repo.again(head + "[]\n", "--baseline", str(repo.base), "--out", str(second))
+    assert (code, deps(data)[span]) == (1, "fail_regressed")
+    code, data = repo.again(None, "--baseline", str(second))
+    assert (code, deps(data)[span], data["baseline"]["new"]) == (0, "fail_regressed", 0)
+
+
+@pytest.mark.parametrize("named, files", [
+    ("requirements.txt", {"sub/requirements.txt": ""}),
+    ("sub/requirements.txt", {}),
+])
+def test_a_line_reworded_to_name_another_file_does_not_regress(tmp_path, capsys, named, files):
+    # contract: a file the tree has, or a path, still turns the line to the other file
+    repo = Repo(capsys, tmp_path, "Deps: `cmake`\n")
+    write_tree(repo.root, files)
+    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""), agents=f"Deps in {named}: `cmake`\n")
+    assert (code, deps(data)) == (0, {})
+
+
+def test_a_line_that_names_a_deleted_pyproject_and_another_file_is_still_about_it(tmp_path, capsys):
+    # contract: "neither is a name with no `/` ... other than `pyproject.toml`"
+    repo = Repo(capsys, tmp_path, "- Deps of requirements.txt:\n  - as in pyproject.toml: `cmake`\n")
+    assert deps(repo.first[1]["data"]) == {"cmake": "ok"}
+    write_tree(repo.root, {"requirements.txt": ""})
+    (repo.root / "pyproject.toml").unlink()
+    code, data = repo.again()
+    assert (code, deps(data)) == (1, {"cmake": "fail_regressed"})
+
+
 def test_a_line_reworded_to_be_about_no_dependency_does_not_regress(tmp_path, capsys):
     # contract: "a bare one where the text says dependency"
     repo = Repo(capsys, tmp_path, "- Build deps: `cmake`\n")
