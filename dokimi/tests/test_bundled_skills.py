@@ -146,3 +146,9 @@ def test_bundled_skill_harness_names_are_registered(skill_dir):
     registered = {key.split(":")[0] for key in known_harnesses()}
     unknown = [n for n in _harness_names(skill_dir) if n.split(":")[0] not in registered]
     assert unknown == []
+
+
+@pytest.mark.parametrize("slug", ["dokimi-fix-opportunities", "resolve-guidance-findings"])
+def test_guidance_skills_include_training_questions_for_failed_verdicts(slug):
+    instructions = (SKILLS / slug / "SKILL.md").read_text(encoding="utf-8")
+    assert "--training-questions" in instructions
