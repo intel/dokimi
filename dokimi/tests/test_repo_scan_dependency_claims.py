@@ -92,15 +92,15 @@ def test_a_new_mention_of_an_undeclared_name_is_no_claim_under_a_baseline(tmp_pa
     assert code == 0 and set(deps(data)) == {"meson-python", "cython>=3.1.0", "cmake", "numpy"}
 
 
-def test_a_dropped_requirement_with_a_version_regresses_on_any_line(tmp_path, capsys):
-    # contract: "a bare one where the text says dependency and one with a clause on any line"
-    repo = Repo(capsys, tmp_path, "Tested with `numpy>=1.26`, `n>0`.\n")
+def test_a_dropped_requirement_with_a_version_regresses(tmp_path, capsys):
+    # contract: "that no table declares now is `unresolved` too"
+    repo = Repo(capsys, tmp_path, "Deps: `numpy>=1.26`. Then `n>0`.\n")
     assert deps(repo.first[1]["data"]) == {"numpy>=1.26": "ok"}
     dropped = PYPROJECT.replace('"numpy>=1.26"', "")
     code, data = repo.again(dropped)
     assert (code, deps(data)) == (1, {"numpy>=1.26": "fail_regressed"})
     code, data = repo.again(None, "--out", str(tmp_path / "plain.json"))
-    assert (code, deps(data)) == (0, {})
+    assert (code, deps(data)) == (0, {"numpy>=1.26": "unresolved"})
 
 
 def test_a_line_reworded_to_be_about_no_dependency_does_not_regress(tmp_path, capsys):
@@ -115,7 +115,7 @@ def test_a_line_reworded_to_be_about_no_dependency_does_not_regress(tmp_path, ca
     "run `cmake` with the environment active", "see requirements.txt and `numpy`", "[x](docs/deps) `numpy`", "set no_deps for `numpy`",
     "`requires` lists `numpy`", "``requires`` lists `numpy`", "an independent `numpy`", "`n>0` and `Py_REFCNT > 2`"])
 def test_a_name_in_prose_about_something_else_is_no_claim(tmp_path, capsys, line):
-    # contract: "A bare name, and a name with a clause that no table declares, is one only where the text says dependency"
+    # contract: "A span is one only where the text says it is a dependency"
     assert one(capsys, tmp_path, line) == {}
 
 
@@ -123,13 +123,61 @@ def test_a_name_in_prose_about_something_else_is_no_claim(tmp_path, capsys, line
     "Run ``echo `requires` x`` with `cmake`.", "See [guide](requirements/guide.md) and run `cmake`.",
     "See [guide](docs/g.md 'requires') and run `cmake`.", "See [guide][requirements] and run `cmake`.",
     "See requirements-dev.txt and run `cmake`.", 'Run <span title="requires">the tool</span> `cmake`.',
-    "Run <!-- requires --> the tool `cmake`."])
+    "Run <!-- requires --> the tool `cmake`.",
+    # each of these would be a claim if the part named were read as prose
+    "Run ``echo `requires` x`` `cmake`.", "See [the guide][requires] `cmake`.", "See docs/requirements: `cmake`.",
+    'Run this <br title="requires:"> `cmake`.', "Run this <!-- deps: --> `cmake`."])
 def test_a_word_markdown_does_not_show_as_prose_is_no_dependency_word(tmp_path, capsys, line):
     # contract: "outside code, raw HTML, link destinations and the words that are paths or file names"
     repo = Repo(capsys, tmp_path, f"{line}\n")
     assert deps(repo.first[1]["data"]) == {}
     code, data = repo.again(PYPROJECT.replace(', "cmake"', ""))
     assert (code, deps(data)) == (0, {})
+
+
+@pytest.mark.parametrize("line", [
+    "The `pytest` job of `.github/workflows/ci.yml` is required for merging.", "Merging requires the `pytest` check.",
+    "Running `pytest` is required before a PR.", "The required `pytest` job runs first.", "`pytest` is not required.",
+    "This no longer requires `numpy>=2`.", "It does not require `numpy>=2`.", "It doesn\u2019t require `numpy>=2`.",
+    "Not required: `numpy>=2`",
+    "`pytest` is a required status check.", "A required check: `pytest`", "Deps are listed there. `pytest` runs them.",
+    "- The `pytest` check is required\n  - `pytest`", "- Dependencies:\n  - the `pytest` job",
+    "On `numpy>=2` the C ABI changed.", "`pixi.toml` pins `numpy>=2.1`", "Bug: `pytest<7` prints a warning",
+    "CI job installs `setuptools==69.0` first", "Runtime deps in `pixi.toml`: `numpy>=2.1`",
+    "Deps of [the feedstock](conda-recipe/meta.yaml): `numpy>=2.1`", "Deps in sub/pyproject.toml: `numpy>=2.1`",
+    "- `environment.yml` deps:\n  - `numpy>=2.1`"])
+def test_a_dependency_word_that_does_not_apply_to_the_span_makes_no_claim(tmp_path, capsys, line):
+    # contract: "A span is one only where the text says it is a dependency" and "names a file of requirements other than"
+    toml = '[project]\ndependencies = ["numpy>=1.20,<3", "pytest", "setuptools"]\n'
+    assert one(capsys, tmp_path, line, toml) == {}
+
+
+@pytest.mark.parametrize("line", [
+    "This requires `numpy`.", "The build requires at least a recent `numpy` to run", "A dependency on `numpy`, for arrays",
+    "`numpy` is required.", "The `numpy` is a runtime dependency", "- [ ] `numpy` (required)", "`numpy` required to build",
+    "**Build dependencies**: a C compiler, `numpy`", "Requirements for the build: `numpy` and `cmake`", "| Build deps | `numpy` |",
+    "Deps: [`numpy`](https://numpy.org) 2 or newer", "Building requires [`numpy`](https://numpy.org).",
+    "Deps: SciPy (`scipy`) and NumPy (`numpy`)", "Deps (mirrored in `environment.yml`, see `pyproject.toml`): `numpy`",
+    "Deps (`./pyproject.toml`): `numpy`", "Deps: `ruamel.yaml`, `numpy`", "- Dependencies\n  - `numpy`",
+    "- Deps: `cmake`,\n  `numpy`", "- The build requires\n  - `numpy` for arrays",
+    "- `environment.yml`:\n  - deps of `pyproject.toml`: `numpy`", "Deps: `numpy`, see below",
+    "- This project requires at least\n  `numpy`"])
+def test_a_dependency_word_that_applies_to_the_span_makes_a_claim(tmp_path, capsys, line):
+    # contract: "labels the list the span is in, leads to it or is said of it"
+    toml = '[project]\ndependencies = ["numpy", "ruamel.yaml"]\n'
+    assert "numpy" in one(capsys, tmp_path, line, toml)
+
+
+@pytest.mark.parametrize("line, old, new", [
+    ("On `numpy>=1.26` the C ABI changed.", "numpy>=1.26", "numpy>=2"),
+    ("The `pytest` job of `.github/workflows/ci.yml` is required for merging.", ', "pytest"', "")])
+def test_an_edit_of_pyproject_leaves_a_mention_that_calls_nothing_a_dependency(tmp_path, capsys, line, old, new):
+    # contract: "A span is one only where the text says it is a dependency", under --baseline too
+    toml = PYPROJECT.replace('"numpy>=1.26"', '"numpy>=1.26", "pytest"')
+    write_tree(tmp_path / "r", {".github/workflows/ci.yml": "on: push\njobs:\n  pytest:\n    runs-on: x\n    steps:\n      - run: echo\n"})
+    repo = Repo(capsys, tmp_path, f"{line}\n", toml)
+    code, data = repo.again(toml.replace(old, new))
+    assert (repo.first[0], code, deps(data)) == (0, 0, {})
 
 
 @pytest.mark.parametrize("word", ["dep", "Deps", "dependency", "DEPENDENCIES", "require", "requires", "required", "requirement", "requirements"])
@@ -169,7 +217,7 @@ def test_the_verdict_of_a_declared_name(tmp_path, capsys, span, declared, status
 def test_any_declaration_of_the_name_may_match(tmp_path, capsys):
     # contract: "it is `ok` when it equals that of any declaration of the name, naming that table, else `fail`, naming what is declared"
     toml = '[project]\ndependencies = ["numpy>=1.26"]\n[build-system]\nrequires = ["numpy>=2"]\n'
-    claims = one(capsys, tmp_path, "`numpy>=2`, `numpy>=3`", toml)
+    claims = one(capsys, tmp_path, "Deps: `numpy>=2`, `numpy>=3`", toml)
     assert {k: (c["status"], c["why"], c["dependency"]["table"]) for k, c in claims.items()} == {
         "numpy>=2": ("ok", f"pyproject.toml requires numpy>=2 ({BUILD})", BUILD),
         "numpy>=3": ("fail", f"pyproject.toml requires numpy>=1.26 ({RUNTIME}), numpy>=2 ({BUILD})", RUNTIME)}
@@ -182,7 +230,7 @@ def test_a_declaration_with_no_version_to_compare_is_unresolved(tmp_path, capsys
     assert {k: (c["status"], c["why"], "dependency" in c) for k, c in claims.items()} == {
         "numpy": ("ok", f"pyproject.toml declares numpy ({RUNTIME})", True),
         "numpy>=1": ("unresolved", f"pyproject.toml declares numpy with no version to compare ({RUNTIME})", False)}
-    both = one(capsys, tmp_path, "`numpy>=1`", f'[project]\ndependencies = ["{url}", "numpy>=2"]\n')
+    both = one(capsys, tmp_path, "Deps: `numpy>=1`", f'[project]\ndependencies = ["{url}", "numpy>=2"]\n')
     assert (both["numpy>=1"]["status"], both["numpy>=1"]["why"]) == ("fail", f"pyproject.toml requires numpy>=2 ({RUNTIME})")
 
 
@@ -271,7 +319,7 @@ def test_a_table_of_the_wrong_shape_declares_nothing(tmp_path, capsys, toml):
 
 def test_an_ignore_entry_settles_a_failed_dependency(tmp_path, capsys):
     # contract: "An `[[ignore]]` entry of `scan.toml` ... turns a matching claim that is not `ok` ... into `unresolved_ignored`"
-    root = write_tree(tmp_path, {"AGENTS.md": "`numpy>=2`\n", "pyproject.toml": PYPROJECT})
+    root = write_tree(tmp_path, {"AGENTS.md": "Deps: `numpy>=2`\n", "pyproject.toml": PYPROJECT})
     toml = '[[ignore]]\nkind = "dependency"\npattern = "numpy*"\nreason = "the next release"\n'
     assert deps(scan(capsys, root, None)[1]["data"]) == {"numpy>=2": "fail"}
     assert deps(scan(capsys, root, toml)[1]["data"]) == {"numpy>=2": "unresolved_ignored"}

@@ -12,7 +12,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from .dependencies import PYPROJECT, group_requirements, normalize, own_name, requirements, split_name
-from .dependency_cues import lines_of, says
+from .dependency_cues import applied, files_named, is_head, lines_of, listed
 from .resolved_before import was_resolved
 from .toml_tables import read
 
@@ -90,29 +90,38 @@ def _declared(found: list[Declaration], clauses: tuple[str, ...]) -> Verdict:
     return "fail", f"{PYPROJECT} requires {', '.join(d.shown() for d in versioned)}", versioned[0].recorded()
 
 
-def _verdict(facts: Facts, name: str, clauses: tuple[str, ...], says: bool, before: bool) -> Verdict | None:
-    """The verdict of one requirement, or ``None`` when it is no claim.
-
-    ``says``: the text there speaks of dependencies, without which a bare name is prose. ``before``: the baseline resolved the claim."""
+def _verdict(facts: Facts, name: str, clauses: tuple[str, ...], before: bool) -> Verdict | None:
+    """The verdict of one requirement the text calls a dependency, or ``None`` when it is no claim; ``before``: the baseline resolved it."""
     key = normalize(name)
     if key in ("python", facts.own):
         return None
     if found := facts.known.get(key):
-        return _declared(found, clauses) if clauses or says else None
-    if clauses:
-        claimed = before or says and not facts.missing
-    else:
-        claimed = before and says
-    if facts.dynamic or not claimed:
+        return _declared(found, clauses)
+    if facts.dynamic or not (before or clauses and not facts.missing):
         return None
     return "unresolved", facts.problem or f"{PYPROJECT} declares no {name}", None
 
 
-def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int], bool]:
-    """Whether a line, the opening line of the list item it continues or an item that one is nested in says dependency in its prose."""
-    lines = cache(lambda: lines_of(scan.text(file)))  # read only for a file with a span that may be a requirement
+def _speaks(scan: Scan, file: str, pieces: Pieces) -> Callable[[int, str, Facts], bool]:
+    """Whether the text calls the span on a line a dependency of this project.
 
-    return lambda n: any(says(lines()[at - 1]) for at in (n, pieces.item_of.get(n, n), *pieces.parents.get(n, ())))
+    The word is on the line, or on the opening line of the list item it continues or of an item that one is nested in. The
+    nearest of those lines that names a file of requirements must name the root ``pyproject.toml``, else it speaks of another."""
+    lines = cache(lambda: lines_of(scan.text(file)))  # read only for a file with a span that may be a requirement
+    on, under, head, named = cache(applied), cache(listed), cache(is_head), cache(files_named)  # once per line
+
+    def speaks(n: int, span: str, facts: Facts) -> bool:
+        line, opener = lines()[n - 1], pieces.item_of.get(n)
+        above = [lines()[at - 1] for at in (*((opener,) if opener else ()), *pieces.parents.get(n, ()))]
+        for text in (line, *above):
+            if files := [f for f in named(text) if normalize(f) not in facts.known]:  # `ruamel.yaml` is a project
+                if PYPROJECT not in files:
+                    return False
+                break
+        wrapped = [f"{above[0]} {line.strip()}"] if opener else []
+        return any(span in on(t) for t in (line, *wrapped)) or span in under(line) and any(head(t) for t in above)
+
+    return speaks
 
 
 def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
@@ -124,7 +133,7 @@ def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
         if parts is None or (n, span) in taken or (clauses := _clauses(parts[1])) is None:
             continue
         facts = scan.cached("dependency_facts", lambda: _facts(scan))
-        got = _verdict(facts, parts[0], clauses, speaks(n), was_resolved(scan, file, "dependency", span))
+        got = speaks(n, span, facts) and _verdict(facts, parts[0], clauses, was_resolved(scan, file, "dependency", span))
         if got:
             scan.add(file, n, "dependency", span, got[0], got[1], ctx)
             scan.claims[-1].dependency = got[2]

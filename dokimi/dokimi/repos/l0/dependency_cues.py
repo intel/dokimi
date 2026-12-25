@@ -1,18 +1,37 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Where the prose of a guidance file says dependency, for the ``dependency`` claim of a code span (#2089), contract §8."""
+"""Which code spans the prose of a guidance file calls dependencies (#2089), contract §8.
+
+A line is read as tokens, ``§0``, ``§1``, ... for its code spans. A dependency word applies to a list of them when it
+labels it (``deps:``), leads to it (``requires``) or says of it that it is one (``is required``).
+"""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 from .markdown_masks import masked
 
 _SPAN = re.compile(r"`+[^`]*`+")  # :func:`masked` has blanked each code span a single backtick does not delimit
 _LINK = re.compile(r"\]\([^()]*(?:\([^()]*\)[^()]*)*\)|\]\[[^][]*\]")  # a destination and its title, or a reference label
 _FILE = re.compile(r"/|\.\w")  # in a word: a path or a file name
-_SAYS = re.compile(r"(?<!\w)(?:deps?|dependenc(?:y|ies)|require[ds]?|requirements?)(?!\w)", re.IGNORECASE)
+_PARENS = re.compile(r"\([^()]*\)")
+_TOKEN = re.compile(r"§\d*|\w[\w'-]*|[^\s\w]")
+_WORD = re.compile(r"[\w./-]+")
+# a file that may list requirements of its own
+_MANIFEST = re.compile(r"(?:\.(?:toml|ya?ml|txt|cfg|ini|json|lock)|(?<![\w.-])(?:setup\.py|meson\.build|Dockerfile|Makefile))$")
+
+_NOUNS = frozenset("dep deps dependency dependencies requirement requirements".split())
+_CUES = _NOUNS | {"require", "requires", "required"}
+_HEADS = _CUES - {"required"}  # may end a list opener with no colon: ``The build requires``
+_JOINS = frozenset(", and or & +".split())
+_NEGATIONS = frozenset("not no never without".split())
+_PREPOSITIONS = frozenset("for of at in to".split())  # after a noun of a label: ``Requirements for the build:``
+_BEFORE = frozenset("is are be on upon of include includes including at least a an the also both only recent | - – —".split())
+_AFTER = frozenset("for to at in on when with from is are as of if by before after during via plus but so and or only also".split())
+_LEAD = frozenset("- + . ) x # > the a an both".split())  # what may stand before a list that is the subject of its clause
 
 
 def lines_of(text: str) -> list[str]:
@@ -20,12 +39,130 @@ def lines_of(text: str) -> list[str]:
     return re.split(r"\r\n|\r|\n", masked(text))
 
 
-def _prose(line: str) -> str:
-    """``line`` without its code spans, link destinations and the words that are paths or file names."""
-    shown = _LINK.sub("] ", _SPAN.sub(" ", line))
-    return " ".join(word for word in shown.split() if not _FILE.search(word))
+def files_named(line: str) -> list[str]:
+    """The files ``line`` names, in prose, in a code span or as a link, that may list requirements."""
+    words = (word.rstrip(".").removeprefix("./") for word in _WORD.findall(line))
+    return [word for word in words if _MANIFEST.search(word)]
 
 
-def says(line: str) -> bool:
-    """Whether the prose of ``line``, one of :func:`lines_of`, holds a dependency word."""
-    return _SAYS.search(_prose(line)) is not None
+def _read(line: str, *, asides: bool) -> tuple[list[list[str]], list[str]]:
+    """The tokens of each sentence of the prose of ``line``, and the code spans its ``§`` tokens number.
+
+    Link destinations, paths and file names are left out, and so is what stands in parentheses: with ``asides``, only
+    where it holds no code span."""
+    spans: list[str] = []
+
+    def numbered(m: re.Match[str]) -> str:
+        spans.append(m[0].strip("`").strip())
+        return f" §{len(spans) - 1} "
+
+    marked = _LINK.sub("] ", _SPAN.sub(numbered, line.replace("§", " ").replace("\u2019", "'"))).replace("[", " ").replace("]", " ")
+    words = " ".join(w for w in marked.split() if not _FILE.search(w))
+    words = words.replace("*", "").replace("__", "").replace("(required)", " is required ")
+    words = _PARENS.sub(lambda m: m[0] if asides and "§" in m[0] else " ", words)
+    return [_TOKEN.findall(sentence) for sentence in re.split(r"[.;!?](?=\s|$)", words)], spans
+
+
+def _listable(token: str) -> bool:
+    return token.startswith("§") or token.lower() in _JOINS
+
+
+def _lists(tokens: list[str]) -> Iterator[tuple[int, int]]:
+    """``(start, end)`` of each list of code spans."""
+    start = 0
+    while start < len(tokens):
+        end = start
+        while end < len(tokens) and _listable(tokens[end]):
+            end += 1
+        if any(t.startswith("§") for t in tokens[start:end]):
+            last = end
+            while tokens[last - 1].lower() in _JOINS:
+                last -= 1
+            yield start, last
+        start = end + 1
+
+
+def _cue(token: str) -> str:
+    """The dependency word ``token`` is or ends with after a hyphen (``build-deps``), or ``""``."""
+    word = token.rsplit("-", 1)[-1].lower()
+    return word if word in _CUES else ""
+
+
+def _negated(tokens: list[str], at: int) -> bool:
+    """Whether the word at ``at`` is denied: ``does not require``, ``no longer requires``."""
+    return any(t.lower() in _NEGATIONS or t.lower().endswith("n't") for t in tokens[max(0, at - 2):at])
+
+
+def _labels(tokens: list[str]) -> Iterator[tuple[int, str]]:
+    """``(end, cue)`` for each ``tokens[:end]`` that ends as a dependency label does: the cue, or a noun cue and its ``for ...``."""
+    at, cue = -1, ""
+    for end in range(len(tokens) + 1):
+        if at >= 0 and (end == at + 1 or cue in _NOUNS and tokens[at + 1].lower() in _PREPOSITIONS):
+            yield end, cue
+        if end < len(tokens) and _cue(tokens[end]):
+            at, cue = (-1, "") if _negated(tokens, end) else (end, _cue(tokens[end]))
+
+
+def _goes_on(right: list[str]) -> bool:
+    """Whether what follows a list leaves it the thing named: ``the `pytest` job`` names a job."""
+    return not right or not right[0][0].isalpha() or right[0].lower() in _AFTER
+
+
+def _leads(tokens: list[str], start: int) -> bool:
+    """Whether a dependency word leads to the list at ``start``: ``requires at least``, ``a dependency on``."""
+    at = start - 1
+    while at >= 0 and tokens[at].lower() in _BEFORE:
+        at -= 1
+    return at >= 0 and bool(_cue(tokens[at])) and not _negated(tokens, at)
+
+
+def _is_said_of(tokens: list[str], start: int, end: int) -> bool:
+    """Whether the list ``tokens[start:end]`` is the subject of its clause and what follows calls it a dependency or required."""
+    at = start - 1
+    while at >= 0 and (tokens[at].lower() in _LEAD or tokens[at].isdigit()):
+        at -= 1
+    if at >= 0 and tokens[at] != ":":
+        return False
+    words = [w.lower() for w in tokens[end:end + 7]]
+    if words[:1] == ["required"]:
+        return _goes_on(tokens[end + 1:end + 2])
+    if words[:1] not in (["is"], ["are"]):
+        return False
+    found = next((i for i, w in enumerate(words) if w in _NOUNS or w == "required"), None)
+    if found is None or {"not", "no", "never"} & set(words[:found]):
+        return False
+    return _goes_on(tokens[end + found + 1:end + found + 2])
+
+
+def _in(tokens: list[str], start: int, end: int, spans: list[str]) -> Iterator[str]:
+    return (spans[int(t[1:])] for t in tokens[start:end] if t.startswith("§"))
+
+
+def applied(line: str) -> frozenset[str]:
+    """The code spans of ``line``, one of :func:`lines_of`, that a dependency word of the line applies to."""
+    found: set[str] = set()
+    for asides in (False, True):  # a label may have an aside (``deps (`pyproject.toml`):``), a list may stand in one
+        sentences, spans = _read(line, asides=asides)
+        for tokens in sentences:
+            label = next((end for end, _ in _labels(tokens) if end < len(tokens) and tokens[end] == ":"), len(tokens))
+            for start, end in _lists(tokens):
+                if (_goes_on(tokens[end:end + 1]) and (label < start or _leads(tokens, start))) or _is_said_of(tokens, start, end):
+                    found.update(_in(tokens, start, end, spans))
+    return frozenset(found)
+
+
+def listed(line: str) -> frozenset[str]:
+    """The code spans of ``line`` that it names as themselves, so that a label above the line may apply to them."""
+    sentences, spans = _read(line, asides=True)
+    return frozenset(s for tokens in sentences for start, end in _lists(tokens) if _goes_on(tokens[end:end + 1])
+                     for s in _in(tokens, start, end, spans))
+
+
+def is_head(line: str) -> bool:
+    """Whether ``line``, which opens a list item, labels the items and lines under it as dependencies."""
+    tokens = [token for sentence in _read(line, asides=False)[0] for token in sentence]
+    while tokens and _listable(tokens[-1]):
+        tokens.pop()
+    if tokens[-1:] == [":"]:
+        return any(end == len(tokens) - 1 for end, _ in _labels(tokens))
+    return any(end == len(tokens) and cue in _HEADS for end, cue in _labels(tokens))
