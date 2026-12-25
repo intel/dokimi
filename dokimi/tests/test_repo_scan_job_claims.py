@@ -167,6 +167,42 @@ def test_a_line_that_names_no_workflow(tmp_path, capsys, text, expected):
     assert _one(capsys, tmp_path, text + "\n", files) == expected
 
 
+@pytest.mark.parametrize("line", [
+    "The **`Agent guidance`** job is required.",
+    "The __`Agent guidance`__ job is required.",
+    "***`Agent guidance`*** is required.",
+    "- **`Agent guidance`:** required",
+    "- __`Agent guidance`.__ Required.",
+    "The **`Agent guidance`** job of `ci.yml` is required.",
+])
+def test_a_bold_name_is_no_job_claim_before_or_after_a_rename(tmp_path, capsys, line):
+    """The contract: "A bold name ... gives no `job` claim, on any line and with `--baseline` too"."""
+    root = write_tree(tmp_path / "r", {"AGENTS.md": line + "\n", CI: GUIDANCE})
+    base = str(tmp_path / "base.json")
+    assert _jobs(capsys, root, "--out", base) == (0, [])
+    write_tree(root, {CI: RENAMED})
+    assert _jobs(capsys, root, "--baseline", base) == (0, [])
+
+
+def test_a_name_put_in_bold_is_not_kept_from_the_baseline(tmp_path, capsys):
+    root = write_tree(tmp_path / "r", {"AGENTS.md": SHORT_LINE, CI: GUIDANCE})
+    base = str(tmp_path / "base.json")
+    assert len(_jobs(capsys, root, "--out", base)[1]) == 1
+    write_tree(root, {"AGENTS.md": SHORT_LINE.replace("`Agent guidance`", "**`Agent guidance`**"), CI: RENAMED})
+    assert _jobs(capsys, root, "--baseline", base) == (0, [])
+
+
+@pytest.mark.parametrize("line", [
+    "**The `Agent guidance` job** is required.",
+    "See**`Agent guidance`** now.",  # CommonMark opens no bold after a letter here
+    "See **`Agent guidance`**now.",  # nor closes one before a letter
+    "*`Agent guidance`* is required.",
+    "The **`not a job`** label and `Agent guidance`.",
+])
+def test_a_span_that_is_not_alone_in_bold_stays_a_claim(tmp_path, capsys, line):
+    assert _one(capsys, tmp_path, line + "\n") == [("Agent guidance", "ok", f"job name in {CI}:5")]
+
+
 def test_a_workflow_in_a_subdirectory_declares_no_job(tmp_path, capsys):
     """GitHub runs none there, so neither a line that names it nor any other finds its jobs."""
     files = {".github/workflows/old/ci.yml": GUIDANCE}

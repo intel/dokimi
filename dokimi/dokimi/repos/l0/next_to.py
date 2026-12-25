@@ -5,7 +5,9 @@
 
 ``the `X` hook``, ``hook `X` `` and ``job: `X` `` do, and each span of a list does as the list does: ``the `X` and `Y`
 hooks``, ``hooks `X`, `Y` and `Z` ``. Only blanks stand between, a line end inside one paragraph too: ``every job sets
-`timeout-minutes` `` and ``the hook in `x-y` `` name neither. A word inside a code span is no such word."""
+`timeout-minutes` `` and ``the hook in `x-y` `` name neither. A word inside a code span is no such word.
+
+A code span alone in bold (``**`X`**``, ``__`X`__``, also with a ``:`` or ``.`` before the closing mark) is a bold name."""
 
 from __future__ import annotations
 
@@ -24,15 +26,18 @@ _MARK = "\0"  # stands for a code span: a file with a NUL is binary to the scan,
 _JOIN = r"\s*(?:,(?:\s*(?:and|or|&))?|/|&|and|or)\s*"
 _WORDS = {word: re.compile(rf"(?P<before>(?<![\w-]){word}s?:?\s+)?(?P<run>{_MARK}(?:{_JOIN}{_MARK})*)(?=(?P<after>\s+{word}s?(?![\w-]))?)", re.I)
           for word in ("job", "hook")}
+# every mark, one match each; group 1 is the bold that holds a mark alone
+_EACH_MARK = re.compile(rf"(?<![\w*])(\*\*\*?|___?){_MARK}[:.]?\1(?![\w*])|{_MARK}")
 
 
 class Placed(NamedTuple):
-    """A code span, and the words of ``job`` and ``hook`` it is next to."""
+    """A code span, the words of ``job`` and ``hook`` it is next to, and whether it is a bold name."""
 
     line: int
     text: str
     ctx: str  # the text of its line
     words: frozenset[str]
+    bold: bool
 
 
 def placed(pieces: Pieces) -> list[Placed]:
@@ -48,7 +53,8 @@ def placed(pieces: Pieces) -> list[Placed]:
         # a line end is a blank in a paragraph, and a cell border in a table, whose rows may have no outer `|`
         text = ("|" if any(_delimiter(r) for r in rows) else "\n").join(rows)
         near = {word: _near(rx, text) for word, rx in _WORDS.items()}
-        out += [Placed(n, s, line, frozenset(w for w, at in near.items() if i in at)) for i, (n, s, line) in enumerate(spans) if s]
+        bold = {i for i, m in enumerate(_EACH_MARK.finditer(text)) if m[1]}
+        out += [Placed(n, s, line, frozenset(w for w, at in near.items() if i in at), i in bold) for i, (n, s, line) in enumerate(spans) if s]
     return out
 
 
