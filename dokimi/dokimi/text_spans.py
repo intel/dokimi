@@ -224,6 +224,18 @@ quote_after, quote_inert = _quote_after, _inert  # for a reader of its own lines
 _ARITHMETIC_MARKS = re.compile(r"[\\'\"\n#()$`}<]" + _CASE_WORDS)
 
 
+def without_shell_continuations(text: str) -> str:
+    """Remove active backslash-newline pairs, preserving quoted data and comments."""
+    at, start, quote = 0, 0, ""
+    pieces: list[str] = []
+    for pair in re.finditer(r"\\\n", text):
+        quote, at = quote_after(text, at, pair.start(), quote)
+        if at == pair.start() and quote[-1:] not in ("'", "#"):
+            pieces.append(text[start:at])
+            start = at = pair.end()
+    return "".join((*pieces, text[start:]))
+
+
 _ClosingWord = tuple[str, bool | None]  # None uses the pattern's whitespace rules; a bool says whether the shell strips tabs
 
 

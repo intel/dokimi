@@ -155,3 +155,18 @@ def test_interpreter_options_preserve_the_executed_body(text, labels):
 ])
 def test_sed_distinguishes_write_commands_from_literal_script_text(script, labels):
     assert command_labels(f"sed -n '{script}' input") == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("python -m \\\npytest -q", ["test"]),
+    ("py\\\ntest -q", ["test"]),
+    ('"py\\\ntest" -q', ["test"]),
+    ("echo ready &\\\n& pytest", ["test"]),
+    ("bash -c 'py\\\ntest -q'", ["test"]),
+    ("echo ready # comment \\\npytest -q", ["test"]),
+    ("echo ready \\\\\npytest -q", ["test"]),
+    ("'py\\\ntest' -q", ["other"]),
+    ("cat <<'EOF'\nE\\\nOF\npytest -q\nEOF\nmake all", ["build"]),
+])
+def test_shell_continuations_only_join_active_pairs(text, labels):
+    assert command_labels(text) == labels

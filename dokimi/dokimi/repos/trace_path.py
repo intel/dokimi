@@ -35,6 +35,7 @@ from dokimi.repos.shell_sed import sed_script_writes, sed_scripts
 from dokimi.repos.shell_split import close_of, split_script
 from dokimi.repos.shell_walk import without_heredocs
 from dokimi.repos.shell_words import PYTHON, literal_shell_script
+from dokimi.text_spans import without_shell_continuations
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
@@ -330,7 +331,7 @@ def command_labels(text: str) -> list[str]:
     A command substitution is labelled as a command of its own, ahead of the command it sits in.
     """
     labels: list[str] = []
-    for part in split_script(without_heredocs(text, exact=True)):
+    for part in split_script(without_shell_continuations(without_heredocs(text, exact=True))):
         outer, bodies = split_substitutions(part.text)
         for body in bodies:
             labels.extend(command_labels(body))
