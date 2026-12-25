@@ -24,6 +24,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .shell_glob import globbed_field
 from .shell_search import Searched, searched_field
 from .shell_split import split_script
 from .shell_walk import _HEREDOC as _HEREDOC  # re-exported: the walker is defined in shell_walk
@@ -78,6 +79,7 @@ def codex_json(raw: str, workdir: str | None, cwd: str = "") -> Transcript:
                                   and all(e["output"] is not None and e["output"] >= 0
                                           for e in out.events if e["kind"] == "turn"))
     drop_failed_searches(out.events)
+    drop_failed_globs(out.events)
     return out
 
 
@@ -142,14 +144,14 @@ def _codex_command_started(out: Transcript, item: dict[str, Any], workdir: str |
                            by_id: dict[str, dict[str, Any]], cwd: str,
                            event_reads: dict[int, _Derived]) -> None:
     script = unwrap_shell(str(item.get("command") or ""))
-    paths, unknown, searched = _counted_reads(out, script, cwd)
-    read_events = [{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in paths]
-    out.events.extend(read_events)
+    walked = _counted_reads(out, script, cwd)
+    read_events = [{"t": None, "kind": "read", "path": relative_path(path, workdir)} for path in walked.reads]
+    before, after = walked.split(read_events)
     event: dict[str, Any] = {"t": None, "kind": "command", "text": script, "rc": None,
-                             **searched_field(searched, workdir)}
-    event_reads[id(event)] = (read_events, unknown)
+                             **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}
+    event_reads[id(event)] = (read_events, walked.unknown)
     by_id[_codex_key(item, script)] = event
-    out.events.append(event)
+    out.events.extend([*before, event, *after])
 
 
 def _codex_item_completed(out: Transcript, item: dict[str, Any], messages: list[str], workdir: str | None,
@@ -209,31 +211,32 @@ def _codex_command_unstarted(out: Transcript, item: dict[str, Any], script: str,
     walked = shell_walked(script, cwd)
     code = item.get("exit_code")
     confirmed = bool(walked.reads) and code == 0 and standalone_command(script)
+    before: list[dict[str, Any]] = []
+    after: list[dict[str, Any]] = []
     if not _failed_read(script, code):
         out.unknown_reads += walked.unknown
-        for path in walked.reads:
-            relative = relative_path(path, workdir)
-            out.events.append({"t": None, "kind": "read", "path": relative})
-            if confirmed:
-                out.completed_read_paths.add(relative)
+        reads: list[dict[str, Any]] = [{"t": None, "kind": "read", "path": relative_path(p, workdir)} for p in walked.reads]
+        if confirmed:
+            out.completed_read_paths.update(read["path"] for read in reads)
+        before, after = walked.split(reads)
     printed = item.get("aggregated_output") != ""  # an empty output: no search of it showed a line
     event = {"t": None, "kind": "command", "text": script, "rc": code,
-             **searched_field(walked.searched if printed else [], workdir)}
+             **searched_field(walked.searched if printed else [], workdir), **globbed_field(walked.globbed, workdir)}
     if item.get("aggregated_output"):
         event["output"], event["output_truncated"] = clip_output(str(item["aggregated_output"]))
-    out.events.append(event)
+    out.events.extend([*before, event, *after])
     out.command_results.append(event)
 
 
 _Derived = tuple[list[dict[str, Any]], int]  # a command's read events, and how many files it named at a directory not known
 
 
-def _counted_reads(out: Transcript, script: str, cwd: str) -> tuple[list[str], int, list[str]]:
-    """:func:`shell_reads`, the files it named at a directory not known, which ``out.unknown_reads`` counts
-    until the command's result says it failed (:func:`_failed_read`), and the files its searches show lines of."""
+def _counted_reads(out: Transcript, script: str, cwd: str) -> Walked:
+    """:func:`shell_walked`, whose ``unknown`` files (named at a directory not known) ``out.unknown_reads`` counts
+    until the command's result says it failed (:func:`_failed_read`)."""
     walked = shell_walked(script, cwd)
     out.unknown_reads += walked.unknown
-    return walked.reads, walked.unknown, walked.searched
+    return walked
 
 
 def drop_failed_searches(events: list[dict[str, Any]]) -> None:
@@ -245,6 +248,29 @@ def drop_failed_searches(events: list[dict[str, Any]]) -> None:
             text, rc = str(event["text"]), event.get("rc")
             if failed_search(text, rc) or (not _walk_script(text, "")[1].cut and _failed_read(text, rc)):
                 del event["searched"]
+
+
+def drop_failed_globs(events: list[dict[str, Any]]) -> None:
+    """A command whose exit says its glob operands showed no file (:func:`failed_glob`) has no ``globbed``."""
+    for event in events:
+        if event.get("globbed") and event.get("kind") == "command" and failed_glob(str(event["text"]), event.get("rc")):
+            del event["globbed"]
+
+
+def failed_glob(script: str, rc: Any) -> bool:
+    """Whether the exit says a command's glob operands showed no file. Exit 1 does not: ``cat x/*`` prints its files and exits 1 on
+    a subfolder, so they stay, as :func:`_failed_read` keeps the reads of several operands. They also stay after a part that is no
+    ``cd`` or activate (the exit may not be the printer's) and on a last part piped on (under ``pipefail``, 141 once ``head``
+    closed the pipe). Claude Code gives no exit code, so its error is ``rc`` 1 here."""
+    if rc in (None, 0, 1) or not _only_setup_before_last(script):
+        return False
+    return not _walk_script(script, "")[1].cut
+
+
+def _only_setup_before_last(script: str) -> bool:
+    """Whether every part before the last is surely a ``cd`` or a virtualenv's activate."""
+    parts = [p for p in (_ungrouped(part.text) for part in split_script(script)) if p]
+    return all(_is_cd(p) or _is_activate(p) for p in parts[:-1])
 
 
 def failed_search(script: str, rc: Any, exit_known: bool = True) -> bool:
@@ -265,10 +291,12 @@ def failed_search(script: str, rc: Any, exit_known: bool = True) -> bool:
     return not earlier and not walk.passthru and any(isinstance(p, Searched) for p in found[walk.last_start:])
 
 
-def _failed_read(script: str, rc: Any) -> bool:
+def _failed_read(script: str, rc: Any, exit_known: bool = True) -> bool:
     """A non-zero exit of a command that is one part naming one file, alone or after ``cd`` parts or a virtualenv's
     activate (``cd sub && cat AGENTS.md``, ``source .venv/bin/activate && cat AGENTS.md``: it or the cat failed): that
-    file was not read, known or not (``cd -; cat missing``: no read, and no ``unknown_reads``).
+    file was not read, known or not (``cd -; cat missing``: no read, and no ``unknown_reads``). A last part that pipes the
+    printer on (``cat AGENTS.md | head``) failed only on ``rc`` 1 with the exit known (``exit_known`` false: Claude Code says
+    only that the call failed): under ``pipefail`` its 141 is ``cat`` stopped by the closed pipe after it showed lines.
 
     Otherwise the exit code does not say which read failed (``cat a missing`` prints ``a`` and
     exits 1), so the reads are kept: also when only one of the files is known (``cd -; cat missing /ws/a``). A part
@@ -277,10 +305,11 @@ def _failed_read(script: str, rc: Any) -> bool:
     (``X="a b" cd sub`` and ``source 'my env/bin/activate'`` are surely a ``cd`` and an activate). A brace group's
     braces are not parts: ``{ cat AGENTS.md; }`` and ``cd sub && { cat AGENTS.md; }`` are one read.
     """
-    parts = [p for p in (_ungrouped(part.text) for part in split_script(script)) if p]
-    if rc in (None, 0) or not all(_is_cd(p) or _is_activate(p) for p in parts[:-1]):
+    if rc in (None, 0) or not _only_setup_before_last(script):
         return False
     walk = _walk_script(script, "")[1]
+    if walk.cut and not (exit_known and rc == 1):
+        return False
     return walk.operands == 1 and not walk.passthru  # the printer's own operands, not the reads kept of them
 
 
@@ -358,6 +387,7 @@ def copilot_json(raw: str, workdir: str | None, cwd: str = "") -> Transcript:
     out.num_turns = run.turns or None
     out.result_seen = bool(run.turns) or run.result
     drop_failed_searches(out.events)  # not in _copilot_result, which only the reads' failure belongs to
+    drop_failed_globs(out.events)
     return out
 
 
@@ -371,9 +401,10 @@ def _copilot_tool(data: dict[str, Any], t: float | None, workdir: str | None, cw
     if name in _COPILOT_SHELL:
         command = str(obj.get("command", ""))
         # only bash is a POSIX script; a PowerShell command is not parsed for the files it reads
-        scripts, _, searched = _counted_reads(out, command, cwd) if name == "bash" else ([], 0, [])
-        reads = [{"t": t, "kind": "read", "path": relative_path(p, workdir)} for p in scripts]
-        return [*reads, {"t": t, "kind": "command", "text": command, "rc": None, **searched_field(searched, workdir)}]
+        walked = _counted_reads(out, command, cwd) if name == "bash" else Walked([], False, 0, [], [])
+        before, after = walked.split([{"t": t, "kind": "read", "path": relative_path(p, workdir)} for p in walked.reads])
+        return [*before, {"t": t, "kind": "command", "text": command, "rc": None,
+                          **searched_field(walked.searched, workdir), **globbed_field(walked.globbed, workdir)}, *after]
     if name in _COPILOT_READ | _COPILOT_EDIT:
         path = str(obj.get("path") or obj.get("file_path") or "")
         if not path:  # a call without a path names no file
@@ -423,7 +454,7 @@ def _copilot_result(out: Transcript, call: _Derived, data: dict[str, Any]) -> No
         if event["rc"] is None and isinstance(data.get("success"), bool):
             event["rc"] = 0 if data["success"] else 1
             event["rc_from"] = "success"
-        failed = _failed_read(str(event["text"]), event["rc"])
+        failed = _failed_read(str(event["text"]), event["rc"], exit_known="rc_from" not in event)
         result = data.get("result") or {}
         output = result.get("content") if isinstance(result, dict) else None
         if isinstance(output, str) and output:
