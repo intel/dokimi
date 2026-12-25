@@ -215,6 +215,21 @@ def test_candidate_with_lower_reward_is_rejected_by_the_reward_floor():
     assert not res["checks"]["reward"]["ok"]
 
 
+def test_reward_interval_can_reject_a_candidate_whose_mean_clears_the_floor():
+    rows = []
+    for task, reward in enumerate((0.8, 1.0, 1.0, 1.0)):
+        rows.append(_run(str(task), "v0", 1.0, ["read", "test"]))
+        rows.append(_run(str(task), "v1", reward, ["test"]))
+    res = gate(rows, "v0", "v1", always=frozenset({"test"}), n_resamples=500)
+    checks = res["checks"]
+    reward = checks["reward"]
+    assert reward["delta"] == pytest.approx(-0.05)
+    assert reward["ci"][0] < reward["floor"] < reward["delta"]
+    assert not reward["ok"]
+    assert all(check["ok"] for name, check in checks.items() if name != "reward")
+    assert not res["accept"]
+
+
 def test_gate_needs_a_task_with_both_arms():
     with pytest.raises(ValueError):
         gate([_run("a", "v0", 1.0, ["test"])], "v0", "v1")
@@ -225,7 +240,7 @@ def test_bootstrap_is_seeded_and_brackets_the_mean():
     first = bootstrap_ci(values, n_resamples=500, seed=0)
     assert first == bootstrap_ci(values, n_resamples=500, seed=0)
     mean, lo, hi = first
-    assert lo <= mean <= hi
+    assert lo < mean < hi
     assert bootstrap_ci([0.3]) == (0.3, 0.3, 0.3)
 
 
