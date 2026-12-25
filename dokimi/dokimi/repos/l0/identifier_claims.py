@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
 
-from . import braces
+from . import braces, declined
 from .identifiers import is_identifier
 
 if TYPE_CHECKING:
@@ -149,4 +149,5 @@ def check_suffix_pair(scan: Scan, is_dir: Callable[[str], bool], bases: list[str
         return False
     for name in names:
         check_identifier(scan, file, line, name, ctx)
+    declined.suffix_pair(scan, file, line, span, ctx, bases)
     return True

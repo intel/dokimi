@@ -1,13 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The baseline's claims the head report no longer has: those of a guidance file the head does not scan (#2224).
+"""The baseline's claims the head report no longer has: those of a guidance file the head does not scan (#2224),
+and those the scan gives only while their file exists (#2201).
 It imports nothing of :mod:`.config`, which passes in what it needs, so the two form no cycle."""
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 Key = tuple[str, str, str]
@@ -37,3 +38,86 @@ def _paths(files: Any) -> list[str] | None:
         return None
     paths = [f.get("path") if isinstance(f, dict) else f for f in files]
     return list(dict.fromkeys(p for p in paths if isinstance(p, str)))
+
+
+def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Counter, declined: list[dict[str, Any]],
+                     key: Callable[[dict[str, Any]], Key], meant: Callable[[dict[str, Any]], str | None], gone: Callable[[str], bool],
+                     ignored: Callable[[dict[str, Any], dict[str, Any], str, str], bool],
+                     count: Callable[[dict[str, Any], dict[str, Any], str], None]) -> None:
+    """Put back in the report, as ``fail_regressed``, each claim the head's scan ``declined`` (:mod:`.declined`) that resolved at the baseline to a file the tree no longer holds.
+
+    A declined claim is matched to the baseline's by its place among all the mentions of its key, claims and declined ones. It is
+    known when the baseline holds it as ``fail_regressed`` (``left`` gives that failure up), else new, and ``unresolved_ignored`` when an
+    ``[[ignore]]`` entry matches it (``ignored``). One that a ``.gitignore`` rule, a build rule or a declared dependency
+    explains, or that a check of the head resolves, does not come back. ``meant`` is the file a baseline claim keeps, ``gone`` whether
+    the tree lacks a path, ``count`` moves a claim to ``fail`` in the counts."""
+    if not declined:
+        return
+    claims = []
+    for claim, old in _paired(_in_order(payload["claims"], declined), baseline, key):
+        if "before" not in claim:
+            claims.append(claim)
+            continue
+        reached = _lost(claim, old, meant(old), gone) if old else None
+        if reached is None:
+            continue
+        back = {name: value for name, value in claim.items() if name != "before"}
+        back["status"] = "unresolved"
+        claims.append(back)
+        _enter(payload, back)
+        if ignored(payload, back, reached or back["claim"], "nothing"):
+            continue
+        known = old["status"] == "fail_regressed" and left[key(back)] > 0
+        left[key(back)] -= known
+        was = f"resolved at the baseline to {reached}, which the tree no longer holds" if reached else "resolves nowhere, as at the baseline, where it had stopped resolving"
+        count(payload, back, "unresolved")
+        back.update(status="fail_regressed", baselined=known, why=f"{was}; {back['why']}")
+        if match := meant(old):
+            back["match"] = match
+    payload["claims"] = claims
+
+
+def _paired(claims: list[dict[str, Any]], baseline: dict[str, Any], key: Callable[[dict[str, Any]], Key]) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each claim with the baseline's of the same key and place among those of the key, empty when it has none."""
+    olds: dict[Key, list[dict[str, Any]]] = {}
+    for c in baseline.get("claims") or []:
+        olds.setdefault(key(c), []).append(c)
+    seen: Counter = Counter()
+    for claim in claims:
+        k = key(claim)
+        seen[k] += 1
+        yield claim, next(iter(olds.get(k, [])[seen[k] - 1:]), {})
+
+
+def _lost(note: dict[str, Any], old: dict[str, Any], meant: str | None, gone: Callable[[str], bool]) -> str | None:
+    """The file the baseline's claim ``old`` reached, when it is gone and nothing explains the miss of ``note``: its ``match``, also of a name with one match, which no longer resolves; else ``None``.
+
+    Empty for a ``fail_regressed`` claim that kept no file (a name that had one match), which is still nowhere."""
+    status = str(old.get("status", ""))
+    if note["status"].startswith("ok") or note.get("gitignore") or note.get("generated") or note.get("dependency"):
+        return None
+    if status == "fail_regressed" and not meant:
+        return ""
+    reached = str(old.get("match") or meant or "")
+    return reached if (status.startswith("ok") or status == "fail_regressed") and reached and gone(reached) else None
+
+
+def _in_order(claims: list[dict[str, Any]], declined: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The report's claims and the declined ones, in the order the scan sorts claims (file, line, source) and, on one line, made them."""
+    nth: Counter = Counter()
+    rows = []
+    for c in claims:
+        place = str(c.get("file")), c.get("line") or 0, str(c.get("source"))
+        rows.append(((*place, nth[place], 1), c))
+        nth[place] += 1
+    rows += [((n["file"], n["line"], n["source"], n["before"], 0), n) for n in declined]
+    return [c for _, c in sorted(rows, key=lambda row: row[0])]
+
+
+def _enter(payload: dict[str, Any], claim: dict[str, Any]) -> None:
+    """Count ``claim``, ``unresolved``, in the counts of the report and of its groups, a group with no claim yet in its sorted place."""
+    for name, group in (("by_kind", claim["kind"]), ("by_file", claim["file"])):
+        payload[name] = dict(sorted({group: {"ok": 0, "unresolved": 0, "fail": 0, "total": 0}, **payload[name]}.items()))
+    for table in (payload["counts"], payload["by_source"][claim["source"]], payload["by_kind"][claim["kind"]], payload["by_file"][claim["file"]]):
+        table["unresolved"] += 1
+        table["total"] += 1

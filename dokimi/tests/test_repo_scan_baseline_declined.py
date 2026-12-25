@@ -1,0 +1,272 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#2201: with ``--baseline``, a claim the scan gives only while its file exists fails once the file is gone and the guidance still holds the claim.
+
+Contract: repo-evaluation-contract.md section 8, "Some claims exist only while their file does" (after the ``--baseline FILE`` paragraph).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from dokimi.cli import build_parser
+
+RUN = "Run `python -m tool`.\n"
+SETTINGS = ".github/dokimi/scan.toml"
+PYPROJECT = '[project]\nname = "x"\ndependencies = ["tool>=1"]\n'
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def _delete(root: Path, *paths: str) -> None:
+    for rel in paths:
+        path = root / rel
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
+def _scan(capsys, root: Path, *argv: str) -> tuple[int, dict]:
+    args = build_parser().parse_args(["repo", "scan", str(root), *argv, "--json"])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+def _tree(tmp_path: Path, guidance: str, *files: str) -> Path:
+    return _write(tmp_path / "r", {"AGENTS.md": guidance, "keep.txt": "", **dict.fromkeys(files, "")})
+
+
+def _gate(capsys, root: Path, base: Path, *argv: str) -> tuple[int, dict]:
+    return _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base), *argv)
+
+
+def _base(capsys, root: Path, *argv: str) -> Path:
+    base = root.parent / "base.json"
+    _scan(capsys, root, "--out", str(base), *argv)
+    return base
+
+
+def _counts(data: dict) -> tuple[int, int, int]:
+    return data["baseline"]["new"], data["baseline"]["known"], data["baseline"]["fixed"]
+
+
+def _places(data: dict) -> list[tuple[int, str, str]]:
+    return [(c["line"], c["claim"], c["status"]) for c in data["claims"]]
+
+
+def test_deleting_the_module_python_dash_m_runs_is_a_new_failure_at_the_heads_line(tmp_path, capsys):
+    root = _tree(tmp_path, RUN, "tool.py")
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    _write(root, {"AGENTS.md": "# Title\n\n" + RUN})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    claim = data["claims"][0]
+    assert (claim["line"], claim["kind"], claim["status"], claim["match"], claim["baselined"], claim["source"]) == (3, "script_path", "fail_regressed", "tool.py", False, "framework")
+    assert claim["why"] == "resolved at the baseline to tool.py, which the tree no longer holds; no import root holds tool now"
+    assert (data["baseline"]["n_gone"], data["baseline"]["changed_by"]) == (0, {"ok -> fail_regressed": 1})
+    assert "before" not in claim
+
+
+def test_deleting_a_package_fails_a_fenced_command_that_gained_an_argument(tmp_path, capsys):
+    root = _tree(tmp_path, "```bash\npython -m tool\n```\n", "tool/__init__.py", "tool/__main__.py")
+    base = _base(capsys, root)
+    _delete(root, "tool")
+    _write(root, {"AGENTS.md": "```bash\npython -m tool --verbose\n```\n"})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0) and data["claims"][0]["match"] == "tool/__main__.py"
+
+
+def test_the_claim_is_in_every_count_and_in_the_order_of_the_scan(tmp_path, capsys):
+    root = _tree(tmp_path, "See `keep.txt`.\n\nRun `keep.txt`, `python -m tool`, then `./keep.txt`.\n\nSee `keep.txt`.\n", "tool.py", "sub/other.py")
+    _write(root, {"sub/AGENTS.md": "Read `other.py`.\n"})
+    base = _base(capsys, root)
+    before = json.loads(base.read_text(encoding="utf-8"))
+    _delete(root, "tool.py")
+    data = _gate(capsys, root, base)[1]
+    assert [(c["file"], c["line"], c["claim"]) for c in data["claims"]] == [(c["file"], c["line"], c["claim"]) for c in before["claims"]]
+    one = {"ok": 0, "unresolved": 0, "fail": 1, "total": 1}
+    assert data["by_kind"]["script_path"] == one
+    assert data["counts"] == {"ok": 5, "unresolved": 0, "fail": 1, "total": 6} == data["by_source"]["framework"]
+    assert data["by_file"]["AGENTS.md"] == {"ok": 4, "unresolved": 0, "fail": 1, "total": 5}
+
+
+def test_a_group_with_no_claim_left_is_counted_in_its_sorted_place(tmp_path, capsys):
+    root = _write(_tree(tmp_path, RUN, "tool.py"), {"sub/AGENTS.md": "Read `sub/x.py`.\n", "sub/x.py": ""})
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    data = _gate(capsys, root, base)[1]
+    assert list(data["by_file"].items()) == [("AGENTS.md", {"ok": 0, "unresolved": 0, "fail": 1, "total": 1}), ("sub/AGENTS.md", {"ok": 1, "unresolved": 0, "fail": 0, "total": 1})]
+
+
+def _second(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """A tree whose ``tool.py`` is gone, and the report that failed on it, for the next baseline."""
+    root = _tree(tmp_path, RUN, "tool.py")
+    base, second = _base(capsys, root), tmp_path / "second.json"
+    _delete(root, "tool.py")
+    assert _gate(capsys, root, base, "--out", str(second))[0] == 1
+    return root, second
+
+
+def test_the_report_with_it_as_the_next_baseline_holds_it_known(tmp_path, capsys):
+    root, second = _second(tmp_path, capsys)
+    code, data = _gate(capsys, root, second)
+    assert code == 0 and _counts(data) == (0, 1, 0)
+    assert (data["claims"][0]["status"], data["claims"][0]["baselined"], data["claims"][0]["match"]) == ("fail_regressed", True, "tool.py")
+
+
+def test_the_file_back_is_ok_and_one_fixed(tmp_path, capsys):
+    root, second = _second(tmp_path, capsys)
+    _write(root, {"tool.py": ""})
+    code, data = _gate(capsys, root, second)
+    assert code == 0 and _counts(data) == (0, 0, 1) and _places(data) == [(1, "tool", "ok")]
+
+
+def test_the_command_dropped_from_the_guidance_is_gone_and_fixed(tmp_path, capsys):
+    root, second = _second(tmp_path, capsys)
+    _write(root, {"AGENTS.md": "The `tool` script was removed.\n"})
+    code, data = _gate(capsys, root, second)
+    assert code == 0 and _counts(data) == (0, 0, 1) and data["baseline"]["n_gone"] == 1 and not data["claims"]
+
+
+def test_an_ignore_entry_that_matches_it_makes_it_ignored_and_counts_the_hit(tmp_path, capsys):
+    root = _write(_tree(tmp_path, RUN, "tool.py"), {SETTINGS: '[[ignore]]\npattern = "tool"\nreason = "external"\n'})
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and _places(data) == [(1, "tool", "unresolved_ignored")]
+    assert data["counts"] == {"ok": 0, "unresolved": 1, "fail": 0, "total": 1, "ignored": 1}
+    assert data["scan_config"]["ignore"][0]["hits"] == 1
+    assert data["claims"][0]["why"] == (f"ignored by {SETTINGS} (`tool`: external); was: resolved at the baseline to tool.py, which the tree no longer holds; "
+                                        "resolves now to nothing; no import root holds tool now")
+
+
+@pytest.mark.parametrize(("module", "added"), [
+    ("tool", {"pyproject.toml": PYPROJECT}), ("tool", {".gitignore": "/tool.py\n"}), ("tool", {"tool.py.in": ""}), ("timeit", {}),
+], ids=["declared-dependency", "gitignore", "build-rule", "standard-library"])
+def test_a_module_something_else_provides_stays_gone(tmp_path, capsys, module, added):
+    root = _tree(tmp_path, f"Run `python -m {module}`.\n", f"{module}.py")
+    base = _base(capsys, root)
+    _delete(root, f"{module}.py")
+    _write(root, added)
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["baseline"]["n_gone"] == 1
+
+
+def test_a_module_that_moved_to_another_import_root_is_judged_as_before(tmp_path, capsys):
+    root = _tree(tmp_path, RUN, "tool.py")
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    _write(root, {"src/tool.py": ""})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0) and "resolves now to src/tool.py" in data["claims"][0]["why"]
+
+
+def test_a_command_moved_after_a_cd_the_scan_cannot_follow_does_not_fail_while_the_file_is_held(tmp_path, capsys):
+    root = _tree(tmp_path, "```bash\npython -m tool\n```\n", "tool.py")
+    base = _base(capsys, root)
+    _write(root, {"AGENTS.md": "```bash\ncd $BUILD\npython -m tool\n```\n"})
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and data["claims"] == [] and data["baseline"]["n_gone"] == 1
+
+
+@pytest.mark.parametrize("deleted", ["tool.py", "sub/tool.py"])
+def test_two_mentions_pair_by_place_and_only_the_one_whose_file_is_gone_fails(tmp_path, capsys, deleted):
+    root = _tree(tmp_path, "```bash\npython -m tool\ncd sub\npython -m tool\n```\n", "tool.py", "sub/tool.py", "sub/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, deleted)
+    code, data = _gate(capsys, root, base)
+    first = deleted == "tool.py"
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    assert _places(data) == [(2, "tool", "fail_regressed" if first else "ok"), (4, "tool", "ok" if first else "fail_regressed")]
+
+
+def test_two_mentions_on_one_line_keep_the_order_of_the_scan(tmp_path, capsys):
+    root = _tree(tmp_path, "```bash\n(cd sub && python -m tool) && python -m tool\n```\n", "tool.py", "sub/tool.py", "sub/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    data = _gate(capsys, root, base)[1]
+    assert [(c["status"], c["match"]) for c in data["claims"]] == [("ok", "sub/tool.py"), ("fail_regressed", "tool.py")]
+
+
+def test_a_word_of_a_command_whose_adapter_is_off_keeps_its_place_on_the_line(tmp_path, capsys):
+    root = _tree(tmp_path, "Run `pytest --pyargs nopkg mypkg`, then see `keep.txt`.\n", "mypkg/__init__.py", "conftest.py")
+    base = _base(capsys, root)
+    _delete(root, "mypkg", "conftest.py")
+    assert _places(_gate(capsys, root, base)[1]) == [(1, "mypkg", "fail_regressed"), (1, "keep.txt", "ok")]
+
+
+def test_a_new_mention_beyond_those_of_the_baseline_does_not_fail(tmp_path, capsys):
+    root = _tree(tmp_path, RUN, "tool.py")
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    _write(root, {"AGENTS.md": RUN + "\n" + RUN})
+    assert _counts(_gate(capsys, root, base)[1]) == (1, 0, 0)
+
+
+def test_a_claim_the_repositorys_own_output_replaces_does_not_come_back(tmp_path, capsys):
+    root, static = _tree(tmp_path, RUN, "tool.py"), tmp_path / "static.json"
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    own = {"file": "AGENTS.md", "line": 1, "kind": "module", "claim": "tool", "status": "ok", "why": "installed by the image"}
+    static.write_text(json.dumps({"schema": "repo_static.v1", "claims": [own]}), encoding="utf-8")
+    code, data = _gate(capsys, root, base, "--static", str(static))
+    assert code == 0 and [(c["source"], c["status"]) for c in data["claims"]] == [("repository", "ok")]
+
+
+SITES = {
+    "action-span": ("See `data/set@v2`.\n", ("data/set@v2", "data/keep.txt"), "data/set@v2"),
+    "action-script": ("```bash\nbash data/set@v2\n```\n", ("data/set@v2", "data/keep.txt"), "data/set@v2"),
+    "action-requirements": ("Run `pip install -r data/set@v2`.\n", ("data/set@v2", "data/keep.txt"), "data/set@v2"),
+    "action-pytest": ("Run `pytest data/set@v2`.\n", ("data/set@v2", "conftest.py"), "data/set@v2"),
+    "suffix-pair": ("See `lib32/64`.\n", ("lib32/64",), "lib32"),
+    "last-test-file": ("Run `pytest tests/test_x.py`.\n", ("tests/test_x.py", "tests/data.txt"), "tests/test_x.py"),
+    "last-test-file-by-name": ("Run `python -m pytest test_x.py`.\n", ("tests/test_x.py", "tests/data.txt"), "tests/test_x.py"),
+    "root-cmakelists": ("Run `cmake -S . -B build`.\n", ("CMakeLists.txt",), "CMakeLists.txt"),
+    "pyargs-directory": ("Run `pytest --pyargs mypkg`.\n", ("mypkg/__init__.py", "conftest.py"), "mypkg"),
+}
+
+
+@pytest.mark.parametrize("site", list(SITES))
+def test_every_other_claim_the_scan_gives_only_while_its_file_exists_fails_and_is_known_next(tmp_path, capsys, site):
+    guidance, files, deleted = SITES[site]
+    root, second = _tree(tmp_path, guidance, *files), tmp_path / "second.json"
+    base = _base(capsys, root)
+    _delete(root, deleted)
+    code, data = _gate(capsys, root, base, "--out", str(second))
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    code, data = _gate(capsys, root, second)
+    assert code == 0 and _counts(data) == (0, 1, 0)
+
+
+def test_an_adapter_the_manifest_leaves_out_brings_no_claim_back(tmp_path, capsys):
+    root = _tree(tmp_path, "Run `pytest tests/test_x.py`.\n", "tests/test_x.py", "Makefile")
+    base = _base(capsys, root)
+    _delete(root, "tests")
+    manifest = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance: {instructions: all}\nbuild_systems: [make]\n"
+    _write(root, {"repo.yaml": manifest})
+    code, data = _gate(capsys, root, base, "--manifest", "repo.yaml")
+    assert code == 0 and data["claims"] == [] and data["baseline"]["n_gone"] == 1
+
+
+def test_words_the_scan_reads_as_no_path_and_installed_modules_give_nothing_with_a_baseline(tmp_path, capsys):
+    root = _tree(tmp_path, "Run `pytest ~/a@b/c`, `python -m pip list`, `python -m venv x`, `python -m http.server` and use `actions/checkout@v4`.\n", "conftest.py")
+    alone = _scan(capsys, root)[1]
+    code, data = _gate(capsys, root, _base(capsys, root))
+    assert code == 0 and alone["claims"] == data["claims"] == [] and data["baseline"]["n_gone"] == 0

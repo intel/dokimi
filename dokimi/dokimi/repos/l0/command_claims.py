@@ -12,7 +12,7 @@ import posixpath
 import re
 from typing import TYPE_CHECKING
 
-from . import braces
+from . import braces, declined
 
 if TYPE_CHECKING:  # mutation-ok[negate-condition]: the import is read by type checkers only, `from __future__ import annotations` keeps the names unevaluated
     from .core import Scan
@@ -79,6 +79,8 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
             r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and (listed or not directory and (may_be_output or r[1].endswith("outside the repository"))) else r[0]
         scan.add(file, line, kind, word, status, r[1], text, match=matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
+    else:
+        declined.action(scan, file, line, kind, word, text)
 
 
 def _is_input(word: str) -> bool:
@@ -258,7 +260,7 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str, bases: l
     reads from the root, as ``core.ancestors`` has it). As Python picks, a package
     (``__init__.py``) comes before a module of its name at each level, and only a package's ``__main__.py`` is run. A top-level
     directory with no ``__init__.py`` is a namespace package, read only when no root holds a regular package or module of its name.
-    Only a package or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``,
+    Only a package or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim, only a note a baseline reads (:func:`.declined.module`); a missing module or ``__main__.py`` is ``fail``,
     but ``unresolved`` in such a directory (``python -m alembic`` beside ``alembic/env.py``), since an installed package of the name is run before it."""
     if (cd := scan.cd_dirs) is not None:
         bases = cd  # `python -m` imports from the directory it runs in
@@ -270,6 +272,7 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str, bases: l
     if namespace:  # a namespace package (a directory with no `__init__.py`) comes after a regular package or module at any root
         home = next((r for r in roots if scan.exists(posixpath.join(r, top)) and not scan.is_file(posixpath.join(r, top))), None)
     if home is None:
+        declined.module(scan, file, line, name, text, roots)
         return
     miss = "unresolved" if namespace else "fail"  # an installed package of the name comes before that directory, so what it lacks may be there
     def package(pkg: str) -> bool:

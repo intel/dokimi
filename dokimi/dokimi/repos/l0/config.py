@@ -45,7 +45,7 @@ from .config_settings import CONFIG_PATH, Ignore, ScanConfig
 from .config_settings import CONFIG_PATHS, STRAY_CONFIG_DIRS, STRAY_CONFIG_NAMES, STRAY_CONFIG_PATHS, Unscanned, load_config, parse_config  # noqa: F401 - re-exported: importers read the settings from here
 from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
-from .lost_claims import scanned_less
+from .lost_claims import restore_declined, scanned_less
 from .settings_drift import settings_drift
 
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
@@ -569,15 +569,17 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
                    files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
-                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> dict[str, Any]:
+                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None,
+                   declined: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
     and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
-    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict, and :func:`.lost_claims.scanned_less` the files they scanned; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
-    files = None if files is None else set(files)  # read more than once
+    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict, and :func:`.lost_claims.scanned_less` the files they scanned; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`).
+    A claim the scan ``declined`` (:mod:`.declined`) whose file at the baseline is gone comes back as ``fail_regressed`` (#2201)."""
+    files, held_dirs = None if files is None else set(files), set(held_dirs)  # each is read more than once
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -585,6 +587,10 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         claim["baselined"] = left[_key(claim)] > 0
         if claim["baselined"]:
             left[_key(claim)] -= 1
+    if files is not None:  # first: the claims that come back take their places among those of their key
+        dirs = {str(p) for f in files for p in PurePosixPath(f).parents} | held_dirs
+        tree = files
+        restore_declined(payload, baseline, left, list(declined), _key, _meant, lambda m: not _held(m, tree, dirs, is_link), _ignore_regression, _count_as_fail)
     _keep_target(payload, baseline)
     _regress(payload, baseline, left, fragment)
     if files is not None:

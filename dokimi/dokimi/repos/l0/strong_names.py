@@ -14,7 +14,7 @@ import re
 from collections.abc import Container
 from typing import TYPE_CHECKING
 
-from . import braces
+from . import braces, declined
 from .config_paths import config_fail
 
 if TYPE_CHECKING:
@@ -42,3 +42,5 @@ def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str
         # mutation-ok[drop-clause]: config_fail returns r itself when it makes no fail, so `or r` only types the result as not None
         r = config_fail(span, r, scan.exists) or r
         scan.add(file, line, "path", span, r[0], r[1], ctx, match=scan.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative
+    else:
+        declined.action(scan, file, line, "path", span, ctx)

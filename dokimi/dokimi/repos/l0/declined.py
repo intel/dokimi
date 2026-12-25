@@ -1,0 +1,98 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The claims a scan declined: text it read as a command or a path and gave no claim for, since the file is not in the tree (#2201).
+
+``python -m tool`` is a claim only while the tree holds ``tool``, as an installed module needs none. A scan given a
+baseline notes what it declined, so :func:`.lost_claims.restore_declined` can tell a file deleted under guidance that
+still names it from guidance that dropped the claim. The notes are no part of the report, and a scan with no baseline keeps none."""
+
+from __future__ import annotations
+
+import posixpath
+import sys
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from .dependencies import noted
+
+if TYPE_CHECKING:  # mutation-ok[negate-condition]: the import is read by type checkers only, `from __future__ import annotations` keeps the names unevaluated
+    from .core import Scan
+
+KEY = "declined"  # in the scan's cache: each note as (the claims made before it, the claim), absent when none are kept
+DETECTED = "adapters_detected"
+
+
+def keep_notes(scan: Scan, wanted: list[dict[str, Any]] | None, detected: bool) -> None:
+    """Have ``scan`` note the claims it declines when the caller of the scan gave a list for them (``wanted``)."""
+    if wanted is not None:
+        scan.cached(KEY, list)
+        scan.cached(DETECTED, lambda: detected)
+        scan.bases = []  # `resolve_path` sets it only for a word it tries at a base, and :func:`action` reads it after any
+
+
+def hand_over(scan: Scan, wanted: list[dict[str, Any]] | None, superseded: Callable[[dict[str, Any]], bool]) -> None:
+    """Add to ``wanted`` each note as a claim of the report has it, with ``before``: how many of the scan's claims on its line come first.
+
+    A note the repository's own claims replace (``superseded``, as for the scan's claims) is left out."""
+    if wanted is None:
+        return
+    for made, claim in scan.cached(KEY):
+        note = claim.to_dict()
+        if not superseded(note):
+            line = [c.to_dict() for c in scan.claims[:made] if (c.file, c.line) == (claim.file, claim.line)]
+            wanted.append({**note, "source": "framework", "before": sum(not superseded(c) for c in line)})
+
+
+def _divert(scan: Scan, check: Callable[[], None]) -> None:
+    """Run ``check`` and keep the claims it makes as notes, not as claims of the scan; a note it leaves itself takes the same place."""
+    notes, made = scan.cached(KEY), len(scan.claims)
+    before = len(notes)
+    check()
+    notes[before:] = [(made, c) for c in [*(c for _, c in notes[before:]), *scan.claims[made:]]]
+    del scan.claims[made:]
+
+
+def _decline(scan: Scan, claim: tuple[str, int, str, str], paths: list[str], target: str, why: str, text: str) -> None:
+    """Note ``claim`` (file, line, kind, text), whose file would be one of ``paths``, with the ``.gitignore`` rule, build rule or declared dependency that explains the miss of ``target``."""
+    if scan.cached(KEY) is None:
+        return
+    status, why = noted(scan, target, paths, why, scan._missing(paths, target.endswith("/"), why, "unresolved"))
+    _divert(scan, lambda: scan.add(*claim, status, why, text))
+
+
+def module(scan: Scan, file: str, line: int, name: str, text: str, roots: list[str]) -> None:
+    """``python -m name`` whose first part no import root of ``roots`` holds. A module of the standard library runs without a file of the tree, so it is not noted."""
+    top, rel = name.split(".")[0], name.replace(".", "/")
+    if top not in sys.stdlib_module_names:
+        paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__main__.py")]
+        _decline(scan, (file, line, "script_path", name), paths, rel, f"no import root holds {top} now", text)
+
+
+def action(scan: Scan, file: str, line: int, kind: str, word: str, text: str) -> None:
+    """A path ``resolve_path`` reads as no path: ``owner/name@ref`` is a GitHub Action unless a file has that name."""
+    name = word.strip().rstrip(".,:;")
+    if scan.cached(KEY) is not None and "/" in name.partition("@")[0] and "@" in name:
+        paths = [posixpath.normpath(posixpath.join(b, name)) for b in scan.bases]
+        _decline(scan, (file, line, kind, word), paths, name, "it reads as a GitHub Action now", text)
+
+
+def suffix_pair(scan: Scan, file: str, line: int, span: str, text: str, bases: list[str]) -> None:
+    """``lib32/64``, read as the names ``lib32`` and ``lib64`` when no directory ``lib32`` is at one of ``bases``."""
+    paths = [posixpath.normpath(posixpath.join(b, span)) for b in bases]
+    _decline(scan, (file, line, "path", span), paths, span, "it reads as two names now", text)
+
+
+def pytest_word(scan: Scan, file: str, line: int, path: str, verdict: tuple[str, str] | None, module_name: bool, text: str) -> None:
+    """A pytest argument that gives no ``pytest_path`` claim: an Action's shape, or a name of ``--pyargs`` (``module_name``) no path resolves, which is a ``pytest_module`` claim then."""
+    if verdict is None:
+        action(scan, file, line, "pytest_path", path, text)
+    elif module_name and not verdict[0].startswith("ok"):
+        paths = [posixpath.normpath(posixpath.join(b, path)) for b in scan.bases]
+        _decline(scan, (file, line, "pytest_path", path), paths, path, "pytest reads it as a module name now", text)
+
+
+def by_adapter(scan: Scan, check: Callable[[], None]) -> None:
+    """Note what ``check``, the check of an adapter that is off, would claim: a detected adapter is off since its last file left the tree. One the manifest's ``build_systems`` leaves out is not asked."""
+    if scan.cached(DETECTED):
+        _divert(scan, check)
