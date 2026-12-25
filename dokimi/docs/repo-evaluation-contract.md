@@ -2679,6 +2679,8 @@ the repository cannot fix:
   adds. Not implemented yet: the pre-commit↔CI
 file-set parity check.
 
+  A guidance file the baseline scanned (its `files` lists it, an entry being a path or an object with `path`), the head does not and the head's tree still holds (an `also_scan` entry removed, `instructions: all` replaced by `globs`, a glob narrowed, an `@` import dropped) takes its claims out of the report, though nothing in it was fixed (#2224). The `baseline` block counts the baseline failures of such a file that the head has no claim for in `no_longer_scanned`, not in the `fixed` described above, so `fixed`, `demoted` and `no_longer_scanned` add up to the baseline failures not failed now. One warning names every such file, also one with no failure: `the scan covers less than at the baseline: docs/dev.md; a baseline failure there counts as no longer scanned, not fixed`. It is no reason for `incomplete`, and `known`, `new` and the gate do not change. The failures of a guidance file deleted from the tree stay `fixed`, and a baseline with no list of `files` compares nothing and adds no key. The text line and the `baseline` of `report summary` add `, 1 no longer scanned` after `demoted` when the count is above 0.
+
 Measured on oneDAL and scikit-learn-intelex, claim by claim against their own
 checkers: see the pull request that added the scan (#68).
 

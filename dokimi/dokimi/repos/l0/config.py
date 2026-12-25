@@ -26,7 +26,8 @@ A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). Wit
 fails only on a ``fail`` claim the baseline does not hold: drift a change introduced, not the
 state the repository started from. A claim the baseline resolved (``ok``, ``ok_basename``, ...) and that is
 ``unresolved`` now, a path under a renamed directory or a bare name whose file is gone, is such a claim too:
-``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108).
+``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108),
+and one in a guidance file the head no longer scans is ``no_longer_scanned`` (#2224).
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ from .config_settings import CONFIG_PATH, Ignore, ScanConfig
 from .config_settings import CONFIG_PATHS, STRAY_CONFIG_DIRS, STRAY_CONFIG_NAMES, STRAY_CONFIG_PATHS, Unscanned, load_config, parse_config  # noqa: F401 - re-exported: importers read the settings from here
 from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
+from .lost_claims import scanned_less
 from .settings_drift import settings_drift
 
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
@@ -574,7 +576,8 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
     and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
-    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
+    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict, and :func:`.lost_claims.scanned_less` the files they scanned; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
+    files = None if files is None else set(files)  # read more than once
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -590,7 +593,9 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
              **settings_drift(payload, baseline, left, _key, Ignore, _settler, SETTINGS),
+             **scanned_less(payload, baseline, left, _key, files),
              **claim_drift(payload["claims"], baseline.get("claims") or [])}
+    block["fixed"] -= block.get("no_longer_scanned", 0)
     payload["baseline"] = block
     return block
 
