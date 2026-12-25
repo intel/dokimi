@@ -1,6 +1,6 @@
 ---
 name: hermes-memory-review
-description: Use an owner's correction or changed Hermes notes to draft a reviewable edit to profile or wiki memory. Preview the cost, protect named pages, and skip the model call when there is no new evidence.
+description: Draft Hermes memory edits from corrections or changed notes.
 platforms: [linux, macos]
 metadata:
   hermes:

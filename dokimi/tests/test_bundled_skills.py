@@ -70,6 +70,8 @@ def test_bundled_skill_description_fits_the_listing(skill_dir):
     meta, _ = parse_frontmatter((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
     description = str(meta.get("description", "")).strip()
     assert 40 <= len(description) <= LISTING_TEXT_CAP, description
+    if skill_dir.name in {"hermes-memory-review", "dokimi-hermes-dream"}:
+        assert len(description) <= 60  # Hermes default SKILL_PROMPT_DESC_LIMIT
 
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
