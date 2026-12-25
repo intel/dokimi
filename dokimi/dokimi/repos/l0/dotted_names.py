@@ -10,7 +10,7 @@ import itertools
 import posixpath
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 from . import braces
@@ -33,12 +33,16 @@ def head_base(is_file: Callable[[str], bool], file: str, first: str) -> str | No
     """Where the first segment of a dotted name in ``file`` is read: ``""`` at the root (``<first>/__init__.py`` or ``<first>.py``), else ``None`` or the nearest directory of ``file`` or above it that is inside a package (``<base>/__init__.py``) and holds ``first`` as a subpackage or a module (#2088)."""
     if is_file(f"{first}/__init__.py") or is_file(f"{first}.py"):
         return ""
+    return next((b for b in _package_dirs(is_file, file) if is_file(f"{b}/{first}/__init__.py") or any(is_file(f"{b}/{first}{e}") for e in MODULE_SUFFIXES)), None)
+
+
+def _package_dirs(is_file: Callable[[str], bool], file: str) -> Iterator[str]:
+    """The directory of ``file`` and each one above it, nearest first, that is inside a package (``<dir>/__init__.py``); the root is none."""
     base = posixpath.dirname(file)
     while base:
-        if is_file(f"{base}/__init__.py") and (is_file(f"{base}/{first}/__init__.py") or any(is_file(f"{base}/{first}{e}") for e in MODULE_SUFFIXES)):
-            return base
+        if is_file(f"{base}/__init__.py"):
+            yield base
         base = posixpath.dirname(base)
-    return None
 
 
 def _walk(scan: Scan, base: str, segs: list[str]) -> tuple[int, str, str | None]:
@@ -107,7 +111,7 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
         known = _declared(scan)
         dep = known.get(normalize(first))
         if not dep:
-            return _typo(scan, first, segs[1:], known)
+            return _typo(scan, file, first, segs[1:], known)
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
         return "unresolved", why
@@ -199,27 +203,35 @@ def _one_edit(a: str, b: str) -> bool:
     return short[i:] == long[i + 1:]
 
 
-def _typo(scan: Scan, first: str, rest: list[str], known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
-    """``fail`` for a first segment one edit from a package or module at the root or from a declared dependency (#2094), when ``rest`` bears the near name out; ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other.
+def _typo(scan: Scan, file: str, first: str, rest: list[str], known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
+    """``fail`` for a first segment one edit from a package or module at the root, from one in a package directory ``file`` is in (:func:`_package_dirs`, #2134) or from a declared dependency (#2094), when ``rest`` bears the near name out; ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other.
 
     A later segment bears a package or module out when it is a module of the package or a word of its files, and a dependency
     when a non-doc file spells ``<dependency>.<segment>``; otherwise the span is prose (``api.example`` next to ``app.py``).
     """
     if len(first) <= 2 or first in sys.stdlib_module_names or first in scan.corpus().every:
         return None
-    heads = scan.cached("root_heads", lambda: sorted({posixpath.dirname(f) for f in scan.files if f.count("/") == 1 and f.endswith("/__init__.py")}  # mutation-ok[drop-clause]: a directory with no `__init__.py` has no file for `_bears_out` to read, so it would claim nothing
-                                                     | {f[:-3] for f in scan.files if "/" not in f and f.endswith(".py")}))
-    near = next((f"`{h}`" for h in heads if _one_edit(first, h) and _bears_out(scan, h, rest)), None) or next(
+    near = next((f"`{h}` in {base}/" if base else f"`{h}`" for base in ("", *_package_dirs(scan.is_file, file)) for h in _names_in(scan, base)
+                 if _one_edit(first, h) and _bears_out(scan, posixpath.join(base, h), rest)), None) or next(
         (f"the declared dependency {d['name']}" for k, d in known.items() if _one_edit(normalize(first), k) and _spelled(scan, f"{k}.{rest[0]}")), None)
     if near is None:
         return None
     return "fail", f"`{first}` is no package or module of this tree and not found in tracked non-doc files; did you mean {near}?"
 
 
+def _names_in(scan: Scan, base: str) -> list[str]:
+    """The packages and modules directly in the directory ``base`` that :func:`head_base` reads there: a module at the root is a ``.py``; read once per scan."""
+    def index() -> list[str]:
+        inside = [f.removeprefix(f"{base}/") for f in scan.files if not base or f.startswith(f"{base}/")]
+        return sorted({posixpath.dirname(f) for f in inside if f.count("/") == 1 and f.endswith("/__init__.py")}  # mutation-ok[drop-clause]: a directory with no `__init__.py` has no file for `_bears_out` to read, so it would claim nothing
+                      | {f[:-len(e)] for f in inside if "/" not in f for e in (MODULE_SUFFIXES if base else (".py",)) if f.endswith(e)})
+    return scan.cached(f"names_in:{base}", index)
+
+
 def _bears_out(scan: Scan, head: str, rest: list[str]) -> bool:
-    """Whether a segment of ``rest`` is a module of the root package ``head`` or a word of the files of ``head`` (a package or a root module)."""
+    """Whether a segment of ``rest`` is a module of the package ``head`` (its path from the root) or a word of the files of ``head`` (a package or a module)."""
     pkg = head if scan.is_file(f"{head}/__init__.py") else None
-    if pkg is not None and any(scan.is_file(f"{pkg}/{rest[0]}{e}") for e in (*MODULE_SUFFIXES, "/__init__.py")):  # mutation-ok[drop-clause]: a root module has no members, `None/<seg>.py` names no file
+    if pkg is not None and any(scan.is_file(f"{pkg}/{rest[0]}{e}") for e in (*MODULE_SUFFIXES, "/__init__.py")):  # mutation-ok[drop-clause]: a module has no members, `None/<seg>.py` names no file
         return True
     words = set().union(*(_file_words(scan, f) for f in _scope(scan, f"{head}.py", pkg)[1]))
     return any(s in words for s in rest)

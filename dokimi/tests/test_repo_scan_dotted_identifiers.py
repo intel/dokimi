@@ -590,6 +590,47 @@ def test_a_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, span):
     assert _verdicts(tmp_path, capsys, files, f"- `{span}` is called.\n") == []
 
 
+MODEL = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/model.py": THING, "pkg/sub/AGENTS.md": "- `modle.Thing` is defined in this directory.\n"}
+
+
+@pytest.mark.parametrize(("setting", "status", "code"), [("", "unresolved_identifier", 0), ('identifiers = "fail"\n', "fail", 1)], ids=["default", "fail"])
+def test_a_typo_relative_to_a_nested_guidance_file_is_a_claim_naming_the_near_module_and_its_directory(tmp_path, capsys, setting, status, code):
+    """#2134, contract §8: a first segment one edit from a module at a base of the nested guidance file, demoted as a typo of a root package is."""
+    exit_code, claims = _scan(tmp_path, capsys, {**MODEL, ".dokimi/scan.toml": setting}, "The package is `pkg/`.\n", "--fail-on", "fail")
+    assert (exit_code, [(c["file"], c["claim"], c["status"], c["why"].partition("; a bare name")[0]) for c in claims]) == (code, [
+        ("pkg/sub/AGENTS.md", "modle.Thing", status, f"`modle` is no package or module of this tree and {NOT_FOUND}; did you mean `model` in pkg/sub/?")])
+
+
+@pytest.mark.parametrize(("files", "span", "near"), [
+    ({"pkg/model/__init__.py": THING}, "modle.Thing", "`model` in pkg/"),
+    ({"pkg/model/__init__.py": "", "pkg/model/core.py": ""}, "modle.core.zzz", "`model` in pkg/"),
+    ({"pkg/sub/model.pyx": THING}, "modle.Thing", "`model` in pkg/sub/"),
+    ({"pkg/sub/model.py": THING, "pkg/model.py": THING}, "modle.Thing", "`model` in pkg/sub/"),
+    ({"pkg/sub/model.py": THING, "model.py": THING}, "modle.Thing", "`model`"),
+], ids=["subpackage-above", "module-of-subpackage", "pyx", "nearest-base-first", "root-first"])
+def test_a_nested_typo_is_read_at_each_base_a_relative_name_is(tmp_path, capsys, files, span, near):
+    files = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", **files, "pkg/sub/AGENTS.md": f"- `{span}` is the class.\n"}
+    _, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n")
+    assert [(c["claim"], c["status"], c["why"].rpartition("did you mean ")[2]) for c in claims] == [(span, "fail", f"{near}?")]
+
+
+@pytest.mark.parametrize(("files", "span"), [
+    ({"pkg/sub/app.py": THING}, "api.example"),
+    ({"pkg/sub/app.py": THING, "x.py": "api = 1\n"}, "api.Thing"),
+    ({"pkg/sub/ab.py": THING}, "aa.Thing"),
+    ({"pkg/sub/jsom.py": THING}, "json.Thing"),
+    ({"pkg/sub/deep/app.py": THING}, "api.Thing"),
+    ({"pkg/sub/deep/app.py": THING}, "deepapp.Thing"),
+    ({"scripts/app.py": THING, "scripts/AGENTS.md": "- `api.Thing` is the class.\n"}, "other"),
+    ({"pkg/sub/app.py": THING, "pkg/sub/api": "x\n", "api": "x\n"}, "api.Thing"),
+    ({"pkg/sub/confi.py": "service = 1\n"}, "conf.service"),
+], ids=["prose", "word-of-the-tree", "two-characters", "stdlib", "below-the-file", "path-below-the-file", "loose-scripts", "path-of-the-tree", "file-name"])
+def test_a_nested_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, files, span):
+    """`api.example` next to `pkg/sub/app.py` is a host name; the guards of a typo at the root hold at a nested base."""
+    files = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/AGENTS.md": f"- `{span}` is mentioned.\n", **files}
+    assert _verdicts(tmp_path, capsys, files, "The package is `pkg/`.\n") == []
+
+
 @pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft,scipy-fft}", "{pkg,nopkg}.interfaces.numpy_fft", "gone.{a,b}"])
 def test_a_brace_with_an_alternative_that_is_no_claim_gives_no_claim(tmp_path, capsys, span):
     assert _verdicts(tmp_path, capsys, ADAPTERS, f"- `{span}` is named.\n") == []
