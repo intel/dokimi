@@ -13,12 +13,12 @@ import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from .markdown_masks import masked
+from .markdown_masks import shown
 
 if TYPE_CHECKING:
     from .core import Scan
 
-_SPAN = re.compile(r"`+[^`]*`+")  # :func:`masked` has blanked each code span a single backtick does not delimit
+_SPAN = re.compile(r"`+[^`]*`+")  # :func:`shown` has blanked each code span a single backtick does not delimit
 _LINK = re.compile(r"\]\([^()]*(?:\([^()]*\)[^()]*)*\)|\]\[[^][]*\]")  # a destination and its title, or a reference label
 _FILE = re.compile(r"/|\.\w|\\[^\W_]")  # in a word: a path, also with `\`, or a file name; `\_` is a Markdown escape
 _PARENS = re.compile(r"\([^()]*\)")
@@ -40,8 +40,10 @@ _LEAD = frozenset("- + . ) x # > the a an both".split())  # what may stand befor
 
 
 def lines_of(text: str) -> list[str]:
-    """The lines of a guidance file with code blocks, long code spans, autolinks and raw HTML blanked, as the scan numbers them."""
-    return re.split(r"\r\n|\r|\n", masked(text))
+    """The lines of the prose a guidance file shows, numbered as the scan numbers them.
+
+    Blanked: code blocks, long code spans, autolinks, raw HTML, link titles, reference labels and definitions."""
+    return re.split(r"\r\n|\r|\n", shown(text))
 
 
 def files_named(line: str) -> list[str]:

@@ -408,3 +408,28 @@ def test_a_path_written_with_backslashes_is_read_as_a_path(tmp_path, capsys, lin
 def test_the_root_pyproject_written_with_a_backslash_is_still_the_root_one(tmp_path, capsys, line):
     # `.\` is the directory of the root file and `\.` a Markdown escape
     assert one(capsys, tmp_path, line)["numpy>=2"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("line", [
+    'See [guide](https://example.com\n"requires:") and run `cmake`.', 'See [guide](\nhttps://example.com "requires:") and run `cmake`.',
+    'See [guide](https://example.com "x\nrequires:") and run `cmake`.', "See [guide](https://example.com\n'requires:') and run `cmake`.",
+    '![logo](logo.png\n"requires:") and run `cmake`.', '> See [guide](https://example.com\n> "requires:") and run `cmake`.',
+    'See [guide](<a b>\n"requires:") and run `cmake`.', 'See [guide](https://example.com "a) requires:") and run `cmake`.',
+    'See [guide][g] `cmake`.\n\n[g]: https://example.com "x\nrequires: `cmake`"',
+    '[g]: https://example.com "x\nrequires: `cmake`"\n[g]: https://example.com "y\nrequires: `cmake`"',
+    'See [guide][the\nrequires:] `cmake`.\n\n[the requires:]: https://example.com',
+])
+def test_what_a_link_hides_on_any_line_is_no_dependency_word(tmp_path, capsys, line):
+    # contract: "link destinations and titles (also a title on another line than its link), ... link reference definitions"
+    repo = Repo(capsys, tmp_path, f"{line}\n")
+    assert deps(repo.first[1]["data"]) == {}
+    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""))
+    assert deps(data) == {}
+
+
+@pytest.mark.parametrize("line", [
+    'It requires [`cmake`](g.md "about").', 'See [guide](g.md\n"about"). Deps: `cmake`',
+    "See [guide][g]. Deps: `cmake`\n\n[g]: g.md", "[deps: `cmake`](g.md)",
+])
+def test_a_dependency_word_beside_a_link_still_applies(tmp_path, capsys, line):
+    assert list(one(capsys, tmp_path, line, **{"g.md": ""})) == ["cmake"]
