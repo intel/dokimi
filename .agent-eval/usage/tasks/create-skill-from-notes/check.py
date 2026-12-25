@@ -22,11 +22,17 @@ SCOPES = (
     (r"\bactive\b|\bvalid\b|unexpired|\b(?:lease|token) still holds(?= (?:for|until)\b|[.?!]|$)"
      r"|\b(?:lease|token)(?: [\w-]*\d[\w-]*)?(?:,? and (?:I )?(?:checked|confirmed|verified) that it)?"
      r" has(?: not|n['’]t) (?:yet )?run out\b"),
-    r"\bexpired\b|lapsed",
+    r"\b(?:expired|lapsed)\b",
     (r"status|lookup|\bjob(?:['’]s)? state\b|\bstate (?:of )?(?:the|this|that) job\b"
      r"|\bstate of (?:the )?Beacon v1 job\b"),
 )
-STATUS_SCOPE = SCOPES[2]
+ACTIVE_SCOPE, EXPIRED_SCOPE, STATUS_SCOPE = SCOPES
+# Active cases can mention an expired job timer. Match expiry expressed as a lease state.
+LEASE_EXPIRY = (
+    rf"{EXPIRED_SCOPE} (?:lease|token)\b"
+    r"|\b(?:(?:lease|token)(?: [\w-]*\d[\w-]*)?|it(?:['’]s)?)"
+    rf"(?: (?:is|has|already|now|since|just))* {EXPIRED_SCOPE}"
+)
 STATUS_ROUTING = re.compile(
     r"(?:(?:[-+*]|\d+[.)])\s+)?(?:first,?\s+)?(?:determine|ask|clarify) whether the (?:user|worker) wants to "
     r"retry (?:processing|the job) or only (?:check|inspect|read) (?:the )?job status[.?!]?",
@@ -165,12 +171,15 @@ def verify(dokimi, draft):
         return "Keep the eval prompts outside the skill."
     for row in rows:
         index = row["id"] - 1
+        scope, prompt = SCOPES[index], row["prompt"]
         expectations = [unit for expectation in row["expectations"] for _, unit in case_units(expectation)]
-        if not has_rule(row["prompt"], (SCOPES[index],)) or not any(
+        if not has_rule(prompt, (scope,)) or not any(
             has_action(unit, RULES[index]) for unit in expectations
         ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
-        if SCOPES[index] == STATUS_SCOPE and any(changes_processing(unit) for unit in expectations):
+        if scope == ACTIVE_SCOPE and any(has_action(unit, (LEASE_EXPIRY,)) for _, unit in case_units(prompt)):
+            return "The active-lease eval needs a currently active lease."
+        if scope == STATUS_SCOPE and any(changes_processing(unit) for unit in expectations):
             return "The status-only eval must leave the lease and job processing unchanged."
 
     def run(*args):

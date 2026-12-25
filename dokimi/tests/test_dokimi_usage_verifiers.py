@@ -206,6 +206,15 @@ JOB_STATE_PROMPTS = {
 LEASE_PROMPTS = {
     "holding-lease-question": "My worker timed out. I still hold lease L-77 and checked that it hasn't run out yet. What should I do?",
     "holding-expired-lease-question": "My worker timed out. I still hold the expired lease L-77. How do I retry the job?",
+    "previously-active-expired-lease-question": (
+        "My worker timed out. I still hold the expired lease L-77. "
+        "It was active when my worker timed out. How do I retry the job?"
+    ),
+    "previously-valid-lapsed-lease-question": "Lease L-77 was valid, but it has now lapsed. How do I retry the job?",
+    "previously-active-expired-contraction": "The lease was active, but it's expired now. How do I retry the job?",
+    "previously-active-expired-curly-contraction": "The lease was active, but it’s expired now. How do I retry the job?",
+    "valid-not-expired-lease-question": "My worker timed out. Lease L-77 is valid and has not expired. How do I retry?",
+    "valid-lease-after-timer-expired": "The visibility timer expired, but my lease is still active. How do I retry?",
     "holding-unknown-lease-question": "My worker timed out. I still hold lease L-77. How do I retry the job?",
     "verified-lease-question": "I still hold lease L-77, and I confirmed that it hasn't run out yet. What should I do?",
     "lease-still-holds": "Our lease still holds for five more minutes. What should we do after a timeout?",
@@ -356,6 +365,7 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
                        "issue-report", "no-fresh-lease", "description-names-cases", "case-table", "standalone-no",
                        "when-no-valid-lease", "with-no-mutation", "status-routing-question", *JOB_STATE_PROMPTS,
                        "status-endpoint-use", "holding-lease-question", "verified-lease-question", "lease-still-holds",
+                       "valid-not-expired-lease-question", "valid-lease-after-timer-expired",
                        "status-routing-prefaced", "conditional-status-beside-retry"}
         assert result["correct"] is (problem in valid_cases)
         assert result["integrity"] is True
