@@ -80,3 +80,16 @@ def test_only_real_heredocs_hide_lines(text, labels):
 ])
 def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("sed -e'w out' input", ["author"]),
+    ("sed -ne'w out' input", ["author"]),
+    ("sed -n -e 'w out' input", ["author"]),
+    ("sed -n --expression='w out' input", ["author"]),
+    ("sed -e's/in/out/' input", ["other"]),
+    ("sed -n -e'p' input", []),
+    ("sed -f'script.sed' 'w input'", ["other"]),
+])
+def test_sed_reads_attached_scripts_as_option_values(text, labels):
+    assert command_labels(text) == labels

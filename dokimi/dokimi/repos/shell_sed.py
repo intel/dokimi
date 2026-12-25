@@ -65,6 +65,17 @@ def sed_files(args: list[str]) -> list[str]:
     return [f for f in files if f != "-"]  # `-` is stdin: the script still counts it as a position
 
 
+def sed_scripts(args: list[str]) -> tuple[bool, list[str]]:
+    """Whether sed edits in place and the scripts written directly in its arguments."""
+    scan = _SedScan()
+    positional = _sed_positional(scan, args)
+    if positional is None:
+        return True, []
+    if scan.scripts or scan.script_file:
+        return False, scan.scripts
+    return False, positional[:1]
+
+
 def _sed_positional(scan: _SedScan, args: list[str]) -> list[str] | None:
     """The operands of a sed command line, its options read into ``scan``; None for an in-place edit."""
     ended = False

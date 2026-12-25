@@ -31,6 +31,7 @@ from typing import Any
 
 from dokimi.repos.probes import command_words
 from dokimi.repos.shell_redirects import masked, without_redirects
+from dokimi.repos.shell_sed import sed_scripts
 from dokimi.repos.shell_split import close_of, split_script
 from dokimi.repos.shell_walk import without_heredocs
 
@@ -76,42 +77,6 @@ TOOL_LABELS: dict[str, str] = {
 }
 
 
-def _sed_args(tokens: list[str]) -> tuple[bool, list[str]]:
-    """The in-place flag and the scripts of a split sed command (``tokens[0]`` is sed)."""
-    scripts: list[str] = []
-    inplace = False
-    has_script = False
-    i = 1
-    while i < len(tokens):
-        t = tokens[i]
-        i += 1
-        if t.startswith("--expression="):
-            scripts.append(t.split("=", 1)[1])
-            has_script = True
-        elif t == "--expression":
-            scripts.append(tokens[i] if i < len(tokens) else "")
-            has_script = True
-            i += 1
-        elif t.startswith("--in-place"):
-            inplace = True
-        elif t.startswith("--"):
-            continue
-        elif t.startswith("-") and len(t) > 1:  # a cluster such as -ni or -ie
-            flags = t[1:]
-            inplace = inplace or "i" in flags
-            if "e" in flags:  # the script is the next word
-                scripts.append(tokens[i] if i < len(tokens) else "")
-                has_script = True
-                i += 1
-            elif "f" in flags:  # the script file is the next word; its text is not read
-                has_script = True
-                i += 1
-        elif not has_script:
-            scripts.append(t)
-            has_script = True
-    return inplace, scripts
-
-
 def sed_writes(command: str) -> bool:
     """Whether a sed command writes: ``-i`` (in place), or a ``w`` command in a script it runs.
 
@@ -122,7 +87,7 @@ def sed_writes(command: str) -> bool:
         tokens = shlex.split(command)
     except ValueError:
         return False  # unbalanced quotes: not a command this can read
-    inplace, scripts = _sed_args(tokens)
+    inplace, scripts = sed_scripts(tokens[1:])
     return inplace or any(SED_W_CMD.search(s) for s in scripts)
 
 
