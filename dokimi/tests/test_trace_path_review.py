@@ -223,3 +223,17 @@ def test_interpreter_options_preserve_the_executed_body(text, labels):
 ])
 def test_runtime_help_flags_only_count_before_the_application(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("bash -c 'ls' >inventory.txt", ["author"]),
+    ("sh -c 'git status' 2>inventory.txt", ["author"]),
+    ("cat input | bash -c 'ls' >inventory.txt", ["author"]),
+    ("bash -c 'ls; pwd' >inventory.txt", ["author"]),
+    ("bash -c 'ls' >/dev/null", ["inspect"]),
+    ("bash -c 'pytest -q' >test.log", ["test"]),
+    ("bash -c 'ls; make' >build.log", ["inspect", "build"]),
+    ("bash -c 'node app.js' >run.log", ["run"]),
+])
+def test_wrapped_inspection_keeps_file_output_evidence(text, labels):
+    assert command_labels(text) == labels

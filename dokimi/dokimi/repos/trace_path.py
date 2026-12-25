@@ -275,8 +275,8 @@ def pipeline_labels(stages: list[tuple[str, bool]]) -> list[str]:
         script = _wrapped_script(stage)
         if script is not None:
             labels = command_labels(script)
-            if not labels and writes:
-                labels.append("author")
+            if writes and all(label == "inspect" for label in labels):
+                labels = ["author"]
         else:
             label = phase_of(stage, writes=writes)
             labels = [] if label is None else [label]
