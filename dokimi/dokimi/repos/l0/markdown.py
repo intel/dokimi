@@ -62,7 +62,7 @@ class Pieces:
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> the items it is nested in, nearest first
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
-    around: dict[int, list[int]] = field(default_factory=dict)  # item holding another opened on its line (-1, -2, ...) -> the items it is nested in
+    around: dict[int, list[int]] = field(default_factory=dict)  # item holding another opened on its line (-1, -2, ...) -> that line, then the items it is nested in
     strong: set[int] = field(default_factory=set)  # indexes in ``spans`` of a bold name at the head of a list item, a path span only
     dropped: list[tuple[int, int]] = field(default_factory=list)  # (index in ``spans`` it came before, line) of a code span left out for repeating a bold name
 
@@ -225,7 +225,7 @@ def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces, 
     """Track the list items open at ``line`` (``stack`` holds ``(content column, item, block-quote depth)``) and record the parents of an item.
 
     A line can open several items (``- - x``, ``- > - x``): the innermost one, which holds the line's content, is named by the line
-    number, each one around it by a negative number of its own (``pieces.around`` holds the items each is nested in).
+    number, each one around it by a negative number of its own (``pieces.around`` holds their line and the items above).
     An item is nested in the nearest open item whose content it starts at or past; one that starts before it is a sibling.
     A line that is no item closes the items whose content it does not reach (a paragraph or heading at the margin closes the
     list) and continues the deepest one left (``item_of``). A block quote is read in the item its marker is in, and
@@ -246,7 +246,7 @@ def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces, 
     opened = [(col, depth)] + [(at, depth + quotes) for _, _, at, quotes in _opening(text[col:], col)[1]]
     for at, inside in opened[:-1]:
         name = -len(pieces.around) - 1
-        pieces.around[name] = [above for _, above, _ in reversed(stack)]
+        pieces.around[name] = [n, *(above for _, above, _ in reversed(stack))]
         stack.append((at, name, inside))
     if stack:
         pieces.parents[n] = [above for _, above, _ in reversed(stack)]
