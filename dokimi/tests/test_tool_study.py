@@ -135,6 +135,21 @@ def test_rank_prefers_input_savings_after_quality():
         optimize(base, [candidate, candidate])
     with pytest.raises(InputError, match="holdout"):
         optimize({**base, "rows": base["rows"][:1]}, [candidate])
+    with pytest.raises(InputError, match="train"):
+        optimize({**base, "rows": base["rows"][1:]}, [candidate])
+
+
+def test_optimizer_rejects_a_training_loss_even_with_a_gain():
+    base = load(str(FIXTURE))
+    train = base["rows"][0]
+    train["passed"] = True
+    base["rows"].append(dict(train, task="another-training-task", passed=False))
+    candidate = {**deepcopy(base), "variant": "tradeoff"}
+    candidate["rows"][0]["passed"] = False
+    candidate["rows"][-1]["passed"] = True
+    result = optimize(base, [candidate])
+    assert result["training"][0]["gains"] and result["training"][0]["losses"]
+    assert result["selected"] is None
 
 
 def test_study_refuses_inconsistent_evidence():
@@ -726,7 +741,7 @@ def test_first_competitor_after_help_and_training_scope(surface, location):
     train, holdout = study["rows"]
     train.update(turns=3, calls=[{"kind": "help", "ok": True},
                                  {"kind": "other", "ok": True, "name": "compact"},
-                                 {"kind": "target", "ok": True, "name": "collapse_runs"}])
+                                 {"kind": "target", "ok": True, "name": "collapse_runs", "chars": 4097}])
     holdout.update(turns=2, calls=[{"kind": "other", "ok": True, "name": "private"}])
     metrics = benchmark(checked(study))["all"]
     assert (metrics["first_other"], metrics["first_target"], metrics["turns_per_success"]) == (2, 0, 5)
@@ -734,11 +749,12 @@ def test_first_competitor_after_help_and_training_scope(surface, location):
     suggestion = diagnose(study, True, "Keep transitions", "collapse_runs(rows)")
     assert suggestion["first_competitors"] == [{"name": "compact", "count": 1}]
     assert suggestion["drafts"][0]["location"] == location
-    assert "selection" in {r["rule"] for r in suggestion["findings"]}
+    assert [r["rule"] for r in suggestion["findings"]][:2] == ["selection", "efficiency"]
     holdout["control"] = True
     train["calls"].reverse()
     assert diagnose(study)["first_competitors"] == []
-    assert benchmark(study)["all"]["first_target"] == 1
+    metrics = benchmark(study)["all"]
+    assert (metrics["first_target"], metrics["first_other"]) == (1, 0)
     train["calls"][0]["name"] = " "
     with pytest.raises(InputError):
         checked(study)
