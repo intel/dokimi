@@ -462,7 +462,7 @@ def run(root: Path, name: str) -> int:
     except (OSError, RuntimeError, ValueError) as exc:
         brief = None
         brief_errors = [f"cannot read {brief_path.name}: {exc}"]
-    else:
+    if brief is not None:
         try:
             target = improvement_target(brief.splitlines())
         except ValueError as exc:

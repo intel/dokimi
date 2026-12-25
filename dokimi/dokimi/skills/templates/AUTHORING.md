@@ -37,6 +37,8 @@ Record one value on the `- Improvement target:` line and confirm it with the own
 | `investigate` | Record the missing evidence and who can verify it. Pause until the owner can choose a change. |
 | `skill` | Identify the remaining decision that needs guidance on a working product. Continue below. |
 
+Reserve unseen task families before testing. If the installed tool study schema supports `library`, supply externally graded trials from the verifier. Otherwise compare the verifier results directly. `dokimi tools collect` reads CLI and MCP traces only. For supported interfaces, use `dokimi tools optimize` to select among measured variants on training tasks and check the winner on the reserved families. Treat an inconclusive result as a reason to gather more evidence.
+
 For a product or documentation fix, keep the original task, environment, checker and unrelated control fixed. Record the changed revision, wins, regressions and unknowns. Check an unseen task family before shipping. For an existing AI-Ready finding, keep its ID and preview the recheck with `dokimi recheck` and `--dry-run`. Get approval before executing code, changing a product or paying for sessions.
 
 If the fix solves the task, record the outcome and stop. If a workflow gap remains, agree on a new scope with the owner, set the target to `skill` and use the fixed version as the baseline. [Product comparison guide](https://intel.github.io/dokimi/start/product-skill/#choose-what-to-improve)

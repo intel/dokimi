@@ -29,6 +29,7 @@ def test_skill_init_creates_only_the_scaffold(tmp_path):
     guide = (out / "AUTHORING.md").read_text(encoding="utf-8")
     assert guide.index("Improvement target") < guide.index("## Write the skill")
     assert "dokimi tools compare" in guide and "Call the API directly" in guide
+    assert "dokimi tools optimize" in guide and "externally graded trials" in guide
 
     assert {entry.name for entry in out.iterdir()} == {"AUTHORING.md", "brief.md", "skills", "evals.json"}
     assert {entry.name for entry in (out / "skills").iterdir()} == {name}
