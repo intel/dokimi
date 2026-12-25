@@ -1172,7 +1172,7 @@ when no corresponding probes are available. Review the three copies under
 Omit `--dry-run` and use a fresh output directory for a paid run. Three repeats
 cost twelve agent runs per task. The same Claude Code sandbox runs with no
 skill, the full skill, the target removed and the control removed.
-Pass `--max-budget-usd` to set Claude Code's per-attempt spending limit. Its
+Pass `--max-usd-per-cell` to set Claude Code's per-attempt spending limit. Its
 reported charge can exceed that limit. Budget stops and timeouts appear as
 separate counts in the report.
 

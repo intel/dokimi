@@ -176,7 +176,7 @@ def _event(kind, block):
 
 def test_cli_ablation_replays_saved_metrics_after_move(skill, monkeypatch):
     output = skill.parent / "out"
-    args = _args(skill, output, "--max-budget-usd", "0.5")
+    args = _args(skill, output, "--max-usd-per-cell", "0.5")
     args.dry_run = False
 
     def fake_run(harness, task, *, model, output_dir, dry_run):

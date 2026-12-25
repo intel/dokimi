@@ -78,7 +78,7 @@ def _observe_blocks(read: _ReadEvidence, event: dict, kind: Any) -> None:
     for block in _tool_blocks(event):
         if kind == "assistant" and block.get("type") == "tool_use":
             read.request(block)
-        if block.get("type") == "tool_result":
+        if kind == "user" and block.get("type") == "tool_result":
             read.result(block)
 
 

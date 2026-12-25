@@ -546,7 +546,8 @@ def register(sub, positive_int, eval_sub) -> None:
     ablate.add_argument("--target-lines", required=True, help="Rule to delete, e.g. 12 or 12:14 inclusive")
     ablate.add_argument("--control-lines", required=True, help="Matched unrelated passage, same syntax")
     ablate.add_argument("--model", required=True, help="Claude model passed to all four harnesses")
-    ablate.add_argument("--max-budget-usd", type=positive_usd, help="Claude Code spending limit per attempt in USD")
+    cli_flags.add(ablate, "spend", "--max-usd-per-cell", type=positive_usd, dest="max_budget_usd",
+                  help="Claude Code spending limit per attempt in USD")
     cli_flags.add(ablate, "output", "--out-dir", dest="output_dir", required=True,
                   help="New directory for variants and task runs")
     cli_flags.add(ablate, "reps", "--reps", type=positive_int, default=1, dest="repeats",
