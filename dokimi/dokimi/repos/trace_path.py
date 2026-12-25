@@ -106,6 +106,11 @@ _RUNTIME_VALUE_OPTIONS = {
     "perl": frozenset({"-e", "-E", "-I", "-F", "-M", "-m"}),
 }
 _JAVA_APPLICATION = frozenset({"-jar", "-m", "--module"})
+_RUNTIME_SHORT_CLUSTERS = {
+    "node": re.compile(r"-[ip]*[ep]"),
+    "ruby": re.compile(r"-[adlnpsvw]*[eIrCFE]"),
+    "perl": re.compile(r"-[acdnpsTtUvwWX]*[eEIFMm]"),
+}
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -151,9 +156,14 @@ def _runtime_phase(program: str, args: list[str]) -> str:
             return "inspect"
         if program == "java" and word.partition("=")[0] in _JAVA_APPLICATION:
             break
-        if word in value_options:
+        if word in value_options or _cluster_takes_value(program, word):
             next(words, None)
     return "run"
+
+
+def _cluster_takes_value(program: str, word: str) -> bool:
+    cluster = _RUNTIME_SHORT_CLUSTERS.get(program)
+    return cluster is not None and cluster.fullmatch(word) is not None
 
 
 def _executable_phase(program: str, args: list[str], command: str, writes: bool) -> str | None:
