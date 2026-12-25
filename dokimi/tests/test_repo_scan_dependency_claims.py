@@ -181,7 +181,9 @@ def test_a_word_markdown_does_not_show_as_prose_is_no_dependency_word(tmp_path, 
     "Running `pytest` is required before a PR.", "The required `pytest` job runs first.", "`pytest` is not required.",
     "This no longer requires `numpy>=2`.", "It does not require `numpy>=2`.", "It doesn\u2019t require `numpy>=2`.",
     "Not required: `numpy>=2`",
-    "`pytest` is a required status check.", "A required check: `pytest`", "Deps are listed there. `pytest` runs them.",
+    "`pytest` is a required status check.", "A required check: `pytest`",
+    "`pytest` is a required dependency check.", "`pytest` is a required check of the dependencies.",
+"Deps are listed there. `pytest` runs them.",
     "- The `pytest` check is required\n  - `pytest`", "- Dependencies:\n  - the `pytest` job",
     "On `numpy>=2` the C ABI changed.", "`pixi.toml` pins `numpy>=2.1`", "Bug: `pytest<7` prints a warning",
     "CI job installs `setuptools==69.0` first", "Runtime deps in `pixi.toml`: `numpy>=2.1`",
@@ -202,7 +204,10 @@ def test_a_dependency_word_that_does_not_apply_to_the_span_makes_no_claim(tmp_pa
     "Deps (`./pyproject.toml`): `numpy`", "Deps: `ruamel.yaml`, `numpy`", "- Dependencies\n  - `numpy`",
     "- Deps: `cmake`,\n  `numpy`", "- The build requires\n  - `numpy` for arrays",
     "- `environment.yml`:\n  - deps of `pyproject.toml`: `numpy`", "Deps: `numpy`, see below",
-    "- This project requires at least\n  `numpy`"])
+    "- This project requires at least\n  `numpy`",
+    "`numpy` and `cmake` are required dependencies.", "`numpy` is required and the requirements file lists it",
+    "Required build dependencies: `numpy`", "**Required dependencies**: `numpy`", "The required build dependency is `numpy`.",
+    "- Required dependencies\n  - `numpy`"])
 def test_a_dependency_word_that_applies_to_the_span_makes_a_claim(tmp_path, capsys, line):
     # contract: "labels the list the span is in, leads to it or is said of it"
     toml = '[project]\ndependencies = ["numpy", "ruamel.yaml"]\n'
@@ -465,6 +470,9 @@ def test_a_sentence_about_what_a_tool_does_with_dependencies_calls_it_none(tmp_p
     "is a dependency", "is also a build dependency", "is one of the runtime dependencies", "is still currently strictly required",
     "is both a build and test requirement", "is a hard, direct dependency", "is a core Python system dependency",
     "is only an optional run-time dep", "is now a soft build-time requirement", "is always a testing or dev dep", "is a development dependency",
+    # ``required`` before the noun describes it
+    "is a required dependency", "is a required build dependency of the project", "is one of the required runtime dependencies",
+    "is also a required build and test requirement", "required dependency",
 ])
 def test_a_predicate_of_those_words_still_calls_the_span_a_dependency(tmp_path, capsys, words):
     # contract: the words that may stand between `is` or `are` and the dependency word

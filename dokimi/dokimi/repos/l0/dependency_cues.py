@@ -150,15 +150,22 @@ def _is_said_of(tokens: list[str], start: int, end: int) -> bool:
         at -= 1
     if at >= 0 and tokens[at] != ":":
         return False
-    words = [w.lower() for w in tokens[end:end + 7]]
-    if words[:1] == ["required"]:
-        return _goes_on(tokens[end + 1:end + 2])
-    if words[:1] not in (["is"], ["are"]):
+    words = [w.lower() for w in tokens[end:]]
+    found = 0
+    if words[:1] in (["is"], ["are"]):
+        said = next((i for i, w in enumerate(words[:7]) if w in _NOUNS or w == "required"), None)
+        if said is None or set(words[1:said]) - _PREDICATE:
+            return False
+        found = said
+    elif words[:1] != ["required"]:
         return False
-    found = next((i for i, w in enumerate(words) if w in _NOUNS or w == "required"), None)
-    if found is None or set(words[1:found]) - _PREDICATE:
+    if _goes_on(tokens[end + found + 1:end + found + 2]):
+        return True
+    # ``a required build dependency``: ``required`` describes the noun, which names nothing else
+    noun = next((i for i in range(found + 1, len(words)) if words[i] in _NOUNS), None)
+    if words[found] != "required" or noun is None or set(words[found + 1:noun]) - _PREDICATE:
         return False
-    return _goes_on(tokens[end + found + 1:end + found + 2])
+    return _goes_on(tokens[end + noun + 1:end + noun + 2])
 
 
 def _numbers(tokens: list[str]) -> Iterator[int]:
