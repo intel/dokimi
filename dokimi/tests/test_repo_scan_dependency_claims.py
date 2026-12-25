@@ -522,3 +522,9 @@ def test_a_version_that_failed_keeps_a_name_that_reads_as_a_file_under_the_next_
     assert (code, deps(data)) == (1, {"ruamel.yaml>=0.18": "fail"})
     code, data = repo.again(head + "[]\n", "--baseline", str(second))
     assert deps(data) == {"ruamel.yaml>=0.18": "unresolved"}
+
+
+@pytest.mark.parametrize("text", ["- - `numpy<1`", "- - x\n  `numpy<1`"])
+def test_an_item_around_another_on_its_line_lends_no_line_of_the_file_to_a_span(tmp_path, capsys, text):
+    # contract: the word is on the line, or "on the opening line of the list item it continues or of an item that one is nested in"
+    assert one(capsys, tmp_path, f"{text}\n\nDependencies:") == {}
