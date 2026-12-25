@@ -65,7 +65,7 @@ REDIRECT = re.compile(r"\d*>{1,2}(?!&)")
 SED_W_CMD = re.compile(r"(?:^|[;{}!]|[/\d$])[gpiImMe\d]*w(?:\s|$)")
 # stages of a pipeline that do real work; a tee after one of them logs it and adds nothing
 PIPE_WORK = frozenset({"checkout", "install", "test", "build", "run"})
-TEE = re.compile(r"^[\s&(]*(?:sudo\s+)?tee\b")  # ``|&`` leaves ``&`` at the start of the stage
+TEE = re.compile(r"^[\s(]*(?:sudo\s+)?tee\b")
 
 TOOL_LABELS: dict[str, str] = {
     "skill": "load_skill",
@@ -190,7 +190,7 @@ def phase_of(part: str) -> str | None:
     return "author" if writes else "other"
 
 
-WRAPPED = re.compile(r"""^\s*(?:bash|sh|zsh)\s+-l?c\s+(?:'(?P<s>[^']*)'|"(?P<d>(?:[^"\\]|\\.)*)")\s*$""", re.S)
+WRAPPED = re.compile(r"""^\s*(?:\S*/)?(?:bash|sh|zsh)\s+-l?c\s+(?:'(?P<s>[^']*)'|"(?P<d>(?:[^"\\]|\\.)*)")\s*$""", re.S)
 
 
 def _outer_mask(text: str) -> str:
@@ -226,16 +226,16 @@ def pipe_stages(text: str) -> list[str]:
 
     ``||`` is not a pipe, nor an escaped ``\\|``, nor a pipe inside ``$( )`` or backticks.
     """
-    masked = _outer_mask(text)  # same length, so the offsets agree
+    scan = _outer_mask(text)  # same length, so the offsets agree
     stages: list[str] = []
     start = 0
-    for i, ch in enumerate(masked):
+    for i, ch in enumerate(scan):
         if ch != "|":
             continue
-        if (i + 1 < len(masked) and masked[i + 1] == "|") or _escaped(masked, i):
+        if scan[i + 1:i + 2] == "|" or (i and scan[i - 1] in "|>") or _escaped(scan, i):
             continue
         stages.append(text[start:i])
-        start = i + 1
+        start = i + 2 if scan[i + 1:i + 2] == "&" else i + 1
     stages.append(text[start:])
     return stages
 
@@ -250,8 +250,8 @@ def _escaped(text: str, i: int) -> bool:
     return run % 2 == 1
 
 
-def pipeline_labels(stages: list[tuple[str | None, str]]) -> list[str]:
-    """The labels a pipeline adds, from its stages as ``(label, text)``; ``None`` is noise or a pure read.
+def pipeline_labels(stages: list[str]) -> list[str]:
+    """The labels a pipeline adds from each stage, including scripts run by a shell.
 
     The first stage is its own command. A later stage counts when it does real work (``cat log | pytest`` is a
     test). A later stage that writes is an author step (``xargs rm``, ``xargs sed -i``, ``head x | tee y``), except
@@ -259,16 +259,23 @@ def pipeline_labels(stages: list[tuple[str | None, str]]) -> list[str]:
     Filters (``grep``, ``sort``, ``uniq``) after the first stage add nothing.
     """
     out: list[str] = []
-    for i, (label, text) in enumerate(stages):
-        if label is None:
-            continue
-        if i == 0 or label in PIPE_WORK:
-            out.append(label)
-        elif label == "author":
-            logs_work = TEE.match(text) and any(prev in PIPE_WORK for prev, _ in stages[:i])
-            if not logs_work:
+    for i, stage in enumerate(stages):
+        wrapped = WRAPPED.fullmatch(without_redirects(stage))
+        if wrapped:
+            body = wrapped.group("s") if wrapped.group("s") is not None else wrapped.group("d")
+            labels = command_labels(body)
+        else:
+            label = phase_of(stage)
+            labels = [] if label is None else [label]
+        for label in labels:
+            if i == 0 or label in PIPE_WORK or (label == "author" and not _logs_pipeline_work(stage, out)):
                 out.append(label)
     return out
+
+
+
+def _logs_pipeline_work(stage: str, labels: list[str]) -> bool:
+    return TEE.match(stage) is not None and any(label in PIPE_WORK for label in labels)
 
 
 _SUB_MARK = "__dokimi_sub__"  # what a command substitution leaves in the command it sits in: an argument, not a run
@@ -330,15 +337,10 @@ def command_labels(text: str) -> list[str]:
     """
     labels: list[str] = []
     for part in split_script(without_heredocs(text)):
-        wrapped = WRAPPED.match(part.text)
-        if wrapped:
-            labels.extend(command_labels(wrapped.group("s") if wrapped.group("s") is not None
-                                         else wrapped.group("d")))
-            continue
         outer, bodies = split_substitutions(part.text)
         for body in bodies:
             labels.extend(command_labels(body))
-        labels.extend(pipeline_labels([(phase_of(stage), stage) for stage in pipe_stages(outer)]))
+        labels.extend(pipeline_labels(pipe_stages(outer)))
     return labels
 
 

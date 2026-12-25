@@ -68,3 +68,15 @@ def test_noise_only_counts_when_it_opens_an_output_file(text, labels):
 ])
 def test_only_real_heredocs_hide_lines(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("bash -lc 'pytest -q' > test.log", ["test"]),
+    ("bash -lc 'pytest -q' 2>err.log", ["test"]),
+    ("cat input | bash -lc 'pytest -q'", ["test"]),
+    ("cat input |& /usr/bin/bash -lc 'pytest -q' | tee test.log", ["test"]),
+    ("cat input | bash -lc 'make all && pytest -q'", ["build", "test"]),
+    ("bash -lc 'echo answer > answer.md' > log", ["author"]),
+])
+def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels):
+    assert command_labels(text) == labels
