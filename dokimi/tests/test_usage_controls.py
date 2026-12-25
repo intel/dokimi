@@ -55,7 +55,9 @@ def _mapper_answers_n1(monkeypatch):
     def transport(self, prompt, system, *, accept=None, draw=0):
         return json.dumps({"nodes": ["n1"]}), None
 
+    original = LLMClient._default_transport
     monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    return original
 
 
 def in_process_runner(monkeypatch):
@@ -443,19 +445,73 @@ def _coverage_argv(task, tmp_path):
             "--controls-report", str(report)]
 
 
-def test_controlled_coverage_prints_source_mix(task, tmp_path, monkeypatch, capsys):
+def test_controlled_coverage_only_maps_verified_tasks_and_prints_source_mix(
+    task, tmp_path, monkeypatch, capsys, _mapper_answers_n1,
+):
     from shutil import copytree
 
     from dokimi import cli
+    from dokimi.llm import FakeAdapter, use_adapter
+    from dokimi.novelty.client import LLMClient
+
+    monkeypatch.setattr(LLMClient, "_default_transport", _mapper_answers_n1)
+    copytree(task.path, task.path.parent / "unverified")
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--max-calls", "1"])
+    with use_adapter(FakeAdapter('{"nodes": ["n1"]}')) as mapper:
+        cli.main()
+
+    assert len(mapper.requests) == 1
+    output = capsys.readouterr().out
+    assert "0 real, 0 modified real, and 1 synthetic" in output
+    assert "Excluded evals | 1" in output
+    assert "Mostly synthetic | Yes" in output
+    assert "Partial:" not in output and "| unverified |" not in output
+
+
+def test_controlled_coverage_prunes_deleted_tasks_but_keeps_unverified_mappings(task, tmp_path, monkeypatch, capsys):
+    from shutil import copytree
+
+    from dokimi import cli
+    from dokimi.eval_coverage_map import read_map
+    from dokimi.llm import FakeAdapter, use_adapter
+
+    task_root = task.path.parent
+    copytree(task.path, task_root / "unverified")
+    retired = copytree(task.path, task_root / "retired")
+    argv = _coverage_argv(task, tmp_path)
+    monkeypatch.setattr("sys.argv", [*argv[:-2], "--set", "unverified=n1", "--set", "retired=n1"])
+    with use_adapter(FakeAdapter('{"nodes": ["n1"]}')):
+        cli.main()
+    capsys.readouterr()
+    retired.rename(tmp_path / "retired")
+
+    monkeypatch.setattr("sys.argv", [*argv, "--json"])
+    with use_adapter(FakeAdapter()) as mapper:
+        cli.main()
+
+    assert mapper.requests == []
+    assert json.loads(capsys.readouterr().out)["data"]["mapper"]["removed_entries"] == 1
+    assert {e["id"] for e in read_map(tmp_path / "coverage-map.json").values()} == {task.name, "unverified"}
+
+
+def test_controlled_coverage_saves_explicit_corrections_for_excluded_tasks(task, tmp_path, monkeypatch, capsys):
+    from shutil import copytree
+
+    from dokimi import cli
+    from dokimi.eval_coverage_map import read_map
 
     copytree(task.path, task.path.parent / "unverified")
-    monkeypatch.setattr("sys.argv", _coverage_argv(task, tmp_path))
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--set", "unverified=n1", "--json"])
     cli.main()
 
-    text = capsys.readouterr().out
-    assert "0 real, 0 modified real, and 1 synthetic" in text
-    assert "Excluded evals | 1" in text
-    assert "Mostly synthetic | Yes" in text
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["cost"]["calls"] == 1
+    data = payload["data"]
+    assert data["controls"]["excluded"] == 1
+    assert data["mapper"]["user_confirmed"] == 0
+    correction = next(e for e in read_map(tmp_path / "coverage-map.json").values() if e["id"] == "unverified")
+    assert correction["confirmed_by"] == "user"
+    assert correction["nodes"] == ["n1"]
 
 
 @pytest.mark.parametrize("sibling", [False, True])

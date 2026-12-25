@@ -4,7 +4,7 @@
 """The eval-to-need map behind ``eval coverage`` (#331): which graph nodes each eval grades.
 
 The map is a ``coverage_map.v1`` sidecar that dokimi owns. Nothing is written into the user's files, and nothing
-in their files is read as a label. An entry is keyed by (source, id) and binds to the digest of the eval's text
+in their files is read as a label. An entry is keyed by (graph path, source path, id) and binds to the digest of the eval's text
 and files, the graph's digest, the mapper model and the prompt version. A rerun with unchanged inputs reuses
 every entry and makes no model call, so it gives the same report.
 
@@ -17,13 +17,13 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from dokimi.artifacts import load_artifact, save_artifact
-from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, Mapping, graph_digest
+from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, MapKey, Mapping, graph_digest, relative_map_path
 from dokimi.files import InputError
 from dokimi.harnesses.solver_stream import redact
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
@@ -102,22 +102,102 @@ def _fresh(entry: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
             and entry.get("draws") == draws)
 
 
-def read_map(path: Path) -> dict[tuple[str, str], dict]:
-    """The entries of an existing map, keyed by (source, id); empty when there is no map yet."""
+def read_map(path: Path) -> dict[MapKey, dict]:
+    """The entries of an existing map, keyed by source, id and the source and graph paths when present."""
+    return _records(path, "entries")
+
+
+def _records(path: Path, name: str) -> dict[MapKey, dict]:
     if not path.exists():
         return {}
     data = load_artifact(KIND, path)
-    return {(e["source"], e["id"]): e for e in data["entries"]}
+    return {_entry_key(record): record for record in data.get(name, [])}
+
+
+def _former_graph_path(records: tuple[dict[MapKey, dict], ...], row: EvalRow, digest: str, root: Path) -> str | None:
+    locations = {(key[3], entry["graph_digest"], entry.get("graph_file_id"))
+                 for group in records for key, entry in group.items() if len(key) == 4}
+    if row.graph_file_id is None or any(path == row.graph_path for path, _, _ in locations):
+        return None
+    candidates = {path for path, saved_digest, identity in locations
+                  if saved_digest == digest and identity == row.graph_file_id}
+    missing = {old for old in candidates if not (root / old).exists()}
+    return missing.pop() if len(missing) == 1 else None
+
+
+def read_for_graph(path: Path, row: EvalRow | None, digest: str) -> tuple[dict[MapKey, dict], dict[MapKey, dict]]:
+    """Reuse a relocated graph's namespace when its old location is gone and the move is unambiguous."""
+    entries, pending = read_map(path), read_pending(path)
+    if row is None or row.graph_path is None:
+        return entries, pending
+    map_root = path.resolve().parent
+    old_path = _former_graph_path((entries, pending), row, digest, map_root)
+    if old_path is None:
+        return entries, pending
+    old_root, new_root = (map_root / old_path).parent, (map_root / row.graph_path).parent
+    for group in (entries, pending):
+        for key in [key for key in group if len(key) == 4 and key[3] == old_path]:
+            entry = {**group.pop(key), "graph_path": row.graph_path}
+            # A source may still exist even if the graph's previous parent directory is gone.
+            source = Path(os.path.normpath(old_root / entry["source_path"]))
+            if source.exists():
+                entry["source_path"] = relative_map_path(source, new_root)
+            group[_entry_key(entry)] = entry
+    return entries, pending
+
+
+def _entry_key(entry: dict) -> MapKey:
+    if "source_path" in entry:
+        if "graph_path" in entry:
+            return entry["source"], entry["id"], entry["source_path"], entry["graph_path"]
+        return entry["source"], entry["id"], entry["source_path"]
+    return entry["source"], entry["id"]
+
+
+def _identity(row: EvalRow) -> dict[str, str]:
+    identity = {"source": row.source, "id": row.id}
+    if row.source_path is not None:
+        identity["source_path"] = row.source_path
+    if row.graph_path is not None:
+        identity["graph_path"] = row.graph_path
+    if row.graph_file_id is not None:
+        identity["graph_file_id"] = row.graph_file_id
+    return identity
+
+
+def _legacy_records(records: dict[MapKey, dict], row: EvalRow) -> Iterator[dict | None]:
+    return (records.get(key) for key in row.legacy_keys)
+
+
+def _lookup_key(records: dict[MapKey, dict], row: EvalRow) -> MapKey:
+    if row.map_key in records:
+        return row.map_key
+    # Exact digest matches can reuse model work. A legacy correction has no proof of which suite and graph it belongs to.
+    return next((key for key in row.legacy_keys
+                 if key in records and records[key].get("confirmed_by") != "user"), row.map_key)
+
+
+def _lookup(records: dict[MapKey, dict], row: EvalRow) -> dict | None:
+    return records.get(_lookup_key(records, row))
+
+
+def _unassigned_correction(previous: dict[MapKey, dict], row: EvalRow, gd: str) -> bool:
+    if row.source_path is None or row.map_key in previous:
+        return False
+    return any(legacy is not None and legacy["confirmed_by"] == "user"
+               and legacy["row_digest"] == row.digest and legacy["graph_digest"] == gd
+               for legacy in _legacy_records(previous, row))
 
 
 @dataclass
 class Built:
     entries: list[dict]  # the mappings that hold for this run's rows: what the report reads
-    kept: list[dict]     # a person's correction this run could not refresh: kept on disk, never counted as covered
+    kept: list[dict]     # existing mappings outside this report: kept on disk, never counted as covered
     pending: list[dict]  # the paid draws of rows no run has finished, for the rerun
     mapper: dict
     failed: list[dict]   # rows the mapper failed on: not in current, not in the report; a rerun maps them
     stop_error: str | None = None  # the provider error text of a permanent_error stop (the rows after it were not sent)
+    unassigned_corrections: int = 0
 
 
 def _sorted_entry(entry: dict, order: dict[str, int]) -> dict:
@@ -125,7 +205,7 @@ def _sorted_entry(entry: dict, order: dict[str, int]) -> dict:
 
 
 def _correction(row: EvalRow, gd: str, nodes: list[str]) -> dict:
-    return {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd,
+    return {**_identity(row), "row_digest": row.digest, "graph_digest": gd,
             "model": None, "prompt_version": None, "draws": None, "nodes": nodes, "confirmed_by": "user",
             "agreement": None}
 
@@ -134,7 +214,7 @@ def _mapping(row: EvalRow, gd: str, model: str, draws: int, sets: list[set[str]]
     """The mapping a row's draws make, and how many nodes the mapper named that the graph does not have."""
     valid = [{n for n in s if n in order} for s in sets]
     unknown = sum(len(s) - len(v) for s, v in zip(sets, valid, strict=True))
-    entry = {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd, "model": model,
+    entry = {**_identity(row), "row_digest": row.digest, "graph_digest": gd, "model": model,
              "prompt_version": PROMPT_VERSION, "draws": draws, "nodes": sorted(_majority(valid), key=lambda n: order[n]),
              "confirmed_by": "model", "agreement": _agreement(valid)}
     return entry, unknown
@@ -168,6 +248,7 @@ class _Run:
     reused: int = 0
     stale: int = 0
     unknown: int = 0
+    unassigned_corrections: int = 0
 
     def map_row(self, client: Any, graph: dict, row: EvalRow, prev: dict | None, resume: dict | None) -> None:
         sets = _resume(resume, row, self.gd, self.model, self.draws)
@@ -184,6 +265,9 @@ class _Run:
                     pass  # the paid reply was unusable, so retain only earlier draws
             if len(sets) < self.draws:
                 return self.park(row, prev, sets)
+        except KeyboardInterrupt:
+            self.stopped = "stopped"
+            return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
             scrub = secrets_scrubber()  # provider error text reaches the map run output and the report: hide the keys
             if is_run_wide(exc):  # no key, an unknown model, a refused account: every later row would fail the same way
@@ -198,68 +282,112 @@ class _Run:
         self.unknown += unknown
 
     def park(self, row: EvalRow, prev: dict | None, sets: list[set[str]]) -> None:
-        """A row this run did not finish: a person's correction is kept on disk (never counted), its draws are kept."""
-        if prev is not None and prev.get("confirmed_by") == "user":
+        """Keep the last mapping and any new draws for a row this run did not finish."""
+        if prev is not None:
             self.kept.append(prev)
         if sets:
-            self.pending.append({"source": row.source, "id": row.id, "row_digest": row.digest,
+            self.pending.append({**_identity(row), "row_digest": row.digest,
                                  "graph_digest": self.gd, "model": self.model, "prompt_version": PROMPT_VERSION,
                                  "draws": self.draws, "sets": [sorted(s) for s in sets]})
 
 
-def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict], *, client: Any,
-          model: str, draws: int, corrections: dict[tuple[str, str], list[str]],
-          pending: dict[tuple[str, str], dict] | None = None) -> Built:
-    """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out.
+def _unspent(pending: dict[MapKey, dict], rows: list[EvalRow], run: _Run, dropped: Set[MapKey]) -> list[dict]:
+    """The earlier paid draws this run leaves in the map: those of other inputs, and those of a row it did not finish.
+
+    A row this run did finish, or paid new draws for, needs its older draws no more. Draws made for another text of
+    the eval or another graph can never be resumed. A record of an older map that lacks a source or graph path may
+    belong to another suite, so it stays until a row resumes it or its eval is found to be deleted.
+    """
+    digests = {row.map_key: row.digest for row in rows}
+    dropped = dropped | {_entry_key(record) for record in run.current + run.pending}
+    return [record for key, record in pending.items() if key not in dropped and (
+        key not in digests or (record["row_digest"], record["graph_digest"]) == (digests[key], run.gd))]
+
+
+def build(graph: dict, rows: list[EvalRow], previous: dict[MapKey, dict], *, client: Any,
+          model: str, draws: int, corrections: dict[MapKey, list[str]],
+          pending: dict[MapKey, dict] | None = None,
+          removed: frozenset[MapKey] = frozenset(),
+          correction_rows: Sequence[EvalRow] = ()) -> Built:
+    """Entries for this run, plus paid mappings and draws for rows outside this run.
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
-    have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
-    the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Any
+    have no current entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
+    the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Draws made
+    with another model or draw count stay there too, until the row is mapped or gets new draws. Any
     other mapper failure is listed in ``failed`` and the run goes on to the next row.
+    Explicit corrections for rows excluded from the report are saved in ``kept``.
     """
     gd = graph_digest(graph)
     order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
+    keys = {row.map_key for row in rows}
+    pending = pending or {}
     run = _Run(gd, order, model, draws)
+    migrated: set[MapKey] = set()  # legacy records a row took over: its own entry replaces them
+    resumed: set[MapKey] = set()
     for row in rows:
-        key = (row.source, row.id)
-        prev = previous.get(key)
+        key = row.map_key
+        candidate_key = _lookup_key(previous, row)
+        candidate = previous.get(candidate_key)
         if key in corrections:
             run.current.append(_sorted_entry(_correction(row, gd, corrections[key]), order))
-        elif prev is not None and _fresh(prev, row, gd, model, draws):
-            run.current.append(_sorted_entry(prev, order))
+        elif candidate is not None and _fresh(candidate, row, gd, model, draws):
+            run.current.append(_sorted_entry({**candidate, **_identity(row)}, order))
             run.reused += 1
+            migrated.add(candidate_key)
         else:
+            prev = previous.get(key)
+            run.unassigned_corrections += _unassigned_correction(previous, row, gd)
             if prev is not None and prev.get("confirmed_by") == "user":
                 run.stale += 1  # the eval or the graph moved under a person's correction: counted as stale, even when a cap parks the row
-            run.map_row(client, graph, row, prev, (pending or {}).get(key))
+            resume_key = _lookup_key(pending, row)
+            if _resume(pending.get(resume_key), row, gd, model, draws):
+                resumed.add(resume_key)
+            run.map_row(client, graph, row, prev, pending.get(resume_key))
+    kept_corrections = {row.map_key: _sorted_entry(_correction(row, gd, corrections[row.map_key]), order)
+                        for row in correction_rows if row.map_key not in keys and row.map_key in corrections}
+    replaced = keys | removed | kept_corrections.keys()
+    run.kept = ([entry for key, entry in previous.items() if key not in replaced and key not in migrated]
+                + run.kept + list(kept_corrections.values()))
+    run.pending = _unspent(pending, rows, run, removed | resumed | kept_corrections.keys()) + run.pending
     current = run.current
-    removed = len(set(previous) - {(r.source, r.id) for r in rows})
-    mapped_keys = {(e["source"], e["id"]) for e in current}
-    unmapped = sum((r.source, r.id) not in mapped_keys for r in rows)
+    unmapped = len(rows) - len(current)
     model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]
     split = [e["id"] for e in model_entries if e["agreement"] < 1.0]
     mapper = {"model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
               "mapped": run.mapped, "reused": run.reused,
               "user_confirmed": sum(e["confirmed_by"] == "user" for e in current),
-              "stale_confirmations": run.stale, "removed_entries": removed, "unknown_nodes": run.unknown,
+              "stale_confirmations": run.stale, "removed_entries": len(removed.intersection(previous)),
+              "unknown_nodes": run.unknown,
               "mean_agreement": (round(sum(e["agreement"] for e in model_entries) / len(model_entries), 4)
                                  if model_entries else None),
               "split_evals": split,
               "noise": round(len(split) / len(model_entries), 4) if model_entries else None,
               "unmapped": unmapped, "stopped": run.stopped}
-    return Built(current, run.kept, run.pending, mapper, run.failed, run.stop_error)
+    return Built(current, run.kept, run.pending, mapper, run.failed, run.stop_error, run.unassigned_corrections)
 
 
-def read_pending(path: Path) -> dict[tuple[str, str], dict]:
-    """The paid draws of rows an earlier run did not finish, keyed by (source, id); empty when there are none."""
-    if not path.exists():
-        return {}
-    data = load_artifact(KIND, path)
-    return {(p["source"], p["id"]): p for p in data.get("pending", [])}
+def read_pending(path: Path) -> dict[MapKey, dict]:
+    """The paid draws of rows an earlier run did not finish, keyed like completed map entries."""
+    return _records(path, "pending")
 
 
 def write_map(path: Path, entries: list[dict], pending: list[dict]) -> None:
     save_artifact(KIND, {"artifact_name": KIND, "entries": entries, "pending": pending}, path)
+
+
+def write_recovery_map(path: Path, intended_path: Path, built: Built) -> None:
+    """Reanchor graph paths before publishing the same maps and paid draws under a recovery directory."""
+    origin, destination = intended_path.resolve().parent, path.resolve().parent
+
+    def rebase(entries: list[dict]) -> list[dict]:
+        return [
+            {**entry, "graph_path": relative_map_path(origin / entry["graph_path"], destination)}
+            if "graph_path" in entry else entry
+            for entry in entries
+        ]
+
+    write_map(path, rebase(built.entries + built.kept), rebase(built.pending))
 
 
 def mappings(entries: list[dict]) -> list[Mapping]:
@@ -287,12 +415,12 @@ def fresh_entries(graph: dict, rows: list[EvalRow], path: Path, *, model: str | 
     Raises ``InputError`` naming the evals with no usable entry: the map has to be built first with
     ``dokimi eval coverage``.
     """
-    entries = read_map(path)
     gd = graph_digest(graph)
+    entries, _ = read_for_graph(path, rows[0] if rows else None, gd)
     found: list[dict] = []
     missing = []
     for row in rows:
-        entry = entries.get((row.source, row.id))
+        entry = _lookup(entries, row)
         if entry is not None and _usable(entry, row, gd, model):
             found.append(entry)
         else:
