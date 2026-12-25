@@ -15,6 +15,9 @@ from pathlib import Path
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.repos import parse_manifest
+from dokimi.repos.l0 import scan_repo
+from dokimi.repos.source import WorkTree
 
 RUN = "Run `python -m tool`.\n"
 SETTINGS = ".github/dokimi/scan.toml"
@@ -68,6 +71,18 @@ def _counts(data: dict) -> tuple[int, int, int]:
 
 def _places(data: dict) -> list[tuple[int, str, str]]:
     return [(c["line"], c["claim"], c["status"]) for c in data["claims"]]
+
+
+def test_scan_repo_hands_back_each_claim_it_declined_and_reports_none_of_them(tmp_path):
+    guidance = "```bash\npython -m tool\nbash data/set@v2\nbash data/run@v1\npytest --pyargs mypkg\n```\n"
+    root = _tree(tmp_path, guidance, "data/keep.txt", "data/run@v1", "mypkg/__init__.py", "conftest.py")
+    manifest = parse_manifest({"schema": "repo_manifest.v1", "id": "toy", "source": {"url": "https://example.invalid/toy"}, "guidance": {"instructions": "all"}})
+    declined: list[dict] = []
+    payload = scan_repo(WorkTree(root), manifest, declined=declined)
+    assert [(c["claim"], c["status"]) for c in payload["claims"]] == [("data/run@v1", "ok"), ("mypkg", "ok")]
+    assert [(n["line"], n["kind"], n["claim"], n["status"], n["why"]) for n in declined] == [
+        (2, "script_path", "tool", "unresolved", "no import root holds tool now"),
+        (3, "script_path", "data/set@v2", "unresolved", "it reads as a GitHub Action now")]
 
 
 def test_deleting_the_module_python_dash_m_runs_is_a_new_failure_at_the_heads_line(tmp_path, capsys):
