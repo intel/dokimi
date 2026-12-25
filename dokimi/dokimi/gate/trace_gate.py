@@ -71,11 +71,8 @@ def required(trials: Iterable[dict[str, Any]], baseline: str, *, control: str = 
             raise ValueError(f"task {task!r}: no run of baseline {baseline!r} reaches reward {pass_at:g}; "
                              "it is not evidence for a comparison")
         common = set(passing[0]).intersection(*map(set, passing[1:]))
-        steps: set[str] = set()
-        for step in common - optional:
-            if step in always:  # a policy step: the task needs it whatever the reward shows
-                steps.add(step)
-                continue
+        steps = common.intersection(always)
+        for step in common - optional - steps:
             lacking = [t for t in of_task if t["arm"] != control and step not in t["path"]]
             if lacking and sum(float(t["reward"]) >= pass_at for t in lacking) / len(lacking) <= 0.5:
                 steps.add(step)

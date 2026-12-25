@@ -49,7 +49,8 @@ def register(trace_sub, positive_int) -> None:
                         help="Largest drop allowed in the share of runs keeping required steps or order")
     gate_p.add_argument("--pass-at", type=float, default=1.0, help="Reward at which a run counts as passing")
     gate_p.add_argument("--optional", default=None,
-                        help="Comma-separated labels never required (default: load_skill,read,search,...)")
+                        help="Comma-separated labels excluded from inference unless named in --require "
+                             "(default: load_skill,read,search,...)")
     gate_p.add_argument("--require", default="test",
                         help="Comma-separated policy steps every task needs when the baseline has them "
                              "(default: test; pass --require '' to drop the policy)")

@@ -271,6 +271,39 @@ def test_policy_step_is_required_even_when_the_reward_does_not_show_it():
     assert not res["accept"]
 
 
+@pytest.mark.parametrize("optional_args", [[], ["--optional", "read"]])
+def test_trace_graph_cli_require_overrides_optional(tmp_path, capsys, optional_args):
+    from dokimi.cli import parse_args
+
+    paths = {
+        "v0": [
+            {"kind": "read", "path": "spec.md"},
+            {"kind": "command", "text": "ls"},
+            {"kind": "command", "text": "pytest"},
+        ],
+        "v1": [{"kind": "command", "text": "pytest"}],
+    }
+    for arm, events in paths.items():
+        (tmp_path / f"{arm}.jsonl").write_text(
+            "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
+        )
+    rows = [
+        {"task": task, "arm": arm, "reward": 1, "events": f"{arm}.jsonl"}
+        for task in ("a", "b")
+        for arm in paths
+    ]
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    args = parse_args([
+        "trace", "graph", "gate", str(manifest), "--baseline", "v0",
+        "--require", "read,test", "--boot", "100", *optional_args,
+    ])
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    assert exc.value.code == 1
+    assert "FAIL required_steps" in capsys.readouterr().out
+
+
 def test_policy_step_absent_from_the_baseline_is_not_invented():
     rows = _paired(3, cand_path=["author"], base_path=["author"])
     assert "test" not in required(rows, "v0", always=frozenset({"test"})).steps_of("t0")
