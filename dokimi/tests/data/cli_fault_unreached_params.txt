@@ -59,3 +59,4 @@ skill sensitivity | --keep-copies-under | refused as an absolute path, and it ne
 subjects run | --novelty-artifact | the good subject is a repo subject, which `subjects run` does not run
 subjects run | --tasks-root | the good subject is a repo subject, which `subjects run` does not run
 subjects run | --work-harnesses | the good subject is a repo subject, which `subjects run` does not run
+trace graph gate | manifest | only json-list: a JSON list of no runs is the good value's own refusal (no run of the baseline arm)

@@ -329,6 +329,9 @@ GOOD_CONTENT.update({
     ("trace consistency", "traces"): '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a"}}]}}\n',
     ("trace consistency", "--contract"): '{"actions":{"read":{"tool":"Read"}},"rules":[]}',
     ("trace consistency", "--outcomes"): "{}",
+    # a one-event trace and an empty manifest: the good values read, so each bad value has to answer differently
+    ("trace graph shape", "events"): '{"kind":"command","text":"pytest -q","rc":0}\n',
+    ("trace graph gate", "manifest"): "[]",
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
     ("skill propose", "--training"): _plugin_run("none", "skill:s"),

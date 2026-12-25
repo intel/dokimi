@@ -121,6 +121,9 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 - [run-consistency.md](run-consistency.md) — repeated runs of one task with
   `cli.py trace consistency`: result stability (pass^k), path stability
   (tool mix, order, actions, strategies), process-contract conformance.
+- [trace-graph.md](trace-graph.md) — the ordered steps of a run (checkout, install,
+  build, test, ...) with `cli.py trace graph shape`, and a paired gate on them with
+  `cli.py trace graph gate`: fewer steps without dropping required ones. No LLM call.
 - [behavioural-security.md](behavioural-security.md) — unsafe agent behaviour in
   a `repo run` batch with `cli.py repo security`: commands, secret reads, canary
   leaks, each arm against the baseline. No LLM call.
