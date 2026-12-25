@@ -114,6 +114,30 @@ def test_a_bad_cache_dir_flag_is_still_named_when_the_variable_is_set(tmp_path, 
     assert exc.code == 2 and f"--cache-dir {bad} is not a directory" in err and "$DOKIMI_REPO_CACHE" not in err
 
 
+@pytest.mark.parametrize("where", ["variable", "flag"])
+@pytest.mark.parametrize("child", [False, True])
+def test_repo_fetch_refuses_a_dangling_cache_link(where, child, tmp_path, monkeypatch, capsys):
+    link = tmp_path / "cache-link"
+    target = tmp_path / "missing-target"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks need privileges here")
+    cache = link / "child" if child else link
+    argv = _commands(tmp_path)["fetch"]
+    label = "$DOKIMI_REPO_CACHE" if where == "variable" else "--cache-dir"
+    if where == "variable":
+        monkeypatch.setenv("DOKIMI_REPO_CACHE", str(cache))
+    else:
+        argv += [label, str(cache)]
+    _argv(monkeypatch, *argv)
+    with refusal() as exc:
+        cli.main()
+    err = capsys.readouterr().err
+    assert exc.code == 2 and f"{label} {cache}" in err and f"{link} is a dangling symbolic link" in err
+    assert link.is_symlink() and not target.exists()
+
+
 def test_cache_dir_returns_a_good_variable_and_an_empty_one_counts_as_unset(tmp_path, monkeypatch):
     args = argparse.Namespace(cache_dir=None)
     monkeypatch.setenv("DOKIMI_REPO_CACHE", "")
