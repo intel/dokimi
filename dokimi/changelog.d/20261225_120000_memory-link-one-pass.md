@@ -1,0 +1,2 @@
+### Fixed
+- **`dokimi memory lint` and `memory ground` decode a link destination in one pass** — an escaped `&` starts no character reference, so `[x](a\&amp;b.md)` names `a&amp;b.md`, where it was read as `a&b.md`. A `memory lint` dead-link finding appears where none did when only the file of the old reading exists, and `memory ground` checks such a `repo:` destination under the new name ([#2325](https://github.com/intel/dokimi/issues/2325)).

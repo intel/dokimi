@@ -10,6 +10,7 @@ import json
 import pytest
 
 from dokimi.memory import MemoryStoreError, read_claude_memory
+from dokimi.memory.blocks import decode_link_destination
 from dokimi.memory.lint import lint
 from tests import deep_yaml
 from tests.cli_inprocess import run_main
@@ -469,6 +470,24 @@ def test_character_references_in_a_destination_are_decoded(mem):
 def _rules_after(mem, text):
     (mem / "MEMORY.md").write_text("- [A](a.md) [B](b.md)\n" + text)
     return [(f.rule, f.line) for f in lint(read_claude_memory(mem))]
+
+
+@pytest.mark.parametrize(("raw", "text"), [
+    (r"a\&amp;b.md", "a&amp;b.md"),  # an escaped "&" starts no reference (#2325)
+    ("a&amp;amp;b.md", "a&amp;b.md"),
+    (r"a\\&amp;b.md", r"a\&b.md"),
+    ("a&#92;&amp;b.md", r"a\&b.md"),  # a backslash from a reference escapes nothing
+    ("<a b.md>", "a b.md"),
+])
+def test_a_link_destination_is_decoded_in_one_pass(raw, text):
+    assert decode_link_destination(raw) == text
+
+
+def test_an_escaped_ampersand_does_not_link_the_file_the_reference_would_name(mem):
+    (mem / "a&b.md").write_text(_entry("ab"))
+    (mem / "MEMORY.md").write_text("- [A](a.md) [B](b.md)\n- [x](a\\&amp;b.md)\n")
+    assert [(f.rule, f.line, f.message) for f in lint(read_claude_memory(mem)) if f.rule == "index-dead-link"] == [
+        ("index-dead-link", 2, "links a&amp;b.md, which is not a file")]
 
 
 def test_explicit_reference_uses_only_its_label(mem):
