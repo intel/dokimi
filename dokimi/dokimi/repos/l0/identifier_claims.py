@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Container
 from typing import TYPE_CHECKING
 
 from . import braces, cxx_members
 from .identifiers import is_identifier
+from .own_files import CorpusWords
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -74,7 +75,7 @@ def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> N
     if is_identifier(span) and span not in CONVENTION_WORDS:
         scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
     elif _is_wildcard_name(span):
-        scan.add(file, line, "identifier", span, *_wildcard_verdict(scan, span), ctx)
+        scan.add(file, line, "identifier", span, *wildcard_verdict(scan, span), ctx)
 
 
 def _is_word_char(ch: str) -> bool:
@@ -117,14 +118,27 @@ def _wildcard_match(pieces: list[str], word: str) -> bool:
     return pos <= tail
 
 
-def first_wildcard_match(pattern: str, words: Collection[str]) -> str | None:
-    """The first word of ``words`` in sorted order that the last ``::`` segment of ``pattern`` matches (corpus words
+def wildcard_matches(pattern: str, words: Collection[str]) -> list[str]:
+    """The words of ``words`` that the last ``::`` segment of ``pattern`` matches (corpus words
     split at ``::``, so a qualified pattern is judged by its last segment); a segment with no ``*`` is looked up whole."""
     last = pattern.split("::")[-1]
     pieces = last.split("*")
     if len(pieces) == 1:
-        return last if last in words else None
-    return min((w for w in words if _wildcard_match(pieces, w)), default=None)
+        return [last] if last in words else []
+    return [w for w in words if _wildcard_match(pieces, w)]
+
+
+def first_wildcard_match(pattern: str, words: Collection[str]) -> str | None:
+    """The first of :func:`wildcard_matches` in sorted order."""
+    return min(wildcard_matches(pattern, words), default=None)
+
+
+def word_place(words: CorpusWords, word: str, files: Container[str] | None = None) -> str:
+    """The first file whose code holds ``word``, else the first comment that does (``a comment, a.py:3``); only one of ``files`` when given, and empty when none is."""
+    if held := words.holders.get(word):
+        return next((f for f in held if files is None or f in files), "")
+    path, line = words.in_comment[word]
+    return f"a comment, {path}:{line}" if files is None or path in files else ""
 
 
 def _pointee(pattern: str, words: Collection[str]) -> str | None:
@@ -133,8 +147,8 @@ def _pointee(pattern: str, words: Collection[str]) -> str | None:
     return name if pattern.count("*") == 1 and pattern.endswith("*") and name[-1:].isalnum() and name in words else None
 
 
-def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
-    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it, else
+def wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
+    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it and its file, else
     ``unresolved`` (ALL_CAPS once each ``*`` is ``A``) or ``fail``. A lone trailing ``*`` after a letter or digit
     (``my_struct_t*``) is also read as a C pointer: ``ok`` when the name without it is a word."""
     if member := cxx_members.verdict(scan, pattern, lambda words: first_wildcard_match(pattern, words) or _pointee(pattern, words)):
@@ -144,7 +158,7 @@ def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
     if found is None and (pointee := _pointee(pattern, every)):
         return "ok", f"`{pattern}` reads as a pointer to `{pointee}`, found in tracked non-doc files"
     if found is not None:
-        return "ok", f"`{pattern}` matches `{found}` in tracked non-doc files"
+        return "ok", f"`{pattern}` matches `{found}` in {word_place(scan.corpus(), found)}"
     if _ALLCAPS.match(pattern.replace("*", "A")):
         return "unresolved", f"`{pattern}` matches no word of the tracked non-doc files; it may be read outside this tree"
     return "fail", f"`{pattern}` not found in tracked non-doc files (no word matches it)"

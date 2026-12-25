@@ -25,13 +25,13 @@ from . import bare_names, branches, braces, dotted_names, generated, own_repo, w
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import note_of, noted, recorded
-from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
-from .own_files import CorpusWords, corpus_words, is_own_file, lexical
+from .line_wildcards import name_files
+from .own_files import CorpusWords, code_files, corpus_words
 from .references import check_references, links_outside_text, read_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 from ..instruction_rules import paths_from_root
@@ -156,8 +156,7 @@ class Scan:
     def corpus(self) -> CorpusWords:
         """Every word in tracked non-doc text files (``every``, comments included) and where a word only a comment holds is (#1863)."""
         if self._words is None:
-            own = frozenset(lexical(p) for p in self.manifest_paths)
-            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
+            corpus = code_files(self.files, self.guidance, self.manifest_paths)
             self.preload(corpus)
             self._words = corpus_words((f, self._texts.get(f, "")) for f in corpus)
         return self._words
@@ -662,6 +661,7 @@ class Scan:
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
             self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
+        name_files(self, file)
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from ...artifacts import SCHEMA_VERSIONS
 from . import comments, namespaces
+from .doc_files import is_doc
 
 
 def lexical(path: str) -> str:
@@ -24,6 +25,12 @@ def is_own_file(path: str, manifest_paths: frozenset[str]) -> bool:
     """``.dokimi/`` (``scan.toml``, a committed baseline), ``.github/dokimi/scan.toml`` alone and the files the manifest
     was read from, as :func:`lexical` spells them."""
     return path.startswith(".dokimi/") or path == ".github/dokimi/scan.toml" or path in manifest_paths
+
+
+def code_files(files: Iterable[str], guidance: Iterable[str], manifest_paths: Iterable[str]) -> list[str]:
+    """The files of ``files`` the identifier check reads: no doc, no guidance file, none of dokimi's own."""
+    own, prose = frozenset(lexical(p) for p in manifest_paths), frozenset(guidance)
+    return [f for f in files if not is_doc(f) and f not in prose and not is_own_file(f, own)]
 
 
 def is_scan_report(text: str) -> bool:
