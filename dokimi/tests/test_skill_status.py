@@ -10,7 +10,7 @@ import json
 import pytest
 from cli_inprocess import run_main
 
-from dokimi.commands.skill_create import QUESTIONS
+from dokimi.commands.skill_create import QUESTIONS, improvement_target
 
 _NAME = "parcelbridge"
 _PRIVATE = "workspace private content for redaction"
@@ -278,6 +278,10 @@ def test_product_decision_precedes_skill_work(workspace, target, stage, commands
     result = _status(workspace)
     assert result["data"]["stage"] == stage
     assert result["data"]["improvement_target"] == target
+    if target == "cli":
+        assert "CLI help with --cli" in result["data"]["next_step"]
+    if target == "mcp":
+        assert "MCP tools/list inventory with --mcp" in result["data"]["next_step"]
     assert not result["data"]["blockers"]
     assert [step["argv"] for step in result["next"]] == [
         ["dokimi", *command.split(), "--help"] for command in commands
@@ -340,3 +344,8 @@ def test_product_work_needs_evidence_and_confirmation(workspace):
     status = _status(workspace)
     assert status["data"]["stage"] == "confirm_scope"
     assert "without a skill" in status["data"]["next_step"]
+
+
+def test_blank_target_has_an_explicit_undecided_value():
+    assert improvement_target(["- Improvement target:  "]) == ""
+    assert improvement_target(["- Improvement target:  Library  "]) == "library"
