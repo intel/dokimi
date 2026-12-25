@@ -133,6 +133,76 @@ def test_checklist_real_run_is_not_refused_under_a_cap(provider_calls, tmp_path,
     assert out.exists()
 
 
+# ── two answers rows for one question id and arm (#2286) ─────────────────────
+
+
+def _rows_file(tmp_path, *rows: tuple) -> str:
+    """An answers file of ``(question_id, {arm: answer})`` rows."""
+    path = tmp_path / "rows.json"
+    path.write_text(json.dumps([{"question_id": qid, "question_text": "How?",
+                                 "arms": {arm: {"answer": text} for arm, text in arms.items()}}
+                                for qid, arms in rows]), encoding="utf-8")
+    return str(path)
+
+
+def _checklist_argv(tmp_path, answers: str, qid) -> list[str]:
+    """``eval score checklist`` on *answers*, with one point for the question *qid*."""
+    questions = tmp_path / "one_q.json"
+    questions.write_text(json.dumps({"questions": [{"id": qid, "text": "How?", "expected_topics": ["a point"]}]}),
+                         encoding="utf-8")
+    return ["eval", "score", "checklist", "--answers", answers, "--questions", str(questions),
+            "--judge", "openai/gpt-4o-mini", "--out", str(tmp_path / "ck_out.json")]
+
+
+BOTH = {"baseline": "one", "skill": "two"}
+
+
+@pytest.mark.parametrize("plan", [[], ["--dry-run"], ["--max-usd", "1000"]], ids=["run", "dry run", "capped"])
+@pytest.mark.parametrize(("rows", "qid", "named", "at"), [
+    ([("q1", BOTH), ("q1", BOTH)], "q1", "'q1'", "0 and 1"),
+    ([(1, BOTH), (2, BOTH), (1, BOTH)], 1, "'1'", "0 and 2"),
+    ([(1, BOTH), (1, BOTH)], 1.0, "'1'", "0 and 1"),
+], ids=["one string twice", "rows apart", "whole float in the question set"])
+def test_two_answers_for_one_question_and_arm_are_refused_before_any_call(
+        provider_calls, no_judge, tmp_path, monkeypatch, capsys, rows, qid, named, at, plan):
+    """#2286: exit 2 naming the file, the id, the arm and the rows, where the later verdicts replaced the earlier."""
+    monkeypatch.chdir(tmp_path)
+    answers = _rows_file(tmp_path, *rows)
+    argv = _checklist_argv(tmp_path, answers, qid)
+    before = sorted(tmp_path.rglob("*"))
+    assert _cli(monkeypatch, *argv, *plan) == 2
+    assert (f"Error: --answers {answers}: question id {named} has two answers for arm 'baseline', "
+            f"in rows {at}; only one would be kept") in capsys.readouterr().err
+    assert provider_calls.calls == []
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_two_rows_of_one_id_that_answer_different_arms_are_both_read(provider_calls, tmp_path, monkeypatch):
+    """#2286: nothing is lost there, so both arms are judged and reported; an empty answer is not judged."""
+    answers = _rows_file(tmp_path, ("q1", {"baseline": "one", "skill": ""}), ("q1", {"skill": "two"}))
+    provider_calls.push(*["YES"] * 4)
+    assert _cli(monkeypatch, *_checklist_argv(tmp_path, answers, "q1")) == 0
+    [row] = json.loads((tmp_path / "ck_out.json").read_text(encoding="utf-8"))["questions"]
+    assert sorted(row["arms"]) == ["baseline", "skill"]
+    assert len(provider_calls.calls) == 4
+
+
+def test_repeated_rows_of_an_arm_the_run_leaves_out_are_read(provider_calls, tmp_path, monkeypatch):
+    """#2286: `--arms` leaves `skill` out, so its two answers are never judged."""
+    answers = _rows_file(tmp_path, ("q1", BOTH), ("q1", {"skill": "two"}))
+    provider_calls.push(*["YES"] * 2)
+    assert _cli(monkeypatch, *_checklist_argv(tmp_path, answers, "q1"), "--arms", "baseline") == 0
+    assert len(provider_calls.calls) == 2
+
+
+def test_repeated_rows_with_no_expected_points_are_skipped_not_refused(provider_calls, tmp_path, monkeypatch):
+    """#2286: older files repeat the `unknown_q` fallback id; a row with no points is never judged."""
+    answers = _rows_file(tmp_path, ("unknown_q", BOTH), ("unknown_q", BOTH), ("q1", BOTH))
+    provider_calls.push(*["YES"] * 4)
+    assert _cli(monkeypatch, *_checklist_argv(tmp_path, answers, "q1")) == 0
+    assert len(provider_calls.calls) == 4
+
+
 # ── eval score pairwise ───────────────────────────────────────────────────────
 
 

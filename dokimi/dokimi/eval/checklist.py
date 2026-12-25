@@ -295,6 +295,15 @@ def _fmt(x: Optional[float], spec: str) -> str:
     return "-" if x is None else format(x, spec)
 
 
+def _claim_answers(judged: Dict[Tuple[Any, str], int], qid: Any, arms: List[str], row: int, source: str) -> None:
+    """Note that *row* is judged for *qid* in *arms*; refuse a second row, whose verdicts would replace the first's (#2286)."""
+    for arm in arms:
+        first = judged.setdefault((qid, arm), row)
+        if first != row:
+            raise InputError(f"--answers {source}: question id {str(qid)!r} has two answers for arm {arm!r}, "
+                             f"in rows {first} and {row}; only one would be kept")
+
+
 def checklist_jobs(
     records: Sequence[RecordLike],
     points_by_qid: Dict[Any, List[str]],
@@ -302,6 +311,7 @@ def checklist_jobs(
     arms: Optional[Sequence[str]] = None,
     report: Optional["ChecklistReport"] = None,
     asks: AbstractSet[Any] = frozenset(),
+    source: str = "<input>",
 ) -> List[Tuple[Any, str, str, str, List[str]]]:
     """The (question_id, arm, question, answer, points) checks to judge.
 
@@ -309,9 +319,11 @@ def checklist_jobs(
     judge call. Raises :class:`EmptyQuestionError` for a record that would be
     checked and has no question text; a record without expected points is
     skipped, not refused. A question id in *asks* (an ask in the question set) is
-    refused like a record stamped ``expected_outcome: ask``.
+    refused like a record stamped ``expected_outcome: ask``. Two records that
+    would be checked for one id and arm are an :class:`InputError` naming *source*.
     """
     jobs: List[Tuple[Any, str, str, str, List[str]]] = []
+    judged: Dict[Tuple[Any, str], int] = {}
     for i, rec in enumerate(as_records(records, source="answers", kind="answers")):
         qid: Any = rec.question_id
         points = points_by_qid.get(qid) or []
@@ -325,6 +337,7 @@ def checklist_jobs(
         if pending:
             raw = {**rec.raw, "expected_outcome": ASK} if qid in asks else rec.raw
             require_judgeable_outcome([raw], "checklist", start=i)
+            _claim_answers(judged, qid, [arm for arm, _ in pending], i, source)
         question = require_question_text(rec.raw, i) if pending else rec.question_text
         if report is not None:
             report.questions[qid] = question
