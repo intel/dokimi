@@ -159,23 +159,221 @@ def phase_of(part: str) -> str | None:
 WRAPPED = re.compile(r"""^\s*(?:bash|sh|zsh)\s+-l?c\s+(?:'(?P<s>[^']*)'|"(?P<d>(?:[^"\\]|\\.)*)")\s*$""", re.S)
 
 
-HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+HEREDOC_DELIM = re.compile(r"-?[ \t]*(['\"]?)(\w+)\1")
+
+
+# Line scanner: quote and ``$( )`` state carries across lines, as the shell does; ``stack`` holds
+# the open frames (top, sub, bt, dq, sq, ansi, arith, paren, case).
+_KEYWORD = re.compile(r"case(?=[ \t])|esac(?![\w-])")  # ``case-b`` is a pattern or a name, no keyword
+_BEFORE_ESAC = re.compile(r"(?:[)}]|(?<![\w-])(?:in|fi|done|esac))$")  # ``esac`` may also follow these
+# what decides a ``((``: an escape or a quoted span is skipped whole (an unclosed quote takes the rest)
+_PAREN = re.compile(r"""\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|["'].*|[()]""")
+
+
+def _nested(line: str, i: int, stack: list[str]) -> int | None:
+    """Open a ``$(`` frame or close a backtick one at ``i``; the index past it, or None."""
+    if line.startswith("$(", i):
+        stack.append("sub")
+        return i + 2
+    if line[i] == "`":
+        if stack[-1] == "bt":
+            stack.pop()
+        else:
+            stack.append("bt")
+        return i + 1
+    return None
+
+
+def _heredoc(line: str, i: int, opened: list[str]) -> int:
+    """A heredoc operator at ``i``: its delimiter is queued in ``opened``; the index past the head."""
+    m = HEREDOC_DELIM.match(line, i + 2)
+    if m is None:
+        return i + 2
+    opened.append(m.group(2))
+    return m.end()
+
+
+def _is_subshell(line: str, j: int) -> bool:
+    """Whether the ``((`` or ``$((`` whose body starts at ``j`` is a subshell: bash reads it as
+    arithmetic only up to a ``))``, and a ``)`` not followed by one ends it as a subshell."""
+    depth = 0
+    for m in _PAREN.finditer(line, j):
+        if m.group(0) == "(":
+            depth += 1
+        elif m.group(0) == ")":
+            if depth == 0:
+                return not line.startswith(")", m.end())
+            depth -= 1
+    return False  # no decision on this line: arithmetic, as the common case
+
+
+def _arith_open(line: str, i: int, stack: list[str]) -> int | None:
+    """``$((`` or ``((`` at ``i``: an arithmetic frame, or a subshell, where only the ``$(`` or the
+    first ``(`` opens and the next ``(`` is a group of its own; the index past it, or None."""
+    dollar = line.startswith("$((", i)
+    if not (dollar or line.startswith("((", i)):
+        return None
+    body = i + (3 if dollar else 2)
+    if not _is_subshell(line, body):
+        stack.append("arith")
+        return body
+    if dollar:
+        stack.append("sub")
+        return i + 2
+    stack.append("paren")
+    return i + 1
+
+
+def _command_position(line: str, i: int, word: str) -> bool:
+    """Whether the ``case`` or ``esac`` at ``i`` is read as a keyword, not as an argument."""
+    before = line[:i].rstrip(" \t")
+    if not before or before[-1] in ";&|(":
+        return True
+    return word == "esac" and _BEFORE_ESAC.search(before) is not None
+
+
+def _keyword_at(line: str, i: int, stack: list[str]) -> int | None:
+    """``case`` in command position opens a frame that ``esac`` closes, so a pattern's ``)`` is no
+    end of a ``$( )``; the index past the keyword, or None."""
+    if i and (line[i - 1].isalnum() or line[i - 1] in "_-./$"):
+        return None
+    m = _KEYWORD.match(line, i)
+    if m is None or not _command_position(line, i, m.group(0)):
+        return None
+    if m.group(0) == "case":
+        stack.append("case")
+    elif stack[-1] == "case":
+        stack.pop()
+    else:
+        return None
+    return m.end()
+
+
+def _comment_start(line: str, i: int) -> bool:
+    """A ``#`` at ``i`` starts a comment when it begins a word: not after ``\\ `` (an escaped space)."""
+    if i == 0:
+        return True
+    if line[i - 1] not in " \t;&|()":
+        return False
+    return not (line[i - 1] == " " and i > 1 and line[i - 2] == "\\")
+
+
+def _step_sq(line: str, i: int, stack: list[str], opened: list[str]) -> int:
+    if line[i] == "'":
+        stack.pop()
+    return i + 1
+
+
+def _step_dq(line: str, i: int, stack: list[str], opened: list[str]) -> int:
+    c = line[i]
+    if c == "\\":
+        return i + 2
+    if c == '"':
+        stack.pop()
+        return i + 1
+    return _nested(line, i, stack) or i + 1
+
+
+def _step_ansi(line: str, i: int, stack: list[str], opened: list[str]) -> int:
+    """``$'...'``: a backslash escapes the next character, so ``\\'`` does not end it."""
+    c = line[i]
+    if c == "\\":
+        return i + 2
+    if c == "'":
+        stack.pop()
+    return i + 1
+
+
+def _step_arith(line: str, i: int, stack: list[str], opened: list[str]) -> int:
+    if line[i] == "\\":
+        return i + 2
+    if line[i] == "(":  # a group in arithmetic: its ``)`` is not the arithmetic's
+        stack.append("paren")
+        return i + 1
+    if line.startswith("))", i):
+        stack.pop()
+        return i + 2
+    return _nested(line, i, stack) or i + 1
+
+
+def _open(line: str, i: int, stack: list[str]) -> int | None:
+    """Open a quote, a ``$'`` string, a group or an arithmetic frame at ``i``; the index past it, or None."""
+    if (j := _arith_open(line, i, stack)) is not None:
+        return j
+    c = line[i]
+    if c == "'":
+        stack.append("sq")
+    elif c == '"':
+        stack.append("dq")
+    elif line.startswith("$'", i):
+        stack.append("ansi")
+        return i + 2
+    elif c == "(":  # a subshell group: its ``)`` closes it, not an enclosing ``$(``
+        stack.append("paren")
+    else:
+        return None
+    return i + 1
+
+
+def _step_code(line: str, i: int, stack: list[str], opened: list[str]) -> int:
+    c = line[i]
+    if c == "\\":
+        return i + 2
+    if c == ")" and stack[-1] in ("sub", "paren"):
+        stack.pop()
+        return i + 1
+    if c == "#" and _comment_start(line, i):  # a comment: the rest of the line
+        return len(line)
+    if (j := _keyword_at(line, i, stack)) is not None:
+        return j
+    if (j := _open(line, i, stack)) is not None:
+        return j
+    if line.startswith("<<<", i):  # a herestring
+        return i + 3
+    if line.startswith("<<", i):
+        return _heredoc(line, i, opened)
+    return _nested(line, i, stack) or i + 1
+
+
+_STEPS = {"sq": _step_sq, "dq": _step_dq, "arith": _step_arith, "ansi": _step_ansi}
+
+
+def _carried(text: str) -> str:
+    """What the next line needs of a ``text`` that ends in a continuation backslash: its last word
+    character, and one blank if blanks follow it."""
+    head = text[:-1]
+    word = head.rstrip(" \t")
+    return word[-1:] + head[len(word):][:1]
+
+
+def _scan_line(line: str, stack: list[str], lead: str) -> tuple[list[str], str]:
+    """Scan one line in place on ``stack``. ``lead`` is what a continued line carries over, read
+    only to look back from the first characters. Returns the delimiters of the heredocs the line
+    opens, in order, and the ``lead`` for the next line."""
+    opened: list[str] = []
+    text = lead + line
+    i = len(lead)
+    while i < len(text):
+        i = _STEPS.get(stack[-1], _step_code)(text, i, stack, opened)
+    # only an escape steps past the end: a backslash in a comment or in single quotes continues nothing
+    return opened, _carried(text) if i > len(text) else ""
 
 
 def strip_heredocs(text: str) -> str:
     """The command with each heredoc body removed: its head stays, the lines up to the delimiter go."""
-    lines = text.split("\n")
     out: list[str] = []
-    end: str | None = None
-    for line in lines:
-        if end is not None:
-            if line.strip() == end:
-                end = None
+    pending: list[str] = []  # delimiters of the heredocs whose bodies come next, in order
+    stack = ["top"]
+    lead = ""
+    for line in text.split("\n"):
+        if pending:
+            lead = ""
+            if line.strip() == pending[0]:
+                pending.pop(0)
             continue
         out.append(line)
-        match = HEREDOC_OPEN.search(line)
-        if match:
-            end = match.group(2)
+        opened, lead = _scan_line(line, stack, lead)
+        pending.extend(opened)
     return "\n".join(out)
 
 

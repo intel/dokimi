@@ -10,7 +10,7 @@ import json
 import pytest
 
 from dokimi.gate.trace_gate import bootstrap_ci, gate, required
-from dokimi.repos.trace_path import command_labels, phase_of, sed_writes, shape, trace_path
+from dokimi.repos.trace_path import command_labels, phase_of, sed_writes, shape, strip_heredocs, trace_path
 
 
 @pytest.mark.parametrize(
@@ -52,6 +52,54 @@ def test_heredoc_body_is_not_a_command():
 
 def test_heredoc_redirect_after_the_operator_still_counts():
     assert command_labels("cat <<'X' > f.txt\nmake test\nX\npytest") == ["author", "test"]
+
+
+@pytest.mark.parametrize(
+    "text, labels",
+    [
+        ("grep -q ok <<< ok\npytest -q", ["inspect", "test"]),  # a herestring opens no heredoc
+        ("echo $((1 << 2))\npytest -q", ["test"]),  # a shift in arithmetic opens no heredoc
+        ('grep -n "<<EOF" run.sh\npytest -q', ["inspect", "test"]),  # a quoted << opens nothing
+        ('git commit -m "fix <<EOF"\npytest -q', ["other", "test"]),
+        ("echo hi # <<EOF\npytest -q", ["test"]),  # nor does one in a comment
+        ("cat<<EOF\nmake test\nEOF\npytest -q", ["test"]),  # a real heredoc still drops its body
+        # a quote that spans lines hides the ``<<`` on its later lines, and the heredoc after it counts
+        ('git commit -m "title\nbody" && cat <<"EOF" > f\nmake test\nEOF\nls', ["other", "author", "inspect"]),
+        ("python3 -c '\nprint(1)\n' && cat <<'EOF' > f\nmake test\nEOF\nls", ["run", "author", "inspect"]),
+        ("echo don\\'t; cat <<'EOF' > x\nmake test\nEOF\nls", ["author", "inspect"]),  # an escaped quote opens none
+        ('echo \\"; cat <<"EOF"\nmake test\nEOF\nls', ["inspect"]),
+        # a heredoc inside ``$( )`` inside double quotes: its body is the lines up to the delimiter
+        ('gh pr comment 1 -b "Fixes #3 $(cat <<EOF\nmake test\nEOF\n)"\npytest -q', ["other", "test"]),
+    ],
+)
+def test_heredoc_operator_only_where_the_shell_opens_one(text, labels):
+    assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(
+    "text, kept",
+    [
+        # a subshell inside ``$(( ))`` or ``(( ))`` that bash reads as a subshell: the body still goes
+        ("out=$((cd x; ls) | wc -l)\ncat <<EOF\npytest -q\nEOF\nmake build", "out=$((cd x; ls) | wc -l)\ncat <<EOF\nmake build"),
+        ("((cd x; ls) | wc -l)\ncat <<EOF\npytest -q\nEOF\nmake build", "((cd x; ls) | wc -l)\ncat <<EOF\nmake build"),
+        # a nested group in arithmetic keeps the arithmetic open until its own ``))``
+        ("echo $((1+(2)))\ncat <<EOF\nmake test\nEOF\nls", "echo $((1+(2)))\ncat <<EOF\nls"),
+        # a subshell group inside ``$( )`` does not end the substitution early
+        ("x=$( (echo a) ; cat <<EOF\nmake test\nEOF\n)\nls", "x=$( (echo a) ; cat <<EOF\n)\nls"),
+        # a case pattern's ``)`` inside a ``$( )`` in double quotes does not end the substitution
+        ('echo "$(case $1 in a) cat <<EOF\nmake test\nEOF\n;; esac)"\nls', 'echo "$(case $1 in a) cat <<EOF\n;; esac)"\nls'),
+        # a subshell group in ``(( ))`` that bash reads as a subshell keeps its heredoc in code
+        ("((cd /tmp; cat <<EOF)| wc -l)\nmake test\nEOF\nls", "((cd /tmp; cat <<EOF)| wc -l)\nls"),
+        # an arithmetic shift stays arithmetic: no heredoc opens on it
+        ("(( n = 1<<3 ))\ncat <<EOF\nmake test\nEOF\nls", "(( n = 1<<3 ))\ncat <<EOF\nls"),
+        # an escaped space before ``#`` leaves the ``#`` a word, not a comment
+        ("echo a\\ #x; cat <<EOF\nmake test\nEOF\nls", "echo a\\ #x; cat <<EOF\nls"),
+        # an escaped quote inside ``$'...'`` does not end it
+        ("echo $'it\\'s'; cat <<EOF > f\nmake test\nEOF\npytest -q", "echo $'it\\'s'; cat <<EOF > f\npytest -q"),
+    ],
+)
+def test_strip_heredocs_drops_exactly_the_bodies(text, kept):
+    assert strip_heredocs(text) == kept
 
 
 def test_quoted_separator_and_quoted_keywords_do_not_split_or_match():
@@ -518,3 +566,22 @@ def test_a_task_the_candidate_never_ran_does_not_refuse_the_gate():
 ])
 def test_quotes_and_arithmetic_do_not_hide_or_invent_steps(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    # ``case`` on a continued line is an argument: it opens no frame, so the body after it still goes
+    ('echo "$(echo a \\\ncase\n)" ; cat <<EOF\nBODY-LINE\nEOF\necho after', []),
+    ('echo "$(echo a \\\ncase x\n)" ; cat <<EOF\nmake test\nEOF\npytest -q', ["test"]),
+    ('echo "$(case x in\ncase-b) ;;\nesac\n)" ; cat <<EOF\nmake test\nEOF\npytest -q', ["other", "other", "test"]),
+    # after a continued ``&&``, or a comment that ends in a backslash, ``case`` is still a keyword
+    ('echo "$(true && \\\ncase x in a) cat <<EOF\nmake test\nEOF\n;; esac)"\npytest -q', ["other", "test"]),
+    ('echo "$(true # c \\\ncase x in a) cat <<EOF\nmake test\nEOF\n;; esac)"\npytest -q', ["other", "test"]),
+    # an ``esac`` that is an argument closes nothing
+    ('echo "$(case x in\na) echo esac ;;\nb) cat <<EOF\nmake test\nEOF\n;; esac)"\npytest -q', ["other", "other", "test"]),
+])
+def test_case_and_esac_count_only_as_keywords(text, labels):
+    assert command_labels(text) == labels
+
+
+def test_a_quoted_paren_does_not_decide_that_a_double_paren_is_arithmetic():
+    assert command_labels('((echo "))" ; cat <<EOF) )\nmake test\nEOF\npytest -q') == ["test"]
