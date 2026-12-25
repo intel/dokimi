@@ -97,6 +97,20 @@ def test_text_that_stops_calling_a_name_a_job_does_not_regress(tmp_path, capsys)
     assert _jobs(capsys, root, "--baseline", base) == (0, [])
 
 
+@pytest.mark.parametrize("ignore", [None, '[[ignore]]\npattern = "Agent *"\nkind = "job"\nreason = "of the merge queue"\n'],
+                         ids=["failed", "ignored"])
+def test_a_job_the_baseline_failed_or_ignored_stays_a_claim_on_a_line_without_the_word(tmp_path, capsys, ignore):
+    """The contract: "a name that resolved, failed or was ignored at the baseline ... is `unresolved`"."""
+    root = write_tree(tmp_path / "r", {"AGENTS.md": FULL_LINE, CI: RENAMED})
+    base = str(tmp_path / "base.json")
+    scan(capsys, root, ignore, "--out", base)
+    write_tree(root, {"AGENTS.md": FULL_LINE.replace(" job of", " of")})
+    assert _jobs(capsys, root) == (0, [])
+    code, doc = scan(capsys, root, ignore, "--fail-on", "fail", "--baseline", base)
+    status = "unresolved_ignored" if ignore else "unresolved"
+    assert (code, [c["status"] for c in doc["data"]["claims"] if c["kind"] == "job"]) == (0, [status])
+
+
 def test_an_ignore_entry_settles_a_failing_job(tmp_path, capsys):
     root = write_tree(tmp_path / "r", {"AGENTS.md": FULL_LINE, CI: RENAMED})
     toml = '[[ignore]]\npattern = "Agent *"\nkind = "job"\nreason = "a job of the merge queue"\n'

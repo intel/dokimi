@@ -7,7 +7,7 @@ On a line that names a workflow, a code span equal to a job name of it is ``ok``
 (:mod:`.next_to`) with the shape of a job name is ``fail`` when no job has the name. Without that word a span of the line is
 as likely a branch, a group or a step name, so a miss there is no claim. On any other line a span is a claim only when it is
 the ``name:`` of a job, of more than one word or next to the word ``job``, or a job's id next to that word: a miss may be a
-job of another CI system. A job that resolved at the baseline and is gone is ``unresolved``, which ``--baseline`` fails.
+job of another CI system. A span the baseline held (:mod:`.resolved_before`) that is no claim by these rules is ``unresolved``.
 A bold name (:mod:`.next_to`) is never a claim."""
 
 from __future__ import annotations
