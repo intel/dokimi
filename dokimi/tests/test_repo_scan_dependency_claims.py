@@ -447,3 +447,25 @@ def test_a_file_a_link_names_still_turns_the_line_to_it(tmp_path, capsys):
 def test_a_file_name_before_the_colon_of_a_label_leaves_the_label(tmp_path, capsys, line):
     # contract: "A label is one of these words before a colon ..., a noun among them also with `for`, `of`, `at`, `in`"
     assert list(one(capsys, tmp_path, line)) == ["cmake"]
+
+
+@pytest.mark.parametrize("line", [
+    "`cmake` is used to install dependencies.", "`cmake` is used to build what is required.", "`cmake` is how we pin dependencies.",
+    "`cmake` is the tool that reads the requirements.", "`cmake` and `numpy` are run to check each dependency.",
+])
+def test_a_sentence_about_what_a_tool_does_with_dependencies_calls_it_none(tmp_path, capsys, line):
+    # contract: "between `is` or `are` and that word stand only ..."
+    repo = Repo(capsys, tmp_path, f"{line}\n")
+    assert deps(repo.first[1]["data"]) == {}
+    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""))
+    assert (code, deps(data)) == (0, {})
+
+
+@pytest.mark.parametrize("words", [
+    "is a dependency", "is also a build dependency", "is one of the runtime dependencies", "is still currently strictly required",
+    "is both a build and test requirement", "is a hard, direct dependency", "is a core Python system dependency",
+    "is only an optional run-time dep", "is now a soft build-time requirement", "is always a testing or dev dep", "is a development dependency",
+])
+def test_a_predicate_of_those_words_still_calls_the_span_a_dependency(tmp_path, capsys, words):
+    # contract: the words that may stand between `is` or `are` and the dependency word
+    assert set(one(capsys, tmp_path, f"`cmake` {words}.")) == {"cmake"}

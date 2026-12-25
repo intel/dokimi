@@ -35,6 +35,9 @@ _NEGATIONS = frozenset("not no never without".split())
 _PREPOSITIONS = frozenset("for of at in to".split())  # after a noun of a label: ``Requirements for the build:``
 _EXAMPLES = frozenset("include includes including such namely".split())  # after a noun and its comma: ``deps, such as``
 _BEFORE = frozenset("is are be on upon of include includes including namely at least a an the also both only recent | - – —".split())
+# all that may stand between ``is`` and the word it says of a list: ``is used to install dependencies`` names no dependency
+_PREDICATE = frozenset(("a an the one of both also only still now always currently strictly and or , "
+                        "build runtime run-time build-time test testing dev development python system direct core hard soft optional").split())
 _AFTER = frozenset("for to at in on when with from is are as of if by before after during via plus but so and or only also".split())
 _LEAD = frozenset("- + . ) x # > the a an both".split())  # what may stand before a list that is the subject of its clause
 
@@ -153,7 +156,7 @@ def _is_said_of(tokens: list[str], start: int, end: int) -> bool:
     if words[:1] not in (["is"], ["are"]):
         return False
     found = next((i for i, w in enumerate(words) if w in _NOUNS or w == "required"), None)
-    if found is None or {"not", "no", "never"} & set(words[:found]):
+    if found is None or set(words[1:found]) - _PREDICATE:
         return False
     return _goes_on(tokens[end + found + 1:end + found + 2])
 
