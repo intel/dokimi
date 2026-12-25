@@ -236,6 +236,7 @@ def test_a_workflow_in_a_subdirectory_declares_no_job(tmp_path, capsys):
     ("the `X`\n\njob", ""), ("# The `X`\njob", ""), ("- the `X`\n- job", ""), ("- job\n- `X`", ""), ("the `X`\n> job", ""),
     ("the `X`\n```\njob\n```\n", ""), ("| `X` | job |", ""),
     ("a | b\n---|---\nx | `X`\njob | y", ""),  # rows with no outer border: a line end is one
+    ("h |\n:-\n`X`\njob", ""), ("the `X`\njob\n:", "X"),  # the row under a header needs no `|`, but does need a `-`
 ])
 def test_which_spans_are_next_to_the_word(text, near):
     assert "".join(p.text for p in placed(split(text)) if "job" in p.words) == near

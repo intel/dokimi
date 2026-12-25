@@ -19,7 +19,7 @@ from dokimi.quote_marks import strip_quote_marks
 
 from .markdown import _SPAN_RE as CODE_SPAN
 
-if TYPE_CHECKING:
+if TYPE_CHECKING:  # mutation-ok[negate-condition]: annotations only, never evaluated, so this import at run time changes nothing
     from .markdown import Pieces
 
 _MARK = "\0"  # stands for a code span: a file with a NUL is binary to the scan, so no text it reads holds one
@@ -59,8 +59,8 @@ def placed(pieces: Pieces) -> list[Placed]:
 
 
 def _delimiter(row: str) -> bool:
-    """The row of a table under its header (``|---|:-:|``)."""
-    return "|" in row and "-" in row and not row.strip("|:- \t")
+    """The row of a table under its header (``|---|:-:|``); a table of one column needs no ``|`` in it (``:-``)."""
+    return "-" in row and not row.strip("|:- \t")
 
 
 def _near(rx: re.Pattern[str], text: str) -> set[int]:
