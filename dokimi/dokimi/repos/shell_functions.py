@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from dokimi.text_spans import quote_after
+
 from .shell_words import _DIRS, _runs_dir, _unquote, _unquoted
 
 Functions = dict[str, frozenset[str]]  # a function's name -> the words of its body
@@ -32,31 +34,75 @@ _SOURCES = frozenset({"source", "."})  # named by a body only as a command's wor
 
 
 GROUP_OPEN = re.compile(r"(?:^|[\s;&|(])\{(?=\s|$)")  # a brace group opens: ``{`` as a word
-GROUP_CLOSE = re.compile(r"(?:^|\s)\}(?=\s|$|[;&|)])")
+GROUP_CLOSE = re.compile(r"(?:^|\s)\}(?=\s|$|[;&|])")
 _FUNCTION_HEAD = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[^\s(){}=$`]+\s*\(\s*\))\s*")  # ``f()``, ``function f``
 _FUNCTION_DEF = re.compile(_FUNCTION_HEAD.pattern + r"\{(?=\s|$)")  # a definition opening its body: ``f() {``, ``function f {``
 # ``f() (`` or ``function f (`` (no ``()``: bash takes the ``(`` as the body's), a definition whose body is a subshell
 _SUBSHELL_HEAD = re.compile(r"\s*(?:function\s+)?[^\s(){}=$`]+\s*\(\s*\)\s*\(|\s*function\s+[^\s(){}]+\s*\((?!\s*\))")
+_COMMAND_LEAD = re.compile(r"(?:[\s(]|(?:do|then|else|if|elif|while|until|time|!)(?=\s))*")
+_LEADING_BRACE = re.compile(r"\s*([{}])(?=\s|$|[;)&|<>])")
+_OPEN_BRACE = re.compile(r"\{(?=\s|$)")
+_OPEN_SUBSHELL = re.compile(r"\s*\(")
 
 
 class FunctionDefinition:
     """Tracks shell parts inside a function definition, which runs no commands."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, structural: bool = False) -> None:
         self.depth = 0
         self.head = False
-        self.subshell = 0
+        self.subshell = ""
+        self.structural = structural
 
-    def contains(self, text: str, paren_balance: int = 0) -> bool:
+    def contains(self, text: str) -> bool:
         head, self.head = self.head, False
-        if self.subshell or (not self.depth and _SUBSHELL_HEAD.match(text)):
-            self.subshell = max(0, self.subshell + paren_balance)
+        if self.subshell:
+            self.subshell, _ = quote_after(text, 0, len(text), self.subshell)
             return True
-        if not self.depth and not _FUNCTION_DEF.match(text) and not (head and GROUP_OPEN.match(text)):
+        if self.structural and not head:
+            text = _definition_start(text, bool(self.depth))
+        subshell = (_OPEN_SUBSHELL if head and self.structural else _SUBSHELL_HEAD).match(text)
+        if not self.depth and subshell:
+            if self.structural:
+                self.subshell, _ = quote_after(text, subshell.end(), len(text), "(")
+            return True
+        definition = _FUNCTION_DEF.match(text)
+        if not self.depth and not definition and not (head and GROUP_OPEN.match(text)):
             self.head = bool(_FUNCTION_HEAD.fullmatch(text))
             return self.head
-        self.depth = max(self.depth + len(GROUP_OPEN.findall(text)) - len(GROUP_CLOSE.findall(text)), 0)
+        if self.structural:
+            self.depth = max(self.depth + _brace_delta(text, definition.end() - 1 if definition else 0), 0)
+        else:
+            self.depth = max(self.depth + len(GROUP_OPEN.findall(text)) - len(GROUP_CLOSE.findall(text)), 0)
         return True
+
+
+def _definition_start(text: str, inside_body: bool) -> str:
+    """Skip command prefixes and, before a definition, any enclosing brace group."""
+    at = 0
+    while lead := _COMMAND_LEAD.match(text, at):
+        at = lead.end()
+        if inside_body or not _OPEN_BRACE.match(text, at):
+            break
+        at += 1
+    return text[at:]
+
+
+def _brace_delta(text: str, at: int) -> int:
+    """Count braces at command starts, stopping before command words and their operands."""
+    delta = 0
+    while brace := _LEADING_BRACE.match(text, at):
+        delta += 1 if brace[1] == "{" else -1
+        at = brace.end()
+        at = _after_body_prefix(text, at)
+    return delta
+
+
+def _after_body_prefix(text: str, at: int) -> int:
+    lead = _COMMAND_LEAD.match(text, at)
+    if lead and (nested := _FUNCTION_DEF.match(text, lead.end())):
+        return nested.end() - 1
+    return lead.end() if lead else at
 
 
 def track_bodies(bodies: list[bool], part: str) -> None:

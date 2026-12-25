@@ -42,11 +42,9 @@ NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
                     "then", "do", "else", "elif", "[", "[[", "test", "read"})  # guards and loop plumbing, no step
 LEAD = re.compile(r"^(?:do|then|else|if|elif|while|until)\s+")  # a condition is a command: read what follows
-FUNCTION_LEAD = re.compile(r"^(?:[\s(]|(?:do|then|else|if|elif|while|until|time|\{|!)(?=\s))*")
 # commands that look up or print a name and never run it: ``grep -rn pytest`` is no test run
 INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "type", "cat", "head", "tail", "less",
                            "more", "ls", "wc", "file", "stat", "diff", "cmp", "sort", "cut", "awk", "readlink"})
-QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 # Match the executable at the start of each command view, never a tool name in its operands.
 PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -149,10 +147,13 @@ def _executable_phase(program: str, args: list[str], command: str, writes: bool)
 
 def phase_of(part: str) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
+    return _phase_of(part, writes=writes_output_file(part))
+
+
+def _phase_of(part: str, *, writes: bool) -> str | None:
     head = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
     while (prefix := PREFIX.match(head)):
         head = head[prefix.end():]
-    writes = writes_output_file(head)
     try:
         words = shlex.split(without_redirects(head))
     except ValueError:
@@ -190,30 +191,8 @@ def _wrapped_script(stage: str) -> str | None:
 
 def _outer_mask(text: str) -> str:
     """``text`` with quoted text and substitution spans blanked (same length)."""
-    unquoted = QUOTED.sub(lambda m: " " * len(m.group(0)), text)  # a ``$(`` inside quotes opens nothing
-    chars = list(unquoted)
-    depth = 0  # open ``$(`` levels
-    in_tick = False
-    i = 0
-    while i < len(chars):
-        ch = chars[i]
-        if ch == "`":
-            in_tick = not in_tick
-            chars[i] = " "
-        elif depth == 0 and not in_tick and unquoted.startswith(("$(", "<(", ">("), i) and not _escaped(unquoted, i):
-            depth = 1
-            chars[i] = chars[i + 1] = " "
-            i += 1
-        elif depth and ch == "(":
-            depth += 1
-            chars[i] = " "
-        elif depth and ch == ")":
-            depth -= 1
-            chars[i] = " "
-        elif depth or in_tick:
-            chars[i] = " "
-        i += 1
-    return "".join(chars)
+    outer, _ = split_substitutions(text, keep_width=True)
+    return masked(outer)
 
 
 def pipe_stages(text: str) -> list[str]:
@@ -246,7 +225,7 @@ def _escaped(text: str, i: int) -> bool:
     return run % 2 == 1
 
 
-def pipeline_labels(stages: list[str]) -> list[str]:
+def pipeline_labels(stages: list[tuple[str, bool]]) -> list[str]:
     """The labels a pipeline adds from each stage, including scripts run by a shell.
 
     The first stage is its own command. A later stage counts when it does real work (``cat log | pytest`` is a
@@ -255,14 +234,14 @@ def pipeline_labels(stages: list[str]) -> list[str]:
     Filters (``grep``, ``sort``, ``uniq``) after the first stage add nothing.
     """
     out: list[str] = []
-    for i, stage in enumerate(stages):
+    for i, (stage, writes) in enumerate(stages):
         script = _wrapped_script(stage)
         if script is not None:
             labels = command_labels(script)
-            if not labels and writes_output_file(stage):
+            if not labels and writes:
                 labels.append("author")
         else:
-            label = phase_of(stage)
+            label = _phase_of(stage, writes=writes)
             labels = [] if label is None else [label]
         for label in labels:
             if i == 0 or label in PIPE_WORK or (label == "author" and not _logs_pipeline_work(stage, out)):
@@ -280,7 +259,7 @@ _SUB_WORD = f" {_SUB_MARK} "
 PREFIX = re.compile(rf"""\s*(?:{_SUB_MARK}|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*)(?:\s+|$)""")  # leading NAME=value sets a variable, a run's output names no tool
 
 
-def split_substitutions(text: str, *, procs: bool = True) -> tuple[str, list[str]]:
+def split_substitutions(text: str, *, procs: bool = True, keep_width: bool = False) -> tuple[str, list[str]]:
     """``text`` with each command substitution replaced by ``SUB``, and the bodies of those commands.
 
     ``$(...)``, backticks and ``<(...)``/``>(...)`` run their command, so each body is labelled as a command of
@@ -308,7 +287,7 @@ def split_substitutions(text: str, *, procs: bool = True) -> tuple[str, list[str
         elif ch == "`" and text.find("`", i + 1) != -1:
             end = text.find("`", i + 1)
             bodies.append(text[i + 1:end])
-            out.append(_SUB_WORD)
+            out.append(_substitution_word(end + 1 - i, keep_width))
             i = end + 1
             continue
         elif text.startswith("$(", i) or (procs and not in_double and text.startswith(("<(", ">("), i)):
@@ -316,15 +295,18 @@ def split_substitutions(text: str, *, procs: bool = True) -> tuple[str, list[str
             if end < len(text):  # an unclosed one opens nothing: its text stays literal
                 if text.startswith("$((", i):  # arithmetic runs no command, but a $( inside it does
                     bodies.extend(split_substitutions(text[i + 2:end], procs=False)[1])  # bash rejects <( in $(( ))
-                    out.append(_SUB_WORD)
                 else:
                     bodies.append(text[i + 2:end])
-                    out.append(_SUB_WORD)
+                out.append(_substitution_word(end + 1 - i, keep_width))
                 i = end + 1
                 continue
         out.append(ch)
         i += 1
     return "".join(out), bodies
+
+
+def _substitution_word(width: int, keep_width: bool) -> str:
+    return "q" * width if keep_width else _SUB_WORD
 
 
 def command_labels(text: str) -> list[str]:
@@ -333,29 +315,20 @@ def command_labels(text: str) -> list[str]:
     A command substitution is labelled as a command of its own, ahead of the command it sits in.
     """
     labels: list[str] = []
-    functions = FunctionDefinition()
+    functions = FunctionDefinition(structural=True)
     script = without_shell_continuations(without_heredocs(text, exact=True))
     for part in split_script(script):
-        stages: list[str] = []
+        stages: list[tuple[str, bool]] = []
         for stage in pipe_stages(part.text):
-            if _in_function_definition(functions, stage):
-                stages.append("")
+            if functions.contains(_outer_mask(stage)):
+                stages.append(("", False))
                 continue
             outer, bodies = split_substitutions(stage)
             for body in bodies:
                 labels.extend(command_labels(body))
-            stages.append(outer)
+            stages.append((outer, writes_output_file(stage)))
         labels.extend(pipeline_labels(stages))
     return labels
-
-
-def _in_function_definition(functions: FunctionDefinition, stage: str) -> bool:
-    scan = _outer_mask(masked(stage))
-    if not (functions.depth or functions.head or functions.subshell):
-        prefix = FUNCTION_LEAD.match(scan)
-        if prefix:
-            scan = scan[prefix.end():]
-    return functions.contains(scan, scan.count("(") - scan.count(")"))
 
 
 def event_labels(event: dict[str, Any]) -> list[str]:

@@ -98,8 +98,12 @@ def sed_script_writes(script: str) -> bool:
             flags = _SUBSTITUTE_FLAGS.match(script, at)
             if opcode == "s" and flags and script.startswith("w", flags.end()):
                 return True
-        if opcode not in "{}":
-            at = _after_command(script, at, line=opcode in "#aceirR")
+        if opcode == "#":
+            at = script.find("\n", at)
+            if at < 0:
+                break
+        elif opcode not in "{}":
+            at = _after_command(script, at, line=opcode in "aceirR")
     return False
 
 

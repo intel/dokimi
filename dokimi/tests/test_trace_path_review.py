@@ -71,6 +71,10 @@ def test_noise_only_counts_when_it_opens_an_output_file(text, labels):
     (">&1-", []),
     (">&-", []),
     ("1>&answer.md", []),
+    (">&\"$fd\"", []),
+    (">&\"$((1))\"", []),
+    (">&\"'$fd'\"", []),
+    (r">&'\$draft'", ["author"]),
 ])
 def test_combined_output_distinguishes_files_from_descriptors(target, labels):
     assert command_labels(f"echo answer {target}") == labels
@@ -114,10 +118,16 @@ def test_shell_continuations_only_join_active_pairs(text, labels):
     ("f()\n{\necho $(pytest);\n}\nmake all", ["build"]),
     ("f() (\necho \")\"; pytest\n)\nmake all", ["build"]),
     ("f() {\n{ pytest; };\n} | make all", ["build"]),
+    ("f() { g() { pytest; }; g; }; make all", ["build"]),
     ("if true; then f() { pytest; }; fi; make all", ["build"]),
     ("{ f() { pytest; }; }; make all", ["build"]),
     ("(f() { pytest; }); make all", ["build"]),
     ("{ pytest; }; make all", ["test", "build"]),
+    ("f() { echo {; }; pytest -q", ["test"]),
+    ("f() { echo }; pytest -q; }; make all", ["build"]),
+    ("f() { echo done; }>out; pytest -q", ["test"]),
+    ("f() (\ncase x in\nx) echo ready ;;\nesac\npytest -q\n)\nmake all", ["build"]),
+    ("f()\n(\npytest\n)\nmake all", ["build"]),
 ])
 def test_function_definitions_do_not_run_body_commands(text, labels):
     assert command_labels(text) == labels
@@ -136,6 +146,8 @@ def test_function_definitions_do_not_run_body_commands(text, labels):
     (r"echo \||pytest", ["test"]),
     ("cat <(printf x | pytest)", ["test"]),
     ("printf x >(cat | pytest)", ["test"]),
+    ('echo "$(pytest -k "unit|integration")" | make all', ["test", "build"]),
+    (r"cat <(printf %s \() | pytest -q", ["test"]),
 ])
 def test_wrapped_shell_scripts_are_labelled_in_each_pipeline_stage(text, labels):
     assert command_labels(text) == labels
@@ -161,6 +173,7 @@ def test_sed_reads_attached_scripts_as_option_values(text, labels):
     (r"\|a;w output|p", []),
     ("/a w b/p", []),
     ("# comment;w output\np", []),
+    ("# comment\\\n1w output", ["author"]),
     ("s/a/b/p;w output", ["author"]),
     ("s/a/b/gpw output", ["author"]),
     (r"s|a\|b|c|w output", ["author"]),

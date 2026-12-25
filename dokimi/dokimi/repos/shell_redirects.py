@@ -52,6 +52,20 @@ def without_redirects(part: str) -> str:
 
 _FILE_OUTPUT = re.compile(r"(?:(?P<combined>>&) | (?:\d+|&)?(?:>>|>\||>)(?!&))[ \t]*", re.X)
 _DESCRIPTOR_TARGET = re.compile(r"(?:[0-9]+-?|-)")
+_TARGET_EXPANSION = re.compile(r"""\\.|'[^']*'|"(?P<double>(?:\\.|[^"\\])*)"|[$`]""", re.S)
+_DOUBLE_EXPANSION = re.compile(r"\\.|[$`]", re.S)
+_EXPANSION_MARKS = {"$", "`"}
+
+
+def _known_combined_file(raw: str, target: str) -> bool:
+    expansions = any(
+        mark.group() in _EXPANSION_MARKS or (
+            mark["double"] is not None
+            and any(piece.group() in _EXPANSION_MARKS for piece in _DOUBLE_EXPANSION.finditer(mark["double"]))
+        )
+        for mark in _TARGET_EXPANSION.finditer(raw)
+    )
+    return not expansions and _DESCRIPTOR_TARGET.fullmatch(target) is None
 
 
 def writes_output_file(part: str) -> bool:
@@ -61,7 +75,7 @@ def writes_output_file(part: str) -> bool:
         if output := _FILE_OUTPUT.match(redirect.group()):
             raw_target = part[redirect.start() + output.end():redirect.end()]
             target = _unquote(raw_target) or raw_target
-            if target != "/dev/null" and not (output["combined"] and _DESCRIPTOR_TARGET.fullmatch(target)):
+            if target != "/dev/null" and (not output["combined"] or _known_combined_file(raw_target, target)):
                 return True
     return False
 
