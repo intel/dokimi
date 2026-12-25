@@ -7,9 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 `dokimi trace graph` reads the ordered steps of a run from its normalized `events.jsonl` and compares runs of two
 arms. It answers two questions the reward does not: how many steps a run took, and whether a shorter run still
-did the steps the task needs. By default only testing is a policy step (`--require test`). Other steps (the build
-before the run, the answer write) count only when the baseline data makes their absence fatal, or when named with
-`--require`; a candidate that drops them can still be accepted, see Gate.
+retained the steps inferred from the baseline. By default only testing is a policy step (`--require test`).
+See Gate for how baseline coverage, absence evidence, and retention margins affect the verdict.
 
 ## Steps
 
@@ -60,7 +59,8 @@ A candidate is accepted when, paired by task, with a bootstrap over tasks:
 - the share of runs keeping every required order does not drop by more than `--must-margin`;
 - excess (non-required labels on the path) falls, with the CI entirely below 0.
 
-With the default `--require test`, a candidate that skips testing is rejected even when its reward holds. Testing is
-a policy step, not a path to shorten. Use `--require ''` only when a task truly needs no policy step.
+With the default `--require test`, testing is required for a task when every passing baseline run for that task
+contains a test step. The gate measures required-step and required-order retention across the paired tasks,
+using the configured margins. Check the per-run paths to see which runs tested.
 
 Exit status is 1 when a candidate is rejected.
