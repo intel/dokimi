@@ -736,7 +736,7 @@ absolute judgement (Haiku, measured: $0.015 vs $0.0055 per answer); its value is
 the list of points an arm added or lost. Its report holds one set of verdicts per
 question id and arm, so an answers file with two rows that would be checked for the
 same id and arm is refused with exit 2 before any call, `--dry-run` included,
-`--answers <path>: question id '<id>' has two answers for arm '<arm>', in rows <index>, <index>`;
+`--answers <path>: question id '<id>' has two answers for arm '<arm>', in rows <index> and <index>; only one would be kept`;
 rows with no expected points are skipped, and two rows of one id that answer
 different arms are read.
 
