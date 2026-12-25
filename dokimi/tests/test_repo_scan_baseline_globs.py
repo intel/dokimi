@@ -9,6 +9,7 @@ Contract: repo-evaluation-contract.md, "`--baseline FILE` reads an earlier repor
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -230,6 +231,35 @@ def test_a_directory_glob_is_not_satisfied_by_a_file_named_like_the_gone_directo
     repo = Repo(tmp_path, capsys, {"b/AGENTS.md": f"See `{claim}`.\n", gone: ""})
     assert repo.change([gone], [new, closer])[0] == 1
     assert repo.claim(claim)["status"] == "fail_regressed"
+
+
+@pytest.mark.parametrize(("claim", "gone", "now", "link", "code"), [
+    ("m*/", "a/m1", "b/m9/x", "", 1),
+    ("src/m*/", "a/src/m1", "b/src/m9/x", "", 1),
+    ("a/m*/", "a/m1", "b/a/m9/x", "", 1),
+    ("m1/", "a/m1", "c/m1/x", "", 1),
+    ("m*/", "a/m1", "b/m9/x", "../f", 1),
+    ("a/m*/", "a/m1", "b/a/m9/x", "../d", 0),
+    ("m1/", "a/m1", "c/m1/x", "../d", 0),
+    ("owner/m*/", "src/m1", "b/owner/m9/x", "", 1),
+], ids=["bare", "suffix", "ok", "name", "link-to-a-file", "link-to-a-directory", "name-link-to-a-directory", "below-a-link"])
+def test_a_matched_directory_is_held_only_by_a_directory_or_a_link_to_one(tmp_path, capsys, claim, gone, now, link, code):
+    (tmp_path / "r").mkdir()
+    (tmp_path / "r/owner").symlink_to("src")
+    there = {"m1/": {now: ""}}.get(claim, {})  # the name has a second directory from the start, so it is a guess with two
+    repo = Repo(tmp_path, capsys, {"b/AGENTS.md": f"See `{claim}`.\n", f"{gone}/x": "", "f": "", "d/x": "", **there})
+    shutil.rmtree(repo.root / gone)
+    if link:
+        (repo.root / gone).symlink_to(link)
+    assert repo.change([], [now] if link else [gone, now])[0] == code
+    assert (repo.claim(claim)["status"] == "fail_regressed") == bool(code)
+
+
+def test_without_a_directory_test_only_a_directory_of_the_listed_files_holds_a_directory_claim():
+    claim = {"file": "AGENTS.md", "line": 1, "kind": "path", "claim": "m*/", "status": "ok", "why": "glob m* -> e.g. a/m1", "source": "framework"}
+    for files, new in ((["a/m1", "a/m9/x"], 1), (["a/m1/x", "a/m9/x"], 0)):
+        payload = {"claims": [{**claim, "matches": ["a/m9"]}], "counts": {"ok": 1, "fail": 0}}
+        assert apply_baseline(payload, {"claims": [{**claim, "matches": ["a/m1"]}]}, "base.json", files=files)["new"] == new
 
 
 def test_a_suffix_glob_whose_nearest_file_was_deleted_fails_though_a_farther_match_has_its_name(tmp_path, capsys):

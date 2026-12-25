@@ -34,6 +34,7 @@ from __future__ import annotations
 import builtins
 import re
 from collections import Counter, defaultdict
+from functools import partial
 from pathlib import PurePosixPath
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -524,10 +525,12 @@ def _gone(claim: dict[str, Any], old: dict[str, Any], held: Callable[[str], bool
     return target, _listed(was), _listed(found)
 
 
-def _held(match: str, files: set[str], dirs: set[str], is_link: Callable[[str], bool]) -> bool:
+def _held(match: str, files: set[str], dirs: set[str], is_link: Callable[[str], bool], is_dir: Callable[[str], bool] | None = None) -> bool:
     """Whether the tree holds ``match``: a tracked file, a directory of one, or a path below a tracked symlink (the listing cannot follow it).
 
-    A tracked path above ``match`` that is a regular file holds nothing below it."""
+    A tracked path above ``match`` that is a regular file holds nothing below it. ``is_dir``, given for a directory, decides alone."""
+    if is_dir:
+        return is_dir(match.rstrip("/"))
     parts = match.rstrip("/").split("/")
     prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
     return prefixes[-1] in files or prefixes[-1] in dirs or any(p in files and is_link(p) for p in prefixes[:-1])
@@ -568,7 +571,8 @@ def _same_module(claim: dict[str, Any], old: str, now: str) -> bool:
 
 
 def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,
-           is_link: Callable[[str], bool], held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> None:
+           is_link: Callable[[str], bool], held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None,
+           is_dir: Callable[[str], bool] | None = None) -> None:
     """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914), or every file a glob matched there (#2217).
 
     The baseline's claim of the same key (the n-th one, as the claims are in order) names the file in its ``match``; when
@@ -576,6 +580,8 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
     failure, whose ``match`` stays the file meant, so a report used as the next baseline finds it still gone and holds it
     known (``left``: the baseline's failures not failed now). A baseline without ``match`` turns nothing. Every occurrence of
     a key counts in both reports, whatever its status, so the n-th claim is paired with the n-th claim of the baseline.
+
+    A claim written with a trailing ``/`` is held by a directory or a link to one only (``is_dir``).
 
     A glob claim names its files in ``matches``, and one of them left is enough. It is not turned when all of them are changelog
     fragments (``fragment``), which a release deletes, nor when it was a guess with one match that moved (:func:`_same_name`)."""
@@ -593,7 +599,8 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
             continue
         entries = olds.get(key, [])
         before = entries[seen[key] - 1] if seen[key] <= len(entries) else {}
-        gone = _gone(claim, before, lambda path: _held(path, tracked, dirs, is_link), fragment)
+        directory = is_dir or dirs.__contains__ if str(claim.get("claim")).endswith("/") else None
+        gone = _gone(claim, before, partial(_held, files=tracked, dirs=dirs, is_link=is_link, is_dir=directory), fragment)
         if gone is None or _ignore_regression(payload, claim, *gone[1:]):
             continue
         target, old, now = gone
@@ -608,13 +615,15 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
                    files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
-                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> dict[str, Any]:
+                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None,
+                   is_dir: Callable[[str], bool] | None = None) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
     and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
+    ``is_dir`` says whether a path is a directory or a link to one, for a claim written as a directory; without it, only a directory of ``files`` or ``held_dirs`` is.
     :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
@@ -626,7 +635,7 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     _keep_target(payload, baseline)
     _regress(payload, baseline, left, fragment)
     if files is not None:
-        _moved(payload, baseline, files, left, is_link, held_dirs, fragment)
+        _moved(payload, baseline, files, left, is_link, held_dirs, fragment, is_dir)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
