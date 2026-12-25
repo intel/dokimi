@@ -149,7 +149,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     _collection_flags(collect)
     cli_flags.add(collect, "output", "--out", required=True, help="Write tool_study.v1 here")
     variants = _leaf(sub, "variants", "Draft interface variants and optional repo run patches from training evidence")
-    cli_flags.add(variants, "suite", "--suite", required=True, help="Graded baseline study")
+    cli_flags.add(variants, "suite", "--suite", required=True, help="Graded baseline study JSON file")
     variants.add_argument("--graph", required=True, help="Baseline interface graph JSON")
     variants.add_argument("--operation", required=True, help="Stable target operation ID")
     cli_flags.add(variants, "output", "--out-dir", required=True, help="Write variant graphs and patches here")
@@ -157,7 +157,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     batch = _leaf(sub, "optimize-batch", "Collect measured repo run arms and check the selected interface variant")
     _collection_flags(batch, graph_required=True)
     batch.add_argument("--candidate-arm", action="append", nargs=2, metavar=("ARM", "GRAPH"), required=True,
-                       help="Exact recorded arm label and its interface graph, repeatable")
+                       help="Exact recorded arm label and its interface graph JSON path, repeatable")
     _optimization_flags(batch)
     for name, description in [
         ("benchmark", "Score recorded trials by model including input per success"),

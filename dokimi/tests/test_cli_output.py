@@ -670,6 +670,7 @@ LEAVES_WITH_NEXT = {("tools", "benchmark"), ("tools", "diagnose"), ("skill", "st
                     ("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("tools", "inspect"), ("tools", "collect"), ("tools", "compare"), ("tools", "suggest"), ("tools", "optimize"),
+    ("tools", "variants"), ("tools", "optimize-batch"),
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
