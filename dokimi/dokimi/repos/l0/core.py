@@ -371,20 +371,20 @@ class Scan:
         """The first file or directory below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
         return next(iter(glob_claims.matches(self, glob_regex(pat), False, "" if real == "." else real + "/")), None)  # the root is "." in `dir_set`
 
-    def _probes(self, full: str) -> list[str]:
-        """Files the glob ``full`` names, to ask the ``.gitignore`` about: a probe of a few names, not every one.
+    def _probes(self, pat: str, pre: str = "") -> list[str]:
+        """Files the glob ``pat`` names below the literal prefix ``pre``, to ask the ``.gitignore`` about: a probe of a few names, not every one.
 
         Its wildcards filled in, and each name an ignoring rule matches that the glob matches too
         (``gen.h`` for ``g*.h``); two fillings, so one re-included (``!x.cxx``) leaves the other.
         Rule names count only for a last segment a literal starts or ends: ``*`` or ``*_*`` matches
         the name of an unrelated rule (``_skbuild``), which is no evidence the glob is ignored.
         """
-        folder, name = posixpath.split(full)
-        rx = glob_regex(full)
+        folder, name = posixpath.split(pat)
+        rx = glob_regex(pat)
         named = name[:1] not in "*?[" or name[-1:] not in "*?]"
         paths = [posixpath.join(_fill(folder, fill), n) for fill in _FILLS
                  for n in (_fill(name, fill), *(self.gitignore().names(fill) if named else ()))]
-        return [p for p in dict.fromkeys(paths) if rx.match(p)]
+        return [pre + p for p in dict.fromkeys(paths) if rx.match(p)]
 
     def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail",
                  prefix_ok: dict[str, bool] | None = None, bare: str = "", built: list[str] | None = None) -> tuple[str, str]:

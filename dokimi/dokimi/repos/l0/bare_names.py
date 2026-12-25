@@ -51,7 +51,7 @@ def _glob_verdict(scan: Scan, under: str, pat: str, path: str) -> tuple[str, str
     if hit := scan._glob_hit(pat, real):
         return "ok", f"glob {path} -> e.g. {posixpath.join(under, posixpath.relpath(hit, real))}"
     why = f"{under}/ exists but nothing in it matches {pat}; a bare glob in a list item under one that names {under}/ is read there"
-    probes = scan._probes(path) + [posixpath.normpath(posixpath.join(real, n)) for n in scan._probes(pat)]
+    probes = [posixpath.normpath(posixpath.join(d, n)) for d in (under, real) for n in scan._probes(pat)]  # only the name is filled
     return scan._missing(list(dict.fromkeys(probes)), False, why, "fail")
 
 

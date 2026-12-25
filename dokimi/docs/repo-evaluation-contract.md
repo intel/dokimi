@@ -2336,7 +2336,7 @@ when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree (its `why`, `below a directory the text does not name; e.g. <match>`, and that of an `ok_suffix` path, whose `match` it is, name the match nearest the claim as for a bare name),
 `ok_basename` when it has no `/` and matches the name of some file or
 directory (`type_dispatch*.hpp`; its `why`, `bare glob; N match(es) in D directories, e.g. <match>`, names the match nearest the claim as for a bare name, with no `match` field), and `unresolved` otherwise (`build/*.o`, `out/<run>/grade.json`). A `<placeholder>`
-or a wildcard in the directory part is never `fail`. A `*` may span
+or a wildcard in the directory part is never `fail`. The directory a glob is read in is taken as written, so a `?` or `*` in its own name matches no other directory. A `*` may span
 directories and `**/` matches zero or more. A trailing slash on a file
 (`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A brace with a comma, in the name
 or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alternatives, each judged on its own: all `ok*` gives

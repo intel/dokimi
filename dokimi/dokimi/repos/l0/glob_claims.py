@@ -47,6 +47,17 @@ def _fill(pat: str, fill: str) -> str:
     return re.sub(r"\?", fill[0], re.sub(r"\*+", fill, pat.replace("**/", "")))
 
 
+def below(base: str, pat: str) -> tuple[str, str] | None:
+    """The literal prefix and the glob below it for ``pat`` read in the directory ``base`` (``""``: the root), whose own name may hold a ``?`` or ``*``.
+
+    A leading ``..`` of ``pat`` comes off ``base`` (``../inc/*.h`` in ``src/pkg``: ``src/``, ``inc/*.h``); None when it leaves the tree."""
+    while pat == ".." or pat.startswith("../"):
+        if not base:
+            return None
+        base, pat = posixpath.dirname(base), pat[3:] or "."
+    return base and base + "/", pat
+
+
 def matches(scan: Scan, rx: re.Pattern[str], is_dir: bool, pre: str = "") -> list[str]:
     """The paths below ``pre`` whose rest ``rx`` matches, in path order; only the directories (or links to one) if ``is_dir``."""
     return [x for x in scan._every() if x.startswith(pre) and rx.match(x[len(pre):]) and (not is_dir or scan._is_dir(x))]
@@ -61,10 +72,9 @@ def verdict(scan: Scan, bases: list[str], rel: str, file: str, near: tuple[str, 
     pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
     is_dir = rel.endswith("/")
     for b in bases:
-        full = posixpath.normpath(posixpath.join(b, pat))
-        if hits := matches(scan, glob_regex(full), is_dir):
+        if (at := below(b, pat)) and (hits := matches(scan, glob_regex(at[1]), is_dir, at[0])):
             scan.glob_hit = hits[0]
-            return "ok", f"glob {full} -> e.g. {hits[0]}"
+            return "ok", f"glob {posixpath.normpath(posixpath.join(b, pat))} -> e.g. {hits[0]}"
     parent = posixpath.dirname(pat)
     if parent and not template and not any(c in parent for c in "*?["):  # a literal parent directory
         if found := _in_parent(scan, bases, pat, is_dir):
@@ -83,7 +93,7 @@ def _nowhere(scan: Scan, bases: list[str], pat: str, is_dir: bool) -> tuple[str,
     prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
     for b in bases:
         ok = scan._dir_or_root(posixpath.normpath(posixpath.join(b, literal_dir(pat))))
-        for p in scan._probes(posixpath.normpath(posixpath.join(b, pat))):
+        for p in scan._probes(at[1], at[0]) if (at := below(b, pat)) else ():
             # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
             prefix_ok[p] = prefix_ok.get(p, False) or ok
     why = f"glob {pat} matches nothing in the tree; a build may create it"
@@ -108,8 +118,7 @@ def _in_parent(scan: Scan, bases: list[str], pat: str, is_dir: bool) -> tuple[st
             if hits := matches(scan, rx, is_dir, pre):
                 scan.glob_hit = posixpath.join(d, posixpath.relpath(hits[0], real))
                 return "ok", f"glob {full} -> e.g. {scan.glob_hit}"
-        below = [posixpath.normpath(posixpath.join(real, n)) for n in scan._probes(name)]  # only the name is filled
-        probes = scan._probes(full) + below
+        probes = [posixpath.normpath(posixpath.join(p, n)) for p in (d, real) for n in scan._probes(name)]  # only the name is filled
         failed = failed or scan._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
     return failed
 

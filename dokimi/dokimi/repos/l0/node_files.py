@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Callable
 
 from . import braces
+from .glob_claims import below
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -25,8 +26,9 @@ def _matches(scan: Scan, file: str, alt: str, ancestors: Callable[[str], list[st
     cd = scan.cd_dirs
     pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", alt.lstrip("/"))).rstrip("/"))
     bases = [""] if alt.startswith("/") else ancestors(file) if cd is None else cd
-    for rx in [glob_regex(posixpath.normpath(posixpath.join(b, pat))) for b in bases] + [glob_regex("*/" + pat)]:
-        if hits := [f for f in sorted(scan.file_set) if rx.match(f)]:
+    for pre, rest in [*filter(None, (below(b, pat) for b in bases)), ("", "*/" + pat)]:
+        rx = glob_regex(rest)
+        if hits := [f for f in sorted(scan.file_set) if f.startswith(pre) and rx.match(f[len(pre):])]:
             return hits
     return []
 
