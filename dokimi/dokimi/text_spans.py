@@ -16,6 +16,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import groupby
 
 
 def pairs(text: str, opener: re.Pattern[str], closer: re.Pattern[str]) -> Iterator[tuple[re.Match[str], re.Match[str]]]:
@@ -223,6 +224,9 @@ quote_after, quote_inert = _quote_after, _inert  # for a reader of its own lines
 _ARITHMETIC_MARKS = re.compile(r"[\\'\"\n#()$`}<]" + _CASE_WORDS)
 
 
+_ClosingWord = tuple[str, bool | None]  # None uses the pattern's whitespace rules; a bool says whether the shell strips tabs
+
+
 class _ArithmeticReader:
     """The ``(start, end)`` of each ``$((...))`` and bare ``((...))`` in ``text`` (``spans``), closed by the parenthesis that balances its two; an opener with none gives no span.
 
@@ -230,8 +234,9 @@ class _ArithmeticReader:
     The text is read as far as ``read`` is asked, and ``skip`` jumps over a heredoc body, which is data and leaves no quote open.
     """
 
-    def __init__(self, text: str, heredoc: HeredocPattern):
+    def __init__(self, text: str, heredoc: HeredocPattern, *, exact: bool = False):
         self.text, self.heredoc = text, heredoc
+        self.exact = exact
         self.spans: list[tuple[int, int]] = []
         self.quote, self.outer, self.depth, self.start, self.pos = "", "", 0, 0, 0
         self.line, self.line_quote = 0, ""  # where the line being read begins and the quotes open there
@@ -307,7 +312,7 @@ class _ArithmeticReader:
         was = before[-1:] in _COMMAND
         self.quote, self.pos = self._inner_step(m, self.quote)
         if m.group() == "\n":
-            if before.removesuffix("#")[-1:] in _COMMAND and (words := self.heredoc.line_words(self.text, self.line, m.start(), self.line_quote, self._inner_step)):  # a comment after the opener ends here
+            if before.removesuffix("#")[-1:] in _COMMAND and (words := self.heredoc.line_words(self.text, self.line, m.start(), self.line_quote, self._inner_step, exact=self.exact)):  # a comment after the opener ends here
                 self.pos = max(self.pos, self.heredoc.bodies_end(self.text, m.start(), words))
             self.line, self.line_quote = self.pos, self.quote
         now = self.quote[-1:] in _COMMAND
@@ -413,7 +418,7 @@ class HeredocPattern:
                 j = i + 1
                 while j < len(openers) and openers[j][1] == line_end:
                     j += 1
-                later = [d for _, _, d in openers[i + 1:j]]
+                later: list[_ClosingWord] = [(d, None) for _, _, d in openers[i + 1:j]]
                 pos = self.bodies_end(text, m.end(), later) - 1 if later else m.end()
                 yield m, min(pos, len(text))
             elif closing < line_end:
@@ -452,12 +457,25 @@ class HeredocPattern:
         """The openers in ``text`` that open a heredoc, each with the start of the line after its own and its delimiter: none in a quote, a comment or arithmetic (``echo '<<A'``, ``$((1 << 2))``)."""
         return self._openers(text)
 
-    def _openers(self, text: str) -> list[tuple[re.Match[str], int, str]]:
+    def without_shell_heredocs(self, text: str) -> str:
+        """Drop shell heredoc operators and bodies, retaining the rest of each opener's line."""
+        pieces, pos = [], 0
+        for line_end, openers in groupby(self._openers(text, exact=True), key=lambda item: item[1]):
+            words: list[_ClosingWord] = []
+            for opener, _, delimiter in openers:
+                pieces.append(text[pos:opener.start()])
+                pos = opener.end()
+                words.append((delimiter, opener[0].startswith("<<-")))
+            pieces.append(text[pos:line_end])
+            pos = self.bodies_end(text, line_end - 1, words)
+        return "".join(pieces) + text[pos:]
+
+    def _openers(self, text: str, *, exact: bool = False) -> list[tuple[re.Match[str], int, str]]:
         """Each opener with the start of the line after its own and its delimiter; an opener whose line has no end is left out."""
         openers, start, eol = [], 0, -1
         quote, scanned = "", 0
-        reader, next_span = _ArithmeticReader(text, self), 0
-        words: list[str] = []  # the delimiters opened on the line that ends at ``eol``: the lines after it are their bodies
+        reader, next_span = _ArithmeticReader(text, self, exact=exact), 0
+        words: list[_ClosingWord] = []  # the delimiters opened on the line that ends at ``eol``: the lines after it are their bodies
         while (o := self.opener.search(text, start)) is not None:
             if words and o.start() > eol:
                 quote, scanned = self._after_bodies(text, eol, scanned, quote, words, reader)
@@ -480,13 +498,13 @@ class HeredocPattern:
             if "'" in delimiter or '"' in delimiter:  # quote removal: most words have none, and this loop runs per opener
                 delimiter = self.delimiter(o)
             openers.append((o, eol + 1, delimiter))
-            words.append(delimiter)
+            words.append((delimiter, o[0].startswith("<<-") if exact else None))
             scanned = max(scanned, o.end())  # the delimiter is literal text: ``<<"${"`` opens no expansion
             reader.skip(o.end())
             start = o.start() + 1
         return openers
 
-    def _after_bodies(self, text: str, eol: int, scanned: int, quote: str, words: list[str], reader: _ArithmeticReader) -> tuple[str, int]:
+    def _after_bodies(self, text: str, eol: int, scanned: int, quote: str, words: list[_ClosingWord], reader: _ArithmeticReader) -> tuple[str, int]:
         """The quote open and the position scanned to, once the bodies of ``words`` (opened on the line that ends at ``eol``) are passed.
 
         A quote still open at the end of that line leaves no body to pass. Otherwise each body runs to the first line that is its delimiter, or to the end.
@@ -499,27 +517,31 @@ class HeredocPattern:
         reader.skip(pos)
         return quote.removesuffix("#"), max(scanned, pos)
 
-    def bodies_end(self, text: str, eol: int, words: list[str]) -> int:
+    def bodies_end(self, text: str, eol: int, words: list[_ClosingWord]) -> int:
         """Where the bodies of ``words``, opened on the line that ends at ``eol``, end: each runs to the first line that is its delimiter, or to the end."""
         pos = eol + 1
-        for word in words:
+        for word, strip_tabs in words:
             core = self._core(word)
             for line in self.lines.finditer(text, pos):
                 pos = line.end() + 1
-                if self._core(line.group(1)) == core and next(self._closed(line.group(1), {len(word): {word}}), None) is not None:
+                body_line = line.group(1)
+                if strip_tabs is not None:
+                    if body_line == word or (strip_tabs and body_line.lstrip("\t") == word):
+                        break
+                elif self._core(body_line) == core and next(self._closed(body_line, {len(word): {word}}), None) is not None:
                     break
             else:
                 pos = len(text) + 1
         return pos
 
-    def line_words(self, text: str, start: int, end: int, quote: str, step: Callable[[re.Match[str], str], tuple[str, int]] | None = None) -> list[str]:
+    def line_words(self, text: str, start: int, end: int, quote: str, step: Callable[[re.Match[str], str], tuple[str, int]] | None = None, *, exact: bool = False) -> list[_ClosingWord]:
         """The delimiters of the openers on ``text[start:end]``, a line that begins with ``quote`` open, its marks read by ``step``; an opener in a quote, in arithmetic or after a backslash opens nothing."""
         words, pos, scanned = [], start, start
         while (o := self.opener.search(text, pos, end)) is not None:
             pos = o.start() + 1
             quote, scanned = _quote_after(text, scanned, o.start(), quote, step)
             if not _inert(quote) and scanned <= o.start():
-                words.append(self.delimiter(o))
+                words.append((self.delimiter(o), o[0].startswith("<<-") if exact else None))
                 scanned = max(scanned, o.end())
         return words
 

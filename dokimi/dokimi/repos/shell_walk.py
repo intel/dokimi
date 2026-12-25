@@ -53,8 +53,10 @@ _LONG_VALUE = {
 }
 
 
-def without_heredocs(script: str) -> str:
+def without_heredocs(script: str, *, exact: bool = False) -> str:
     """Remove heredoc operators and bodies while retaining nearby shell commands."""
+    if exact:
+        return _HEREDOC.without_shell_heredocs(script)
     return _HEREDOC.sub(lambda match: match.group(3), script)
 
 

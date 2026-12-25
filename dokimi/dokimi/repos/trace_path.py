@@ -322,7 +322,7 @@ def command_labels(text: str) -> list[str]:
     A command substitution is labelled as a command of its own, ahead of the command it sits in.
     """
     labels: list[str] = []
-    for part in split_script(without_heredocs(text)):
+    for part in split_script(without_heredocs(text, exact=True)):
         outer, bodies = split_substitutions(part.text)
         for body in bodies:
             labels.extend(command_labels(body))

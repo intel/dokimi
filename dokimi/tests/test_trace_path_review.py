@@ -68,6 +68,11 @@ def test_noise_only_counts_when_it_opens_an_output_file(text, labels):
     ("echo $((1 << 2))\npytest -q", ["test"]),
     ("cat <<-'EOF' >answer.md\n\tpytest -q\n\tEOF", ["author"]),
     ("cat <<'EOF'\npytest -q\nEOF\nmake all", ["build"]),
+    ("cat <<EOF\nfoo\n EOF\npytest\nEOF", []),
+    ("cat <<EOF\n\tEOF\npytest\nEOF \npytest\nEOF\nmake all", ["build"]),
+    ("cat <<-EOF\n EOF\npytest\n\tEOF\nmake all", ["build"]),
+    ("cat <<A <<-B > answer.md\n A\npytest\nA\n\tpytest\n\tB\nmake all", ["author", "build"]),
+    ("cat <<EOF\n EOF\ncat <<BODY\nEOF\ncat <<END\npytest\nEND\nmake all", ["build"]),
 ])
 def test_only_real_heredocs_hide_lines(text, labels):
     assert command_labels(text) == labels
