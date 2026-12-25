@@ -218,7 +218,7 @@ def test_a_missing_table_the_sentence_denies_does_not_fail(tmp_path, capsys, lin
 @pytest.mark.parametrize("line", [
     "Set it in `[tool.black]` of `pyproject.toml`, not in `setup.cfg`.", "Do not use `tox.ini`. Use `[tool.black]` of `pyproject.toml`."])
 def test_a_negation_after_the_span_or_in_another_sentence_leaves_the_fail(tmp_path, capsys, line):
-    # contract: "stands anywhere before the span in its sentence on the same line"
+    # contract: "stands anywhere before that occurrence of the span in its sentence on the same line"
     assert [row[:2] for row in on_line(capsys, tmp_path, line)] == [("[tool.black]", "fail")]
 
 
@@ -278,3 +278,9 @@ def test_a_table_the_baseline_resolved_still_fails_once_what_made_it_a_claim_is_
         write_tree(root, {"pyproject.toml": PYPROJECT})
     code, doc = scan(capsys, root, None, "--fail-on", "fail", "--baseline", base)
     assert (code, [r[:2] for r in rows(doc["data"])]) == (1, [(table, status)])
+
+
+def test_a_negated_table_hides_no_affirmative_one_on_the_same_line(tmp_path, capsys):
+    # contract: "stands anywhere before that occurrence of the span in its sentence"
+    got = on_line(capsys, tmp_path, "Never add `[tool.black]`. Set `[tool.black]` of `pyproject.toml`.")
+    assert [row[1] for row in got] == ["unresolved", "fail"]

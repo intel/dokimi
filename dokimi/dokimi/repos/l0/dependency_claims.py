@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
@@ -134,7 +135,10 @@ def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
     """Add the ``dependency`` claims of ``file``; a span that gave one of ``claims`` (an identifier such as ``mkl_devel``) gives no second."""
     taken = {(c.line, c.claim) for c in claims}
     speaks = _speaks(scan, file, pieces)
+    places: Counter[tuple[int, str]] = Counter()
     for n, span, ctx in pieces.spans:
+        place = places[n, span]
+        places[n, span] += 1
         parts = split_name(span)
         if parts is None or (n, span) in taken or (clauses := _clauses(parts[1])) is None:
             continue
@@ -142,6 +146,6 @@ def check(scan: Scan, file: str, pieces: Pieces, claims: list[Claim]) -> None:
         before = was_resolved(scan, file, "dependency", span)
         got = speaks(n, span, facts, before) and _verdict(facts, parts[0], clauses, before)
         if got:
-            status, why = doubted(scan, file, n, span, got[:2])
+            status, why = doubted(scan, file, n, span, place, got[:2], dependency=True)
             scan.add(file, n, "dependency", span, status, why, ctx)
             scan.claims[-1].dependency = got[2] if status == got[0] else None

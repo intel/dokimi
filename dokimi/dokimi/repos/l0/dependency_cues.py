@@ -161,34 +161,48 @@ def _is_said_of(tokens: list[str], start: int, end: int) -> bool:
     return _goes_on(tokens[end + found + 1:end + found + 2])
 
 
-def _in(tokens: list[str], start: int, end: int, spans: list[str]) -> Iterator[str]:
-    return (spans[int(t[1:])] for t in tokens[start:end] if t.startswith("§"))
+def _numbers(tokens: list[str]) -> Iterator[int]:
+    return (int(t[1:]) for t in tokens if t.startswith("§"))
 
 
-def applied(line: str) -> frozenset[str]:
-    """The code spans of ``line``, one of :func:`lines_of`, that a dependency word of the line applies to."""
-    found: set[str] = set()
+def _applied(line: str) -> set[int]:
+    """The numbers of the code spans of ``line``, in the order they stand, that a dependency word of the line applies to."""
+    found: set[int] = set()
     for asides in (False, True):  # a label may have an aside (``deps (`pyproject.toml`):``), a list may stand in one
-        sentences, spans = _read(line, asides=asides)
+        sentences = _read(line, asides=asides)[0]
         for tokens in sentences:
             label = next((end for end, _ in _labels(tokens) if end < len(tokens) and tokens[end] == ":"), len(tokens))
             for start, end in _lists(tokens):
                 if (_goes_on(tokens[end:end + 1]) and (label < start or _leads(tokens, start))) or _is_said_of(tokens, start, end):
-                    found.update(_in(tokens, start, end, spans))
-    return frozenset(found)
+                    found.update(_numbers(tokens[start:end]))
+    return found
 
 
-def denied(line: str, span: str) -> bool:
-    """Whether a negation stands before ``span`` in its sentence of ``line``, one of :func:`lines_of`: ``Never add``."""
+def applied(line: str) -> frozenset[str]:
+    """The code spans of ``line``, one of :func:`lines_of`, that a dependency word of the line applies to."""
+    spans = _read(line, asides=True)[1]
+    return frozenset(spans[i] for i in _applied(line))
+
+
+def denied(line: str, span: str, *, dependency: bool = False) -> list[bool]:
+    """For each place ``span`` stands on ``line``, one of :func:`lines_of`, whether a negation stands before it in its sentence.
+
+    A ``dependency`` the line denies at each place a dependency word applies to it is denied at its other mentions too."""
     sentences, spans = _read(line, asides=True)
-    return any(t.startswith("§") and spans[int(t[1:])] == span and _denies(tokens[:at])
-               for tokens in sentences for at, t in enumerate(tokens))
+    after = {int(t[1:]) for tokens in sentences for at, t in enumerate(tokens) if t.startswith("§") and _denies(tokens[:at])}
+    places = [i for i, text in enumerate(spans) if text == span]
+    named = _applied(line).intersection(places) if dependency else set()
+    return [bool(named) and named <= after or i in after for i in places]
 
 
-def doubted(scan: Scan, file: str, n: int, span: str, verdict: tuple[str, str]) -> tuple[str, str]:
-    """``verdict`` of ``span`` on line ``n``; a ``fail`` is ``unresolved`` where a negation stands before the span."""
+def doubted(scan: Scan, file: str, n: int, span: str, place: int, verdict: tuple[str, str], *, dependency: bool = False) -> tuple[str, str]:
+    """``verdict`` of ``span`` where it stands the ``place``-th time (from 0) on line ``n``; a negated ``fail`` is ``unresolved``."""
     status, why = verdict
-    if status != "fail" or not denied(scan.cached(f"prose:{file}", lambda: lines_of(scan.text(file)))[n - 1], span):
+    if status != "fail":
+        return verdict
+    flags = denied(scan.cached(f"prose:{file}", lambda: lines_of(scan.text(file)))[n - 1], span, dependency=dependency)
+    # a span in hidden text is a claim with no place in the prose: then every place there must be negated
+    if not (flags[place] if place < len(flags) else flags and all(flags)):
         return verdict
     return "unresolved", f"{why}; a negation stands before the span, so the line may not say it is there"
 
@@ -196,8 +210,8 @@ def doubted(scan: Scan, file: str, n: int, span: str, verdict: tuple[str, str]) 
 def listed(line: str) -> frozenset[str]:
     """The code spans of ``line`` that it names as themselves, so that a label above the line may apply to them."""
     sentences, spans = _read(line, asides=True)
-    return frozenset(s for tokens in sentences for start, end in _lists(tokens) if _goes_on(tokens[end:end + 1])
-                     for s in _in(tokens, start, end, spans))
+    return frozenset(spans[i] for tokens in sentences for start, end in _lists(tokens) if _goes_on(tokens[end:end + 1])
+                     for i in _numbers(tokens[start:end]))
 
 
 def is_head(line: str) -> bool:

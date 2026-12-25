@@ -8,6 +8,7 @@ from __future__ import annotations
 import posixpath
 import re
 import tomllib
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -160,11 +161,14 @@ def check(scan: Scan, file: str, pieces: Pieces, bases: list[str], claims: list[
     for c in claims:
         if c.kind == "path" and (c.match or c.claim.rstrip(".,:;")).endswith(".toml"):
             named.setdefault(c.line, []).append(c)
+    places: Counter[tuple[int, str]] = Counter()
     for n, span, ctx in pieces.spans:
+        place = places[n, span]
+        places[n, span] += 1
         if not _TABLE.fullmatch(span) or _is_value(span):
             continue
         if n not in named and names_toml_by_backslash(ctx):  # not the nearest `pyproject.toml`
             continue
         before = was_resolved(scan, file, "toml_table", span)
         if (keys := _keys(span)) and (got := _verdict(scan, span, keys, named.get(n, []), bases, before)):
-            scan.add(file, n, "toml_table", span, *doubted(scan, file, n, span, got), ctx)
+            scan.add(file, n, "toml_table", span, *doubted(scan, file, n, span, place, got), ctx)

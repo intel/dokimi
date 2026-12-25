@@ -469,3 +469,20 @@ def test_a_sentence_about_what_a_tool_does_with_dependencies_calls_it_none(tmp_p
 def test_a_predicate_of_those_words_still_calls_the_span_a_dependency(tmp_path, capsys, words):
     # contract: the words that may stand between `is` or `are` and the dependency word
     assert set(one(capsys, tmp_path, f"`cmake` {words}.")) == {"cmake"}
+
+
+@pytest.mark.parametrize("line, statuses", [
+    ("Never use `numpy>=2`. Deps: `numpy>=2`.", ["unresolved", "fail"]),
+    ("Deps: `numpy>=2`. Never use `numpy>=2`.", ["fail", "unresolved"]),
+    ("Never add a dependency on `numpy>=2`. See `numpy>=2` notes.", ["unresolved", "unresolved"]),
+    ("Never add a dependency on `numpy>=2`. Deps: `numpy>=2`.", ["unresolved", "fail"]),
+    # a title is no place in the prose: its claim is negated only when every place there is
+    ('[a](g.md "`numpy>=2`") Never add a dependency on `numpy>=2`.', ["unresolved", "unresolved"]),
+    ('Deps: `numpy>=2`. [a](g.md "`numpy>=2`")', ["fail", "fail"]),
+])
+def test_a_negation_counts_for_the_place_of_the_span_it_stands_before(tmp_path, capsys, line, statuses):
+    # contract: "stands anywhere before that occurrence of the span in its sentence"
+    root = write_tree(tmp_path, {"AGENTS.md": f"{line}\n", "pyproject.toml": PYPROJECT, "g.md": ""})
+    code, doc = scan(capsys, root, None, "--fail-on", "fail")
+    assert [c["status"] for c in doc["data"]["claims"] if c["kind"] == "dependency"] == statuses
+    assert code == ("fail" in statuses)
