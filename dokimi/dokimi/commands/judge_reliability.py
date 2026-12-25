@@ -251,7 +251,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    jobs = checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
+    jobs = checklist_jobs(records, points, arms=arms, asks=asks, source=args.answers)  # refusals before the probe call
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
     if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
         raise InputError("no question in the answers file has expected_topics in --questions")

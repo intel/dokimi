@@ -170,6 +170,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("eval draft-evals", "--graph"): "file-reader",
     ("content novelty ground", "--header"): "file-reader",
     ("visibility generate", "repo"): "dir-reader",
+    ("visibility import-queries", "--write-manifest"): "file-writer",
 }
 
 _RUNNABLE_MANIFEST = (
@@ -232,16 +233,16 @@ def _artifact(name: str) -> str:
     return (Path(__file__).parent / "fixtures/artifacts" / name).read_text(encoding="utf-8")
 
 
-def _plugin_run(plugin_set: str) -> str:
-    """An ``arms.v1`` run for `arms plugin-delta`, whose two inputs differ by their plugin set."""
-    scores = {"q1": {"baseline": {"aggregate": 60}, "skill": {"aggregate": 80}}}
+def _plugin_run(plugin_set: str, skill_arm: str = "skill") -> str:
+    """A judged run for plugin deltas or the named skill required before reading a training snapshot."""
+    scores = {"q1": {"baseline": {"aggregate": 60}, skill_arm: {"aggregate": 80}}}
     return json.dumps({
         "schema_version": "arms.v1", "library_name": "x", "model": "m", "provider": "openai", "harness": "agent",
         "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set, "plugin_set_id": "sha256:" + hashlib.sha256(plugin_set.encode()).hexdigest(),
-        "plugins": [], "arms": ["baseline", "skill"], "baseline_arm": "baseline", "total_questions": 1,
+        "plugins": [], "arms": ["baseline", skill_arm], "baseline_arm": "baseline", "total_questions": 1,
         "answers": [{"question_id": "q1", "question_text": "t",
                      "arms": {a: {"answer": f"{a} answer", "metrics": {"raw_answer_chars": 9, "final_answer_chars": 9}}
-                              for a in ("baseline", "skill")}}],
+                              for a in ("baseline", skill_arm)}}],
         "evaluations": [{"question_id": "q1", "scores": scores["q1"]}], "cost_summary": {}})
 
 
@@ -330,7 +331,8 @@ GOOD_CONTENT.update({
     ("trace consistency", "--outcomes"): "{}",
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
-    ("skill propose", "--training"): _plugin_run("none"),
+    ("skill propose", "--training"): _plugin_run("none", "skill:s"),
+    ("skill propose", "--training-questions"): _QUESTIONS,
     ("skill pilot", "--questions"): '{"schema_version":"questions.v2","questions":[{"id":"q","question":"Task?",'
                                     '"grading":{"checks":[{"type":"judge","criterion":"Names the behavior."}]}}]}',
     ("skill create", "--resume-from"): package_files("dokimi.skills").joinpath("templates", "brief.md")
@@ -356,6 +358,7 @@ GOOD_CONTENT.update({
     ("visibility repair-controls", "--review"): _VISIBILITY_REVIEW,
     ("visibility repair-controls", "--discovery"): _VISIBILITY_FIT,
     ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
+    ("visibility import-queries", "--reuse-manifest"): _artifact("visibility_split_manifest.v1.json"),
     ("visibility qualify", "--oracle"): _visibility_run("skill"),
     ("visibility qualify", "--negative"): _visibility_run("noskill"),
     ("visibility report", "discovery"): _VISIBILITY_DISCOVERY,
@@ -439,6 +442,8 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None | Literal[False]]
     ("eval check", "--suite"): {**_SOURCE_HERE, "--manifest": None},
     ("repo run", "--manifest"): {**_SOURCE_HERE, **_RUN_FILLERS},
     ("repo run", "--suite"): {**_SOURCE_HERE, **_RUN_FILLERS, "--manifest": None},
+    **{("repo run", name): {**_SOURCE_HERE, **_RUN_FILLERS} for name in ("--harness", "--manifest-file")},
+    ("repo run", "source"): _RUN_FILLERS,
     ("catalog check", "--jsonl"): {"--per-skill": []},
     ("catalog list", "--subjects-root"): {"--kind": ["subject"]},
     ("catalog list", "--intents"): {"--domain": ["x"]},
@@ -475,12 +480,12 @@ GIT_DIRS: set[tuple[str, str]] = {
 }
 
 # Additional entries live in tests/cli_fault_fixtures.py to keep this file within its length cap.
-cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
+cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS, GIT_DIRS, ROLES)
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 38
-ALLOWLIST_DIGEST = "af9ecbcbc9bd"
+ALLOWLIST_ROWS = 32
+ALLOWLIST_DIGEST = "592b69c6970b"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -776,6 +781,8 @@ def _write_good_content(path: Path, param: Param) -> None:
         path.write_bytes(content)
     else:
         path.write_text(content, encoding="utf-8")
+    if (param.command, param.name) in cli_fault_fixtures.EXECUTABLE:
+        path.chmod(0o700)
 
 
 def _commit(target: Path) -> None:
@@ -796,8 +803,8 @@ def _git_env() -> dict[str, str]:
 def _typed(param: Param, value: str, root: Path) -> str:
     """``value`` as it is typed: relative to the working directory for an `IN_TREE` parameter."""
     if (param.command, param.name) in IN_TREE and value.startswith(str(root) + os.sep):
-        return os.path.relpath(value, root)
-    return value
+        value = os.path.relpath(value, root)
+    return value + cli_fault_fixtures.TYPED_SUFFIX.get((param.command, param.name), "")
 
 
 def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
@@ -911,7 +918,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "eval judge wording": _SCORES_REPLY,
         "eval score panel": _SCORES_REPLY,
         "eval score pointwise": _SCORES_REPLY,
-    }.get(command, "{}")
+    }.get(command, cli_fault_fixtures.RESPONSES.get(command, "{}"))
     adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:
         if git:
@@ -919,6 +926,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
                 (tools / "git").symlink_to(git)
             except (OSError, NotImplementedError):  # no symlink privilege: a copy of the executable serves
                 shutil.copy2(git, tools / Path(git).name)
+        cli_fault_fixtures.add_tools(command, tools)
         if git and command in GIT_ROOT and param and (command, param.name) in WHEN_TESTING:
             subprocess.run([git, "init", "-q", str(root)], check=True, capture_output=True, env=_git_env())
             for name, text in ROOT_FILES.items():

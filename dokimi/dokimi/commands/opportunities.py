@@ -61,9 +61,9 @@ def _read(path: str, repository: str | None) -> tuple[str, list[opportunities.Op
         return "repo_static", _repo_static(path, data, repository)
     version = data.get("schema_version") if isinstance(data, dict) else None
     if version == "catalog_eval.v1":
-        return "catalog_eval", opportunities.from_catalog_eval(data)
+        return "catalog_eval", opportunities.from_catalog_eval(checked_if_stamped("catalog_eval", data, path))
     if version == "judge_validity.v1":
-        return "judge_validity", opportunities.from_judge_validity(data)
+        return "judge_validity", opportunities.from_judge_validity(checked_if_stamped("judge_validity", data, path))
     checked_if_stamped("novelty", data, path)  # a stamped file is the artifact it names
     if isinstance(data, dict) and isinstance(data.get("paired"), dict):
         try:

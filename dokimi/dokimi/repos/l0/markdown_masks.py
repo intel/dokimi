@@ -7,6 +7,7 @@ markdown-it-py reads the file: the lines of an indented code block, and a code s
 ``split`` does not read (two or more backticks, a backtick inside, a line end inside), are blanked (#2245), and so are
 an autolink, inline raw HTML (a tag with its attributes, a comment) and the lines of an HTML block (#2246). A code span
 of one backtick stays, for ``split`` to read as a span. Every line end stays where it is, so ``split`` reads the same lines.
+:func:`shown` also blanks what a reader never sees of a link, for the words of a dependency (#2089).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from markdown_it.rules_inline import StateInline
 from markdown_it.rules_inline.autolink import autolink
 from markdown_it.rules_inline.backticks import backtick
 from markdown_it.rules_inline.html_inline import html_inline
+from markdown_it.rules_inline.link import link
 from markdown_it.token import Token
 
 from dokimi import markdown_blocks
@@ -59,6 +61,21 @@ def _read(pushed: list[Token], read: str) -> bool:
     return bool(pushed)
 
 
+def _hidden(state: StateInline, silent: bool) -> bool:
+    """The link rule, recording the title of an inline link and the label of a reference one, which may run over lines."""
+    start = state.pos
+    found = link(state, silent)
+    if found and not silent:
+        at, end = state.md.helpers.parseLinkLabel(state, start, True) + 1, state.pos
+        if state.src[at:at + 1] == "(":
+            to = len(state.src) - len(state.src[at + 1:].lstrip(" \t\n"))
+            found_at = state.md.helpers.parseLinkDestination(state.src, to, end)
+            at, end = found_at.pos if found_at.ok else to, end - 1  # none read, as in `[a]()`: its `pos` is 0
+        state.env["dokimi_hidden"].append((at, end))
+    return found
+
+
+_PARSER.inline.ruler.at("link", _hidden)
 _PARSER.inline.ruler.at("backticks", _recorded(backtick, _code))
 _PARSER.inline.ruler.at("autolink", _recorded(autolink, _read))
 _PARSER.inline.ruler.at("html_inline", _recorded(html_inline, _read))
@@ -85,10 +102,15 @@ def _offsets(content: str, first: int, lines: list[str], starts: list[int]) -> l
     return found
 
 
-def _blank(chars: list[str], offsets: Iterable[int]) -> None:
+def _blank(chars: list[str], offsets: Iterable[int], fill: str = _BLANK) -> None:
     for k, i in enumerate(offsets):
         if chars[i] not in _KEEP:
-            chars[i] = _BLANK[k % 2]
+            chars[i] = fill[k % len(fill)]
+
+
+def _blank_lines(chars: list[str], span: list[int], lines: list[str], starts: list[int], fill: str = _BLANK) -> None:
+    for k in range(*span):
+        _blank(chars, range(starts[k], starts[k] + len(lines[k])), fill)
 
 
 def masked(text: str) -> str:
@@ -102,9 +124,18 @@ def blanked(shown: str) -> bool:
     return not shown.strip(_BLANK)
 
 
+def shown(text: str) -> str:
+    """:func:`masked` text with link titles, the labels of reference links and link reference definitions as spaces."""
+    return _parsed(text, hide=True)[0]
+
+
 def read(text: str) -> tuple[str, frozenset[int], frozenset[int]]:
     """:func:`masked` text, the 0-based lines that markdown-it reads as paragraph or heading text (a ``` four columns in
     after a paragraph line is one of them, and opens no fence), and those of them where a paragraph starts."""
+    return _parsed(text, hide=False)
+
+
+def _parsed(text: str, *, hide: bool) -> tuple[str, frozenset[int], frozenset[int]]:
     lines = markdown_blocks.lines(text)
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
     chars = list(text)
@@ -115,15 +146,18 @@ def read(text: str) -> tuple[str, frozenset[int], frozenset[int]]:
         if tok.map is None:
             continue  # mutation-ok[delete-statement]: every token blanked below has a map; this only keeps the type checker sure
         if tok.type in ("code_block", "html_block"):
-            for k in range(*tok.map):
-                _blank(chars, range(starts[k], starts[k] + len(lines[k])))
+            _blank_lines(chars, tok.map, lines, starts)
         elif tok.type == "paragraph_open":
             heads.add(tok.map[0])
         elif tok.type == "inline":
             prose.update(range(*tok.map))
-            env["dokimi_blanks"] = []
+            env["dokimi_blanks"], env["dokimi_hidden"] = [], []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
             at = _offsets(tok.content, tok.map[0], lines, starts)
             for start, end in env["dokimi_blanks"]:
                 _blank(chars, [i for i in at[start:end] if i is not None])
+            for start, end in env["dokimi_hidden"] if hide else ():
+                _blank(chars, [i for i in at[start:end] if i is not None], " ")
+    for ref in [*env.get("references", {}).values(), *env.get("duplicate_refs", ())] if hide else ():
+        _blank_lines(chars, ref["map"], lines, starts, " ")
     return "".join(chars), frozenset(prose), frozenset(heads)

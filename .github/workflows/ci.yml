@@ -843,6 +843,7 @@ jobs:
         run: |
           smoke="$PWD/scripts/smoke_installed.py"
           cd "$RUNNER_TEMP" && python "$smoke" --expect-gepa
+          python "$(dirname "$smoke")/smoke_author_iteration.py"
 
   # Windows sanity check, not a full validation: the wheel builds, installs and
   # passes the installed-package smoke test, and a few fast unit tests run. It

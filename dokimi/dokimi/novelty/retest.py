@@ -95,7 +95,7 @@ def load_runs(path: Path, flag: str = "") -> dict[str, dict]:
     for file in files:
         try:
             artifact = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise InputError(f"cannot read {file}: {exc}") from exc
         except RecursionError as exc:  # json nests past the C stack limit on Python 3.11 to 3.13
             raise InputError(f"{file} is not a novelty artifact (nested too deep to read)") from exc

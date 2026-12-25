@@ -4,7 +4,8 @@
 """`eval check`, `repo run` and `eval tasks generate --from replay|prs|history` exit 2 on a source the user mistyped.
 
 A source `RepoSource.parse` refuses, or a pinned local path inside a repository, is bad input, as with
-`--from graph`; a source that parses but cannot be opened (clone, fetch, revision) stays 1.
+`--from graph`; a source that parses but cannot be opened (clone, fetch, revision) stays 1. A manifest that
+cannot be used is 1 for `eval check` and `repo run` and 2 for `eval tasks generate`.
 """
 
 from __future__ import annotations
@@ -112,7 +113,7 @@ def test_run_refuses_a_pinned_subdirectory_before_the_arms_and_the_harness(flag,
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-@pytest.mark.parametrize("name", ["check", "run", "replay", "prs"])
+@pytest.mark.parametrize("name", ["check", "run"])
 @pytest.mark.parametrize(("manifest", "code", "message"), [
     ("../outside.yaml", 2, "Error: path escapes the repository: ../outside.yaml"),
     ("missing.yaml", 1, "✗ missing.yaml: invalid repo_manifest.v1:"),
@@ -169,7 +170,7 @@ def _tree_with_a_link_out(tmp_path, link):
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-@pytest.mark.parametrize("name", ["check", "run", "replay", "prs"])
+@pytest.mark.parametrize("name", ["check", "run"])
 @pytest.mark.parametrize("pinned", [False, True])
 def test_a_default_manifest_linking_out_of_the_tree_is_a_bad_manifest_with_exit_1(name, pinned, tmp_path,
                                                                                   monkeypatch, capsys):
@@ -180,12 +181,36 @@ def test_a_default_manifest_linking_out_of_the_tree_is_a_bad_manifest_with_exit_
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-@pytest.mark.parametrize("name", ["check", "run", "replay", "prs"])
+@pytest.mark.parametrize("name", ["check", "run"])
 def test_a_typed_manifest_inside_the_tree_that_links_out_of_it_exits_1(name, tmp_path, monkeypatch, capsys):
     tree, _ = _tree_with_a_link_out(tmp_path, "escape.yaml")
     code, err = _run(monkeypatch, capsys, *_command(name, str(tree), tmp_path), "--manifest", "escape.yaml")
     assert code == 1
     assert err.strip().splitlines()[0] == "✗ path escapes the repository: escape.yaml"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("name", ["replay", "prs", "history"])
+@pytest.mark.parametrize("pinned", [False, True])
+def test_task_generation_refuses_a_default_manifest_linking_out_of_the_tree_with_exit_2(name, pinned, tmp_path,
+                                                                                        monkeypatch, capsys):
+    tree, sha = _tree_with_a_link_out(tmp_path, ".agent-eval/repo-eval.yaml")
+    if name == "history" and not pinned:
+        pytest.skip("history needs a pinned source")
+    code, err = _run(monkeypatch, capsys, *_command(name, f"{tree}@{sha}" if pinned else str(tree), tmp_path))
+    assert code == 2
+    assert err.strip().splitlines()[0].startswith("Error: path escapes the repository: .agent-eval/repo-eval.yaml")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("name", ["replay", "prs", "history"])
+def test_task_generation_refuses_a_typed_manifest_that_links_out_of_the_tree_with_exit_2(name, tmp_path, monkeypatch,
+                                                                                         capsys):
+    tree, sha = _tree_with_a_link_out(tmp_path, "escape.yaml")
+    source = f"{tree}@{sha}" if name == "history" else str(tree)
+    code, err = _run(monkeypatch, capsys, *_command(name, source, tmp_path), "--manifest", "escape.yaml")
+    assert code == 2
+    assert err.strip().splitlines()[0].startswith("Error: path escapes the repository: escape.yaml")
 
 
 @pytest.mark.skipif(shutil.which("git") is None or sys.platform in ("win32", "darwin"),

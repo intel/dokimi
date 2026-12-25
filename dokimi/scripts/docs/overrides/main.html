@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 {% block extrahead %}
   {{ super() }}
   {% if markdown_alternate %}
-    <link rel="alternate" type="text/markdown" href="{{ markdown_alternate | e }}">
+    <link rel="alternate" type="text/markdown" href="{{ markdown_alternate | url | e }}">
+    <link rel="describedby" href="{{ llms_index | url | e }}">
   {% endif %}
-  <link rel="describedby" href="{{ 'llms.txt' | url }}">
 {% endblock %}

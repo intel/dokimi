@@ -315,7 +315,7 @@ of each file it reads: the files they match, and with the default guidance the r
 `@` imports Claude Code loads with them; its grader (`l0-claims`) is pinned by a digest
 of what decides whether a claim fails: the scan settings it applies (`scan.toml`:
 `identifiers`, the ignores and the other policies, not where they sit in the file), the
-manifest's `build_systems` and `source` URL, the `--static` document, the `--baseline` report and the `--typecheck` tool and interpreter. A scan has a verdict only
+manifest's `build_systems` and `source` URL, the `--static` document, the `--baseline` report and the `--typecheck` tool and interpreter, and by the manifest's `guidance.scan_config` when it is set. A scan has a verdict only
 under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
 `inconclusive` without it; its detail counts the claims that fail and says how many of
 them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1
