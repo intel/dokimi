@@ -51,8 +51,8 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
     command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
     (``pip install -e ../dpctl``, a sibling checkout) is ``unresolved`` too: the tree cannot show whether it exists.
-    ``bare_input``: a bare name the command reads and no file has is ``fail``, unless a ``.gitignore`` rule, a build rule or
-    a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
+    ``bare_input``: a bare name the command reads (the source of ``sphinx-build``, a file of an install command) and no file has is ``fail``, unless
+    a ``.gitignore`` rule, a build rule or a declared dependency explains it, as the position makes it an input; a wildcard or a brace stays ``unresolved``. ``runs``: the word is a file a command runs, so a directory
     of that name is ``fail``, even where ``may_be_output`` makes a missing file ``unresolved``, unless ``package``: ``python DIR`` runs
     the ``__main__.py`` of a directory, which is then the match. ``must``: ``file`` or ``directory``, what the command needs the word to be,
     else ``fail``; a wildcard is judged by its first match. ``listed``: the word is the first of a line in a fence with no language, which may
@@ -181,6 +181,8 @@ def _values(words: list[str], names: tuple[str, ...]) -> list[tuple[str, str]]:
 
 
 def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tuple[str, ...], bool], text: str) -> None:
+    """A ``path`` claim for each file or package directory an install command (:func:`_install`) reads: an input, so a bare name no file has is
+    ``fail`` (``bare_input`` of :func:`claim`), written ``requirements``, ``reqs.txt``, ``./reqs.txt`` or ``pkg/``."""
     words, names, positional = found
     files = [(opt, re.sub(r"\[[^\]]*\]$", "", value) if opt in _EDITABLE else value) for opt, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`; `-r a[dev]` is the file of that name
     if positional:
@@ -192,7 +194,7 @@ def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tup
                 files.append(("", word))
     for opt, word in files:
         if _is_input(word) or _NAME.fullmatch(word):  # a bare name (`-e pkg`, `-r requirements`) is a file here, as the position makes it one; `.` has no shape of a path claim
-            claim(scan, file, line, "path", word, text, must="" if opt in _EDITABLE else "file")  # `-e` takes a package directory, the others a file the installer reads
+            claim(scan, file, line, "path", word, text, bare_input="/" not in posixpath.normpath(word), must="" if opt in _EDITABLE else "file")  # `-e` takes a package directory, the others a file the installer reads
 
 
 _MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
