@@ -2335,7 +2335,9 @@ item's content (two columns after `- `, three after `1. `), a line indented unde
 code spans count as the item's, and an unindented fence ends the list. A line that opens more than one item (``- - `x` ``, ``- > - `x` ``) opens each on its own: the code spans of the line are the innermost one's, so a sibling of that item is not read in a directory they name, and a code span on a later line that belongs to an outer one is read as outside a list. In a block quote the columns are counted from the
 quote's content: an item of a quote has the parents it has there (``> - `recipe/` `` then ``>   - `build.sh` ``), a quote
 inside an item keeps that item as the parent of its own items, a quote marker short of an item's content ends the item,
-and the items of a quote end with the quote. A name in a submodule or
+and the items of a quote end with the quote. A list marker on a line that CommonMark reads as more text of a paragraph
+(``2. `recipe/` `` right under a line of text, or a marker indented four columns or more past it) opens no item: the line
+is a parent of nothing, and its code spans count as those of the item that holds it, if one does. A name in a submodule or
 that a `.gitignore` of the directory (or of the directory a link leads to) ignores is `unresolved`, as when
 written in full. In guidance under `.github/`, a bare `.yml` or `.yaml` name (one written without a `/`, not
 `./lint.yml`) is also

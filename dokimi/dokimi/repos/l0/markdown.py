@@ -221,7 +221,7 @@ def _quoted(line: str) -> tuple[str, list[int]]:
     return text[start:], marks
 
 
-def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces) -> None:
+def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces, textual: bool) -> None:
     """Track the list items open at ``line`` (``stack`` holds ``(content column, item, block-quote depth)``) and record the parents of an item.
 
     A line can open several items (``- - x``, ``- > - x``): the innermost one, which holds the line's content, is named by the line
@@ -229,10 +229,11 @@ def _nest(stack: list[tuple[int, int, int]], line: str, n: int, pieces: Pieces) 
     An item is nested in the nearest open item whose content it starts at or past; one that starts before it is a sibling.
     A line that is no item closes the items whose content it does not reach (a paragraph or heading at the margin closes the
     list) and continues the deepest one left (``item_of``). A block quote is read in the item its marker is in, and
-    its own items end with it (``_close_items``).
+    its own items end with it (``_close_items``). A ``textual`` line, one markdown-it reads as text where no item opens,
+    is no item whatever marker it starts with: ``2.`` under a paragraph line continues the paragraph.
     """
     text, depth = _close_items(stack, line)
-    item = _ITEM_RE.match(text)
+    item = None if textual else _ITEM_RE.match(text)
     if item is None:
         if text.strip() and stack:
             owner = stack[-1][1]
@@ -348,7 +349,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     para = _Paragraph()
     repeats: list[int] = []  # the indexes in ``spans`` of the code spans that repeat the bold name of their line
     next_line = 1
-    mask, paragraphs, heads = read(text)
+    mask, paragraphs, heads, textual = read(text)
     starts = True  # the piece starts a line of the file: after a Unicode separator it does not, and markdown-it reads no fence there
     # mutation-ok[flip-bool]: masked keeps every line end in place, so the two splits have as many pieces
     for chunk, shown in zip(text.splitlines(keepends=True), mask.splitlines(keepends=True), strict=True):
@@ -384,7 +385,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
             else:
                 fence.lines.append((n, body))
             continue
-        _nest(items, line, n, out)
+        _nest(items, line, n, out, n - 1 in textual)
         prose = _SPAN_RE.sub("", seen)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))

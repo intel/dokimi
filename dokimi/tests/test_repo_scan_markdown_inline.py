@@ -16,7 +16,7 @@ from dokimi.external.skill_markdown import link_pieces
 from dokimi.external.validate import _link_files
 from dokimi.markdown_escapes import decoded
 from dokimi.repos.l0.markdown import split
-from dokimi.repos.l0.markdown_masks import masked
+from dokimi.repos.l0.markdown_masks import masked, shown
 
 MANIFEST = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance: {instructions: all}\n"
 KEPT = "\n\nKept: [g](docs/guide.md) and `docs/guide.md`.\n"
@@ -291,3 +291,9 @@ def test_the_decoder_reads_escapes_and_references_as_commonmark_does(written, re
     """#2278: the one decoder of `repo scan`, `--online` and the skill checks (CommonMark: backslash escapes, entity and
     numeric character references)."""
     assert decoded(written) == read
+
+
+def test_the_shown_text_blanks_every_line_of_a_reference_definition():
+    """A reader sees no link reference definition, so the words of a dependency are not read in it (#2089)."""
+    text = '[a]: g.md\n"requires"\n\nSee [a].\n'
+    assert [line.strip() for line in shown(text).split("\n")] == ["", "", "", "See [a].", ""]

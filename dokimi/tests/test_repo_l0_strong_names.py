@@ -62,7 +62,7 @@ def _strong(text: str) -> list[str]:
     """The names ``split`` reads, which the item tracking gives alone too: it also decides which names are missed, so the lines where markdown-it-py starts a paragraph must not cover for it."""
     names = _names(text)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(markdown, "read", lambda source: (*markdown_masks.read(source)[:2], markdown_masks.read(source)[1]))
+        patch.setattr(markdown, "read", lambda source: (*markdown_masks.read(source)[:2], markdown_masks.read(source)[1], markdown_masks.read(source)[3]))
         assert _names(text) == names
     return names
 
@@ -901,6 +901,45 @@ def test_an_item_around_another_on_its_line_keeps_its_own_lines_and_children(tmp
     root = _write(tmp_path / "r", {**BASE, "other/build.sh": "", "AGENTS.md": agents})
     (root / "recipe/build.sh").unlink()
     assert _rows(_scan(capsys, root)[1])["build.sh"][:3] == ("path", status, line)
+
+
+@pytest.mark.parametrize("agents", [
+    "> Intro\n> 2. `recipe/`\n>    - `build.sh`\n",
+    "Intro\n2. `recipe/`\n   - `build.sh`\n",
+    "Intro\n    - `recipe/`\n      - `build.sh`\n",
+])
+def test_a_marker_that_continues_a_paragraph_is_no_parent_of_the_items_below(tmp_path, capsys, agents):
+    """Contract section 8: such a line is text of the paragraph, no item."""
+    files = {**BASE, "recipe/README.md": "r\n", "other/build.sh": "", "AGENTS.md": agents}
+    del files["recipe/build.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    assert (code, _rows(data)["build.sh"]) == (0, ("path", "ok_basename", 3, "other/build.sh"))
+    assert split(agents).parents == {}
+
+
+@pytest.mark.parametrize("text, parents", [
+    ("> Intro\n> 1. `recipe/`\n>    - x\n", {3: [2]}),  # `1.` interrupts a paragraph
+    ("- a\n2. `recipe/`\n   - x\n", {3: [2]}),  # another list kind after an item, which the tracking of bold names misses (#2333)
+    ("- # `recipe/`\n  - x\n", {2: [1]}),  # a heading is no paragraph, and its line opens an item
+    ("- Intro\n  2. b\n     - x\n", {3: [1]}),  # text of the item above, which stays the parent
+    ("> Intro\n2. `recipe/`\n   - x\n", {3: [2]}),  # out of the quote, where no paragraph is open to continue
+])
+def test_an_item_that_markdown_it_opens_keeps_its_children(text, parents):
+    assert split(text).parents == parents
+
+
+@pytest.mark.parametrize("text, claimed", [
+    ("> - Dependencies:\n>   - `numpy<1`", True),  # a quoted item has its parents
+    ("- - Dependencies:\n    - `numpy<1`", True),  # nested in the inner item of the line
+    ("- - Dependencies:\n  - `numpy<1`", False),  # its sibling
+    ("Intro\n2. Dependencies:\n   - `numpy<1`", False),  # the label line is text of the paragraph, no item
+])
+def test_a_dependency_label_applies_to_the_items_nested_under_its_item(tmp_path, capsys, text, claimed):
+    # contract: "or of an item that one is nested in"
+    pyproject = '[project]\nname = "toy"\nversion = "0.1"\ndependencies = ["numpy>=1.26"]\n'
+    data = _scan(capsys, _write(tmp_path / "r", {**BASE, "pyproject.toml": pyproject, "AGENTS.md": f"{text}\n"}))[1]
+    found = {c["claim"]: c["status"] for c in data["claims"] if c["kind"] == "dependency"}
+    assert found == ({"numpy<1": "fail"} if claimed else {})
 
 
 @pytest.mark.parametrize("unit", ["- ", "> ", " ", "- > ", "[ ] "])
