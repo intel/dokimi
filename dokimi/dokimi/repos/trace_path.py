@@ -145,15 +145,19 @@ def _executable_phase(program: str, args: list[str], command: str, writes: bool)
     return None
 
 
-def phase_of(part: str) -> str | None:
-    """The phase label of one command part, or ``None`` for noise and pure reads."""
-    return _phase_of(part, writes=writes_output_file(part))
-
-
-def _phase_of(part: str, *, writes: bool) -> str | None:
+def _command_head(part: str) -> str:
+    """The command text past shell syntax and leading assignments."""
     head = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
     while (prefix := PREFIX.match(head)):
         head = head[prefix.end():]
+    return head
+
+
+def phase_of(part: str, *, writes: bool | None = None) -> str | None:
+    """The phase label of one command part, or ``None`` for noise and pure reads."""
+    head = _command_head(part)
+    if writes is None:
+        writes = writes_output_file(head)
     try:
         words = shlex.split(without_redirects(head))
     except ValueError:
@@ -241,7 +245,7 @@ def pipeline_labels(stages: list[tuple[str, bool]]) -> list[str]:
             if not labels and writes:
                 labels.append("author")
         else:
-            label = _phase_of(stage, writes=writes)
+            label = phase_of(stage, writes=writes)
             labels = [] if label is None else [label]
         for label in labels:
             if i == 0 or label in PIPE_WORK or (label == "author" and not _logs_pipeline_work(stage, out)):
