@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from dokimi import cli_flags
+from dokimi.cli_types import positive_usd
 from dokimi.commands._output import task_run_cost
 from dokimi.commands.explore import list_localization_tasks
 from dokimi.exit_codes import EXIT_FAILURE
@@ -339,6 +340,7 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
         repeats=args.repeats,
         network=tuple(args.network),
         order_seed=args.order_seed if ablation else None,
+        max_budget_usd=args.max_budget_usd if ablation else None,
     )
     try:
         runner.validate_harnesses()
@@ -346,12 +348,17 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
         raise InputError(str(exc)) from exc
     try:
         from .tasks_checkpoint import run_matrix
+        if ablation:
+            _complete_ablation_manifest(ablation, runner)
         output = run_matrix(runner, getattr(args, "resume", False))
     except PreflightError as exc:
         # A missing tool (bench, Compose v2): one line, not a traceback.
         raise SystemExit(f"Error: {exc}") from None
     if ablation:
+        from dokimi.harnesses.ablation_evidence import record_ablation_evidence
+
         output["claim_ablation"] = ablation
+        record_ablation_evidence(output)
     _save_task_matrix(args, result, output)
     _print_summary(output)
     null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
@@ -374,6 +381,15 @@ def _prepare_task_ablation(args: argparse.Namespace) -> dict:
     if args.order_seed is not None:
         ablation["order_seed"] = args.order_seed
     return ablation
+
+
+def _complete_ablation_manifest(ablation: dict, runner) -> None:
+    from dokimi.harnesses.claim_ablation import complete_manifest
+
+    try:
+        complete_manifest(ablation, runner)
+    except OSError as exc:
+        raise InputError(f"cannot fingerprint task inputs: {exc}") from exc
 
 
 def _task_harnesses(args: argparse.Namespace, ablation: dict | None) -> list[str]:
@@ -530,6 +546,7 @@ def register(sub, positive_int, eval_sub) -> None:
     ablate.add_argument("--target-lines", required=True, help="Rule to delete, e.g. 12 or 12:14 inclusive")
     ablate.add_argument("--control-lines", required=True, help="Matched unrelated passage, same syntax")
     ablate.add_argument("--model", required=True, help="Claude model passed to all four harnesses")
+    ablate.add_argument("--max-budget-usd", type=positive_usd, help="Claude Code spending limit per attempt in USD")
     cli_flags.add(ablate, "output", "--out-dir", dest="output_dir", required=True,
                   help="New directory for variants and task runs")
     cli_flags.add(ablate, "reps", "--reps", type=positive_int, default=1, dest="repeats",

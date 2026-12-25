@@ -5,15 +5,18 @@
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 from typing import Any
 
-from .runner import is_errored
+from dokimi.digest import bytes_hex, tree_digest
+
+from .runner import TaskSuiteRunner, is_errored
 from .skill_treatment import check_skill
+from .task_identity import shared_task_digest
+from .tasks import TaskSpec, _task_build_timeout, _task_verify_timeout, effective_solve_timeout
 
 
 def _range(spec: str, lines: list[bytes], first_body_line: int) -> range:
@@ -67,6 +70,7 @@ def prepare_ablation(
         raise ValueError("target and control ranges overlap")
     output_dir.mkdir(parents=True, exist_ok=False)
     arms = {"no_skill": "docker-claude"}
+    variants = {}
     # Mirror plugin delivery. The skill checker has already validated internal links.
     def ignore(directory: str, entries: list[str]) -> list[str]:
         return ["evals"] if Path(directory) == skill else []
@@ -79,13 +83,48 @@ def prepare_ablation(
         if check_skill(dest) != name:
             raise ValueError("deletion changed skill identity")
         arms[role] = f"docker-claude-skill:{dest}"
+        variants[role] = {
+            "directory": dest.relative_to(output_dir).as_posix(),
+            "tree_sha256": tree_digest(dest, tracked={}),
+            "source_sha256": bytes_hex((dest / path).read_bytes()),
+        }
+    target_text = b"".join(lines[target.start:target.stop])
+    control_text = b"".join(lines[control.start:control.stop])
     return {
         "claim_id": claim_id, "category": category, "source": path.as_posix(),
-        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_sha256": bytes_hex(raw),
         "target_lines": target_lines, "control_lines": control_lines,
-        "target_bytes": sum(len(lines[i]) for i in target),
-        "control_bytes": sum(len(lines[i]) for i in control),
+        "target_bytes": len(target_text), "control_bytes": len(control_text),
         "arms": arms,
+        "manifest": {
+            "target_sha256": bytes_hex(target_text), "control_sha256": bytes_hex(control_text),
+            "variants": variants,
+        },
+    }
+
+
+def complete_manifest(study: dict[str, Any], runner: TaskSuiteRunner) -> None:
+    """Record the plan before the first solver starts, without host paths in the manifest."""
+    roles = {harness: role for role, harness in study["arms"].items()}
+    tasks = {task.name: _task_manifest(task) for task in runner.tasks}
+    for task, harness, repeat in runner.planned_cells():
+        tasks[task.name]["order"].append({"arm": roles[harness], "repeat": repeat})
+    study["manifest"].update(
+        tasks=tasks, model=runner.model, dry_run=runner.dry_run, network=list(runner.network),
+        order_seed=runner.order_seed, max_budget_usd=runner.max_budget_usd,
+    )
+
+
+def _task_manifest(task: TaskSpec) -> dict[str, Any]:
+    shared_digest = shared_task_digest(task)
+    return {
+        "task_sha256": shared_digest,
+        "verifier_sha256": tree_digest(task.tests_dir, tracked={}) if shared_digest and task.tests_dir.is_dir() else None,
+        "docker_image": task.docker_image,
+        "solve_timeout_sec": effective_solve_timeout(task),
+        "verify_timeout_sec": _task_verify_timeout(task),
+        "build_timeout_sec": _task_build_timeout(task),
+        "order": [],
     }
 
 

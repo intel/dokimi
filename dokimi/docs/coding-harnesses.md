@@ -1172,6 +1172,9 @@ when no corresponding probes are available. Review the three copies under
 Omit `--dry-run` and use a fresh output directory for a paid run. Three repeats
 cost twelve agent runs per task. The same Claude Code sandbox runs with no
 skill, the full skill, the target removed and the control removed.
+Pass `--max-budget-usd` to set Claude Code's per-attempt spending limit. Its
+reported charge can exceed that limit. Budget stops and timeouts appear as
+separate counts in the report.
 
 By default, each harness runs all its repeats together. With `--order-seed 56`
 the runner shuffles the four arms per task and rotates their positions across
@@ -1182,11 +1185,22 @@ the full condition. Loading the skill alone cannot establish that.
 
 The `claim_ablation` block in the regular task artifact records the claim,
 category, original file digest, deleted ranges and sizes, and harness IDs.
+Its `manifest` contains the hashes of the removed text, variant trees,
+task and verifier inputs, along with model, limits and planned order. The
+variant paths are relative to the run directory. An unavailable task or
+verifier digest is null. The recorded Docker image is the task's requested
+image. The execution rows carry the image resolved by the harness when available.
 The report compares only complete four-arm blocks paired by task and repeat.
 It averages repeats within a task before weighting each represented task
-equally. Inspect missing blocks and skill invocation counts before interpreting
-effects. Compare the full-minus-claim difference with the full-minus-control
-difference. Small differences on a few tasks cannot establish that an edit
+equally. It shows the control-deletion pass rate minus the target-deletion
+pass rate. The execution section shows budget stops, timeouts, costs from
+available receipts and the observed Claude Code versions by arm, including
+rows that had no verifier verdict. Its source-read column requires a successful
+Claude `Read` of the exact installed path. Reads through Bash and content
+loaded through `Skill` are outside that count. Read-before-edit measures
+whether a confirmation arrived before the first explicit edit-tool request.
+Those observations are saved in the artifact and can be reported again without
+the raw solver streams. Small differences on a few tasks cannot establish that an edit
 is safe. Repetitions of one task do not cover additional behaviors.
 
 ### Report and raw data

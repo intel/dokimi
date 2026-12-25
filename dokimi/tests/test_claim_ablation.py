@@ -8,9 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.artifacts import load_artifact
 from dokimi.cli import build_parser
+from dokimi.digest import bytes_hex, tree_digest
 from dokimi.files import InputError
+from dokimi.harnesses.ablation_evidence import ablation_operations
 from dokimi.harnesses.claim_ablation import paired_effects, prepare_ablation
+from dokimi.harnesses.docker_solver import DockerSolverHarness
+from dokimi.harnesses.models import HarnessResult
 from dokimi.report.task_runs_report import render_task_runs_report
 
 
@@ -66,7 +71,7 @@ def test_invalid_deletions_create_no_variants(skill, options):
     assert not (skill.parent / "out").exists()
 
 
-def _args(skill, output):
+def _args(skill, output, *flags):
     task = skill.parent / "verify"
     (task / "tests").mkdir(parents=True, exist_ok=True)
     (task / "instruction.md").write_text("Update the record.")
@@ -75,7 +80,7 @@ def _args(skill, output):
         "tasks", "ablate", "--tasks-root", str(task.parent), "--tasks", task.name,
         "--skill", str(skill), "--claim-id", "rule1", "--category", "mixed",
         "--target-lines", "4:5", "--control-lines", "6", "--model", "test-model",
-        "--out-dir", str(output), "--dry-run", "--reps", "2",
+        "--out-dir", str(output), "--dry-run", "--reps", "2", *flags,
     ])
 
 
@@ -90,6 +95,15 @@ def test_cli_dry_run_writes_four_arms_without_effect(skill, capsys):
     data = json.loads((output / "task_runs.json").read_text())
     assert len(data["results"]) == 8
     assert data["claim_ablation"]["claim_id"] == "rule1"
+    manifest = data["claim_ablation"]["manifest"]
+    assert manifest["target_sha256"] == bytes_hex(b"Rule\r\nQualifier\r\n")
+    assert manifest["control_sha256"] == bytes_hex(b"Control\r\n")
+    variant = manifest["variants"]["minus_claim"]
+    assert variant["directory"] == "variants/minus_claim/demo"
+    assert variant["tree_sha256"] == tree_digest(output / variant["directory"], tracked={})
+    assert manifest["tasks"]["verify"]["task_sha256"]
+    assert manifest["tasks"]["verify"]["verifier_sha256"]
+    assert manifest["dry_run"] is True and str(output) not in json.dumps(manifest)
     assert data["baseline_harness"] == "docker-claude"
     assert paired_effects(data)["complete"] == 0
     assert "No agent behavior" in (output / "task_runs.md").read_text()
@@ -134,6 +148,68 @@ def test_balanced_order_occupies_every_position_once(skill):
     data = json.loads((Path(args.output_dir) / "task_runs.json").read_text())
     assert data["claim_ablation"]["order_seed"] == 56
     results = data["results"]
+    plan = data["claim_ablation"]
+    order = plan["manifest"]["tasks"]["verify"]["order"]
+    assert [plan["arms"][entry["arm"]] for entry in order] == [row["harness"] for row in results]
+    assert [entry["repeat"] for entry in order] == [row["repeat"] for row in results]
     assert [r["repeat"] for r in results] == [n for n in range(1, 5) for _ in range(4)]
     for pos in range(4):
         assert {row["harness"] for row in results[pos::4]} == set(data["harnesses"])
+
+
+def _stream(kind):
+    start = {"type": "system", "subtype": "init", "claude_code_version": "2.1.357"}
+    read = {"type": "tool_use", "name": "Read", "id": "one",
+            "input": {"file_path": "/opt/claude-plugins/skills/demo/SKILL.md"}}
+    write = {"type": "tool_use", "name": "Write"}
+    got = {"type": "tool_result", "tool_use_id": "one", "is_error": kind == "minus_control"}
+    receipt, edit = _event("user", got), _event("assistant", write)
+    steps = [edit, receipt] if kind == "minus_claim" else [receipt, edit]
+    end = {"type": "result", "subtype": "error_max_budget_usd" if kind == "minus_claim" else "success"}
+    events = [start, _event("assistant", read), *steps, end]
+    return "\n".join(json.dumps(event) for event in events)
+
+
+def _event(kind, block):
+    return {"type": kind, "message": {"content": [block]}}
+
+
+def test_cli_ablation_replays_saved_metrics_after_move(skill, monkeypatch):
+    output = skill.parent / "out"
+    args = _args(skill, output, "--max-budget-usd", "0.5")
+    args.dry_run = False
+
+    def fake_run(harness, task, *, model, output_dir, dry_run):
+        assert harness.max_budget_usd == 0.5
+        assert not dry_run
+        output_dir.mkdir(parents=True)
+        command = harness._claude_args(task, None, None, model, output_dir)
+        assert command[command.index("--max-budget-usd") + 1] == "0.5"
+        kind = Path(harness.skill_path).parent.name if harness.skill_path else "no_skill"
+        (output_dir / "solver.jsonl").write_text(_stream(kind))
+        timeout = kind == "no_skill"
+        metrics = {"solver_timeout": "hit wall time"} if timeout else {"treatment": {"plugin": "demo"}, "cost_usd": 0.3}
+        # A timed-out stream should have no result event, even if a fixture wrote one above.
+        if timeout:
+            (output_dir / "solver.jsonl").write_text(_stream(kind).rsplit("\n", 1)[0])
+        passed = kind in ("full", "minus_control")
+        return HarnessResult(harness.harness_id, task.name, command, 124 if timeout else 0,
+                             1.0, float(passed), passed, output_dir=str(output_dir), metrics=metrics)
+
+    monkeypatch.setattr(DockerSolverHarness, "run", fake_run)
+    args.func(args)
+    data = load_artifact("task_runs", output / "task_runs.json")
+    assert data["claim_ablation"]["manifest"]["max_budget_usd"] == 0.5
+    assert data["claim_ablation"]["manifest"]["tasks"]["verify"]["solve_timeout_sec"] == 600
+    report = (output / "task_runs.md").read_text()
+    output.rename(skill.parent / "moved")
+    ops = ablation_operations(data)
+    assert ops["full"]["source_reads_before_edit"] == "2/2"
+    assert ops["minus_claim"]["source_reads"] == "2/2"
+    assert ops["minus_claim"]["source_reads_before_edit"] == "0/2"
+    assert ops["minus_claim"]["budget_stops"] == 2
+    assert ops["minus_control"]["source_reads"] == "0/2"
+    assert ops["no_skill"]["timeouts"] == 2 and ops["no_skill"]["priced"] == 0
+    assert "**+100.0 percentage points**" in report
+    assert "Execution and exposure" in report
+    assert render_task_runs_report(data).strip() == report.strip()

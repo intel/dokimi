@@ -414,10 +414,33 @@ def _ablation_section(data: dict[str, Any]) -> list[str]:
         lines.extend(["| Arm | Pass rate | Full minus arm |", "| --- | ---: | ---: |"])
         for role, rate in rates.items():
             lines.append(f"| {role} | {rate:.1%} | {rates['full'] - rate:+.1%} |")
-        lines.extend(["", "A positive full-minus-claim difference indicates fewer verifier "
-                      "passes after deletion. A small difference cannot establish equivalence."])
+        delta = rates["minus_control"] - rates["minus_claim"]
+        lines.extend(["", f"Control deletion minus target deletion: **{delta * 100:+.1f} percentage points**.",
+                      "A small difference cannot establish equivalence."])
+    if study.get("manifest", {}).get("dry_run") is False:
+        lines.extend(_ablation_operations_table(data, effect["planned"]))
     lines.append("")
     return lines
+
+
+def _ablation_operations_table(data: dict[str, Any], planned: int) -> list[str]:
+    from dokimi.harnesses.ablation_evidence import ablation_operations
+
+    lines = [
+        "", "### Execution and exposure", "",
+        "| Arm | Rows / planned | Errors | Solver successes | Timeouts | Budget stops | "
+        "Source reads | Reads before edit request | Known cost (priced rows) | Claude Code |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for role, row in ablation_operations(data).items():
+        versions = ", ".join(row["versions"]) or "—"
+        lines.append(
+            f"| {role} | {row['rows']}/{planned} | {row['errored']} | {row['successful_results']} | "
+            f"{row['timeouts']} | {row['budget_stops']} | {row['source_reads']} | "
+            f"{row['source_reads_before_edit']} | {fmt.usd(row['cost_usd'])} ({row['priced']}) | {_md_cell(versions)} |"
+        )
+    return [*lines, "", "Source-read counts use successful `Read` receipts for the exact delivered path. "
+            "They exclude `Skill` loads and shell commands. The timing column covers rows with an explicit edit-tool request."]
 
 
 def render_task_runs_report(data: dict[str, Any]) -> str:
