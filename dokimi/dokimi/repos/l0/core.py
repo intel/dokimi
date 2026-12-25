@@ -21,13 +21,14 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
+from . import bare_names, branches, braces, dotted_names, generated, glob_claims, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import note_of, noted, recorded
 from .doc_files import is_doc
 from .generated import GENERATES_IT
-from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
+from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
+from .glob_claims import _FILLS, _fill, glob_regex
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
@@ -68,33 +69,6 @@ _PLAIN_REF = re.compile(r"^(?:main|master|trunk|HEAD|[0-9a-f]{7,40}|v?\d+(?:\.\d
 def dynamic(word: str) -> bool:
     """A shell word holding an expansion (``$X``, ``${X}``, ``$(cmd)``, a backtick substitution): its value is not in the text."""
     return "$" in word or "`" in word
-
-
-def glob_regex(pat: str) -> re.Pattern[str]:
-    """``**/`` spans zero or more directories; ``*`` may also cross ``/``, since guidance writes ``tests/*.py`` loosely."""
-    out, i = [], 0
-    while i < len(pat):
-        if pat.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif pat[i] == "*":
-            out.append(".*")
-            i += 2 if pat.startswith("**", i) else 1
-        elif pat[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(pat[i]))
-            i += 1
-    return re.compile("".join(out) + r"\Z")
-
-
-_FILLS = ("x", "dokimi-probe")  # what a `*` becomes in a probe of the files a glob names
-
-
-def _fill(pat: str, fill: str) -> str:
-    """``pat`` with its wildcards filled in: ``**/`` as nothing, ``*`` as ``fill``, ``?`` as its first letter."""
-    return re.sub(r"\?", fill[0], re.sub(r"\*+", fill, pat.replace("**/", "")))
 
 
 @dataclass
@@ -302,7 +276,7 @@ class Scan:
         held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = self._glob(bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
+        verdict = glob_claims.verdict(self, bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
         return self._as_branch(p, verdict)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -323,8 +297,8 @@ class Scan:
                 below = posixpath.normpath(posixpath.join(real, posixpath.basename(c)))
                 why = tried if parent_relative else f"{parent}/ exists but {c} does not" + self._unread_note(p, cands)
                 return self._missing([c, below], is_dir, why, "unresolved" if parent_relative else "fail", built=[*paths, below])
-        hits = [] if parent_relative else [x for x in self._named(posixpath.basename(target), is_dir)
-                                          if x.endswith("/" + target)]
+        hits = [] if parent_relative else bare_names.nearest(self, [x for x in self._named(posixpath.basename(target), is_dir)
+                                                                    if x.endswith("/" + target)], file, near)
         if hits:
             self.matched = hits[0]
             return "ok_suffix", f"below a directory the text does not name; {len(hits)} match(es), e.g. {hits[0]}"
@@ -393,78 +367,9 @@ class Scan:
             return ""
         return "".join(f"; {f} was not read ({why})" for f, why in workflows.unread_action_files(self).items())
 
-    def _glob(self, bases: list[str], rel: str, file: str, near: tuple[str, ...]) -> tuple[str, str]:
-        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`); a glob of a name alone in ``file`` like a bare name."""
-        template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
-        pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
-        is_dir = rel.endswith("/")
-        for b in bases:
-            full = posixpath.normpath(posixpath.join(b, pat))
-            hit = self._match(glob_regex(full), is_dir)
-            if hit:
-                self.glob_hit = hit
-                return "ok", f"glob {full} -> e.g. {hit}"
-        parent = posixpath.dirname(pat)
-        if parent and not template and not any(c in parent for c in "*?["):  # a literal parent directory
-            if found := self._in_parent(bases, pat, is_dir):
-                return found
-        if parent:
-            hit = self._match(glob_regex("*/" + pat), is_dir)
-            if hit:
-                self.glob_hit = hit
-                return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
-        elif bare := self._bare_glob(pat, is_dir, file, near):
-            return bare
-        prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
-        for b in bases:
-            ok = self._dir_or_root(posixpath.normpath(posixpath.join(b, literal_dir(pat))))
-            for p in self._probes(posixpath.normpath(posixpath.join(b, pat))):
-                # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
-                prefix_ok[p] = prefix_ok.get(p, False) or ok
-        why = f"glob {pat} matches nothing in the tree; a build may create it"
-        return noted(self, pat, [posixpath.normpath(posixpath.join(b, pat)) for b in bases], why, self._missing(list(prefix_ok), is_dir, why, "unresolved", prefix_ok))
-
-    def _in_parent(self, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
-        """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.
-
-        Through a link (``owner -> src/pkg``) the glob is matched in the directory it names first, as a
-        checkout lists it, and is ``ok`` with the match named below the link (``owner/x``).
-        """
-        name = posixpath.basename(pat)
-        failed = None  # the first base's verdict, kept until every base has been tried for a match through a link
-        for b in bases:
-            d, full = (posixpath.normpath(posixpath.join(b, p)) for p in (posixpath.dirname(pat), pat))
-            real = self._dir_of(d)
-            if real is None:
-                continue
-            if real != d:  # a checkout lists `real` under `d`
-                rx, pre = glob_regex(name), "" if real in ("", ".") else real + "/"  # `real` is literal, no glob
-                hit = self._match(rx, is_dir, pre)
-                if hit:
-                    self.glob_hit = posixpath.join(d, posixpath.relpath(hit, real))
-                    return "ok", f"glob {full} -> e.g. {self.glob_hit}"
-            below = [posixpath.normpath(posixpath.join(real, n)) for n in self._probes(name)]  # only the name is filled
-            probes = self._probes(full) + below
-            failed = failed or self._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
-        return failed
-
-    def _match(self, rx: re.Pattern[str], is_dir: bool, pre: str = "") -> str | None:
-        """The first path below ``pre`` whose rest ``rx`` matches; a directory (or link to one) if ``is_dir``."""
-        return next((x for x in self._every() if x.startswith(pre) and rx.match(x[len(pre):])
-                     and (not is_dir or self._is_dir(x))), None)
-
     def _glob_hit(self, pat: str, real: str) -> str | None:
         """The first file or directory below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
-        return self._match(glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
-
-    def _bare_glob(self, pat: str, is_dir: bool, file: str, near: tuple[str, ...]) -> tuple[str, str] | None:
-        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory (a directory if ``is_dir``), naming the match nearest ``file`` (:func:`.bare_names.nearest`)."""
-        rx = glob_regex(pat)
-        if not (hits := bare_names.nearest(self, [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n] if not is_dir or self._is_dir(x)], file, near)):
-            return None
-        self.glob_hit = hits[0]
-        dirs = len({posixpath.dirname(x) for x in hits})
-        return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"
+        return next(iter(glob_claims.matches(self, glob_regex(pat), False, "" if real == "." else real + "/")), None)  # the root is "." in `dir_set`
 
     def _probes(self, full: str) -> list[str]:
         """Files the glob ``full`` names, to ask the ``.gitignore`` about: a probe of a few names, not every one.
@@ -502,7 +407,7 @@ class Scan:
     def _explains(self, rule: Rule, matched: str, prefix_ok: bool) -> bool:
         """An anchored rule names its base directory; any other (``*.cxx``, ``build/``) matches the last segment
         whatever is above, so it explains a miss only above a directory of the tree: the one above the segment it
-        matched, or (``prefix_ok``) the literal prefix of the glob at the base the probe was made for (see :meth:`_glob`)."""
+        matched, or (``prefix_ok``) the literal prefix of the glob at the base the probe was made for (see :func:`.glob_claims._nowhere`)."""
         return rule.anchored or prefix_ok or self._dir_or_root(posixpath.dirname(matched))
 
     def _dir_or_root(self, path: str) -> bool:
