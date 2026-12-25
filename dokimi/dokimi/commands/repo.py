@@ -530,7 +530,8 @@ def register(sub, positive_int, eval_sub) -> None:
                         "(a renamed or deleted file or directory) as a new failure")
     cli_flags.add(scan_p, "fail_on", "--fail-on", choices=("fail",), default=None,
                   help="fail: exit 1 when any claim fails, an also_scan file is missing, a guidance file "
-                  "or Bazel build input cannot be read, or no guidance file matched (for a CI gate)")
+                  "or Bazel build input cannot be read, no guidance file matched, or the scan did not read the "
+                  "settings file guidance.scan_config names (for a CI gate)")
     cli_flags.add(scan_p, "online", "--online", action="store_true",
                   help="Opt in to a network check of the http(s) links of the scanned files: a link that answers "
                   "404 or 410, or does not resolve while another probe got an answer, is a warn finding link-dead "

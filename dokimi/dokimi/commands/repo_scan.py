@@ -303,7 +303,8 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
     no call. The subject's fingerprint digests the tree's paths and, unpinned, each file's content; the suite's
     hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
     content's digest. The grader's digest, what decides whether a claim fails: the scan settings it applies
-    (:func:`dokimi.repos.l0.config.load_config`), the manifest's build systems and source URL, and ``grading``."""
+    (:func:`dokimi.repos.l0.config.load_config`), the manifest's build systems and source URL, and ``grading``; and the
+    ``guidance.scan_config`` of a manifest that sets it, since a scan that read another file fails the gate (#2223)."""
     from dokimi.repos.l0 import guidance_files
     from dokimi.runner.plan import plan_cells
 
@@ -311,6 +312,7 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
     files = [[f, None if sha else _content_digest(tree, f)] for f in sorted(tree.files())]
     guidance = [[f, _content_digest(tree, f)] for f in sorted(guidance_files(tree, manifest, loaded))]
     suite = {"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan), "files": guidance}
+    expected = {"scan_config": manifest.scan_config} if manifest.scan_config else {}
     return {
         "subjects": [{"id": manifest.id, "kind": "repo", "sha": sha,
                       "fingerprint": _digest(json.dumps(files))}],
@@ -319,7 +321,7 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
         "harnesses": ["repo-scan"],
         "grader": {"id": "l0-claims", "digest": _digest(json.dumps(
             {"config": _applied_settings(tree), "build_systems": sorted(manifest.build_systems),
-             "repo_url": manifest.source_url, **grading}, sort_keys=True))},
+             "repo_url": manifest.source_url, **expected, **grading}, sort_keys=True))},
         "varied_variable": "none",
         "cells": plan_cells(["scan"], [None], [manifest.id]),
         "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
@@ -576,14 +578,14 @@ def _warning_file(payload: dict, warning: str, manifest: str | None, named: list
     """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
 
     A settings error is at `scan_config["source"]`, a guidance glob (or an alternative of one) or `guidance/also_scan` with no match at the manifest
-    (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
-    at that file, the longest of `named` that the text starts with. `<file> is not read: ...` (a stray `scan.toml`) is at
+    (when it is in the tree), as is a `guidance/scan_config` file the scan did not read, and
+    `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>` at that file, the longest of `named` that the text starts with. `<file> is not read: ...` (a stray `scan.toml`) is at
     that file."""
     config = payload.get("scan_config") or {}
     if config.get("source") and warning in (config.get("errors") or []):
         return str(config["source"])
     if warning.startswith(("guidance glob matches no file: ", "guidance glob alternative matches no file: ",
-                           "guidance/also_scan matches no file: ")):
+                           "guidance/also_scan matches no file: ", "guidance/scan_config is not the settings file read: ")):
         return manifest
     for prefix in ("guidance file not scanned: ", "build file not scanned: "):
         if warning.startswith(prefix):
