@@ -58,6 +58,42 @@ def _artifact():
     }
 
 
+def _with_metrics(index, metrics):
+    data = _artifact()
+    data["results"][index]["metrics"] = metrics
+    return data
+
+
+@pytest.mark.parametrize("index", [0, 3], ids=["first row", "later row"])
+@pytest.mark.parametrize("value", [None, ["x"], "x", 5, True], ids=["null", "list", "string", "number", "true"])
+def test_a_rows_metrics_that_is_no_object_reads_as_empty(value, index):
+    """#2294: `task_runs.v1` requires an object, so only a hand-edited or foreign file has another value."""
+    assert render_task_runs_report(_with_metrics(index, value)) == render_task_runs_report(_with_metrics(index, {}))
+
+
+@pytest.mark.parametrize("index", [0, 3], ids=["first row", "later row"])
+def test_a_row_without_metrics_reads_as_empty(index):
+    """#2294: a missing key is read like a value that is no object."""
+    data = _artifact()
+    del data["results"][index]["metrics"]
+    assert render_task_runs_report(data) == render_task_runs_report(_with_metrics(index, {}))
+
+
+@pytest.mark.parametrize("listing", ["x", [1]], ids=["string", "list"])
+def test_a_skill_listing_that_is_no_object_reads_as_no_listing(listing):
+    """#2294: a listing that is not an object says nothing was truncated."""
+    data = _with_metrics(3, {"skill_listing": listing, "skill_notice": False})
+    assert render_task_runs_report(data) == render_task_runs_report(_with_metrics(3, {"skill_notice": False}))
+
+
+def test_an_object_metrics_prints_its_cost_and_its_truncated_listing():
+    """#2294: the control of the three tests above: what an object reports is printed."""
+    md = render_task_runs_report(_with_metrics(3, {"cost_usd": 0.57, "skill_notice": False,
+                                                   "skill_listing": {"truncated": True}}))
+    assert "$0.5700" in md
+    assert "1 discovery row(s) ran with a description longer than the skill listing shows" in md
+
+
 def test_md_cell_escapes_pipes_and_newlines():
     assert _md_cell("a | b\nc") == r"a \| b c"
     assert _md_cell(None) == ""

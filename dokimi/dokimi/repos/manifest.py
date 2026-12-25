@@ -38,7 +38,7 @@ from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
 from .graders.mutation import file_problems as mutation_file_problems
 from .guidance_globs import glob_selects
 from .host_spec import HostSpecError, parse_host
-from .instruction_rules import expand_instruction_globs
+from .manifest_guidance import guidance_fields, guidance_problems
 from .process_metrics import Counter, parse_counters
 from .probes import parse_probes
 from .source import GitTree, LinkLoopError, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
@@ -153,6 +153,7 @@ class RepoManifest:
     # `guidance.instructions: all`: guidance_globs then holds `declared_globs` and the instruction globs after them
     instructions_all: bool = False
     declared_globs: tuple[str, ...] = ()
+    scan_config: str | None = None  # `guidance.scan_config`: the settings file `repo scan` must have read (contract §2)
 
     @property
     def written_globs(self) -> tuple[str, ...]:
@@ -187,6 +188,7 @@ class RepoManifest:
                 **({"instructions": "all"} if self.instructions_all else {}),
                 **({"globs": list(self.written_globs)} if self.written_globs or not self.instructions_all else {}),
                 "also_scan": list(self.also_scan),
+                **({"scan_config": self.scan_config} if self.scan_config else {}),
             },
             "image": None if self.image is None else {
                 "dockerfile": self.image.dockerfile,
@@ -307,7 +309,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
     if needs_eval:
         raise ManifestError(path, [f"{', '.join(needs_eval)} without eval_dir and tasks: "
                                    "only a manifest that runs tasks uses them"])
-    errors = schema_errors(SCHEMA_VERSION, raw) or _guidance_problems(raw)
+    errors = schema_errors(SCHEMA_VERSION, raw) or guidance_problems(raw)
     if errors:
         raise ManifestError(path, errors)
 
@@ -348,8 +350,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
         path=path,
         id=raw["id"],
         eval_dir=_norm(raw["eval_dir"]) if "eval_dir" in raw else None,
-        **_guidance_fields(raw["guidance"]),
-        also_scan=tuple(raw["guidance"].get("also_scan") or ()),
+        **guidance_fields(raw["guidance"]),
         entry_points=dict(raw.get("entry_points") or {}),
         tasks=_norm(raw["tasks"]) if "tasks" in raw else None,
         source_url=(raw.get("source") or {}).get("url"),
@@ -365,19 +366,6 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
         probes=probes,
         label_host=bool(raw.get("label_host", False)),
     )
-
-
-def _guidance_problems(raw: dict[str, Any]) -> list[str]:
-    """The schema leaves ``globs`` optional, so a version widened in place stays valid: one of the two is needed here."""
-    return [] if {"globs", "instructions"} & raw["guidance"].keys() else ["guidance: give globs, or instructions: all (contract §2)"]
-
-
-def _guidance_fields(guidance: dict[str, Any]) -> dict[str, Any]:
-    """The manifest fields of ``guidance``: with ``instructions: all`` the instruction globs follow the declared ones."""
-    declared = tuple(guidance.get("globs") or ())
-    if guidance.get("instructions") != "all":
-        return {"guidance_globs": declared}
-    return {"guidance_globs": expand_instruction_globs(declared), "instructions_all": True, "declared_globs": declared}
 
 
 def _test_entry_problems(key: str, found: set[str]) -> list[str]:
@@ -560,6 +548,10 @@ def _read_task_json(tree: RepoTree, where: str) -> tuple[Any, str]:
         return None, f"not valid JSON: {exc}"
     except (OSError, SourceArgumentError, _NoSuchPath) as exc:  # a link that loops, names a directory or nothing (also past an absent directory), or leaves the tree; a failed git show is raised
         return None, f"cannot read task.json: {exc}"
+    except SourceError:  # a failed git show, itself a ValueError
+        raise
+    except ValueError as exc:  # a number past the digit limit
+        return None, f"not valid JSON: {exc}"
 
 
 def task_key_problems(raw: dict[str, Any], name: str) -> list[str]:

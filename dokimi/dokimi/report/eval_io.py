@@ -31,7 +31,7 @@ def answers_by_id(answers_path: str) -> dict[str, Record]:
 
     try:
         data = json.loads(Path(answers_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         return {}
     items = data.get("answers") if isinstance(data, dict) else data
     return answers_from_items(items, source=answers_path)

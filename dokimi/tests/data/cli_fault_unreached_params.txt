@@ -10,52 +10,19 @@
 # is reached has a `command | * | unreached | why` row of cli_fault_allowlist.txt instead.
 
 answers generate | --doc-source | a doc source is a `local:`, `url:` or `context7` name, not a file
-arms run | --resume-from | matrix cells run only the arms-runner harness, which needs a real run
 benchmark batch | --questions-root | the claude CLI is not installed, and no other model needs no key
 benchmark run | --questions-root | the claude CLI is not installed, and no other model needs no key
-catalog routing | --keep-copies-under | refused as an absolute path: the harness gives absolute paths only
-content novelty ground | --shared-lib | nm is not installed
-delivery release | --policy | needs a manifest with a profile, a task catalog and a policy that agree
-docs check | --root | needs a benchmark spec under the root
-eval check | --cache | takes NAME=DIR, not a path, and then docker
-eval check | --source-dir | needs docker
-eval leak | --proposer | only json-list: the good list names no item that is checked, as `[]` names none
+eval check | --cache | takes NAME=DIR, not a path; the empty source's missing manifest refuses first
+eval check | --source-dir | the source the harness gives has no manifest, and after it comes docker
 eval questions generate | --doc-source | a doc source is a `local:`, `url:` or `context7` name, not a file
-eval questions generate | --topics | only json-list: the questions are made from a topics list as from `[]`
-eval score reference | --answers | only json-list: no question of the good answers has a grading block, as with `[]`
-eval skill-coverage | evals | needs an evals.json of a skill and a model reply
 eval tasks generate | --prompt-file | only truncated-json and json-*: a prompt is free text, so a JSON-looking file is a valid prompt
 eval tasks list | --repo-root | only unreadable: the listing is the same as the good value's, so the root is not read
-eval tasks propose | --map | refused without --evals before the map is opened: the map is read only with --evals
-explore run | --repo-root | only unreadable: the task of the good tree sets its own repo_root, so the root is not read
-memory dream | --protect | only json-list: `[]` protects no note, and the Dream answers it as it answers the good list
-recheck | --answer-key | --dry-run, which the harness gives, prints the command before it reads the file
-recheck | --cwd | --dry-run, which the harness gives, prints the command before it reads the file
-recheck | --evidence | --dry-run, which the harness gives, prints the command before it reads the file
-recheck | --notes | needs --answer-key, then a live Choice recheck
-recheck | --release-spec | --dry-run, which the harness gives, prints the command before it reads the file
-recheck | --tasks | --dry-run, which the harness gives, prints the command before it reads the file
-repo compare | --ledger | needs batches with a finished cell that matches the baseline
-repo fetch | --cache-dir | the source must be pinned as <path>@<rev>
-repo fetch | source | the source must be pinned as <path>@<rev>
 repo reach | --work-dir | needs guidance files in the source
-repo run | --bin | docker, and the arm the harness gives only while a manifest is under test
+repo run | --bin | a program that is run, not a file that is read: the good value is not an executable, and one that is goes on to docker
 repo run | --cache | takes NAME=DIR, not a path, and then docker
-repo run | --candidates | docker, and the arm the harness gives only while a manifest is under test
-repo run | --harness | docker, and the arm the harness gives only while a manifest is under test
-repo run | --manifest-file | docker, and the arm the harness gives only while a manifest is under test
-repo run | --name | docker, and the arm the harness gives only while a manifest is under test
-repo run | --probes | docker, and the arm the harness gives only while a manifest is under test
-repo run | --source-dir | docker, and the arm the harness gives only while a manifest is under test
-repo run | source | docker, and the arm the harness gives only while a manifest is under test
+repo run | --candidates | the harness's good file names no candidate, so some cases answer as it does, and docker comes after
+repo run | --name | takes a name, not a file; the run needs a runnable manifest and then docker
+repo run | --probes | a good probes file goes on to docker once a runnable manifest is given
+repo run | --source-dir | docker: a runnable manifest still stops at it, before the source directory tells the cases apart
 scan choice | --context7-index | takes a Context7 path such as org/repo, not a file
-scorecard build | --pilot | takes a pilot archive of a known profile with no other evidence input
-skill propose | --holdout-questions | needs --product and --answerer
-skill propose | --skillopt-python | needs complete training answers with the injected skill digest
-skill propose | --train-questions | --engine skillopt reads its evidence from --training only
-skill propose | --validation-questions | --engine skillopt reads its evidence from --training only
-skill routing | --keep-copies-under | refused as an absolute path, and it needs --against
-skill sensitivity | --keep-copies-under | refused as an absolute path, and it needs --against
-subjects run | --novelty-artifact | the good subject is a repo subject, which `subjects run` does not run
-subjects run | --tasks-root | the good subject is a repo subject, which `subjects run` does not run
-subjects run | --work-harnesses | the good subject is a repo subject, which `subjects run` does not run
+subjects run | --work-harnesses | takes harness names, not a file: the subject's doc source refuses next

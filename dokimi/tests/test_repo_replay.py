@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 import dokimi.repos.replay.threads as threads_module
+from dokimi.files import InputError
 from dokimi.repos import RepoSource, load_manifest, open_source
 from dokimi.repos.replay import History, ReplayError, load_pull_requests
 from dokimi.repos.replay.history import _entries, map_line, near
@@ -624,14 +625,13 @@ def test_a_threads_file_nested_past_the_parsers_limit_exits_2(hist, tmp_path, ca
     assert not (tmp_path / "tasks").exists()
 
 
-def test_no_task_from_any_pr_or_an_empty_prompt_file_exits_1(hist, tmp_path, capsys):
+def test_no_task_from_any_pr_exits_1_and_an_empty_prompt_file_is_refused(hist, tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         _replay(hist["root"], _pages(_pr(9, hist["r2"], None, [])), tmp_path / "tasks")
     assert exc.value.code == 1 and "✗ no pull request gave a task" in capsys.readouterr().err
     (tmp_path / "empty.md").write_text("\n", encoding="utf-8")
-    with pytest.raises(SystemExit):
+    with pytest.raises(InputError, match="is empty"):
         _replay(hist["root"], _pages(_pr7(hist)), tmp_path / "tasks", "--prompt-file", str(tmp_path / "empty.md"))
-    assert "is empty" in capsys.readouterr().err
 
 
 # ------------------------------------------------------------------ reading the threads file
