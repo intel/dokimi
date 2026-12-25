@@ -14,6 +14,10 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
+from dokimi.repos.l0.markdown_masks import masked
+
 PROJECT = Path(__file__).resolve().parents[1]
 DOCS = PROJECT / "docs"
 #: The package's PyPI page. PyPI resolves no relative link, so it links other files by
@@ -35,7 +39,7 @@ _INLINE_CODE = re.compile(r"`[^`\n]+`")
 def _prose(text: str) -> str:
     """The text with code removed: a link inside a code example is not a link."""
     # A placeholder, not "": a link whose text is only code must still have text.
-    return _INLINE_CODE.sub("x", _FENCE.sub("", text))
+    return _INLINE_CODE.sub("x", _FENCE.sub("", masked(text)))
 
 
 def _relative_links(path: Path) -> list[str]:
@@ -211,6 +215,20 @@ def test_link_whose_text_is_inline_code_is_checked(tmp_path):
                    "`[not](a-link.md)`\n", encoding="utf-8")
     assert _relative_links(doc) == ["missing.md", "d.md#nope"]
     assert _broken_anchors(doc) == ["d.md#nope"]
+
+
+@pytest.mark.parametrize("text, links", [
+    ("``a`b`` [x](missing.md) `c`", ["missing.md"]),
+    ("`` `[x](missing.md) ``", []),
+    ("``` `[x](in.md) ``` then [y](out.md)", ["out.md"]),
+    ("`a\n[x](in.md)`", []),
+    ("text\n\n    [x](in.md)", []),
+    ("[`foo`](x.md)", ["x.md"]),
+], ids=["nested-backtick", "link-in-span", "three-backticks", "over-a-line-end", "indented-code", "code-as-text"])
+def test_links_are_read_outside_code_as_commonmark_delimits_it(tmp_path, text, links):
+    doc = tmp_path / "d.md"
+    doc.write_text(text + "\n", encoding="utf-8")
+    assert _relative_links(doc) == links
 
 
 def test_skills_card_says_novelty_view_has_no_outcome_colours():
