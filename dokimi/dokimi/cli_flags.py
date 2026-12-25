@@ -105,6 +105,8 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
             Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
             Flag("--helper", "NAME=DIR", repeatable=True, meaning="a shipping helper to measure in a separate arm"),
+            Flag("--compare", "EDITED=ORIGINAL", repeatable=True,
+                 meaning="two helpers whose paired task effect is reported: an edited skill and its original"),
         ),
     ),
     Concept(
@@ -612,8 +614,8 @@ OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
     ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
     ("data", "export"), ("data", "import", "docling"), ("eval", "check"), ("eval", "tasks", "generate"),
     ("evaluate",), ("explore", "run"), ("repo", "reach"), ("repo", "run"), ("repo", "skill-reach"),
-    ("content", "novelty", "analyze"), ("content", "novelty", "retest"), ("skill", "pilot"), ("subjects", "run"),
-    ("tasks", "run"),
+    ("content", "novelty", "analyze"), ("content", "novelty", "join"), ("content", "novelty", "retest"),
+    ("skill", "pilot"), ("subjects", "run"), ("tasks", "run"),
 )
 
 # Leaves where `--out` names a directory (it moves to `--out-dir` below); `--out` is a file on every other leaf.

@@ -1712,3 +1712,47 @@ any measured difference is negative, even when the difference is small.
 The Wilson intervals describe session pass rates.
 `pytest tests/test_helper_effects.py` exercises overlay isolation and the
 helper gate.
+
+### Compare an edited skill with its original
+
+To re-measure an edit, give both versions as helpers and name the pair with
+`--compare EDITED=ORIGINAL`. Both run in the same invocation on the same tasks,
+agents, models and repeats, beside the `base` arm. The helper names are labels:
+put each version under its own helper directory.
+
+```bash
+dokimi agent run --tasks ./evals --agent claude-code=sonnet --reps 3 \
+  --arms base,assets --helper original=./skill-v1 --helper edited=./skill-v2 \
+  --compare edited=original --out-dir results/skill-edit --json
+```
+
+`data.variants` holds one comparison per pair and agent route. The effect is
+measured in rubric credit (checker points / 100). Each (task, repeat) cell
+scored on both sides is a pair. Each task's effect is the mean of its paired
+differences, edited minus original, and `effect` is the mean over tasks. The
+95% interval `ci95` is a Student-t interval over the per-task effects. Tasks are
+the unit, because repeats of one task are not independent. It is `null` with
+fewer than two paired tasks. `effect` and `ci95` are not rounded, so rounding
+cannot move the interval across 0; `per_task` effects are rounded to 4 places.
+
+`outcome` reads that interval against 0:
+
+- `improved` when the interval is above 0;
+- `regressed` when it is below 0;
+- `no_change` when it includes 0;
+- `inconclusive` with no interval, when fewer than 70% of the planned
+  cells are paired (`coverage`), or when every task has the same effect
+  (a zero-width interval) on fewer than six paired tasks. Tasks that all
+  moved alike are a sign test, which needs six tasks at 5%.
+
+`reference_credit` and `treated_credit` are each arm's mean credit over
+the paired cells of a task, then over tasks, as `effect` is.
+
+A `no_change` or `regressed` outcome is a measured result. `--compare` sets no
+exit code: the run exits as it would without it. A run that a cap stopped has
+no `variants`. `pytest tests/test_agent_run_variants.py` covers the pairing,
+the interval and the refusals.
+
+To report the edit's novelty result beside this effect, pass the run's
+`agent-run.json` to `dokimi content novelty join` (see
+[the novelty walkthrough](skill-novelty-walkthrough.md#join-the-novelty-result-to-the-task-effect)).

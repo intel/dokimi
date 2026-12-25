@@ -327,6 +327,7 @@ _SCORE_INTERVAL = ("paired_test.interval", "paired_test.pass_fail_interval", "pa
 #: ``<schema file>:<path>`` -> the entries that simulate it.
 FIELDS: dict[str, tuple[str, ...]] = {
     "agent_run.v1.json:$usage.pass_rate_ci95": ("wilson.interval",),
+    "agent_run.v1.json:$variant_comparison.ci95": ("mean_ci.interval",),
     f"{_ARM}.ci_lo": _SCORE_INTERVAL, f"{_ARM}.ci_hi": _SCORE_INTERVAL,
     f"{_ARM}.p": ("paired_test.level",), f"{_ARM}.significant": ("paired_test.level",),
     f"{_ARM}.p_adjusted": ("arm_significance.holm",), f"{_ARM}.significant_adjusted": ("arm_significance.holm",),
@@ -337,6 +338,9 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "arms_reps.v1.json:comparisons.verdict": ("arms_reps.verdict",),
     "install_eval.v1.json:choice.distribution.ci95": ("wilson.interval",),
     "novelty.v1.json:paired.ci95_added": ("clustered_ci.interval",),
+    "novelty_task_join.v1.json:novelty.ci95_added": ("clustered_ci.interval",),
+    "novelty_task_join.v1.json:reference_novelty.ci95_added": ("clustered_ci.interval",),
+    "novelty_task_join.v1.json:task.routes[].ci95": ("mean_ci.interval",),
     "novelty_retest.v1.json:floor": ("retest.floor",), "novelty_retest.v1.json:n_below_floor": ("retest.floor",),
     "novelty_retest.v1.json:below_floor": ("retest.floor",),
     "novelty.v1.json:paired.added_beyond_noise": ("added_beyond_noise",),
@@ -366,6 +370,8 @@ NOT_A_STATISTIC: dict[str, str] = {
     "skill_evidence.v1.json:results[].p_correction": "the name of the family correction applied to p_value",
     "skill_evidence.v1.json:results[].verdict_rule.p_decimals": "the places p_value is rounded to",
     "agent_run.v1.json:$session.verdict": "the checker's PASS or FAIL of one session, not a test between arms",
+    "agent_run.v1.json:$variant_comparison.interval": "the name of the method that made ci95",
+    "novelty_task_join.v1.json:task.routes[].interval": "the name of the method that made ci95",
     "cli_output.v1.json:verdict": "the leaf's exit verdict; its statistic is mapped in the artifact the leaf writes",
     "cli_output.v1.json:$subject.verdict": "a subject's exit verdict, as cli_output.v1.json:verdict",
     "report_summary.v1.json:checks[].verdict": "copied from the cli_output.v1 document of the row",

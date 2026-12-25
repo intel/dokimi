@@ -706,6 +706,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     # Z2 (#94 F2): the paid reach probe; a success prints no `next`, an input error prints the help step
     ("repo", "reach"),
     ("repo", "security"),  # what follows a report depends on its findings: `report summary` or a fix of the skill
+    # #98: the joined report is the journey's last measurement; the keep or reject decision is the author's
+    ("content", "novelty", "join"),
 }
 
 

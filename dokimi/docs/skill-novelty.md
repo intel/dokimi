@@ -1963,3 +1963,7 @@ answer is a failed probe run (its pair is dropped), not a wrong answer.
   from, with its method and its caveats.
 
 - [evaluating-treatments.md](evaluating-treatments.md) — the arm framework this layer consumes.
+
+- [Join the novelty result to the task effect](skill-novelty-walkthrough.md#join-the-novelty-result-to-the-task-effect):
+  `content novelty join` puts an edit's novelty result beside its paired effect on the skill's
+  tasks (`agent run --compare`). Only the task effect decides whether the edit improved task outcomes.

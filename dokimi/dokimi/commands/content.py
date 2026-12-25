@@ -26,6 +26,7 @@ def register(sub, positive_int) -> None:
         cmd_novelty_shorten,
         cmd_novelty_view,
     )
+    from dokimi.commands.novelty_join import register as register_join
     from dokimi.commands.novelty_retest import cmd_novelty_retest
     from dokimi.commands.novelty_run import add_spend_cap, stops_at_cap
     from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
@@ -190,6 +191,7 @@ def register(sub, positive_int) -> None:
     retest_p.add_argument("--out-dir", default=None, dest="out_dir",
                           help="Write retest.json and retest.md here")
     retest_p.set_defaults(func=cmd_novelty_retest)
+    register_join(novelty_sub)
 
     shorten_p = content_sub.add_parser(
         "shorten", help="Score shortening candidates on tokens/knowledge/value/protection/routing"
