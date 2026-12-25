@@ -181,7 +181,13 @@ Check `data.gains`, `data.losses` and `data.new_overcalls`. Exit 0 can include a
 
 For a **library**, [run an executable task](../coding-harnesses.md#plan-one-run-from-a-source-checkout) against each pinned revision with the same inputs and independent verifier. Check return values, errors and resulting state. [Record runtime evidence](../product-experiment-replay.md) when a specific backend matters. A successful import alone leaves the behavior untested.
 
-Check the `interface` values in your checkout’s `dokimi/schemas/tool_study.v1.json` from the project directory. If it accepts `library`, [supply externally graded rows](../tool-study.md#supply-an-external-study) from the verifier. `tools collect` reads CLI and MCP traces only. Otherwise, compare the task results directly.
+Check which interfaces your installed Dokimi accepts. Run this with the Python environment that provides `dokimi`.
+
+```bash
+python -c "import json, importlib.resources as r; print(json.loads(r.files('dokimi').joinpath('schemas', 'tool_study.v1.json').read_text(encoding='utf-8'))['properties']['interface']['enum'])"
+```
+
+If the list includes `library`, [supply externally graded rows](../tool-study.md#supply-an-external-study) from the verifier. `tools collect` reads CLI and MCP traces only. Otherwise, compare the task results directly.
 
 Reserve whole task families for the holdout before gathering evidence. For supported interfaces with several measured variants, use [`dokimi tools optimize`](../tool-study.md#decide-what-to-test-next) to select on training cases and review the winner on the holdout. If you revise it again, reserve fresh families.
 
