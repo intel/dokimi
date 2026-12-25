@@ -2254,14 +2254,22 @@ A bold name at the head of a list item (`- **build.sh** - the build script`; the
 A path in a code span is tried at the file's directory, then at each directory
 above it, then at the root, and the nearest base that
 holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
-both exist). A path in `.github/copilot-instructions.md` or a
-`.github/instructions/**/*.instructions.md` is tried at the root only: those
-files apply to the whole repository, and their paths, like an `applyTo` glob,
-are read from the root, so `AGENTS.md` there means the root file, not
-`.github/AGENTS.md` (its `match`, which `--baseline` follows when the root file
-goes); a name only `.github/` holds is then `ok_suffix` (`workflows/ci.yml`) or
-`ok_basename` (`dependabot.yml`), and a bare `.yml` is still read in
-`.github/workflows/`. If none has it, the path is `fail` when its parent directory exists
+both exist). A path in `.github/copilot-instructions.md`,
+`.github/instructions/**/*.instructions.md`, `.claude/CLAUDE.md`,
+`.claude/rules/**/*.md`, the root `.cursor/rules/**/*.mdc`,
+`.clinerules/**/*.{md,txt}`, `.roo/rules/**/*.{md,txt}`,
+`.roo/rules-<mode>/**/*.{md,txt}` or `.windsurf/rules/**/*.md` is tried at the
+root only: each of these files applies to the whole repository (or to the paths
+of its frontmatter, whose globs are read from the root) from a harness's own
+directory, which is not a part of the tree the file describes, and an agent reads
+a path named in prose from its working directory, the root. So `AGENTS.md` there
+means the root file, not one in the file's directory (its `match`, which
+`--baseline` follows when the root file goes); a name only the file's directory
+holds is then `ok_suffix` (`workflows/ci.yml` in a Copilot instruction file) or
+`ok_basename` (`dependabot.yml` there), and in a file under `.github/` a bare
+`.yml` is still read in `.github/workflows/`. Wherever this section says that the
+paths of a Copilot instruction file are read from the root, the same holds for
+each of these files. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
 `unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
