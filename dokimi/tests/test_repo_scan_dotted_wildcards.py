@@ -32,7 +32,9 @@ def _claims(tmp_path, capsys, files: dict[str, str], name: str = NAME) -> tuple[
     ({"src/ext.c": "int _ext;\n"}, "pkg._ext.time_*", WHOLE),
     ({"pkg/a.py": "time_fft = 1\n", "pkg/time_data.json": "{}\n", "oth/time_x.py": "x = 1\n"}, "pkg.time_*", "`time_*` matches `time_fft` in pkg/a.py"),
     ({"pkg/a.py": "my_time = 1\n", "pkg/sub/a_time.py": "x = 1\n"}, "pkg.*_time", "`*_time` matches `my_time` in pkg/a.py"),
-], ids=["module", "call", "package", "attribute-of-a-class", "open-scope", "extension", "data-file-of-the-name", "module-of-a-subdirectory"])
+    ({"pkg/sub/a.py": "time_fft = 1\n"}, "pkg.sub.time_*", "`time_*` matches `time_fft` in pkg/sub/a.py"),
+], ids=["module", "call", "package", "attribute-of-a-class", "open-scope", "extension", "data-file-of-the-name", "module-of-a-subdirectory",
+        "directory-with-no-init"])
 def test_a_match_in_the_module_or_where_a_plain_name_is_looked_up_is_ok(tmp_path, capsys, files, name, why):
     assert _claims(tmp_path, capsys, {**UTIL, **files}, name) == (0, [(name.removesuffix("()"), "ok", why)])
 
@@ -48,6 +50,15 @@ def test_a_match_in_the_module_or_where_a_plain_name_is_looked_up_is_ok(tmp_path
 ], ids=["module", "package", "no-word", "no-module", "no-module-beside-a-match", "root-module-of-a-standard-name", "no-attribute"])
 def test_no_match_in_the_module_fails_as_a_plain_attribute_does(tmp_path, capsys, files, name, why):
     assert _claims(tmp_path, capsys, {**UTIL, **files}, name) == (1, [(name, "fail", why)])
+
+
+def test_a_pattern_after_a_missing_module_part_has_the_status_of_a_plain_name_there(tmp_path, capsys):
+    files = {**UTIL, "AGENTS.md": "- Each `pkg.gone.time_*` and `pkg.gone.time_fft` runs.\n", "other/util.py": "time_fft = 1\n"}
+    code, claims = _claims(tmp_path / "nowhere", capsys, files)
+    assert (code, [(c, s) for c, s, _ in claims]) == (1, [("pkg.gone.time_*", "fail"), ("pkg.gone.time_fft", "fail")])
+    _, claims = _claims(tmp_path / "outside", capsys, {**files, "vendor/x.py": "gone = 1\n"})
+    status = {c: s for c, s, _ in claims}
+    assert status["pkg.gone.time_*"] == status["pkg.gone.time_fft"]
 
 
 @pytest.mark.parametrize(("name", "code", "status"), [(NAME, 1, "fail"), ("app.time_*", 0, "unresolved_identifier")])

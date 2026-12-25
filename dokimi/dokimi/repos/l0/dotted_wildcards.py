@@ -10,7 +10,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from .dependencies import PYPROJECT, declared, normalize
-from .dotted_names import MODULE_SUFFIXES, _file_words, _scope, _walk, head_base, verdict as plain_verdict
+from .dotted_names import MODULE_SUFFIXES, _file_words, _resolved, _scope, _walk, head_base, verdict as plain_verdict
 from .identifier_claims import _is_wildcard_name, call_head, first_wildcard_match, wildcard_verdict
 
 if TYPE_CHECKING:
@@ -53,8 +53,10 @@ def _judged(scan: Scan, base: str, parts: list[str], last: str) -> tuple[str, st
     """``(status, why)`` of the pattern ``last`` in the module part ``parts`` read at ``base``, by the rules of a plain dotted name (:mod:`.dotted_names`)."""
     n, where, pkg = _walk(scan, base, parts)
     attribute = parts[n] if n < len(parts) else ""  # the module's own attribute: `Widget` of `pkg.core.Widget.time_*`
-    if attribute and pkg is not None and attribute not in scan.corpus().every:
-        return "fail", f"{pkg}/{attribute}.py or {pkg}/{attribute}/__init__.py not in the tree"
+    if attribute and pkg is not None:  # the plain rule for a segment that is no module; given twice, it is also a last segment the tree has
+        plain = _resolved(scan, base, [*parts[:n + 1], attribute])
+        if not plain[0].startswith("ok"):
+            return plain
     whole = wildcard_verdict(scan, last)
     if whole[0] != "ok" or attribute and pkg is not None:
         return whole
