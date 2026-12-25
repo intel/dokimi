@@ -130,7 +130,7 @@ def test_a_line_reworded_to_name_another_file_does_not_regress(tmp_path, capsys,
     # contract: a file the tree has, or a path, still turns the line to the other file
     repo = Repo(capsys, tmp_path, "Deps: `cmake`\n")
     write_tree(repo.root, files)
-    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""), agents=f"Deps in {named}: `cmake`\n")
+    code, data = repo.again(PYPROJECT.replace(', "cmake"', ""), agents=f"Deps in `{named}`: `cmake`\n")
     assert (code, deps(data)) == (0, {})
 
 
@@ -433,3 +433,9 @@ def test_what_a_link_hides_on_any_line_is_no_dependency_word(tmp_path, capsys, l
 ])
 def test_a_dependency_word_beside_a_link_still_applies(tmp_path, capsys, line):
     assert list(one(capsys, tmp_path, line, **{"g.md": ""})) == ["cmake"]
+
+
+def test_a_file_a_link_names_still_turns_the_line_to_it(tmp_path, capsys):
+    # contract: a line that names a file of requirements other than `pyproject.toml` "is about the other file"
+    line = 'Deps of [the list](requirements.txt "pins"): `cmake`'
+    assert one(capsys, tmp_path, line, **{"requirements.txt": ""}) == {}

@@ -239,7 +239,7 @@ def test_a_toml_file_named_with_backslashes_is_not_taken_for_the_nearest_one(tmp
     assert on_line(capsys, tmp_path, line, **{"sub/pyproject.toml": PYPROJECT}) == []
 
 
-@pytest.mark.parametrize("line", ["`[tool.toy-ci]` of `.\\pyproject.toml`", "`[tool.toy-ci]`, not `sub\\notes.md`",
+@pytest.mark.parametrize("line", ["`[tool.toy-ci]` of `.\\pyproject.toml`", "`[tool.toy-ci]`, not `sub\\requirements.txt`",
                                   "`[tool.toy-ci]` of `pyproject.toml`, copied to `sub\\pyproject.toml`"])
 def test_a_backslash_that_names_no_other_toml_file_leaves_the_table_claim(tmp_path, capsys, line):
     assert [r[:2] for r in on_line(capsys, tmp_path, line)] == [("[tool.toy-ci]", "ok")]
