@@ -452,6 +452,18 @@ def _markdown_issues(path: Path, root: Path, check: Callable[[str], Iterable[str
     yield from check(text)
 
 
+def _target_issue(brief: str) -> str | None:
+    try:
+        target = improvement_target(brief.splitlines())
+    except ValueError as exc:
+        return str(exc)
+    if not target:
+        return "Choose an Improvement target with the owner before a skill pilot."
+    if target != "skill":
+        return f"Improvement target is {target}. Follow skill status before planning a skill pilot."
+    return None
+
+
 def run(root: Path, name: str) -> int:
     """Print the local readiness findings and return the readiness exit status."""
     skill_path = root / "skills" / name / "SKILL.md"
@@ -462,19 +474,9 @@ def run(root: Path, name: str) -> int:
     except (OSError, RuntimeError, ValueError) as exc:
         brief = None
         brief_errors = [f"cannot read {brief_path.name}: {exc}"]
-    if brief is not None:
-        try:
-            target = improvement_target(brief.splitlines())
-        except ValueError as exc:
-            print(f"brief.md: {exc}", file=sys.stderr)
-            return 1
-        if not target:
-            print("brief.md: Choose an Improvement target with the owner before a skill pilot.", file=sys.stderr)
-            return 1
-        if target != "skill":
-            print(f"brief.md: Improvement target is {target}. Follow skill status before planning a skill pilot.",
-                  file=sys.stderr)
-            return 1
+    if brief is not None and (issue := _target_issue(brief)):
+        print(f"brief.md: {issue}", file=sys.stderr)
+        return 1
     rows, eval_issues = _check_evals(evals_path, root, name)
     eval_ids = None if eval_issues else set(rows)
     checks = {

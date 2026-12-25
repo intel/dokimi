@@ -1,19 +1,14 @@
 # Author a product skill from user work
 
-Use an owner-authorized
-workspace for `brief.md`, `skills/NAME/SKILL.md`, `scenarios.md` and `evals.json`.
-Read any existing files first and continue from the recorded state. For new work,
-create the brief below. Keep evidence notes, prompts, keys and run outputs outside
-`skills/NAME/`, which is the directory the skill arm receives.
+In an authorized workspace, resume from `brief.md` or create it below. Keep
+`scenarios.md`, `evals.json`, evidence, keys and runs outside `skills/NAME/`.
+Only that directory goes to the skill arm.
 
 ## Interview and find evidence
 
-Start with what the owner has already provided. If the task or outcome is
-unknown, ask **“What is one real task you want an agent to do better with this
-product, and how would you tell it succeeded?”** Investigate the evidence you
-can already read while the owner supplies missing context. Ask one focused
-question at a time and choose the next question from the previous answer and
-what you found.
+Use existing answers and inspect authorized sources. Ask one focused question
+at a time. If the goal is unclear, ask **“What is one real task you want an
+agent to do better with this product, and how would you tell it succeeded?”**
 
 | If you learn | Follow up on |
 |---|---|
@@ -23,14 +18,11 @@ what you found.
 | A nearby task crosses the skill boundary | What a good answer does with the tools, permissions and information the user actually has |
 | Sources disagree or a claim is unsupported | Which release and environment apply, who can resolve the gap, and which advice depends on it |
 
-Search the authorized checkout and linked sources for the task, named APIs,
-exact error text, and the target version. Start with its README or docs index
-and locate the supported instructions, examples, release notes and relevant
-tests. Use authorized issue, PR or support search for actual requests and fixed
-failures. Open promising hits and read the relevant section, test or change
-before using a claim. Search results and filenames are leads. If a source is
-unreachable, record the gap and ask for an approved excerpt or substitute when
-it affects the outcome.
+Search the authorized checkout and linked sources by task, API, exact error
+and version. Follow the README to docs, examples, release notes and tests.
+Find real requests and fixes in approved issues, PRs or support threads.
+Read the relevant passage or change before citing it. For inaccessible
+evidence, log the gap and request an approved substitute if needed.
 
 Use user requests and reported failures for phrasing and relevance. Verify
 each behavior against primary evidence for the supported release, such as docs,
@@ -73,28 +65,18 @@ its example values. Keep the field labels when editing an existing brief.
   of checks, the holdout custodian and freeze point, and what the owner should
   decide next.
 
-Summarize the priorities, supported scope, draft scenarios and gaps for the
-owner to confirm or correct. Distinguish draft from confirmed needs in the
-brief. When pausing, write the current state, the next question or action and
-any sources you still need to inspect. On resumption, read the brief and
-artifacts first, update affected claims from new evidence, and continue from the
-open decision. Avoid repeating resolved interview questions.
+Ask the owner to confirm priorities, scope, scenarios and gaps. Mark confirmed
+needs. Save progress, open sources and the next question. Resume from the
+brief and artifacts, updating claims as evidence changes.
 
 ## Check the product before drafting
 
-Reproduce the task on the supported build without a skill. Confirm one
-`Improvement target` with the owner in `brief.md`. Record the actual result,
-the independent check and the next decision. Use `investigate` when evidence
-is missing. The [product guide](https://intel.github.io/dokimi/start/product-skill/#choose-what-to-improve)
-shows the matching Dokimi commands.
-
-- For `cli` or `mcp`, inspect the saved interface and compare graded tasks
-  before and after one change. Include an unrelated request.
-- For `library`, verify the return value, errors and resulting state with
-  executable checks against both revisions. For `docs`, replay the corrected
-  example on a clean installation.
-- If the change solves the need, stop. Only proceed for `skill` when the
-  owner confirms a remaining workflow decision on the working product.
+Reproduce the task without a skill. Record the result and confirm one
+`Improvement target` in `brief.md`. Compare the same tasks and control
+before and after one change. For `cli` or `mcp`, inspect the interface and
+grade effects. For `library`, verify results, errors and state. For `docs`,
+replay the example on a clean install. Use `investigate` for missing evidence.
+Stop if resolved. Choose `skill` only for a remaining workflow decision.
 
 ## Draft the skill and cases
 
