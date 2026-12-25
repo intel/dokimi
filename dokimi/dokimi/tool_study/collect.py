@@ -74,14 +74,17 @@ def _executable_name(arg: str) -> str:
     return path.stem if path.suffix.lower() in (".exe", ".cmd", ".bat") else path.name
 
 
-def _command_body(text: str) -> str:
+def _command_body(text: str) -> tuple[str, bool]:
     text = text.strip()
     # PowerShell uses a leading call operator to invoke a quoted executable path.
-    return text[1:].lstrip(" \t") if text.startswith(("& ", "&\t")) else text
+    if text.startswith(("& ", "&\t")):
+        return text[1:].lstrip(" \t"), True
+    return text, False
 
 
 def _shell_command(text: str) -> bool:
-    shell_text = masked(_command_body(text))
+    body, _ = _command_body(text)
+    shell_text = masked(body)
     return any(operator in shell_text for operator in "|&;()<>\r\n")
 
 
@@ -92,13 +95,13 @@ def _direct_events(events: list[dict], interface: str) -> tuple[list[dict], int]
     return direct, len(events) - len(direct)
 
 
-def _command_args(text: str, target: str) -> list[str]:
-    text = _command_body(text)
+def _command_args(text: str, executables: set[str]) -> list[str]:
+    text, powershell = _command_body(text)
     executable = text.lstrip("\"'")
-    windows_path = PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\"))
+    windows_path = powershell or PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\"))
     if not windows_path:
         argv = shlex.split(text)
-        if not argv or _executable_name(argv[0]) == _executable_name(target) or "\\" not in text:
+        if not argv or _executable_name(argv[0]) in executables or "\\" not in text:
             return argv
     lexer = shlex.shlex(text, posix=True)
     lexer.whitespace_split = True
@@ -120,12 +123,12 @@ def _cli_call(event: dict, spec: CollectionSpec) -> dict | None:
     if event["kind"] != "command":
         return None
     routes = (*spec.targets, *spec.competitors)
-    executable = spec.operation.split()[0]
+    executables = {_executable_name(route.split()[0]) for route in routes}
     try:
-        argv = _command_args(event["text"], executable)
+        argv = _command_args(event["text"], executables)
     except ValueError:
         return None
-    if not argv or not any(_executable_name(argv[0]) == _executable_name(route.split()[0]) for route in routes):
+    if not argv or _executable_name(argv[0]) not in executables:
         return None
     options = tuple(takewhile(lambda arg: arg != "--", argv[1:]))
     if "--help" in options or options[:1] == ("-h",) or options[-1:] == ("-h",):

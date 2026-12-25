@@ -509,6 +509,27 @@ def test_collect_preserves_posix_escapes_in_executable_paths(tmp_path):
     assert collect(tmp_path, "raw", "catalog.exe release", [0])["rows"][0]["calls"] == []
 
 
+@pytest.mark.parametrize(("flag", "kind"), [("--operation-alias", "target"), ("--competitor", "other")])
+def test_collect_preserves_posix_escape_for_alternate_executable(tmp_path, capsys, flag, kind):
+    _native(tmp_path, "codex", [dict(kind="command", text=r"/some\ path/alternate.exe release", rc=0)])
+    path = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "catalog release",
+           flag, "alternate release", "--out", path)
+    assert load(str(path))["rows"][0]["calls"] == [
+        dict(kind=kind, name="alternate release", ok=True, chars=None, exit_code=0),
+    ]
+
+
+def test_collect_keeps_path_separators_after_powershell_call_operator(tmp_path, capsys):
+    _native(tmp_path, "codex", [dict(kind="command", text=r"& tools\other.exe release", rc=0)])
+    path = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "catalog release",
+           "--operation-alias", "toolsother release", "--competitor", "other release", "--out", path)
+    assert load(str(path))["rows"][0]["calls"] == [
+        dict(kind="other", name="other release", ok=True, chars=None, exit_code=0),
+    ]
+
+
 @pytest.mark.parametrize("flag", ["-h", "--help"])
 def test_collect_only_matches_help_before_end_of_options(tmp_path, flag):
     commands = [f"lookup {flag}", f"lookup fetch {flag} -- value", f"lookup fetch -- {flag}"]
