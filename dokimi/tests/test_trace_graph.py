@@ -152,11 +152,12 @@ def test_required_order_only_when_every_passing_baseline_run_agrees():
 def test_a_retry_cycle_the_baseline_disagrees_on_is_not_required():
     trials = [
         _run("t", "v0", 1.0, ["test", "build", "test"]),
-        _run("t", "v0", 1.0, ["test"]),
+        _run("t", "v0", 1.0, ["build", "test"]),
         _run("t", "v1", 0.0, ["build"]),
+        _run("t", "v1", 0.0, ["test"]),
     ]
     req = required(trials, "v0")
-    assert req.steps_of("t") == {"test"}
+    assert req.steps_of("t") == {"build", "test"}
     assert req.orders_of("t") == []
 
 
