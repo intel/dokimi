@@ -61,7 +61,7 @@ def frontmatter_block(text: str) -> str:
     if not lines or lines[0].rstrip() != "---":
         return ""
     for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
+        if lines[idx].rstrip() == "---":
             block = "".join(lines[: idx + 1])
             # A file that ends at the closing fence with no newline would otherwise splice
             # the body onto the fence line and stop being frontmatter at all.

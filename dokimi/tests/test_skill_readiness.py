@@ -231,7 +231,8 @@ def test_an_indented_closing_delimiter_is_not_read_as_guidance(workspace, capsys
     (root / SKILL).write_text("---\nname: widget-export\ndescription: Export widget IDs.\n" + closing, encoding="utf-8")
     code, output = _run(root, capsys)
     assert code == 1
-    assert "SKILL.md: write the product guidance in the skill body" in output.err
+    # An indented delimiter does not close the block (#2335), so the file has no front matter to read.
+    assert "SKILL.md: set the frontmatter name to 'widget-export'" in output.err
 
 
 @pytest.mark.parametrize("marker", [

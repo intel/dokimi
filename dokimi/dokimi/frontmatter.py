@@ -75,7 +75,7 @@ def _split_frontmatter(text: str, *, strict: bool) -> "Tuple[Dict[str, Any], str
 
     # First line is the opening '---'; find the closing fence.
     for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
+        if lines[idx].rstrip() == "---":
             raw_meta = "\n".join(lines[1:idx])
             body = "\n".join(lines[idx + 1:]).lstrip("\n")
             try:

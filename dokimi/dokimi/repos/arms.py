@@ -132,7 +132,7 @@ def _frontmatter_name(skill_md: Path) -> str | None:
         return None
     block: list[str] = []
     for line in lines[1:]:
-        if line.strip() == "---":
+        if line.rstrip() == "---":
             break
         block.append(line)
     try:
