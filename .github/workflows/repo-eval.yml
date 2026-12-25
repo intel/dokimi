@@ -56,7 +56,8 @@ on:
           the base commit (the first parent of the test merge commit) first and pass that report as
           `--baseline`, so `scan-fail-on: fail` fails only on a failed claim the pull request brings.
           On a `push` event it scans `github.event.before`, the commit the branch held before the push, and with `scan-fail-on: fail` gates the head twice, without that baseline (every failed claim fails, as with an empty input) and with it (a claim the push turned from resolved to missing fails too); it scans without a baseline, with a notice, when `before` is all zeros (a new branch), is not in the clone (a force push) or has no manifest.
-          On any other event (a `merge_group` one included: a merge queue gets no baseline), or when the base commit has no manifest, it changes nothing. Any other
+          On a `merge_group` event (the calling workflow needs that trigger) it scans the merge group's parent commit, `github.event.merge_group.base_sha`, as on a pull request, when that is the first parent of the group's head: so in a squash or a merge queue. In a rebase queue a pull request of several commits has another first parent, and is scanned without a baseline, with a warning.
+          On any other event, or when the base commit has no manifest, it changes nothing. Any other
           value is refused. The baseline counts `fail` claims only.
         required: false
         type: string
@@ -400,12 +401,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      # `scan-baseline: base`: depth 2 on a pull request (the test merge commit and the base), the whole history on a push
-      # (github.event.before, which no `git fetch` can add once the checkout dropped its token). '0': a number 0 is falsy.
+      # `scan-baseline: base`: depth 2 on a pull request (the test merge commit and the base) and a merge group (its head and parent), the whole
+      # history on a push (github.event.before, which no `git fetch` can add once the checkout dropped its token). '0': a number 0 is falsy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ inputs.scan-baseline == 'base' && github.event_name == 'pull_request' && 2 || inputs.scan-baseline == 'base' && github.event_name == 'push' && '0' || 1 }}
+          fetch-depth: ${{ inputs.scan-baseline == 'base' && github.event_name == 'pull_request' && 2 || inputs.scan-baseline == 'base' && github.event_name == 'push' && '0' || inputs.scan-baseline == 'base' && github.event_name == 'merge_group' && 2 || 1 }}
       - name: Check out the setup action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -438,6 +439,7 @@ jobs:
           SCAN_ONLINE: ${{ inputs.scan-online }}
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ -n "$SCAN_FAIL_ON" ] && [ "$SCAN_FAIL_ON" != fail ]; then
             echo "::error title=scan-fail-on::scan-fail-on is neither empty nor fail"
@@ -478,6 +480,23 @@ jobs:
               echo "::notice title=scan-baseline::the commit before the push has no $MANIFEST: scanning without a baseline"
               base=
             fi
+          elif [ "$SCAN_BASELINE" = base ] && [ "$EVENT" = merge_group ]; then
+            # QUEUE_BASE is github.event.merge_group.base_sha, the merge group's parent. HEAD^1 is that commit in a squash or a
+            # merge queue; in a rebase queue it can be another commit of the same pull request, which is no base.
+            base=$(git rev-parse --verify --quiet HEAD^1) || base=
+            if [ -z "$base" ]; then
+              echo "::warning title=scan-baseline::the merge group's head has no parent commit: scanning without a baseline"
+            elif [ -z "$QUEUE_BASE" ]; then
+              echo "::warning title=scan-baseline::the event names no merge_group.base_sha: scanning without a baseline"
+              base=
+            elif [ "$base" != "$QUEUE_BASE" ]; then
+              echo "::warning title=scan-baseline::the first parent of the merge group's head, $base, is not merge_group.base_sha, $QUEUE_BASE (a rebase queue with several commits): scanning without a baseline"
+              base=
+            elif ! git cat-file -e "$base:$MANIFEST" 2> /dev/null; then
+              echo "::notice title=scan-baseline::the base commit has no $MANIFEST: scanning without a baseline"
+              base=
+            fi
+            echo "scan-baseline: base commit ${base:-none}, merge_group.base_sha ${QUEUE_BASE:-empty}"
           fi
           baseline=()
           if [ -n "$base" ]; then
