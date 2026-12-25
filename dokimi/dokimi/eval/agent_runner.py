@@ -97,6 +97,8 @@ def _parse_arguments(raw: Any):
         args = json.loads(raw)
     except json.JSONDecodeError as exc:
         return {}, f"arguments are not valid JSON ({exc.msg})"
+    except ValueError as exc:  # a number past the digit limit
+        return {}, f"arguments are not valid JSON ({exc})"
     if not isinstance(args, dict):
         return {}, f"arguments must be a JSON object, not {type(args).__name__}"
     return args, None

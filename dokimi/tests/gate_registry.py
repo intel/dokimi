@@ -26,9 +26,11 @@ from dokimi.cli_types import positive_usd
 from dokimi.commands import agent_run
 from dokimi.commands import baseline_regression as br
 from dokimi.commands import eval_coverage
+from dokimi.commands.lost_calls import panel_lost_exit
 from dokimi.eval import arms_reps, grounding
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_validity import _variant_passes
+from dokimi.eval.panel import JudgePanel, JudgeVote
 from dokimi.eval.stats import describe_deltas
 from dokimi.eval_coverage import CLASSES as COVERAGE_CLASSES
 from dokimi.files import InputError
@@ -439,6 +441,20 @@ def _input_saving(value: float, threshold: float | None) -> Outcome:
     return "pass" if saves_input(value, threshold) else "fail"
 
 
+def _panel_exit(valid: tuple[int, ...]) -> Outcome:
+    """``eval score panel``'s exit on one question per entry of ``valid``: that many of 3 panelists voted on it."""
+    panel = JudgePanel(default_model="m", default_provider="anthropic")
+    judged = [[panel._aggregate([JudgeVote("r", "m", "p", {}, "", 50.0 if i < n else None, panelist=i)
+                                 for i in range(3)])] for n in valid]
+    try:
+        panel_lost_exit(panel.judges, judged, Path("panel.json"))
+    except SystemExit as exc:
+        if exc.code != 1:
+            raise AssertionError(f"panel_lost_exit exited {exc.code!r}, not 1") from exc
+        return "fail"
+    return "pass"
+
+
 def _entries() -> list[Entry]:
     refuse = (InputError,)
     plus_inf_value = {"value:+inf": _PLUS_INF_FLOOR}
@@ -582,6 +598,10 @@ def _entries() -> list[Entry]:
               lambda value, _: _visibility_reward(value, negative=False), 1.0, 0.5, None),
         Entry("visibility.negative_reward", "dokimi.report.visibility_report.qualify_usage (negative reward of zero)", "ceiling",
               lambda value, _: _visibility_reward(value, negative=True), 0.0, 0.5, None),
+        Entry("panel.question_quorum", "dokimi.commands.lost_calls.panel_lost_exit (a question below its quorum)", "floor",
+              lambda value, _: _panel_exit((3, int(value))), 2, 1, None, value_side=False),
+        Entry("panel.dead_panelist", "dokimi.commands.lost_calls.panel_lost_exit (a panelist with no valid vote)", "floor",
+              lambda value, _: _panel_exit(tuple(3 if q < value else 2 for q in range(2))), 1, 0, None, value_side=False),
         Entry("verifier_reward.reward_file", "dokimi.harnesses.verifier_reward.reward_in_file (reward of 1.0)", "floor",
               _reward_file, 1.0, 0.0, None, refuses=(ValueError,)),
     ]

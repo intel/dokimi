@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 from dokimi import process
 from dokimi.eval import binary_stats
 from dokimi.eval.stats import adjust_pvalues
-from dokimi.measure import as_float
+from dokimi.measure import as_float, row_metrics
 from dokimi.digest import key_bytes
 
 from .docker_solver import DockerSolverHarness
@@ -209,7 +209,7 @@ def _accumulate(stats: dict[str, Any], row: dict[str, Any]) -> None:
     if reward is not None and not errored:
         stats["_rewards"].append(reward)
     stats["elapsed_sec"] += _elapsed_seconds(row.get("elapsed_sec"))
-    metrics = _metrics(row)
+    metrics = row_metrics(row)
     stats["operation_count"] += _count(metrics.get("operation_count")) or 0
     by_type = metrics.get("operations_by_type")
     for op_type, count in (by_type.items() if isinstance(by_type, dict) else ()):
@@ -448,7 +448,7 @@ def _outcomes_by_cell(
         key = (row.get("task"), row.get("repeat", 1))
         attempted.setdefault(row["harness"], set()).add(key)
         # A dry-run cell ran nothing: it has no verdict to pair (#1306).
-        if is_errored(row) or _metrics(row).get("dry_run"):
+        if is_errored(row) or row_metrics(row).get("dry_run"):
             continue
         out.setdefault(row["harness"], {})[key] = bool(row.get("passed"))
     return out, attempted
@@ -463,14 +463,8 @@ def _errored_cells(
 def is_errored(row: dict[str, Any]) -> bool:
     """No verdict, not a 0: the harness raised (``metrics.error``), or the solver
     CLI made no attempt at all (``metrics.solver_error``, e.g. rejected credentials)."""
-    metrics = _metrics(row)
+    metrics = row_metrics(row)
     return bool(metrics.get("error") or metrics.get("solver_error"))
-
-
-def _metrics(row: dict[str, Any]) -> dict[str, Any]:
-    """The row's ``metrics`` when it is an object, else ``{}`` (a ``null`` or a list reports nothing)."""
-    metrics = row.get("metrics")
-    return metrics if isinstance(metrics, dict) else {}
 
 
 _BENCHFLOW_PREFIXES = ("benchflow", "benchflow-skill", "benchflow-selfgen")

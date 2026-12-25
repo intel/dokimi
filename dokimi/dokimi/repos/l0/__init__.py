@@ -29,6 +29,7 @@ from .core import Claim, Scan
 from .declined import hand_over, keep_notes
 from .external_links import Probe, external_links
 from .fragments import fragment_dirs, is_fragment
+from .resolved_before import KEY as RESOLVED_BEFORE
 from .typecheck import Check, check_fences
 from .unscanned import SETTINGS_KEY, acknowledged_block, acknowledging, described
 
@@ -98,6 +99,14 @@ def _unscanned_instructions(tree: RepoTree, files: list[str]) -> dict[str, str]:
             for p in tree.files() if p in harnesses}
 
 
+def _unread_settings(manifest: RepoManifest, source: str | None) -> list[str]:
+    """The reason of a scan that did not read the settings file ``guidance.scan_config`` names (#2223); ``source`` is the one it read."""
+    if manifest.scan_config is None or manifest.scan_config == source:
+        return []
+    return [f"guidance/scan_config is not the settings file read: the manifest expects {manifest.scan_config}, "
+            f"the scan read {source or 'none (defaults)'}"]
+
+
 def _is_build_input(path: str) -> bool:
     """A Bazel input by exact name (``*.bzl``, ``*.bazelrc``, ``*.BUILD``, ``BUILD.*``, WORKSPACE[.bazel], MODULE.bazel) whose text the claim checks rely on."""
     name = posixpath.basename(path)
@@ -116,11 +125,15 @@ def _link_target(tree: RepoTree, path: str) -> tuple[str, ...]:
 def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | None = None,
               typecheck: Check | None = None, also: tuple[str, ...] = (),
               not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] | None = None,
-              probe: Probe | None = None, declined: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+              probe: Probe | None = None,
+              resolved_before: frozenset[tuple[str, str, str]] = frozenset(),
+              declined: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The ``repo_readiness.v1`` payload (without ``schema_version``) for ``tree``.
 
     ``probe`` checks the ``http(s)`` links of the scanned files (``--online``): it gets their ``(file, line, target)``
     and returns the payload's ``online`` block. It adds no claim and changes no count. None makes no request.
+
+    ``resolved_before`` are the claims a ``--baseline`` report held (:func:`.resolved_before.resolved_keys`).
 
     ``also`` names more files to scan as guidance, by path rather than glob: a file named so that matches nothing
     is no coverage warning.
@@ -145,6 +158,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
                 guidance_globs=manifest.guidance_globs,
                 manifest_paths=manifest_files)
+    scan.cached(RESOLVED_BEFORE, lambda: resolved_before)
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
@@ -196,9 +210,12 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
              if "bazel" in scan.adapters and _is_build_input(path) and w not in not_counted]
     warnings += not_counted + tuple(bazel)
     warnings += scan_config["errors"]
+    unread_settings = _unread_settings(manifest, scan_config["source"])
+    warnings += unread_settings
     warnings += scan_config["warnings"]  # said, but not a reason: the scan read one file and is complete
     reasons += not_counted + tuple(bazel)
     reasons += scan_config["errors"]  # a broken scan.toml drops the repository's settings: the scan is incomplete
+    reasons += unread_settings
     # any other path the tree could not look at stays a warning, so the report does not hide it (#959 review of #1028)
     warnings += [w for w in getattr(tree, "skipped", ()) if w not in warnings]
     sha = getattr(tree, "sha", None)
