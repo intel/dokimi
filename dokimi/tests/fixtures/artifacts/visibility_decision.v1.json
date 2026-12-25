@@ -1,0 +1,14 @@
+{
+  "schema_version": "visibility_decision.v1",
+  "question_id": "q0",
+  "rubric": "goal-constraints/v1",
+  "question_sha256": "c40c27f7fe4b200e09a12de971a7b5513a416b96ebbbfe876d58721b8a3c5d0a",
+  "evidence_sha256": "144178e9b8f5d0ceefd6e3e7746ffe6b12a1ba7d0ff402fc1386d6102f6680d8",
+  "reference_sha256": "4d5178c0d5f0561d56e72ac46a97f61c1bceff20d24f678776c8439c2fab5438",
+  "reviewer": {
+    "kind": "human",
+    "id": "r7"
+  },
+  "status": "matched",
+  "intent_id": "i2"
+}

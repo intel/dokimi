@@ -1,0 +1,12 @@
+{
+  "schema_version": "visibility_review_checkpoint.v1",
+  "run_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "attempts": [
+    {
+      "key": "2222222222222222222222222222222222222222222222222222222222222222",
+      "status": "reserved",
+      "cost_usd": null,
+      "verdict": null
+    }
+  ]
+}

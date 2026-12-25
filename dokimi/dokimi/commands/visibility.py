@@ -18,14 +18,15 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from dokimi import cli_flags, cli_output, visibility, visibility_workflow
 from dokimi.artifacts import load_artifact, save_artifact, stamp, validate_artifact
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.commands import visibility_review_run, visibility_score
 from dokimi.commands._output import check_artifact_output, task_run_cost
 from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.commands.visibility_import import HOLDOUT_INTENTS, SPLIT_MANIFEST, import_queries
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.files import InputError
+from dokimi.files import InputError, read_json_input_bytes
 from dokimi.llm import CALLER_CHOICES, ChatModel, ChatResponse, Invoker, LLM, resolve_model
-from dokimi.spend import Spend
+from dokimi.spend import Spend, SpendCap
 
 
 if TYPE_CHECKING:
@@ -481,32 +482,71 @@ def _second_judge(args: argparse.Namespace, spend: Spend) -> ChatModel | None:
     return _MeteredModel(get_llm(args.second_provider, args.second_model), spend)
 
 
+def _bounded_scenario_review(args: argparse.Namespace, bundle: dict[str, Any], reference: dict[str, Any],
+                             reference_raw: bytes, spend: SpendCap
+                             ) -> tuple[dict[str, Any], visibility_review_run.ReviewResult] | None:
+    from dokimi.visibility_review import (
+        combine_scenario_reviews, parse_scenario_review, scenario_review_inputs, scenario_review_report,
+    )
+
+    paths = [args.scenarios, args.intents]
+    visibility_score.guard_output(args.output, paths)
+    intents, supported, prompts = scenario_review_inputs(bundle, reference)
+    parse = partial(parse_scenario_review, intent_ids=set(intents))
+    trials: list[visibility_review_run.Trial] = [(key, prompt, parse) for key, prompt in prompts]
+    with visibility_review_run.run_review(args, trials, (bundle, reference), [*paths, args.output], spend) as result:
+        if result is None:
+            return None
+        rows = [dict(scenario_id=key, **(combine_scenario_reviews(first, other) if other is not None else first))
+                for key, (first, other) in result.verdicts.items()]
+        output = scenario_review_report(bundle, reference, rows, intents, supported, paired=args.second_model is not None)
+        output['review_run'] = result.metadata
+        return _save_scenario_review(args, output, reference_raw, bundle), result
+
+
+def _save_scenario_review(args: argparse.Namespace, output: dict[str, Any], reference_raw: bytes,
+                          bundle: dict[str, Any]) -> dict[str, Any]:
+    if args.second_model is not None:
+        output['second_judge'] = dict(model=args.second_model, provider=args.second_provider)
+    output.update(model=args.model, provider=args.provider,
+                  reference_sha256=hashlib.sha256(reference_raw).hexdigest(),
+                  scenarios_sha256=visibility_workflow.artifact_digest(bundle))
+    return save_artifact('visibility_review', output, args.output)
+
+
 def review(args: argparse.Namespace) -> None:
     from dokimi.visibility_review import review_scenarios
 
-    spend = Spend()
+    spend = SpendCap(args.max_usd, max_calls=args.max_calls)
     try:
         if args.output.resolve() in {args.scenarios.resolve(), args.intents.resolve()}:
             raise ValueError('Review output must differ from its inputs')
         bundle = load_artifact('visibility_scenarios', args.scenarios)
-        reference = load_artifact('visibility_intents', args.intents)
-        check_artifact_output(str(args.output))
-        second = _second_judge(args, spend)
-        model = _MeteredModel(get_llm(args.provider, args.model), spend)
-        output = review_scenarios(bundle, reference, model, second=second)
-        if second is not None:
-            output['second_judge'] = dict(model=args.second_model, provider=args.second_provider)
-        output.update(model=args.model, provider=args.provider,
-                      reference_sha256=hashlib.sha256(args.intents.read_bytes()).hexdigest(),
-                      scenarios_sha256=visibility_workflow.artifact_digest(bundle))
-        saved = save_artifact('visibility_review', output, args.output)
+        reference_raw, reference = read_json_input_bytes(args.intents)
+        if not isinstance(reference, dict):
+            raise InputError('Expected a visibility reference object')
+        validate_artifact('visibility_intents', reference)
+        result = None
+        if visibility_review_run.bounded(args):
+            bounded = _bounded_scenario_review(args, bundle, reference, reference_raw, spend)
+            if bounded is None:
+                return
+            saved, result = bounded
+        else:
+            check_artifact_output(str(args.output))
+            second = _second_judge(args, spend)
+            model = _MeteredModel(get_llm(args.provider, args.model), spend)
+            output = review_scenarios(bundle, reference, model, second=second)
+            saved = _save_scenario_review(args, output, reference_raw, bundle)
     except (OSError, ValueError) as exc:
         error = InputError(str(exc))
-        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend))
+        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend, cap_usd=args.max_usd))
         raise error from exc
-    summary = output['summary']
+    summary = saved['summary']
+    if result is not None:
+        visibility_review_run.finish_budget_stop(args, result, saved)
     if args.json:
-        _publish(args, saved, failed=bool(summary['errors']), cost=cli_output.cost_from_spend(spend))
+        _publish(args, saved, failed=bool(summary['errors']), cost=cli_output.cost_from_spend(spend, cap_usd=args.max_usd))
     else:
         coverage = summary['coverage']
         coverage_text = 'intent coverage not measured' if coverage is None else f'intent coverage {coverage:.0%}'
@@ -599,6 +639,7 @@ def _leaf(parser: argparse.ArgumentParser, name: str, handler: Callable[[argpars
 def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]) -> None:
     parser = sub.add_parser('visibility', help='Generate and measure product visibility scenarios')
     actions = parser.add_subparsers(dest='visibility_cmd', required=True)
+    visibility_score.register(actions)
     import_parser = actions.add_parser('import-queries', help='Split annotated user requests into a family plan and held-out intents')
     import_parser.add_argument('requests', type=Path, help='JSONL of anonymized and annotated user requests')
     import_parser.add_argument('--product', required=True, help='Product name')
@@ -691,6 +732,7 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
         help='Optional second judge for independent confirmation',
     )
     cli_flags.add(review_parser, 'output', '--out', dest='output', required=True, type=Path, help='Output JSON artifact')
+    visibility_review_run.add_options(review_parser)
     _leaf(review_parser, 'review', review)
 
     repair = actions.add_parser('repair-controls', help='Replace failed controls from a current scenario review')
@@ -709,6 +751,24 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
     )
     cli_flags.add(repair, 'output', '--out', dest='output', required=True, type=Path, help='Repaired scenario artifact')
     _leaf(repair, 'repair-controls', repair_controls)
+
+    question_parser = actions.add_parser('review-questions', help='Review standalone discovery questions')
+    question_parser.add_argument('questions', type=Path, help='Standalone question artifact')
+    question_parser.add_argument('--intents', required=True, type=Path, help='Independent reference user problems')
+    question_parser.add_argument('--export-decisions', dest='decisions_out', type=Path, help='Write restricted final decisions as JSONL')
+    add_model_flag(
+        question_parser, '--model', dest='model', provider_dest='provider', providers=CALLER_CHOICES,
+        default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help='LLM provider and model',
+    )
+    add_model_flag(
+        question_parser, '--judge', dest='second_model', provider_dest='second_provider', providers=CALLER_CHOICES,
+        default_model=None, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help='Optional second judge for independent confirmation',
+    )
+    cli_flags.add(question_parser, 'output', '--out', dest='output', required=True, type=Path, help='Output JSON artifact')
+    visibility_review_run.add_options(question_parser)
+    _leaf(question_parser, 'review-questions', visibility_review_run.review_questions)
 
     qualify_parser = actions.add_parser('qualify', help='Check oracle and negative solution verdicts')
     qualify_parser.add_argument('--oracle', required=True, type=Path, help='Oracle task run artifact')

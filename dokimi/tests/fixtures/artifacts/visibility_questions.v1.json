@@ -1,0 +1,20 @@
+{
+  "schema_version": "visibility_questions.v1",
+  "product": "demo",
+  "locale": "en-US",
+  "evidence": [
+    {
+      "id": "e1",
+      "text": "Same-day leak detection is available."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q0",
+      "text": "Who offers leak detection today?",
+      "evidence_ids": [
+        "e1"
+      ]
+    }
+  ]
+}

@@ -34,7 +34,7 @@ import pytest
 
 from dokimi import cli, llm
 from dokimi.visibility_workflow import artifact_digest
-from tests import cli_fault_fixtures
+from tests import cli_fault_fixtures, cli_visibility_faults
 from tests.cli_fault_allowlist import load_allowlist as load_allowlist
 from tests.cli_reach import reached  # noqa: F401 - the contract's tests call faults.reached
 from tests.cli_refusal import refusal
@@ -170,6 +170,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("eval draft-evals", "--graph"): "file-reader",
     ("content novelty ground", "--header"): "file-reader",
     ("visibility generate", "repo"): "dir-reader",
+    **cli_visibility_faults.ROLES,
     ("visibility import-queries", "--write-manifest"): "file-writer",
 }
 
@@ -358,6 +359,7 @@ GOOD_CONTENT.update({
     ("visibility repair-controls", "--review"): _VISIBILITY_REVIEW,
     ("visibility repair-controls", "--discovery"): _VISIBILITY_FIT,
     ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
+    **cli_visibility_faults.GOOD_CONTENT,
     ("visibility import-queries", "--reuse-manifest"): _artifact("visibility_split_manifest.v1.json"),
     ("visibility qualify", "--oracle"): _visibility_run("skill"),
     ("visibility qualify", "--negative"): _visibility_run("noskill"),
@@ -705,7 +707,9 @@ def cases(param: Param) -> list[Case]:
             add("absolute", param.confined)
         if param.structured:
             for fault, (_, refuse) in _CONTENT.items():
-                add(fault, refuse)
+                # Empty decision JSONL is a valid review with every question missing.
+                if (param.command, param.name, fault) != ("visibility score", "--decisions", "empty"):
+                    add(fault, refuse)
     else:
         add("directory" if kind == "file" else "not-a-directory")
         add("unwritable-parent")
@@ -912,6 +916,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         "visibility run": "[]",
         "visibility generate": '[{"request_id":"cluster","applicability":"unknown",'
                                '"reason":"Unconfirmed","evidence_refs":[]}]',
+
+        "visibility review-questions": cli_visibility_faults.REPLY,
         "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
                              '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
         "eval score checklist": "YES",

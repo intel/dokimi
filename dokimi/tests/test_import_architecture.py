@@ -59,6 +59,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",
         "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat", "dokimi.scorecard", "dokimi.visibility", "dokimi.visibility_queries", "dokimi.visibility_review",
         "dokimi.skill_coverage", "dokimi.visibility_split", "dokimi.visibility_workflow",
+        "dokimi.visibility_score", "dokimi.visibility_question_review",
         "dokimi.subjects", "dokimi.task_formats", "dokimi.tool_preference", "dokimi.tool_study",
     )),
     # The LLM evaluation engine: answering, judging, panels, arms, questions, personas.

@@ -25,7 +25,7 @@ class _OwnerRefused(PermissionError):
 
 
 def write_text_atomic(path: Path | str, text: str, *, encoding: str = "utf-8", new_mode: int = 0o666,
-                      errors: str = "strict") -> None:
+                      errors: str = "strict", preserve_existing: bool = True) -> None:
     """Write ``text`` to ``path`` through a random-named ``.tmp`` sibling, then ``os.replace``.
 
     ``errors`` is the encoding error handler of ``open``: ``"strict"`` (the default) raises ``UnicodeEncodeError``
@@ -36,9 +36,11 @@ def write_text_atomic(path: Path | str, text: str, *, encoding: str = "utf-8", n
     at its name is never followed. A file that existed keeps its mode and, where the user may give it, its group (root also keeps the owner, and raises ``PermissionError`` with the old file kept when it may not chown the owner or the group, or set the mode afterwards). Concurrent writers to one
     path each publish a whole file; the last one wins. A failed write removes its tmp file and
     leaves the file at ``path`` as it was. Missing parent directories are created.
-    A file that did not exist, or a symlink at ``path`` (replaced, its target untouched), is created with ``new_mode`` cut by the umask (``0o666`` by default; ``0o600`` for a private one).
+    A file that did not exist, or a symlink at ``path`` (replaced, its target untouched), is created with ``new_mode`` cut by the umask (``0o666`` by default).
+    Use ``new_mode=0o600, preserve_existing=False`` for private output even when replacing an existing file.
     """
-    _publish(Path(path), lambda fd: os.fdopen(fd, "w", encoding=encoding, errors=errors), text, new_mode=new_mode)
+    _publish(Path(path), lambda fd: os.fdopen(fd, "w", encoding=encoding, errors=errors), text,
+             new_mode=new_mode, preserve_existing=preserve_existing)
 
 
 def write_bytes_atomic(path: Path | str, data: bytes) -> None:
@@ -198,10 +200,10 @@ def write_json_atomic(path: Path | str, obj: Any) -> None:
 
 
 def _publish(path: Path, open_tmp: Callable[[int], IO], data: str | bytes | Iterable[bytes], *, keep_group: bool = False,
-             copy_in_place: bool = False, new_mode: int = 0o666) -> None:
+             copy_in_place: bool = False, new_mode: int = 0o666, preserve_existing: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = tmp_sibling(path)
-    old = _existing_stat(path)
+    old = _existing_stat(path) if preserve_existing else None
     mode = new_mode if old is None else stat.S_IMODE(old.st_mode)
     try:
         # O_BINARY: without it Windows writes each \n as \r\n a second time, as tempfile avoids.

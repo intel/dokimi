@@ -3,6 +3,8 @@
 
 """Provider names, aliases and credential environment variables."""
 
+import os
+
 from dokimi import llm_cli
 
 
@@ -49,3 +51,23 @@ def canonical_provider(provider: str) -> str:
 def credential_env_var(provider: str) -> str | None:
     """The environment variable holding *provider*'s key; ``None`` off the table (litellm reads it)."""
     return PROVIDERS.get(canonical_provider(provider))
+
+
+def resolve_api_key(provider: str, api_key: str | None = None) -> str | None:
+    """*api_key*, else the provider's environment variable; a ``file:<path>`` value is read.
+
+    Returns ``None`` when there is no key; a CLI provider takes its login, never a key.
+
+    Raises:
+        ValueError: a ``file:`` key is unreadable.
+    """
+    var = credential_env_var(provider)  # None for a CLI backend too
+    key = "" if llm_cli.backend(provider) else (api_key or (os.environ.get(var, "") if var else ""))
+    if key.startswith("file:"):
+        path = os.path.expanduser(key[len("file:"):])
+        try:
+            with open(path, encoding="utf-8") as fh:
+                key = fh.read().strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Cannot read API key from file '{path}': {exc}") from exc
+    return key or None

@@ -1,0 +1,20 @@
+{
+  "schema_version": "visibility_score.v1",
+  "policy": "external-confirmed/v1",
+  "status": "complete",
+  "supported": 3,
+  "covered": 1,
+  "covered_weight": 2,
+  "total_weight": 4,
+  "coverage": 0.3333333333333333,
+  "weighted_coverage": 0.5,
+  "reviewed": 1,
+  "missing": 0,
+  "errors": 0,
+  "disputed": 0,
+  "unsupported_matches": 0,
+  "unmapped": 0,
+  "model_calls": 0,
+  "coverage_lower_bound": null,
+  "weighted_coverage_lower_bound": null
+}
