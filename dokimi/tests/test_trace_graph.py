@@ -288,8 +288,9 @@ def test_policy_step_is_required_even_when_the_reward_does_not_show_it():
     assert not res["accept"]
 
 
-@pytest.mark.parametrize("optional_args", [[], ["--optional", "read"]])
-def test_trace_graph_cli_require_overrides_optional(tmp_path, capsys, optional_args):
+@pytest.mark.parametrize("optional_args", [[], ["--optional", "read"], ["--optional", "inspect, read"]])
+@pytest.mark.parametrize("require", ["read,test", "test, read"])
+def test_trace_graph_cli_require_overrides_optional(tmp_path, capsys, optional_args, require):
     from dokimi.cli import parse_args
 
     paths = {
@@ -313,7 +314,7 @@ def test_trace_graph_cli_require_overrides_optional(tmp_path, capsys, optional_a
     manifest.write_text(json.dumps(rows), encoding="utf-8")
     args = parse_args([
         "trace", "graph", "gate", str(manifest), "--baseline", "v0",
-        "--require", "read,test", "--boot", "100", *optional_args,
+        "--require", require, "--boot", "100", *optional_args,
     ])
     with pytest.raises(SystemExit) as exc:
         args.func(args)

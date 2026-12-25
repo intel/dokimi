@@ -43,7 +43,7 @@ def register(trace_sub, positive_int) -> None:
     gate_p.add_argument("manifest", help="JSON list of runs: task, arm, reward, events")
     gate_p.add_argument("--baseline", required=True, help="The arm the requirements and the comparison use")
     gate_p.add_argument("--candidate", action="append", default=None,
-                        help="An arm to compare with the baseline (repeatable; default: every other arm)")
+                        help="An arm to compare with the baseline (repeatable, defaults to every other arm except the control)")
     gate_p.add_argument("--margin", type=float, default=0.10, help="Largest reward drop allowed (CI lower bound)")
     gate_p.add_argument("--must-margin", type=float, default=0.05,
                         help="Largest drop allowed in the share of runs keeping required steps or order")
@@ -144,19 +144,23 @@ def _gate_candidates(args: argparse.Namespace, runs: list[dict[str, Any]]) -> li
     from dokimi.gate.trace_gate import CONTROL_ARM
 
     if args.baseline == CONTROL_ARM:
-        _fail(f"{CONTROL_ARM!r} is the control arm: it supplies evidence, it is not a baseline to compare with")
+        _fail(f"{CONTROL_ARM!r} is the control arm and cannot be the baseline")
     if args.baseline not in {r["arm"] for r in runs}:
         _fail(f"no run of baseline arm {args.baseline!r}")
     if args.baseline in (args.candidate or []):
         _fail(f"candidate {args.baseline!r} is the baseline: nothing to compare")
     if CONTROL_ARM in (args.candidate or []):
-        _fail(f"{CONTROL_ARM!r} is the control arm, not a candidate: it only supplies evidence for the requirements")
-    # the control arm is evidence for the requirements, not a candidate to accept or reject by default
+        _fail(f"{CONTROL_ARM!r} is the control arm and cannot be a candidate")
+    # the control arm is excluded from candidate comparisons
     arms = sorted({r["arm"] for r in runs} - {args.baseline, CONTROL_ARM})
     candidates = args.candidate or arms
     if not candidates:
         _fail(f"{args.manifest}: no candidate arm to compare with {args.baseline!r} (pass --candidate or add a run)")
     return candidates
+
+
+def _labels(value: str) -> frozenset[str]:
+    return frozenset(label for entry in value.split(",") if (label := entry.strip()))
 
 
 def cmd_trace_graph_gate(args: argparse.Namespace) -> None:
@@ -167,8 +171,8 @@ def cmd_trace_graph_gate(args: argparse.Namespace) -> None:
         _fail(f"{args.manifest}: not a file")
     runs = load_manifest(manifest)
     candidates = _gate_candidates(args, runs)
-    always = frozenset(x for x in args.require.split(",") if x)
-    optional = frozenset(x for x in args.optional.split(",") if x) if args.optional is not None else DEFAULT_OPTIONAL
+    always = _labels(args.require)
+    optional = _labels(args.optional) if args.optional is not None else DEFAULT_OPTIONAL
     results = []
     for cand in candidates:
         try:
