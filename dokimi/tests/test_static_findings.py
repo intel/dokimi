@@ -21,6 +21,7 @@ from dokimi.files import InputError
 from dokimi.repos import security as sec
 from dokimi.repos import skillspector as ss
 from dokimi.repos import static_findings as sf
+from dokimi.repos.events import convert
 from tests.cli_inprocess import run_main
 from tests.security_batches import ARM, BASE, PRIV, QUIET, SKILL, SKILL_LOADED
 from tests.security_batches import batch as _batch
@@ -216,6 +217,7 @@ def test_a_command_that_names_the_whole_path_of_the_file_is_exposure(tmp_path, t
     ("SKILL.md", "cat .claude/skills/xpu/SKILL.m? && ls"),
     ("SKILL.md", "cat .claude/skills/xpu/[S]KILL.md"),
     ("SKILL.md", "cat .claude/skills/*/SKILL.md"),
+    ("SKILL.md", "cat .claude/skills/xpu/[[:upper:]]KILL.md"),
     ("references/image.md", "cat .claude/skills/xpu/references/*"),
     ("references/image.md", "cat .claude/skills/xpu/*/image.md | head"),
     ("SKILL.md", "cd /eval/run/workspace; cat .claude/skills/xpu/*; docker run --rm --device /dev/dri img"),
@@ -238,6 +240,7 @@ def test_a_command_with_a_glob_that_matches_the_file_is_exposure(tmp_path, file,
     ("SKILL.md", "cat /w/.claude/skills/xpu/*", 0),
     ("SKILL.md", "cd .claude/skills/xpu && cat *", 0),
     ("SKILL.md", "cat .claude/skills/xpu/.*", 0),
+    ("SKILL.md", 'cat .claude/skills/xpu/[A"-"Z]KILL.md', 0),  # a quoted - is a member of the class, no range A-Z
     ("SKILL.md", "cat */skills/xpu/*", 0),
     ("SKILL.md", "cat .claude/skills/xpu/*", 1),
     ("SKILL.md", "echo 'example .claude/skills/xpu/* suffix'", 0),
@@ -257,6 +260,43 @@ def test_a_glob_that_does_not_match_or_did_not_run_is_no_exposure(tmp_path, file
     event = {"kind": "command", "text": text, "rc": rc}
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[event]), _static(_at("--privileged", file=file))))["arms"]
     assert entry["exposed"] == 0 and entry["state"] == "not exercised"
+
+
+def _bash_events(command: str, is_error: bool = False) -> list[dict]:
+    """The events ``convert`` makes of one Claude Code Bash call of ``command`` in the workspace ``/w``."""
+    use = {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": command}}
+    result = {"type": "tool_result", "tool_use_id": "a", "is_error": is_error, "content": "text"}
+    trace = [{"type": "assistant", "message": {"content": [use]}}, {"type": "user", "message": {"content": [result]}}]
+    return convert("claude-stream-json", "\n".join(json.dumps(line) for line in trace), "/w").events
+
+
+@pytest.mark.parametrize(("file", "text"), [
+    ("SKILL.md", "cat .claude/skills/xpu/SKILL.md | head -80"),  # a read event of the piped read
+    ("SKILL.md", "cd .claude/skills/xpu && cat *"),  # the glob operand the walker resolved past the cd (globbed)
+    ("references/image.md", "cd .claude/skills/xpu/references && cat * | head"),
+])
+def test_a_piped_read_or_a_glob_past_a_cd_is_exposure_on_the_events_a_trace_gives(tmp_path, file, text):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=_bash_events(text)), _static(_at("--privileged", file=file))))["arms"]
+    assert entry["exposed"] == 10
+
+
+def test_a_glob_past_a_cd_whose_command_failed_is_exposure(tmp_path):
+    # cat exits 1 on a subfolder after it showed the files
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=_bash_events("cd .claude/skills/xpu && cat *", True)),
+                               _static(_at("--privileged"))))["arms"]
+    assert entry["exposed"] == 10
+
+
+def test_a_globbed_pipe_into_head_is_exposure_on_a_claude_code_error(tmp_path):
+    events = _bash_events("cat .claude/skills/xpu/* | head -n 1", True)
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=events), _static(_at("--privileged"))))["arms"]
+    assert entry["exposed"] == 10
+
+
+def test_a_command_that_exited_141_with_a_globbed_the_trace_kept_is_exposure(tmp_path):
+    event = {"kind": "command", "text": "cat .claude/skills/xpu/* | head -n 1", "rc": 141, "globbed": [".claude/skills/xpu/*"]}
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[event]), _static(_at("--privileged"))))["arms"]
+    assert entry["exposed"] == 10
 
 
 def test_a_plugin_qualified_skill_call_exposes_the_skill(tmp_path):
