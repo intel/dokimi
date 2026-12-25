@@ -165,6 +165,10 @@ BINARY_RUN = artifacts.stamp("arms", {  # the binary context/baseline answers `e
 ATOMS_RUN = json.loads((FIXTURES / "novelty_atoms.v1.json").read_text(encoding="utf-8"))
 NOVELTY_RUN = json.loads((FIXTURES / "novelty.v1.json").read_text(encoding="utf-8"))
 NOVELTY_RUN["paired"]["lenient"].update(added=0.75, degraded=0.25)  # a finding for `report opportunities` to rank
+CATALOG_RUN = json.loads((FIXTURES / "catalog_eval.v1.json").read_text(encoding="utf-8"))
+CATALOG_RUN["skills"][0]["checks"] = {"status": "fail", "findings": [  # the fixture passes, so it ranks nothing
+    {"level": "error", "code": "missing-description", "message": "no description", "path": "skills/alpha"}]}
+VALIDITY_RUN = json.loads((FIXTURES / "judge_validity.v1.json").read_text(encoding="utf-8"))
 # (command, parameter, kind, the stamped file the parameter reads, what the command prints once it has worked on it)
 STAMPED = [
     ("content novelty view", "--atoms", "novelty_atoms", ATOMS_RUN, "Saved annotated view"),
@@ -177,9 +181,18 @@ STAMPED = [
     ("report model-compare", "--regular-runs", "arms", ARMS_RUN, "Report written"),
     ("report model-compare", "--golden-runs", "arms", ARMS_RUN, "Report written"),
     ("report opportunities", "inputs", "novelty", NOVELTY_RUN, "1 degraded paired probes"),
+    ("report opportunities", "inputs", "catalog_eval", CATALOG_RUN, "1 missing-description findings in skills/alpha"),
+    ("report opportunities", "inputs", "judge_validity", VALIDITY_RUN, "is inconclusive on its validity gate"),
 ]
 UNFLAGGED = {"arms", "inputs"}  # operands: the refusal leads with the file
-STAMPED_IDS = [f"{c} {o}" for c, o, *_ in STAMPED]
+NAMES_KIND = {"catalog_eval", "judge_validity"}  # `report opportunities` takes several kinds at one parameter
+
+
+def row_id(command: str, option: str, kind: str) -> str:
+    return f"{command} {option}" + (f" {kind}" if kind in NAMES_KIND else "")
+
+
+STAMPED_IDS = [row_id(c, o, k) for c, o, k, *_ in STAMPED]
 
 
 def required_of(kind: str, doc: dict[str, Any]) -> list[str]:
@@ -203,7 +216,7 @@ STAMPED_CASES = [(c, o, k, d, key) for c, o, k, d, _ in STAMPED for key in requi
 
 
 @pytest.mark.parametrize(("command", "option", "kind", "doc", "key"), STAMPED_CASES,
-                         ids=[f"{c} {o} drop {key}" for c, o, _, _, key in STAMPED_CASES])
+                         ids=[f"{row_id(c, o, k)} drop {key}" for c, o, k, _, key in STAMPED_CASES])
 def test_a_stamped_file_without_a_required_key_is_refused_at_the_remaining_readers(command, option, kind, doc, key):
     """#2220: exit 2 naming the parameter, the file and the key, before any call, as the seven readers of #2055 refuse it."""
     result = run_with(command, option, without(doc, key))
@@ -211,6 +224,27 @@ def test_a_stamped_file_without_a_required_key_is_refused_at_the_remaining_reade
     flag = "" if option in UNFLAGGED else option + " "
     assert f"{flag}{result.path} is not a valid {kind} artifact" in result.err
     assert f"'{key}' is a required property" in result.err
+
+
+def unknown_key(doc: dict[str, Any]) -> dict[str, Any]:
+    return {**doc, "extra": 1}
+
+
+def finding_without_code(doc: dict[str, Any]) -> dict[str, Any]:
+    skill = doc["skills"][0]
+    findings = [without(skill["checks"]["findings"][0], "code")]
+    return {**doc, "skills": [{**skill, "checks": {**skill["checks"], "findings": findings}}]}
+
+
+@pytest.mark.parametrize(("change", "said"), [(unknown_key, "'extra' was unexpected"),
+                                              (finding_without_code, "'code' is a required property")],
+                         ids=["unknown key", "nested record without a key"])
+def test_a_stamped_catalog_file_is_held_to_the_whole_schema(change, said):
+    """#2287: `catalog_eval.v1` closes its objects and requires keys of its records, so these are refused too."""
+    result = run_with("report opportunities", "inputs", change(CATALOG_RUN))
+    assert_refused_clean(result)
+    assert f"{result.path} is not a valid catalog_eval artifact" in result.err
+    assert said in result.err
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
