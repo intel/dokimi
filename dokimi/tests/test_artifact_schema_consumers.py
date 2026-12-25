@@ -373,6 +373,74 @@ def test_load_points_and_asks_keys_a_string_and_a_whole_number_as_they_are_given
     assert {type(key) for key in points} == {str, int, float}
 
 
+# ---- Two question records with one id (#2286) --------------------------------------------------------------------
+
+# ids of the records in file order, then the id the message names and the indexes that have it
+SHARED_IDS = [
+    ("one string twice", ["q1", "q1"], "q1", "0, 1"),
+    ("integer and string", [1, "1"], "1", "0, 1"),
+    ("integer and whole float", [1, 1.0], "1", "0, 1"),
+    ("string and whole float", ["1", 1.0], "1", "0, 1"),
+    ("three records", ["a", "a", "a"], "a", "0, 1, 2"),
+    ("among records with no id", [None, "a", "", "a"], "a", "1, 3"),
+    ("the last two of a long file", [*range(200), "z", "z"], "z", "200, 201"),
+]
+
+
+def records_with_ids(command: str, ids: list[Any]) -> list[dict[str, Any]]:
+    """The first record of the good questions file of ``command``, once for each of ``ids``."""
+    record = good_doc(command, "--questions")["questions"][0]
+    return [{**record, "id": qid} for qid in ids]
+
+
+@pytest.mark.parametrize(("command", "option"), ID_COMMANDS)
+@pytest.mark.parametrize(("ids", "shared", "at"), [c[1:] for c in SHARED_IDS], ids=[c[0] for c in SHARED_IDS])
+def test_two_question_records_with_one_id_are_refused_before_any_call(command, option, ids, shared, at):
+    """#2286: exit 2 naming the file, the id and the indexes, where the later record's points replaced the earlier's."""
+    doc = good_doc(command, option)
+    result = run_with(command, option, {**doc, "questions": records_with_ids(command, ids)})
+    assert_refused_clean(result)
+    assert (f"Error: --questions {result.path}: duplicate question ids '{shared}': "
+            f"'{shared}' is the id of questions {at}\n") in result.err
+
+
+@pytest.mark.parametrize(("command", "option"), ID_COMMANDS)
+def test_a_record_that_repeats_an_id_through_question_id_is_refused(command, option):
+    """#2286: `question_id` is read as `id`, so it can repeat one."""
+    first, second = records_with_ids(command, ["a", "a"])
+    second["question_id"] = second.pop("id")
+    result = run_with(command, option, {**good_doc(command, option), "questions": [first, second]})
+    assert_refused_clean(result)
+    assert "'a' is the id of questions 0, 1\n" in result.err
+
+
+@pytest.mark.parametrize(("command", "option"), ID_COMMANDS)
+def test_the_same_records_with_distinct_ids_are_read(command, option):
+    """#2286: the control of the two tests above: a repeated record is no fault, a repeated id is."""
+    doc = good_doc(command, option)
+    ids = [doc["questions"][0]["id"], "1", 2, 3.0]
+    result = run_with(command, option, {**doc, "questions": records_with_ids(command, ids)})
+    assert result.code == 0, result.err[-300:]
+    assert (result.calls > 0) == (command == "eval score checklist")  # agreement without --judge calls none
+
+
+def test_records_with_no_id_are_numbered_by_position_and_share_none(tmp_path):
+    """#2286: two `null` ids are two records, also next to a record whose own id is `q0000`."""
+    points, _asks = load_points_and_asks(questions_file(tmp_path, ["q0000", None, None]))
+    assert list(points) == ["q0000", "q0001", "q0002"]
+    points, _asks = load_points_and_asks(questions_file(tmp_path, [None, None, "q0000"]))
+    assert list(points) == ["_q0000", "q0001", "q0000"]
+
+
+def test_a_file_with_several_shared_ids_names_them_and_the_records_of_the_first(tmp_path):
+    """#2286: `listed_ids` shows the first five, so a long file does not fill the message."""
+    path = questions_file(tmp_path, [qid for qid in "gfedcba" for _ in range(2)])
+    with pytest.raises(InputError) as caught:
+        load_points_and_asks(path)
+    assert str(caught.value) == (f"--questions {path}: duplicate question ids 'a', 'b', 'c', 'd', 'e' and 2 more: "
+                                 "'a' is the id of questions 12, 13")
+
+
 # ---- The helper --------------------------------------------------------------------------------------------------
 
 

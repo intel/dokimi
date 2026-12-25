@@ -1,0 +1,2 @@
+### Fixed
+- **`eval score checklist --questions` and `eval judge agreement --grounded --questions` refuse two question records with one id** — exit 2 before any model call, naming the file, the id and the indexes of the records, where the later record's `expected_topics` replaced the earlier one's without a word and the run exited 0. Ids are compared as strings, and a whole-number float as its integer, so `1`, `"1"` and `1.0` are one id; a file that passed before with such a pair now exits 2 ([#2286](https://github.com/intel/dokimi/issues/2286)).
