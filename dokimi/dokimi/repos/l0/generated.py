@@ -274,6 +274,13 @@ def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
     return [_output(file, base + suffix, line, "extension_module", name or "") for base, line in sources if base.endswith(".pyx") and base != ".pyx"]
 
 
+def meson_extension_names(text: str) -> list[str | None]:
+    """The module name of each ``extension_module('<name>', ...)`` call of a Meson file, ``None`` for one that is not one literal string (#2132)."""
+    toks = _tokens(_MESON_TOKEN, text, set())
+    return [_str(toks[i + 2]) if toks[i + 3][0] in (",", ")") else None
+            for i in range(len(toks) - 3) if toks[i][0] == "extension_module" and toks[i + 1][0] == "("]
+
+
 def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
     """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out.
 

@@ -1,0 +1,114 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The extension modules the build files of a tree declare (#2132), contract §8, the dotted-name paragraph."""
+
+from __future__ import annotations
+
+import pytest
+
+from dokimi.repos.l0.core import Scan
+from dokimi.repos.l0.extension_rules import ExtensionRules, extension_rules
+from dokimi.repos.source import WorkTree
+
+
+def _rules(tmp_path, files: dict[str, str]) -> ExtensionRules:
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return extension_rules(Scan(WorkTree(tmp_path), frozenset()))
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("setup.py", 'setup(ext_modules=cythonize([Extension("pkg._ext", ["a.c"])]))\n'),
+    ("tools/build.py", 'setuptools.Extension(name="pkg._ext", sources=[])\n'),
+    ("setup.py", 'Pybind11Extension("pkg._ext", ["a.cpp"])\n'),
+    ("setup.py", '\ufeffExtension("pkg._ext", ["a.c"])\n'),
+    ("build_ffi.py", 'ffibuilder.set_source("pkg._ext", "int x;")\n'),
+    ("pyproject.toml", '[[tool.setuptools.ext-modules]]\nname = "pkg._ext"\nsources = ["a.c"]\n'),
+    ("pyproject.toml", '[tool.maturin]\nmodule-name = "pkg._ext"\n'),
+    ("setup.cfg", "[metadata]\nname = pkg\n[extension=pkg._ext]\nsources = a.c\n"),
+], ids=["extension", "keyword-in-helper", "subclass", "byte-order-mark", "cffi", "setuptools-table", "maturin", "setup-cfg"])
+def test_a_rule_that_names_the_whole_module_declares_its_dotted_name(tmp_path, path, text):
+    assert _rules(tmp_path, {path: text}) == ExtensionRules(dotted={"pkg._ext"})
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("pkg/setup.py", 'config.add_extension("_ext", sources=["a.c"])\n'),
+    ("pkg/meson.build", "py.extension_module('_ext', 'a.c', subdir: 'pkg')\n"),
+    ("meson.build", "extension_module('_ext')\n"),
+    ("CMakeLists.txt", "pybind11_add_module(_ext a.cpp)\n"),
+    ("cmake/ext.cmake", "Python_add_library(_ext MODULE a.c)\n"),
+    ("CMakeLists.txt", "add_cython_target(_ext CXX)\n"),
+    ("CMakeLists.txt", "add_library(_ext MODULE a.c)\n"),
+    ("CMakeLists.txt", 'set_target_properties(core PROPERTIES PREFIX "" OUTPUT_NAME "_ext")\n'),
+    ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME _ext)\n"),
+], ids=["numpy-distutils", "meson-method", "meson-one-argument", "pybind11", "find-python", "cython-target", "module-library", "output-name", "output-name-property"])
+def test_a_rule_that_names_the_last_part_declares_a_bare_name(tmp_path, path, text):
+    assert _rules(tmp_path, {path: text}) == ExtensionRules(bare={"_ext"})
+
+
+def test_ext_package_makes_a_setup_name_a_last_part_too(tmp_path):
+    rules = _rules(tmp_path, {"setup.py": 'setup(ext_package="pkg", ext_modules=[Extension("sub._ext", [])])\n'})
+    assert rules == ExtensionRules(dotted={"sub._ext"}, bare={"_ext"})
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("setup.py", 'Extension(f"{PKG}._ext", [])\n'),
+    ("setup.py", "[Extension(name, []) for name in NAMES]\n"),
+    ("setup.py", "Extension(*args)\n"),
+    ("setup.py", "Extension(**options)\n"),
+    ("setup.py", "Extension(1, [])\n"),
+    ("setup.py", 'print "python 2"\nExtension("pkg._ext", [])\n'),
+    ("tools/build.py", "from setuptools import Extension\nExtension(name, [])\n"),
+    ("meson.build", "py.extension_module(name, 'a.c')\n"),
+    ("meson.build", "py.extension_module('_ext' + suffix, 'a.c')\n"),
+    ("CMakeLists.txt", "pybind11_add_module(${target} a.cpp)\n"),
+    ("CMakeLists.txt", "pybind11_add_module(@target@ a.cpp)\n"),
+], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "meson-variable", "meson-sum", "cmake-variable", "cmake-template"])
+def test_a_rule_whose_name_is_no_literal_leaves_its_build_file_unread(tmp_path, path, text):
+    assert _rules(tmp_path, {path: text}) == ExtensionRules(unread=[path])
+
+
+@pytest.mark.parametrize(("files", "unread"), [
+    ({"tools/build.py": "from setuptools import Extension\n\n\ndef ext(name):\n    return Extension(name, [])\n", "setup.py": 'ext("pkg._ext")\n'}, ["tools/build.py", "setup.py"]),
+    ({"cmake/ext.cmake": "function(add_ext name)\n  pybind11_add_module(${name})\nendfunction()\n", "pkg/CMakeLists.txt": "add_ext(_ext)\n"}, ["cmake/ext.cmake", "pkg/CMakeLists.txt"]),
+], ids=["python", "cmake"])
+def test_the_files_that_may_name_a_computed_extension_are_those_of_its_build_system(tmp_path, files, unread):
+    assert _rules(tmp_path, {**files, "meson.build": "project('x')\n"}) == ExtensionRules(unread=unread)
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("templates.py", "env.add(FooExtension(env))\n"),
+    ("setup.py", "class CMakeExtension(Extension):\n    pass\n"),
+    ("setup.py", '# Extension("pkg._ext", [])\n'),
+    ("notes.txt", 'Extension("pkg._ext", [])\n'),
+    ("notes.txt", "py.extension_module('_ext', 'a.c')\npybind11_add_module(_ext a.cpp)\n"),
+    ("meson.build", "x = extension_module\ny = '_ext'\n"),
+    ("meson.build", "# extension_module('_ext', 'a.c')\n"),
+    ("CMakeLists.txt", "add_library(_ext SHARED a.c)\nadd_executable(_ext a.c)\npybind11_add_module()\n"),
+    ("CMakeLists.txt", "message(OUTPUT_NAME _ext)\n"),
+    ("pyproject.toml", "[tool.maturin\n"),
+    ("pyproject.toml", "tool = 1\n"),
+    ("pyproject.toml", '[tool]\nmaturin = "x"\n[tool.setuptools]\next-modules = 1\n'),
+    ("pyproject.toml", '[tool.maturin]\nmodule-name = 1\n[tool.setuptools]\next-modules = [1, {name = 2}, {sources = []}]\n'),
+    ("pyproject.toml", "x = " + "[" * 5000 + "\n"),
+    ("pyproject.toml", "x = " + "1" * 5000 + "\n"),
+], ids=["other-class", "class-definition", "python-comment", "doc", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
+        "not-toml", "tool-no-table", "tables-of-another-shape", "values-of-another-shape", "deep", "digits"])
+def test_a_file_that_declares_no_extension_gives_no_rule(tmp_path, path, text):
+    assert _rules(tmp_path, {path: text}) == ExtensionRules()
+
+
+@pytest.mark.parametrize(("dotted", "bare", "declared"), [
+    ({"pkg.sub._ext"}, set(), True), ({"sub._ext"}, set(), True), ({"src.pkg.sub._ext"}, set(), True),
+    ({"_ext"}, set(), False), ({"other.sub._ext"}, set(), False), ({"ub._ext"}, set(), False), (set(), {"_ext"}, True), (set(), {"sub"}, False),
+], ids=["package", "as-claimed", "whole-path", "top-level", "other-package", "part-of-a-word", "bare", "another-bare"])
+def test_a_declared_name_lies_between_the_claimed_name_and_the_path_from_the_root(dotted, bare, declared):
+    assert ExtensionRules(dotted=dotted, bare=bare).declare("src.pkg.sub._ext", "sub._ext") is declared
+
+
+def test_the_build_files_are_read_once_per_scan(tmp_path):
+    (tmp_path / "setup.py").write_text('Extension("pkg._ext", [])\n', encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert extension_rules(scan) is extension_rules(scan)
