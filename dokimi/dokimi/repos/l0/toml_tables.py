@@ -11,6 +11,7 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ..source_errors import SourceError
 from .dependencies import PYPROJECT
 from .dependency_cues import doubted, names_toml_by_backslash
 
@@ -46,7 +47,10 @@ def _text(scan: Scan, path: str) -> tuple[str, str | None]:
 
 
 def _parse(scan: Scan, path: str) -> Toml:
-    text, unread = _text(scan, path)
+    try:
+        text, unread = _text(scan, path)
+    except SourceError as exc:  # below a link to a directory: a link that is dangling, loops or leaves the tree
+        unread = str(exc)
     if unread:
         return Toml(problem=f"{path} was not read ({unread})")
     try:

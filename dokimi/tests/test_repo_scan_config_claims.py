@@ -243,3 +243,21 @@ def test_a_toml_file_named_with_backslashes_is_not_taken_for_the_nearest_one(tmp
                                   "`[tool.toy-ci]` of `pyproject.toml`, copied to `sub\\pyproject.toml`"])
 def test_a_backslash_that_names_no_other_toml_file_leaves_the_table_claim(tmp_path, capsys, line):
     assert [r[:2] for r in on_line(capsys, tmp_path, line)] == [("[tool.toy-ci]", "ok")]
+
+
+@pytest.mark.parametrize("target, reason", [
+    ("missing.toml", "links to nothing: real/missing.toml"), ("c.toml", "too many levels of symbolic links"),
+    ("../../out.toml", "path escapes the repository"),
+])
+def test_a_link_below_a_link_to_a_directory_that_cannot_be_followed_is_unresolved(tmp_path, capsys, target, reason):
+    # contract: "A file that is not TOML, is nested too deep or holds an integer of over 4300 digits, or that was not read"
+    root = write_tree(tmp_path / "r", {"AGENTS.md": "- `[x]` of `link/c.toml`\n- `[project]` of `pyproject.toml`\n",
+                                       "pyproject.toml": PYPROJECT, "real/keep": ""})
+    try:
+        (root / "real" / "c.toml").symlink_to(target)
+        (root / "link").symlink_to("real", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not permitted")
+    got = {claim: (status, why) for claim, status, why in rows(scan(capsys, root, None)[1]["data"])}
+    assert got["[project]"][0] == "ok"
+    assert got["[x]"][0] == "unresolved" and got["[x]"][1].startswith("link/c.toml was not read (") and reason in got["[x]"][1]
