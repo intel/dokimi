@@ -147,8 +147,8 @@ def _python_phase(args: list[str]) -> str:
 def _runtime_phase(program: str, args: list[str]) -> str:
     """Read interpreter options up to the application entry point."""
     value_options = _RUNTIME_VALUE_OPTIONS[program]
-    words = iter(args)
-    for word in words:
+    words = iter(enumerate(args))
+    for index, word in words:
         if not word.startswith("-") or word in {"-", "--"}:
             break
         if program == "node" and word.startswith("--"):
@@ -157,7 +157,9 @@ def _runtime_phase(program: str, args: list[str]) -> str:
             return "inspect"
         if program == "java" and word.partition("=")[0] in _JAVA_APPLICATION:
             break
-        if word in value_options or _cluster_takes_value(program, word):
+        if word in value_options or _cluster_takes_value(program, word) or _node_print_operand(
+            program, word, args[index + 1:index + 2]
+        ):
             next(words, None)
     return "run"
 
@@ -165,6 +167,10 @@ def _runtime_phase(program: str, args: list[str]) -> str:
 def _cluster_takes_value(program: str, word: str) -> bool:
     cluster = _RUNTIME_SHORT_CLUSTERS.get(program)
     return cluster is not None and cluster.fullmatch(word) is not None
+
+
+def _node_print_operand(program: str, word: str, following: list[str]) -> bool:
+    return program == "node" and word in {"-p", "--print"} and bool(following and following[0] and not following[0].startswith("-"))
 
 
 def _executable_phase(program: str, args: list[str], command: str, writes: bool) -> str | None:
