@@ -51,13 +51,17 @@ def _fake(lost: Lost, how: str) -> Callable[[llm.Request], llm.Reply]:
     return reply
 
 
-def _answers(tmp: Path, questions: int, unanswered: tuple[int, ...] = ()) -> Path:
-    """``questions`` rows with the context answer only; a row of ``unanswered`` has an empty one."""
+def _answers(tmp: Path, questions: int, unanswered: tuple[int, ...] = (), both: bool = False) -> Path:
+    """``questions`` rows with the context answer, and with ``both`` a baseline ``answer-<i>b`` too.
+
+    The context answer of a row of ``unanswered`` is empty."""
     path = tmp / "answers.json"
-    path.write_text(json.dumps([
-        {"question_id": f"Q{i}", "question_text": f"How do I split loop {i}?",
-         "with_docs": {"answer": "" if i in unanswered else f"answer-{i}"}} for i in range(questions)]),
-        encoding="utf-8")
+    rows = [{"question_id": f"Q{i}", "question_text": f"How do I split loop {i}?",
+             "with_docs": {"answer": "" if i in unanswered else f"answer-{i}"}} for i in range(questions)]
+    if both:
+        for i, row in enumerate(rows):
+            row["without_docs"] = {"answer": f"answer-{i}b"}
+    path.write_text(json.dumps(rows), encoding="utf-8")
     return path
 
 
@@ -74,13 +78,14 @@ def _stable(path: Path) -> dict[str, Any]:
 
 
 def _run(tmp: Path, monkeypatch, capsys, lost: Lost, *flags: str, questions: int = 1,
-         unanswered: tuple[int, ...] = (), how: str = "raise") -> tuple[int, list[str], dict[str, Any], Path]:
+         unanswered: tuple[int, ...] = (), how: str = "raise",
+         both: bool = False) -> tuple[int, list[str], dict[str, Any], Path]:
     """Run the command: its exit code, the lines it adds to stderr, the report and its path.
 
     It runs a second time with the exit check switched off, and the two reports must hold the same."""
     monkeypatch.delenv(caching.RESPONSE_CACHE_ENV, raising=False)
     monkeypatch.setattr(llm, "time", SimpleNamespace(time=time.time, sleep=lambda _seconds: None))
-    answers = _answers(tmp, questions, unanswered)
+    answers = _answers(tmp, questions, unanswered, both)
 
     def once(out: Path) -> tuple[int, str, str]:
         monkeypatch.setattr("sys.argv", ["dokimi", "eval", "score", "panel", "--product", "oneTBB", "--answers",
@@ -148,6 +153,22 @@ def test_one_answer_below_its_quorum_exits_1_counting_that_question_only(how, tm
 
     assert code == 1
     assert said == [_unjudged("1 of 3", out)]
+
+
+def test_a_question_counts_once_and_lost_votes_count_over_both_conditions(tmp_path, monkeypatch, capsys):
+    def below(_model: str, role: str, answer: str) -> bool:  # Q0 loses its quorum in both conditions, Q1 in one
+        return answer in ("answer-0", "answer-0b", "answer-1") and role != "doc_reviewer"
+
+    def kept(_model: str, role: str, answer: str) -> bool:
+        return answer in ("answer-0", "answer-0b", "answer-1b") and role == "doc_reviewer"
+
+    code, said, _report, out = _run(tmp_path, monkeypatch, capsys, below, *MODEL, questions=3, both=True)
+
+    assert (code, said) == (1, [_unjudged("2 of 3", out)])
+
+    code, said, _report, out = _run(tmp_path, monkeypatch, capsys, kept, *MODEL, questions=3, both=True)
+
+    assert (code, said) == (0, [_warning("3 of 18", out)])
 
 
 def test_a_panelist_with_no_vote_exits_1_while_every_question_keeps_its_quorum(tmp_path, monkeypatch, capsys):
