@@ -14,6 +14,8 @@ SPDX-License-Identifier: Apache-2.0
 
 For [tool studies](tool-study.md), `runs list` shows the variant and models.
 `runs show` counts all trial rows, including rows without a verdict.
+For interface graphs, `runs list` shows the interface as the subject, and
+`runs show` counts the public operations.
 
 For resumable task journals, `runs list` reads the task names and model from the plan
 or saved cell identity. `runs show` counts the tasks and harnesses in a plan and

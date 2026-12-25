@@ -67,6 +67,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "visibility_review.v1": ({}, "Demo", "reviewer", None),
     "visibility_journey.v1": ({}, None, None, None),
     "tool_study.v1": ({}, "stock", "test", None),
+    "tool_interface.v1": ({}, "cli", None, None),
     "visibility_split_manifest.v1": ({}, "demo", None, None),
     "tool_preference.v1": ({}, None, "claude-haiku-5-5", "2026-10-14T00:00:00+00:00"),
     "repo_environment.v1": ({}, "toy@4ff761e2d943", None, None),
