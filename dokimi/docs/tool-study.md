@@ -156,7 +156,7 @@ Use one interface per study. The accepted values are `cli`, `mcp`, `library` and
     "rep": 1, "split": "train", "control": false, "turns": 4,
     "passed": true,
     "calls": [
-      {"kind": "help", "name": "read instructions", "ok": true},
+      {"kind": "help", "ok": true},
       {"kind": "other", "name": "unique", "ok": true},
       {"kind": "target", "name": "collapse-runs", "ok": true}
     ]
@@ -166,10 +166,11 @@ Use one interface per study. The accepted values are `cli`, `mcp`, `library` and
 
 For a feed of A, A, B, A, the task requires A, B, A. Removing all duplicates
 loses the last change. The agent chose the wrong skill first and then repaired
-the result. Record a skill read or an API reference request as help. Record
-applying a skill or invoking a library function as target for a matching operation,
-including a valid alias, or other for a competitor. Use invalid for unrecognized
-invocations. Annotate the optional call name with the public identifier only.
+the result. Record generic help or an API reference request as help. Reading an
+installed skill's named `SKILL.md`, invoking a skill or calling a library function
+counts as target for the intended operation or a valid alias, or other for a
+competitor. Use invalid for unrecognized invocations. Annotate the optional call
+name with the public identifier only.
 Keep user arguments and private data out of names.
 
 Benchmark counts the first target or other call in trace order on graded
