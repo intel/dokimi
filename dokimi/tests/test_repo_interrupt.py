@@ -277,11 +277,8 @@ def test_a_cell_that_starts_after_the_halt_drops_before_reserving_preparing_or_s
             _run(root, runs, DockerRunner(runner=process.FakeRunner(answer)), monkeypatch, "--max-usd", "5")
     finally:
         container_mod.clear_halt()
-    batch = runs / "b1"
     assert ran == [] and prepared == []
-    assert not any(p.name.startswith("fix_") for p in batch.iterdir())  # no run directory for any cell
-    spend = batch / "spend.json"
-    assert not spend.exists() or json.loads(spend.read_text(encoding="utf-8"))["spent_usd"] == 0
+    assert not (runs / "b1").exists()  # no cell started and nothing was spent: the new batch directory goes (#2196)
 
 
 def test_the_interrupt_sets_the_halt_before_it_cancels_the_queued_cells(monkeypatch):
