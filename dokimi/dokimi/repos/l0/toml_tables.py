@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .dependencies import PYPROJECT
-from .dependency_cues import doubted
+from .dependency_cues import doubted, names_toml_by_backslash
 
 if TYPE_CHECKING:
     from .claim import Claim
@@ -154,6 +154,8 @@ def check(scan: Scan, file: str, pieces: Pieces, bases: list[str], claims: list[
             named.setdefault(c.line, []).append(c)
     for n, span, ctx in pieces.spans:
         if not _TABLE.fullmatch(span) or _is_value(span):
+            continue
+        if n not in named and names_toml_by_backslash(ctx):  # not the nearest `pyproject.toml`
             continue
         if (keys := _keys(span)) and (got := _verdict(scan, span, keys, named.get(n, []), bases)):
             scan.add(file, n, "toml_table", span, *doubted(scan, file, n, span, got), ctx)

@@ -20,10 +20,10 @@ if TYPE_CHECKING:
 
 _SPAN = re.compile(r"`+[^`]*`+")  # :func:`masked` has blanked each code span a single backtick does not delimit
 _LINK = re.compile(r"\]\([^()]*(?:\([^()]*\)[^()]*)*\)|\]\[[^][]*\]")  # a destination and its title, or a reference label
-_FILE = re.compile(r"/|\.\w")  # in a word: a path or a file name
+_FILE = re.compile(r"/|\.\w|\\[^\W_]")  # in a word: a path, also with `\`, or a file name; `\_` is a Markdown escape
 _PARENS = re.compile(r"\([^()]*\)")
 _TOKEN = re.compile(r"§\d*|\w[\w'-]*|[^\s\w]")
-_WORD = re.compile(r"[\w./-]+")
+_WORD = re.compile(r"[\w./\\-]+")
 # a file that may list requirements of its own
 _MANIFEST = re.compile(r"(?:\.(?:toml|ya?ml|txt|cfg|ini|json|lock)|(?<![\w.-])(?:setup\.py|meson\.build|Dockerfile|Makefile))$")
 
@@ -46,8 +46,14 @@ def lines_of(text: str) -> list[str]:
 
 def files_named(line: str) -> list[str]:
     """The files ``line`` names, in prose, in a code span or as a link, that may list requirements."""
-    words = (word.rstrip(".").removeprefix("./") for word in _WORD.findall(line))
+    paths = (word.replace("\\.", ".").replace("\\", "/") for word in _WORD.findall(line))  # `\.` is an escaped dot
+    words = (path.rstrip(".").removeprefix("./") for path in paths)
     return [word for word in words if _MANIFEST.search(word)]
+
+
+def names_toml_by_backslash(line: str) -> bool:
+    """Whether ``line`` names a TOML file of another directory with ``\\``, which gives no ``path`` claim."""
+    return any("/" in f and f.endswith(".toml") for word in _WORD.findall(line) if "\\" in word for f in files_named(word))
 
 
 def _read(line: str, *, asides: bool) -> tuple[list[list[str]], list[str]]:

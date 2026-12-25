@@ -230,3 +230,16 @@ def test_a_removed_table_a_negated_line_names_still_regresses(tmp_path, capsys):
     write_tree(root, {"pyproject.toml": PYPROJECT.replace("toy-ci", "ci")})
     code, doc = scan(capsys, root, None, "--fail-on", "fail", "--baseline", base)
     assert (code, [row[1] for row in rows(doc["data"])]) == (1, ["fail_regressed"])
+
+
+@pytest.mark.parametrize("line", ["`[tool.toy-ci]` of `sub\\pyproject.toml`", "`[project]` in sub\\pyproject.toml",
+                                  "`[tool.toy-ci]` of [it](sub\\pyproject.toml)"])
+def test_a_toml_file_named_with_backslashes_is_not_taken_for_the_nearest_one(tmp_path, capsys, line):
+    # contract: "A line that names a TOML file of another directory by a path with `\\` ... gives no claim"
+    assert on_line(capsys, tmp_path, line, **{"sub/pyproject.toml": PYPROJECT}) == []
+
+
+@pytest.mark.parametrize("line", ["`[tool.toy-ci]` of `.\\pyproject.toml`", "`[tool.toy-ci]`, not `sub\\notes.md`",
+                                  "`[tool.toy-ci]` of `pyproject.toml`, copied to `sub\\pyproject.toml`"])
+def test_a_backslash_that_names_no_other_toml_file_leaves_the_table_claim(tmp_path, capsys, line):
+    assert [r[:2] for r in on_line(capsys, tmp_path, line)] == [("[tool.toy-ci]", "ok")]

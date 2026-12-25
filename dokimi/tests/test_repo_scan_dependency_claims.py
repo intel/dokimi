@@ -392,3 +392,19 @@ def test_a_dependency_noun_leads_to_the_examples_after_its_comma(tmp_path, capsy
 def test_examples_of_something_else_are_no_claim(tmp_path, capsys, line):
     # contract: "after one of the nouns and a comma" and "names something else"
     assert one(capsys, tmp_path, line) == {}
+
+
+@pytest.mark.parametrize("line", [
+    "Deps in `sub\\pyproject.toml`: `numpy>=2`", "Deps in sub\\pyproject.toml: `numpy>=2`",
+    "Deps in `.\\sub\\pyproject.toml`: `numpy>=2`", "Deps in `sub\\requirements.txt`: `numpy>=2`",
+    "Deps in [it](sub\\pyproject.toml): `numpy>=2`", "See docs\\requirements: `cmake`.",
+])
+def test_a_path_written_with_backslashes_is_read_as_a_path(tmp_path, capsys, line):
+    # contract: "a path written with `\\` is read as one written with `/`"
+    assert one(capsys, tmp_path, line) == {}
+
+
+@pytest.mark.parametrize("line", ["Deps in `.\\pyproject.toml`: `numpy>=2`", "The pyproject\\.toml requires `numpy>=2`"])
+def test_the_root_pyproject_written_with_a_backslash_is_still_the_root_one(tmp_path, capsys, line):
+    # `.\` is the directory of the root file and `\.` a Markdown escape
+    assert one(capsys, tmp_path, line)["numpy>=2"]["status"] == "fail"
