@@ -138,3 +138,20 @@ def test_sed_reads_attached_scripts_as_option_values(text, labels):
 ])
 def test_interpreter_options_preserve_the_executed_body(text, labels):
     assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("script", "labels"), [
+    ("s/foo/w output/p", []),
+    ("s|a|b;w output|p", []),
+    ("s/[/]/w output/p", []),
+    (r"\|a;w output|p", []),
+    ("/a w b/p", []),
+    ("# comment;w output\np", []),
+    ("s/a/b/p;w output", ["author"]),
+    ("s/a/b/gpw output", ["author"]),
+    (r"s|a\|b|c|w output", ["author"]),
+    ("/x/!w output", ["author"]),
+    ("1, /stop/ { p; w output\n}", ["author"]),
+])
+def test_sed_distinguishes_write_commands_from_literal_script_text(script, labels):
+    assert command_labels(f"sed -n '{script}' input") == labels

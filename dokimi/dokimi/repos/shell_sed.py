@@ -1,14 +1,21 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The files a ``sed -n`` command prints, for :func:`~dokimi.repos.shell_walk.shell_reads`: its options and script are read
-here (``-n``, ``-e``, ``-f``, an in-place edit, a script that only prints lines)."""
+"""Recognize sed options and script commands that print or write files."""
 
 from __future__ import annotations
 
 import re
 
 _PRINT_ONLY = re.compile(r"\s*(?:(?:\d+|\$)(?:\s*,\s*(?:\d+|\$))?\s*)?p\s*")  # ``p``, ``5p``, ``1,80p``, ``$p``: prints, writes nothing
+_COMMAND_START = re.compile(r"[\s;{}]*")
+_ADDRESS = re.compile(r"[ \t]*(?:\d+(?:~\d+)?|\$|(?P<delimiter>/|\\[^\n])|[+~]\d+)")
+_ADDRESS_SUFFIX = re.compile(r"[IM]*[ \t]*")
+_COMMAND = re.compile(r"[ \t]*!?[ \t]*(?P<command>[^\n])")
+_SUBSTITUTE_FLAGS = re.compile(r"[0-9gpiImMe \t]*")
+_BRACKET_PART = re.compile(r"\[:[^:\]]*:\]|\[\.[^.\]]*\.\]|\[=[^=\]]*=\]|\]")
+_COMMAND_END = re.compile(r"\\[\s\S]|[;\n}]")
+_LINE_END = re.compile(r"\\[\s\S]|\n")
 
 
 class _SedScan:
@@ -74,6 +81,80 @@ def sed_scripts(args: list[str]) -> tuple[bool, list[str]]:
     if scan.scripts or scan.script_file:
         return False, scan.scripts
     return False, positional[:1]
+
+
+def sed_script_writes(script: str) -> bool:
+    """Whether a literal sed script has a write command or a substitution with a write flag."""
+    at = 0
+    while at < len(script) and (start := _COMMAND_START.match(script, at)):
+        command = _COMMAND.match(script, _after_addresses(script, start.end()))
+        if command is None:
+            break
+        opcode, at = command["command"], command.end()
+        if opcode in "wW":
+            return True
+        if opcode in "sy":
+            at = _after_replacement(script, at, regex=opcode == "s")
+            flags = _SUBSTITUTE_FLAGS.match(script, at)
+            if opcode == "s" and flags and script.startswith("w", flags.end()):
+                return True
+        if opcode not in "{}":
+            at = _after_command(script, at, line=opcode in "#aceirR")
+    return False
+
+
+def _after_addresses(script: str, at: int) -> int:
+    address = _ADDRESS.match(script, at)
+    if address is None:
+        return at
+    at = _address_end(script, address)
+    if script.startswith(",", at) and (second := _ADDRESS.match(script, at + 1)):
+        return _address_end(script, second)
+    return at
+
+
+def _address_end(script: str, address: re.Match[str]) -> int:
+    at = address.end()
+    if delimiter := address["delimiter"]:
+        at = _after_delimiter(script, at, delimiter[-1], regex=True)
+    suffix = _ADDRESS_SUFFIX.match(script, at)
+    return suffix.end() if suffix else at
+
+
+def _after_delimiter(script: str, at: int, delimiter: str, *, regex: bool = False) -> int:
+    while at < len(script):
+        char = script[at]
+        if char == delimiter:
+            return at + 1
+        if regex and char == "[":
+            at = _after_bracket(script, at + 1)
+            continue
+        at += 2 if char == "\\" else 1
+    return len(script)
+
+
+def _after_bracket(script: str, at: int) -> int:
+    at += script.startswith("^", at)
+    at += script.startswith("]", at)  # a leading ] is literal
+    for part in _BRACKET_PART.finditer(script, at):
+        if part.group() == "]":
+            return part.end()
+    return len(script)
+
+
+def _after_replacement(script: str, at: int, *, regex: bool) -> int:
+    if at == len(script):
+        return at
+    delimiter = script[at]
+    pattern_end = _after_delimiter(script, at + 1, delimiter, regex=regex)
+    return _after_delimiter(script, pattern_end, delimiter)
+
+
+def _after_command(script: str, at: int, *, line: bool) -> int:
+    for mark in (_LINE_END if line else _COMMAND_END).finditer(script, at):
+        if not mark.group().startswith("\\"):
+            return mark.end()
+    return len(script)
 
 
 def _sed_positional(scan: _SedScan, args: list[str]) -> list[str] | None:

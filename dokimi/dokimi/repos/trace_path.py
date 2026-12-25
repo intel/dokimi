@@ -31,7 +31,7 @@ from typing import Any
 
 from dokimi.repos.probes import command_words, python_run
 from dokimi.repos.shell_redirects import without_redirects, writes_output_file
-from dokimi.repos.shell_sed import sed_scripts
+from dokimi.repos.shell_sed import sed_script_writes, sed_scripts
 from dokimi.repos.shell_split import close_of, split_script
 from dokimi.repos.shell_walk import without_heredocs
 from dokimi.repos.shell_words import PYTHON, literal_shell_script
@@ -60,8 +60,6 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
                            r"|tree|which|nproc|uname|env|pwd|lscpu|readlink|diff|cmp|id)(?!\S)")),
 )
 READ_ONLY = re.compile(r"^\s*(?:cat|head|tail|nl|less|more)\b|^\s*sed(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*n\b")
-# a sed ``w`` command: at the start, after ``;``, ``{``, ``}``, or right after an address or s flags
-SED_W_CMD = re.compile(r"(?:^|[;{}!]|[/\d$])[gpiImMe\d]*w(?:\s|$)")
 # stages of a pipeline that do real work; a tee after one of them logs it and adds nothing
 PIPE_WORK = frozenset({"checkout", "install", "test", "build", "run"})
 TEE = re.compile(r"^[\s(]*(?:sudo\s+)?(?:\S*/)?tee(?=\s|$)")
@@ -86,7 +84,7 @@ def sed_writes(command: str) -> bool:
     except ValueError:
         return False  # unbalanced quotes: not a command this can read
     inplace, scripts = sed_scripts(tokens[1:])
-    return inplace or any(SED_W_CMD.search(s) for s in scripts)
+    return inplace or any(sed_script_writes(script) for script in scripts)
 
 
 _MAKE_VALUE_OPTIONS = frozenset({
