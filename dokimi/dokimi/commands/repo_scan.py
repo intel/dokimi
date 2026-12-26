@@ -205,6 +205,13 @@ def tree_dirs(tree) -> set[str]:
     return Scan(tree, frozenset()).dir_set
 
 
+def tree_is_dir(tree) -> Callable[[str], bool]:
+    """Whether a path is a directory of the tree or a link to one, by the test a glob ending in ``/`` matches with."""
+    from dokimi.repos.l0.core import Scan
+
+    return Scan(tree, frozenset())._is_dir
+
+
 def _listed(tree, listed: set[str], path: str) -> str | None:
     """``path`` as the tree lists it: an import through a linked directory (``@lnk/x.md``) is the file it reaches."""
     from dokimi.repos import SourceError
