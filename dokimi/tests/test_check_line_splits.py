@@ -40,6 +40,9 @@ USE = "n = text.splitlines()\n"
     ("import markdown_itself\nfrom dokimi import markdown_cell\n" + USE, []),
     ("import markdown_it\nn = text.splitlines()  # lines-ok: counts a log\n", []),
     ("import markdown_it\nn = text.splitlines()  # lines-ok:\n", [2]),
+    ("import markdown_it\nn = text.splitlines(\n    keepends=True,\n)  # lines-ok: counts a log\n", []),
+    ("import markdown_it\nn = text.splitlines(  # lines-ok: counts a log\n    keepends=True,\n)\n", []),
+    ("import markdown_it\nn = text.splitlines(\n    keepends=True,  # lines-ok: counts a log\n)\n", [2]),
     ("import markdown_it\nn = text.split('\\n')\nsplitlines = 1\n", []),
 ])
 def test_splitlines_beside_markdown_line_numbers_is_flagged(tmp_path, src, expected):

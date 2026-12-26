@@ -8,7 +8,7 @@ from it points at another line after one of those (#2237, #2289). ``dokimi.markd
 
 Flags, in ``dokimi/dokimi/`` and ``dokimi/scripts/``, each ``.splitlines(`` call in a module that imports
 ``markdown_it`` or ``dokimi.markdown_blocks``. Ratchet: a file's count may only shrink. A call whose line numbers never
-meet Markdown's says so with ``# lines-ok: <reason>`` on its line.
+meet Markdown's says so with ``# lines-ok: <reason>`` on the line of ``.splitlines`` or of the call's closing parenthesis.
 
     python scripts/check_line_splits.py [--root dokimi/] [--baseline scripts/line_splits_baseline.json] [--update]
 """
@@ -47,9 +47,10 @@ def sites(path: Path, root: Path) -> list[int]:
                for n in nodes for name in _imported(n, package) for s in SOURCES):
         return []
     waived = waived_lines(text, WAIVER)
-    called = (n.func for n in nodes if isinstance(n, ast.Call))
-    return sorted(f.end_lineno or f.lineno for f in called
-                  if isinstance(f, ast.Attribute) and f.attr == "splitlines" and f.end_lineno not in waived)
+    calls = (n for n in nodes if isinstance(n, ast.Call))
+    return sorted(c.func.end_lineno or c.lineno for c in calls
+                  if isinstance(c.func, ast.Attribute) and c.func.attr == "splitlines"
+                  and not waived & {c.func.end_lineno, c.end_lineno})
 
 
 def scan(root: Path) -> dict[str, list[int]]:
