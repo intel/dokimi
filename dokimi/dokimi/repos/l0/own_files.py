@@ -54,6 +54,20 @@ def _word_pattern(text: str) -> str:
     return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
 
 
+def _first_lines(notes: Iterable[tuple[int, str]], pattern: str) -> dict[str, int]:
+    """Each word of the ``(line, comment)`` pairs ``notes`` and the line of the first that holds it."""
+    placed: dict[str, int] = {}
+    for line, note in notes:
+        for word in re.findall(pattern, note):
+            placed.setdefault(word, line)
+    return placed
+
+
+def comment_words(path: str, text: str) -> dict[str, int]:
+    """The words the comments of one file hold, as :func:`corpus_words` reads them, each with its first line."""
+    return {} if is_scan_report(text) else _first_lines(comments.split(path, text)[1], _word_pattern(text))
+
+
 @dataclass
 class CorpusWords:
     """The words of the corpus: ``every`` one, and for each word only comments hold the ``(file, line)`` of the first
@@ -79,9 +93,8 @@ def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
         rest, notes = comments.split(path, text)
         _hold(holders, path, set(re.findall(pattern, rest)))
         spaces.update(namespaces.declared(path, rest))
-        for line, note in notes:
-            for word in re.findall(pattern, note):
-                placed.setdefault(word, (path, line))
+        for word, line in _first_lines(notes, pattern).items():
+            placed.setdefault(word, (path, line))
     return CorpusWords(holders.keys() | placed.keys(), {w: at for w, at in placed.items() if w not in holders}, frozenset(spaces), holders)
 
 

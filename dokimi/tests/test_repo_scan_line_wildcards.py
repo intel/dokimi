@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from dokimi.repos.l0 import core
 from tests.identifier_scan import scan_claims
 
 LINE = "Each `time_*` method of `benchmarks/bench.py` warms up in `setup`.\n"
@@ -78,6 +79,26 @@ def test_a_match_only_a_comment_has_stays_ok_and_names_its_line(tmp_path, capsys
     assert _why(tmp_path / "a", capsys, files) == "`time_*` matches `time_fft` in a comment, benchmarks/bench.py:2"
     assert _why(tmp_path / "b", capsys, {"AGENTS.md": LINE, "benchmarks/bench.py": "x = 1\n", "o.py": "# time_fft\n"}) \
         == "`time_*` matches `time_fft` in a comment, o.py:1, not in benchmarks/bench.py, which the line names"
+
+
+@pytest.mark.parametrize(("files", "why"), [
+    ({"bench.py": "x = 1\n# time_fft\n", "o.py": "time_fft = 1\n"}, "`time_*` matches `time_fft` in a comment, bench.py:2"),
+    ({"bench.py": "x = 1\n# time_fft\n", "a.py": "# time_fft\n"}, "`time_*` matches `time_fft` in a comment, bench.py:2"),
+    ({"bench.py": "# time_fft\n", "a.py": "time_budget = 1\n# time_fft\n"}, "`time_*` matches `time_fft` in a comment, bench.py:1"),
+    ({"bench.py": "# time_a\ntime_b = 1\n"}, "`time_*` matches `time_b` in bench.py"),
+    ({"bench.py": "# time_b\n# time_a\n# time_a\n"}, "`time_*` matches `time_a` in a comment, bench.py:2"),
+], ids=["code-elsewhere", "comment-in-an-earlier-file", "a-file-of-such-words-only", "code-before-comment", "first-word-first-line"])
+def test_a_comment_of_the_named_file_counts_whatever_other_files_have(tmp_path, capsys, files, why):
+    assert _why(tmp_path, capsys, {"AGENTS.md": "Each `time_*` of `bench.py`.\n", **files}) == why
+
+
+def test_the_line_lookup_changes_reasons_only(tmp_path, capsys, monkeypatch):
+    files = {**UTIL, "AGENTS.md": "`gone_*`, `time_*` and `time_budget` of `bench.py`.\n", "bench.py": "time_fft = 1\n"}
+    code, claims = scan_claims(tmp_path / "with", capsys, files)
+    monkeypatch.setattr(core, "name_files", lambda scan, file: None)
+    plain_code, plain = scan_claims(tmp_path / "without", capsys, files)
+    assert (code, [c[:2] for c in claims]) == (plain_code, [c[:2] for c in plain])
+    assert [c[2] for c in claims if c not in plain] == ["`time_*` matches `time_fft` in bench.py"]
 
 
 def test_a_plain_name_beside_a_path_keeps_its_reason(tmp_path, capsys):

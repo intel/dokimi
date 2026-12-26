@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable, Collection, Container
+from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
 
 from . import braces, cxx_members
@@ -133,12 +133,12 @@ def first_wildcard_match(pattern: str, words: Collection[str]) -> str | None:
     return min(wildcard_matches(pattern, words), default=None)
 
 
-def word_place(words: CorpusWords, word: str, files: Container[str] | None = None) -> str:
-    """The first file whose code holds ``word``, else the first comment that does (``a comment, a.py:3``); only one of ``files`` when given, and empty when none is."""
+def word_place(words: CorpusWords, word: str) -> str:
+    """The first file whose code holds ``word``, else the first comment that does (``a comment, a.py:3``)."""
     if held := words.holders.get(word):
-        return next((f for f in held if files is None or f in files), "")
+        return held[0]
     path, line = words.in_comment[word]
-    return f"a comment, {path}:{line}" if files is None or path in files else ""
+    return f"a comment, {path}:{line}"
 
 
 def _pointee(pattern: str, words: Collection[str]) -> str | None:

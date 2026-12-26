@@ -9,6 +9,7 @@ import itertools
 from typing import TYPE_CHECKING
 
 from .identifier_claims import _is_wildcard_name, wildcard_matches, word_place
+from .own_files import code_files, comment_words
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -29,23 +30,36 @@ def name_files(scan: Scan, file: str) -> None:
 
 
 def _reason(scan: Scan, pattern: str, named: list[str]) -> str | None:
-    """Where ``pattern`` matches: in a file of ``named``, else in the tree and in none of them; ``None`` when no word matches or no file of ``named`` was read."""
+    """Where ``pattern`` matches: in the code of a file of ``named``, else in its comments, else in the tree and in none of them; ``None`` when no word matches or no file of ``named`` was read."""
     words = scan.corpus()
-    held = {name: files for name in dict.fromkeys(named) if (files := _files(scan, name) & _read(scan))}
+    coded = scan.cached("coded_files", lambda: {f for held in words.holders.values() for f in held})
+    held = {name: files for name in dict.fromkeys(named) if (files := {f for f in _files(scan, name) if f in coded or _commented(scan, f)})}
     matches = sorted(wildcard_matches(pattern, words.every))
     if not held or not matches:
         return None
     files = set().union(*held.values())
     for word in matches:
-        if place := word_place(words, word, files):
-            return f"`{pattern}` matches `{word}` in {place}"
+        if path := next((f for f in words.holders.get(word, ()) if f in files), None):
+            return f"`{pattern}` matches `{word}` in {path}"
+    noted: dict[str, str] = {}
+    for path in sorted(files):
+        for word, line in _commented(scan, path).items():
+            noted.setdefault(word, f"{path}:{line}")
+    for word in matches:
+        if word in noted:
+            return f"`{pattern}` matches `{word}` in a comment, {noted[word]}"
     return f"`{pattern}` matches `{matches[0]}` in {word_place(words, matches[0])}, not in {', '.join(list(held)[:3])}, which the line names"
 
 
-def _read(scan: Scan) -> set[str]:
-    """The files the identifier check read a word of: a doc, a guidance file and one that was not read are none of them."""
-    words = scan.corpus()
-    return scan.cached("read_files", lambda: {f for held in words.holders.values() for f in held} | {path for path, _ in words.in_comment.values()})
+def _commented(scan: Scan, path: str) -> dict[str, int]:
+    """:func:`comment_words` of ``path``, read once per scan; none for a file the identifier check does not read.
+
+    The corpus keeps one comment per word, and none for a word some code has, so a named file is asked itself."""
+    cache: dict[str, dict[str, int]] = scan.cached("comment_words", dict)
+    if path not in cache:
+        read = scan.cached("corpus_files", lambda: set(code_files(scan.files, scan.guidance, scan.manifest_paths)))
+        cache[path] = comment_words(path, scan.text(path)) if path in read else {}
+    return cache[path]
 
 
 def _files(scan: Scan, path: str) -> set[str]:
