@@ -189,6 +189,7 @@ def _read(scan: Scan, path: str) -> _File:
         if path.lower().endswith(namespaces.CXX_SUFFIXES):
             cache[path] = _Reader(namespaces._LITERAL.sub(" ", code)).read()
         else:
+            # mutation-ok[take-branch]: a text with no `::` spells nothing, so the test only saves the read
             spelled = _Reader(comments.unquoted(path, code)).read().spelled if "::" in code else {}
             cache[path] = _File("", namespaces=set(namespaces.declared(path, code)), spelled=spelled)
     return cache[path]

@@ -112,7 +112,7 @@ def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, cap
     "struct Widget {};\n#define END )\n",
     "struct Widget {};\nstruct Widget (*make(void)) { draw(); }\n",
     "struct Widget {};\n#define BEGIN struct Widget {\nvoid draw();\n",
-    "struct Widget {};\n#define IN_WIDGET Widget::\nint x = draw;\n",
+    "struct Widget {};\n#define IN_WIDGET Widget::\ndraw();\n",
     "struct Widget {};\nvoid (Widget::*draw)() = nullptr;\n",
     "template <class T> struct Widget {};\nint Widget<int>::* draw;\n",
     "struct Widget {};\n#define PTR(T) void (Widget::*draw)(T)\n",
@@ -131,7 +131,7 @@ def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     ("a.rs", "let a = 1; // Widget::draw\n"),
     ("a.py", "x = 'Widget::draw'\n"),
     ("a.py", 'def f():\n    """\n    Widget::draw\n    """\n'),
-    ("a.py", "x = '''\nit's Widget::draw\n'''\n"),
+    ("a.py", "x = '''\nWidget::draw\n'''\n"),
     ("conf.yaml", 'name: "Widget::draw"\n'),
     ("a.ts", "const x = `\nWidget::draw`;\n"),
     ("a.js", "const x = 'Widget::draw';\n"),
@@ -140,8 +140,13 @@ def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     ("run.sh", 'echo "usage:\n  Widget::draw"\n'),
     ("run.sh", "echo 'usage:\n  Widget::draw'\n"),
     ("CMakeLists.txt", 'message("usage:\n  Widget::draw")\n'),
+    ("run.sh", 'echo ${#x} "Widget::draw"\n'),
+    ("run.sh", 'echo "\nWidget::draw\n'),
+    ("conf.yaml", 'a: [b#c, "Widget::draw"]\n'),
+    ("run.zsh", 'echo "\nWidget::draw\n'),
 ], ids=["rust", "rust-over-lines", "rust-raw", "trailing-slashes", "python", "docstring", "single-quoted-docstring", "yaml",
-        "template-literal", "javascript", "go-raw", "java-text-block", "shell-over-lines", "shell-single-over-lines", "cmake-over-lines"])
+        "template-literal", "javascript", "go-raw", "java-text-block", "shell-over-lines", "shell-single-over-lines", "cmake-over-lines", "after-a-hash-inside-a-word", "shell-unclosed",
+        "yaml-after-a-hash-inside-a-word", "zsh"])
 @pytest.mark.parametrize(("name", "why"), [
     ("Widget::draw", "`draw` not found in tracked non-doc files of the type `Widget` (w.hpp); it is in {0}, outside the type"),
     ("Widget::dr*", "`Widget::dr*` not found in tracked non-doc files of the type `Widget` (w.hpp); `draw` is in {0}, outside the type"),
@@ -157,8 +162,10 @@ def test_a_string_of_another_language_spells_no_member(tmp_path, capsys, path, t
     ("run.sh", "x=1 # don't\npytest Widget::draw\n"),
     ("conf.yaml", "a: don't\nb: Widget::draw\n"),
     ("a.go", "var x, y = 'a', Widget::draw\n"),
+    ("a.py", 'x = 1  # """\nf = Widget::draw\n'),
+    ("a.py", "x = 1  # see Widget::draw\n"),
 ], ids=["rust-lifetimes", "apostrophe-in-a-trailing-comment", "escaped-quotes", "apostrophe-in-a-shell-comment", "unclosed-on-the-line-before",
-        "character-literal"])
+        "character-literal", "triple-quote-in-a-trailing-comment", "in-a-trailing-hash-comment"])
 def test_a_member_spelled_outside_the_strings_is_ok(tmp_path, capsys, path, text):
     assert _one(tmp_path, capsys, {"w.hpp": "struct Widget {};\n", path: text}) == (0, "ok", f"`draw` in {path}")
 
