@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -306,6 +307,31 @@ def test_a_lock_that_is_removed_every_time_is_reported_busy(tmp_path, monkeypatc
     monkeypatch.setattr(batch_hold, "_lock_file", removed)
     with pytest.raises(batch_hold.BatchBusy, match="in use by another"), batch_hold.batch_lock(tmp_path):
         pass
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["free", "held"])
+def test_on_windows_the_lock_is_one_byte_at_the_start_taken_without_waiting(tmp_path, monkeypatch, held):
+    calls = []
+
+    def locking(fd, mode, size):
+        calls.append((mode, size, os.lseek(fd, 0, os.SEEK_CUR)))
+        if held:
+            raise PermissionError(13, "locked")
+
+    monkeypatch.setattr(batch_hold, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(locking=locking, LK_NBLCK=2))
+    write(tmp_path, "_eval/lock", "not empty")  # `a+` opens at the end of the file
+    busy = pytest.raises(batch_hold.BatchBusy) if held else contextlib.nullcontext()
+    with busy, batch_hold.batch_lock(tmp_path):
+        pass
+    assert calls == [(2, 1, 0)]
+
+
+@pytest.mark.parametrize(("task", "code"), [("fix_add", 0), ("nope", 1)], ids=["runs", "refused"])
+def test_a_batch_whose_earlier_entries_cannot_be_listed_runs_and_loses_nothing(s, task, code):
+    write(s.batch, "_eval/replaced", "a file\n")  # listing it fails, so what was there is unknown
+    assert _run(s, task=task)[0] == code
+    assert (s.batch / "_eval" / "batch.json").is_file()
 
 
 @pytest.mark.parametrize("stuck", ["lock", "batch.json"])  # an open lock file cannot be unlinked on Windows
