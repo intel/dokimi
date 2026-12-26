@@ -48,7 +48,7 @@ class _Pending:
     def parenthesized(self, tok: str) -> bool:
         """Whether ``tok`` is in a ``(...)`` there, where ``<``, ``>`` and braces are not the declaration's."""
         if not (self.parens or tok == "(" and (self.angles or self.based)):
-            return False
+            return False  # mutation-ok[return-none]: the one caller tests only the truth of the result
         self.parens += (tok == "(") - (tok == ")")
         return True
 

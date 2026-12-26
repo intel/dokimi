@@ -99,8 +99,10 @@ def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, cap
     "struct Widget {};\nauto w = Widget(draw);\n",
     "struct Widget {};\nbool a = Widget < 1;\nbool b = 2 > ::draw;\n",
     "struct Widget {};\n#define END )\n",
+    "struct Widget {};\nstruct Widget (*make(void)) { draw(); }\n",
 ], ids=["enumerator-alone-on-its-line", "enum-with-an-underlying-type", "trailing-comment", "string", "block-comment", "function-that-returns-it",
-        "function-that-takes-it", "template-parameter", "argument-of-its-constructor", "comparison", "unmatched-parenthesis"])
+        "function-that-takes-it", "template-parameter", "argument-of-its-constructor", "comparison", "unmatched-parenthesis",
+        "function-that-returns-it-in-parentheses"])
 def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body})[:2] == (1, "fail")
 
