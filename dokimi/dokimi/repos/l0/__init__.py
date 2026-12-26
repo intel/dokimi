@@ -132,7 +132,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     because the repository knows its own rules better. ``typecheck`` adds the
     ``python_fence`` claims (§8.2); None leaves the Python fences unchecked.
     """
-    from .config import name_settler
+    from .config import CHeaders, name_settler
     from .identifier_claims import SETTLER
 
     head, dirty = head_of(tree)  # read before the scan, §8
@@ -144,7 +144,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
                 guidance_globs=manifest.guidance_globs,
                 manifest_paths=manifest_files)
     scan.cached(RESOLVED_BEFORE, lambda: resolved_before)
-    scan.cached(SETTLER, lambda: name_settler(scan.files))
+    headers = CHeaders()  # one for the braces and the bare names, so the report says once why they were not read
+    scan.cached(SETTLER, lambda: name_settler(scan.files, headers))
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
@@ -177,7 +178,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
         static_info["superseded"] = len(framework) - len(kept)
     claims = sorted(repository + kept, key=lambda c: (c["file"], c["line"], c["source"]))
     config = scan.cached(SETTINGS_KEY, lambda: load_config(tree))  # the [[unscanned]] entries read it too (#1753)
-    scan_config = apply_config(claims, config, scan.files, scan.is_file)  # the ignores cover the repository's claims too
+    scan_config = apply_config(claims, config, scan.files, scan.is_file, headers)  # the ignores cover the repository's claims too
 
     warnings, reasons = _coverage_warnings(tree, manifest, files)
     instructions = _unscanned_instructions(tree, files)
