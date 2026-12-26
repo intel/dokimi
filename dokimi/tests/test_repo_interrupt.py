@@ -14,6 +14,7 @@ import pytest
 from dokimi import process
 from dokimi.repos.container import BatchInterrupted, DockerRunner
 from dokimi.repos.host import PROBE
+from repo_eval_fixture import KEPT_LOCK
 from test_repo_host import _probe_out, _repo, _run
 
 
@@ -278,7 +279,9 @@ def test_a_cell_that_starts_after_the_halt_drops_before_reserving_preparing_or_s
     finally:
         container_mod.clear_halt()
     assert ran == [] and prepared == []
-    assert not (runs / "b1").exists()  # no cell started and nothing was spent: the new batch directory goes (#2196)
+    # no cell started and nothing was spent: the new batch directory goes (#2196), but for a lock Windows keeps
+    assert sorted(p.relative_to(runs / "b1").as_posix() for p in (runs / "b1").rglob("*")) == KEPT_LOCK
+    assert (runs / "b1").exists() is bool(KEPT_LOCK)
 
 
 def test_the_interrupt_sets_the_halt_before_it_cancels_the_queued_cells(monkeypatch):

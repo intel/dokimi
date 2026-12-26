@@ -22,7 +22,7 @@ from dokimi.commands.repo_run_cleanup import hold_batch
 from dokimi.files import InputError
 from dokimi.repos import batch_hold
 from dokimi.repos.container import ContainerResult, DockerError
-from repo_eval_fixture import PROFILE, FakeRunner, cli_parser, fake_harness, git, make_repo, write
+from repo_eval_fixture import KEPT_LOCK, PROFILE, FakeRunner, cli_parser, fake_harness, git, make_repo, write
 
 _BAD_HOST = {"family": "fix", "grader": "calc", "gate": ["tests_pass"], "setup_patch": "setup.patch",
              "prompt": "Fix add().", "host": "bogus"}
@@ -153,12 +153,9 @@ def test_a_refusal_before_the_first_cell_leaves_the_batch_as_it_was_and_the_name
         got, message = _run(s, *how.pop("extra", []), **how)
     assert got == code
     assert text in message + capsys.readouterr().err
-    if start == "new":
-        assert not s.batch.exists()
-        assert s.out.is_dir()  # the --out-dir parent is kept, as `eval check` keeps it
-    else:
-        assert s.batch.is_dir()
-        assert (_names(s.batch), _files(s.batch)) == before
+    assert s.batch.is_dir() is (start != "new" or bool(KEPT_LOCK))
+    assert s.out.is_dir()  # the --out-dir parent is kept, as `eval check` keeps it
+    assert (_names(s.batch), _files(s.batch)) == (sorted({*before[0], *KEPT_LOCK}), before[1])
     assert _run(s)[0] == 0  # the same --name, with the input fixed
     assert list(s.batch.glob("*/result.json"))
 
@@ -216,7 +213,7 @@ def test_a_users_file_stays_and_only_what_the_run_added_goes(s):
     write(s.batch, "notes.txt", "mine\n")
     write(s.batch, "_eval/mine.txt", "mine\n")
     assert _run(s, task="nope")[0] == 1
-    assert _names(s.batch) == ["_eval", "_eval/mine.txt", "notes.txt"]
+    assert _names(s.batch) == sorted({"_eval", "_eval/mine.txt", "notes.txt", *KEPT_LOCK})
 
 
 def test_a_lock_file_that_was_there_stays(s):
@@ -323,7 +320,7 @@ def test_a_removal_that_fails_keeps_the_refusal_and_the_other_removals(s, monkey
     monkeypatch.setattr(Path, "unlink", unlink)
     assert _run(s, task="nope")[0] == 1
     assert "no such task(s)" in capsys.readouterr().err
-    assert _names(s.batch) == ["_eval", f"_eval/{stuck}"]
+    assert _names(s.batch) == sorted({"_eval", f"_eval/{stuck}", *KEPT_LOCK})
 
 
 def test_a_record_that_cannot_be_read_during_the_removal_keeps_the_refusal(s, monkeypatch, capsys):
@@ -353,8 +350,8 @@ def test_a_ctrl_c_before_the_first_cell_leaves_the_batch_as_it_was(s, monkeypatc
     monkeypatch.setattr("dokimi.repos.selfcheck.isolation_probe", interrupted)
     with pytest.raises(KeyboardInterrupt):
         _run(s)
-    assert _names(s.batch) == before
-    assert s.batch.exists() is earlier
+    assert _names(s.batch) == sorted({*before, *KEPT_LOCK})
+    assert s.batch.exists() is (earlier or bool(KEPT_LOCK))
 
 
 @pytest.mark.parametrize("start", ["new", "earlier", "force"])
@@ -428,7 +425,7 @@ def test_the_sign_in_trace_stays_only_when_it_may_record_a_paid_call(s, monkeypa
         assert _run(s)[0] == 2
     trace = s.batch / "_eval" / "sign-in" / "agent.stdout"
     assert trace.is_file() is kept
-    assert s.batch.exists() is kept
+    assert s.batch.exists() is (kept or bool(KEPT_LOCK))
     assert not (s.batch / "_eval" / "batch.json").exists()
 
 
@@ -453,7 +450,7 @@ def test_the_json_document_of_a_refused_run_names_only_a_batch_directory_that_is
 
     code, doc = document("nope")
     assert code == 1 and doc["verdict"] == "invalid"
-    assert doc["artifacts"] == {}
+    assert doc["artifacts"] == ({"batch_dir": str(s.batch.resolve())} if KEPT_LOCK else {})
     assert doc["cost"]["spent_usd"] == 0.0
     assert document("fix_add")[0] == 0
     code, doc = document("nope")
