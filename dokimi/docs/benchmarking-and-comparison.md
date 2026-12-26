@@ -437,15 +437,14 @@ the true delta in 88.5% of such arms at 8 pairs near a pass rate of 0.9,
 Tango's in at least 97% from 2 to 30 pairs
 ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p,
 so it can exclude 0 where p is 0.05 or more; p and the Holm correction still
-give the verdict. Values in thirds or halves are not pass/fail and keep the
-inversion: over the mean pass rate of 3 runs a pair, that interval is not a 95%
-interval when few pairs change (in 2,000 simulated arms a cell, 90.1% coverage
-with an effect at 12 pairs near a pass rate of 0.9 and 93.1% near 0.5; over 2,
-3 and 5 runs at 8 to 30 pairs, short of 94.03% in 10 of 36 cells, 92.0% at 12
-pairs over 5 runs). An arm does not record how many runs a value pools, so it cannot
-take the interval a `repo compare` gate row of several cells a task takes
-(`tango_score_clustered`, which covers at least 96.0% of those cells,
-[#2118](https://github.com/intel/dokimi/issues/2118)). `ci_method` is `sign_flip_inversion` otherwise; an
+give the verdict. The pooled comparison of `arms run --reps` whose raw scores are
+all 0 or 1 has pass rates over the reps as its question means, and takes the
+interval of a `repo compare` gate row of several cells a task (`ci_method`
+`tango_score_clustered`, read at the fewest reps behind any question, 2 or more).
+In 2,000 simulated comparisons a cell (2, 3 and 5 reps, 5 to 30 questions, pass
+rates of 0.05 to 0.95) it covered the true delta in at least 95.8%, where the
+inversion covered as little as 88.5% ([#2313](https://github.com/intel/dokimi/issues/2313)). Scores of 0 and 100,
+in one run or over reps, are not read as pass/fail and keep the inversion, as do graded scores. `ci_method` is `sign_flip_inversion` otherwise; an
 `arms.json` written before this method holds `student_t`, `percentile_bootstrap`
 or `degenerate` there, and `p_ttest` (with `p_wilcoxon`, `n_wilcoxon`) instead of
 `p`, and the report still renders it.

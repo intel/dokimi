@@ -113,11 +113,16 @@ ENTRIES: tuple[Entry, ...] = (
           "a task's pass logit is the base's plus N(0, 1.5), the treatment adds 1, one run a task and arm; the truth is "
           "the population delta E[expit(z + 1) - expit(z)]", "coverage", m.draw_pass_fail_interval,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=1) for b in (0.1, 0.5, 0.9) for n in (8, 12))),
-    Entry("paired_test.runs_in_thirds_interval", "eval/sign_flip.py sign_flip_row (sign_flip_interval)",
-          "arms run: ci_lo and ci_hi of an arm whose values are pass rates over 3 reps, ci_method sign_flip_inversion",
-          "the tasks of paired_test.pass_fail_interval with 3 runs a task and arm, each value a pass rate in thirds",
-          "coverage", m.draw_pass_fail_interval,
+    Entry("paired_test.runs_in_thirds_interval", "eval/arms_reps.py _arm_comparison (pass_rate_interval.score_counts)",
+          "arms run --reps: arms_reps.v1 comparisons.<arm>.test.ci_lo and ci_hi (the 95% CI column) of scores of 0 or 1, "
+          "ci_method tango_score_clustered",
+          "the tasks of paired_test.pass_fail_interval over 3 reps of 0/1 scores, each question mean a pass rate in thirds",
+          "coverage", u.draw_runs_in_thirds,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=3) for b in (0.5, 0.9) for n in (8, 12))),
+    Entry("arms_reps.graded_interval", "eval/arms_reps.py _arm_comparison (sign_flip.sign_flip_interval)",
+          "arms run --reps: comparisons.<arm>.test.ci_lo and ci_hi of graded scores, ci_method sign_flip_inversion",
+          "3 reps of one question set: question score N(60, 15), noise N(0, 10) per arm and rep, the arm 5 better", "coverage",
+          u.draw_graded_reps, tuple(_scores(f"{n} questions x 3 reps, shift 5", n=n, reps=3, shift=5.0) for n in (8, 12))),
     Entry("compare.gate_runs_interval", "repos/compare.py sign_flip_summary (pass_rate_interval.score_counts)",
           "repo compare: a gate row of 2 or more runs a task, delta [95% CI] with delta.method tango_score_clustered",
           "the tasks of paired_test.runs_in_thirds_interval, each pair counting its runs as repo compare's do",
@@ -291,10 +296,6 @@ ENTRIES: tuple[Entry, ...] = (
 
 BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
 
-_BOX_2118 = ("#2046 box \"Calibrate pass/fail rows with multiple runs per task and disclose coverage where no candidate "
-             "meets the target\" (#2118): an arm's values in thirds keep the inversion, which \"is not a 95% interval "
-             "when few pairs change\" (docs/benchmarking-and-comparison.md); \"An arm does not record how many runs a "
-             "value pools\" (docs/benchmarking-and-comparison.md), so it cannot take compare.gate_runs_interval's")
 _BOX_2119 = ("#2046 box \"Test the 2-by-2 interaction contrast under tied or near-ceiling pass/fail outcomes\" (#2119): "
              "near a pass rate of 0 or 1 the contrasts are mostly ties and one-sided; no interval tried holds every cell, "
              "so \"the inversion stays\" (docs/benchmarking-and-comparison.md) and the reader is told to "
@@ -311,8 +312,6 @@ _NEAR_100 = ("documented: 0-100 scores cut at 100 leave skewed deltas; the Stude
 #: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
 #: when its cell passes.
 BASELINE: dict[str, str] = {
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5": _BOX_2118 + " (93.1% at 2,000 datasets, seeds 1000..2999)",
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9": _BOX_2118 + " (90.1% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% at 2,000 datasets, seeds 1000..2999)",
@@ -391,7 +390,7 @@ _ARM = "arms.v1.json:summary.per_arm.significance"
 _IX = "arms.v1.json:summary.interactions[]"
 _MC = "task_runs.v1.json:summary.comparisons.mcnemar"
 _SEC = "security_report.v1.json:$"
-_SCORE_INTERVAL = ("paired_test.interval", "paired_test.pass_fail_interval", "paired_test.runs_in_thirds_interval")
+_SCORE_INTERVAL = ("paired_test.interval", "paired_test.pass_fail_interval")
 
 #: ``<schema file>:<path>`` -> the entries that simulate it.
 FIELDS: dict[str, tuple[str, ...]] = {
@@ -473,6 +472,12 @@ OPEN = {"ci_lo": None, "ci_hi": None, "p": None, "significant": None, "ci_method
 
 def _paired(t: list[float], c: list[float]) -> dict:
     r = stats.paired_test(t, c)
+    return {k: r[k] for k in SHOWN}
+
+
+def _pooled(t: list[list[float]], c: list[list[float]]) -> dict:
+    r = u.reps_test(t, c)
+    assert r is not None
     return {k: r[k] for k in SHOWN}
 
 
@@ -609,7 +614,19 @@ DEGENERATE: tuple[Degenerate, ...] = (
                lambda: _paired([1.0] * 8, [0.0] * 8),
                {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),
     Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task at 2/3 in both arms",
-               lambda: _paired([2 / 3] * 8, [2 / 3] * 8), OPEN),
+               lambda: _pooled([[1.0, 1.0, 0.0]] * 8, [[1.0, 0.0, 1.0]] * 8), OPEN),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, no success in either arm",
+               lambda: _pooled([[0.0] * 3] * 8, [[0.0] * 3] * 8), OPEN),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task from 1/3 to 2/3",
+               lambda: _pooled([[1.0, 1.0, 0.0]] * 8, [[0.0, 0.0, 1.0]] * 8),
+               {"ci_lo": 0.0154, "ci_hi": 0.5888, "p": 0.0078, "significant": True, "ci_method": "tango_score_clustered"}),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every run gained",
+               lambda: _pooled([[1.0] * 3] * 8, [[0.0] * 3] * 8),
+               {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),
+    Degenerate("arms_reps.graded_interval", "8 questions, every score 50", lambda: _pooled([[50.0] * 3] * 8, [[50.0] * 3] * 8), OPEN),
+    Degenerate("arms_reps.graded_interval", "8 questions, every one +10 in every rep",
+               lambda: _pooled([[60.0] * 3] * 8, [[50.0] * 3] * 8),
+               {"ci_lo": 10.0, "ci_hi": 10.0, "p": 0.0078, "significant": True, "ci_method": "sign_flip_inversion"}),
     # compare.gate_runs_interval: every task tied keeps the inversion's open ends; a constant shift is no spread, so
     # the design effect is 1 and the interval is the run pairs' (#2118)
     Degenerate("compare.gate_runs_interval", "8 tasks, every task at 2/3 in both arms", lambda: _gate([2 / 3] * 8, [2 / 3] * 8),

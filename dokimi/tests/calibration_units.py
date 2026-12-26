@@ -13,12 +13,13 @@ from collections.abc import Sequence
 from functools import lru_cache
 from typing import Optional
 
+from dokimi.eval.arms_reps import pool_reps
 from dokimi.eval.checklist import ChecklistReport, PointVerdict
 from dokimi.eval.cross_judge import Measure, coverage_measure, pairwise_measure
 from dokimi.eval.grounding import evaluate_grounding
 from dokimi.novelty.sweep import group_stats
 from dokimi.tool_preference import summarize as preference_summary
-from tests.calibration_models import Params, covers, expit, logit_delta, rng_of, task_beta_rates
+from tests.calibration_models import Params, covers, expit, logit_delta, rng_of, task_beta_rates, task_rates
 
 
 # ── eval score checklist ───────────────────────────────────────────────────────────────────────────────────────────
@@ -187,3 +188,35 @@ def draw_factor_effect(p: Params, seed: int) -> Optional[bool]:
         groups.append(cells | {cell: _turns(rng, r, cell[1], p["reps"], p["both"], p["none"]) for cell in FACTOR_CELLS})
     ends = preference(groups)["factor_effects"]["assertive"]["ci95"] or (None, None)
     return covers(*ends, (1 - p["both"] - p["none"]) * (p["rate"] - 0.5))
+
+
+# ── arms run --reps ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def reps_test(treat: Sequence[Sequence[float]], base: Sequence[Sequence[float]]) -> Optional[dict]:
+    """The pooled test of raw scores, a row of reps per question; a question may have fewer reps than another."""
+    outputs = [{"arms": ["base", "arm"], "answers": [], "evaluations": [
+        {"question_id": f"q{i:02d}", "scores": {"arm": {"aggregate": t[r]}, "base": {"aggregate": b[r]}}}
+        for i, (t, b) in enumerate(zip(treat, base, strict=True)) if r < len(t)]} for r in range(max(map(len, treat)))]
+    return pool_reps(outputs, baseline_arm="base")["comparisons"]["arm"]["test"]
+
+
+def _reps_covers(treat: Sequence[Sequence[float]], base: Sequence[Sequence[float]], truth: float) -> Optional[bool]:
+    test = reps_test(treat, base)
+    assert test is not None
+    return covers(test["exact"]["ci_lo"], test["exact"]["ci_hi"], truth)
+
+
+def draw_runs_in_thirds(p: Params, seed: int) -> Optional[bool]:
+    """The tasks of ``draw_pass_fail_interval`` as 0/1 scores of ``runs`` reps; the interval holds the population delta."""
+    raw = [[[float(r < round(rate * p["runs"])) for r in range(p["runs"])] for rate in arm]
+           for arm in task_rates(rng_of("sfb", p, seed), p)]
+    return _reps_covers(raw[0], raw[1], logit_delta(p["base"], p["effect"]))
+
+
+def draw_graded_reps(p: Params, seed: int) -> Optional[bool]:
+    """Reps of graded scores: question score N(60, 15), noise N(0, 10) per arm and rep, the arm ``shift`` better."""
+    rng = rng_of("greps", p, seed)
+    levels = [rng.gauss(60, 15) for _ in range(p["n"])]
+    treat = [[q + p["shift"] + rng.gauss(0, 10) for _ in range(p["reps"])] for q in levels]
+    base = [[q + rng.gauss(0, 10) for _ in range(p["reps"])] for q in levels]
+    return _reps_covers(treat, base, p["shift"])

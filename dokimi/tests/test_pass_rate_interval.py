@@ -5,7 +5,8 @@
 
 Such a row takes Tango's score interval on the run pairs its rates imply, scaled by the tasks' design effect
 (``delta.method`` ``tango_score_clustered``, dokimi/eval/pass_rate_interval.py), where the sign-flip inversion
-covered 90.1% at 12 tasks near a pass rate of 0.9 over 3 runs. A row whose runs are not known keeps the inversion.
+covered 90.1% at 12 tasks near a pass rate of 0.9 over 3 runs. A row whose runs are not known keeps the inversion;
+``arms run --reps`` passes its reps (tests/test_arms_reps.py).
 """
 
 from __future__ import annotations

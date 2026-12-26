@@ -12,7 +12,9 @@ The unit of the test is the question, never the question x repetition: each ques
 score in an arm is first averaged over the repetitions that scored it, and the paired
 sign-flip test (:func:`dokimi.eval.stats.paired_test`) runs over those question means.
 Pooling the Q x N cells as independent pairs would count the same question N times and
-make noise look significant, the very thing this is here to stop.
+make noise look significant, the very thing this is here to stop. Where every raw score is 0 or 1 the
+question means are pass rates over the reps, and the interval beside that test is Tango's on them
+(:func:`dokimi.eval.pass_rate_interval.score_counts`, #2313); p and the verdict stay the test's.
 """
 
 from __future__ import annotations
@@ -60,6 +62,14 @@ def rep_scores(output: Mapping[str, Any]) -> Dict[str, Dict[str, float]]:
     return scores
 
 
+def _pass_fail_reps(by_question: Mapping[str, Sequence[tuple]]) -> Optional[int]:
+    """The fewest reps behind a question when every raw score of the comparison is 0 or 1, so a mean over reps is a pass
+    rate; ``None`` when any is graded (a mean of graded scores can be 0.5 too)."""
+    if not all(score in (0, 1) for pairs in by_question.values() for pair in pairs for score in pair):
+        return None
+    return min(map(len, by_question.values()), default=None)
+
+
 def _arm_comparison(reps: List[Dict[str, Dict[str, float]]], arm: str, baseline: str) -> Dict[str, Any]:
     """The pooled comparison of *arm* against *baseline* over the repetitions *reps*, test not yet corrected."""
     per_rep: List[Optional[float]] = []
@@ -99,7 +109,7 @@ def _arm_comparison(reps: List[Dict[str, Dict[str, float]]], arm: str, baseline:
         "rep_sign_agreement": None if len(measured) < 2 else len(rep_signs) == 1,
         "question_agreement": _round(sum(judged) / len(judged), 4) if judged else None,
         "questions": questions,
-        "test": stats.paired_test(treat, ctrl, rounded=False),
+        "test": stats.paired_test(treat, ctrl, rounded=False, runs=_pass_fail_reps(by_question)),
     }
 
 

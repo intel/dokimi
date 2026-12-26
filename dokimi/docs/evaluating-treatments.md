@@ -279,7 +279,10 @@ against `--baseline-arm` it gives:
   have one sign;
 - the paired sign-flip test over the **per-question means** (each question's score is
   averaged over the repetitions first; the question is the unit, never question x rep),
-  corrected across the treatment arms with `--correction`;
+  corrected across the treatment arms with `--correction`. Beside its p, `test.ci_lo` and `ci_hi` hold
+  a 95% interval of the mean delta: the test's own inversion, or, when every repetition scored every
+  question 0 or 1, Tango's score interval on the pass rates (`ci_method` `tango_score_clustered`;
+  [which rows take which](benchmarking-and-comparison.md)). It does not decide the verdict;
 - a verdict: `differs` (significant, the same sign in every repetition and in the pooled
   delta, and larger than the noise floor), `within_noise` (a repetition disagrees in sign
   with the others or with the pooled delta, or the delta is no larger than the floor),

@@ -378,7 +378,7 @@ next release.
   that inverts it (`dokimi/eval/sign_flip.py`, shared with the arms track's
   `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it), or
   Tango's score interval on a row of 0/1 values (`dokimi/eval/paired_proportion.py`)
-  and on a gate row of several cells a task, scaled by its design effect
+  and on a gate row of several cells a task (and an `arms run --reps` comparison scored 0 or 1), scaled by its design effect
   (`dokimi/eval/pass_rate_interval.py`), and Holm's correction.
   `dokimi/repos/compare_tasks.py` holds
   what its `--task` selection keeps; `dokimi/repos/compare_reach.py` how small

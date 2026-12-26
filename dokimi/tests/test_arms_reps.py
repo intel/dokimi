@@ -14,6 +14,7 @@ from dokimi.artifacts import validate_artifact
 from dokimi.eval.arms_reps import DIFFERS, INCONCLUSIVE, NOT_SIGNIFICANT, WITHIN_NOISE, pool_reps
 from dokimi.report.arms_report import ONE_RUN, render_arms_report
 from dokimi.report.arms_reps_report import render_arms_reps_report
+from tests.calibration_units import reps_test
 
 QIDS = [f"q{i}" for i in range(10)]
 
@@ -463,3 +464,47 @@ def test_a_rep_that_left_the_comparison_unscored_cannot_differ():
     docs = pooled["comparisons"]["docs"]
     assert docs["per_rep_delta"] == [10.0, 10.0, None]
     assert docs["verdict"] == INCONCLUSIVE
+
+
+# 12 questions over 3 reps, passes of (baseline, docs): eight gain, three pass every time, one never does.
+PASSES = [(0, 3), (0, 2), (0, 2), (0, 2), (1, 3), (1, 3), (2, 3), (1, 2), (3, 3), (3, 3), (3, 3), (0, 0)]
+
+
+def _raw(scale=1.0, reps=3):
+    """The raw scores of ``PASSES`` per question and rep, docs then baseline, a pass scored ``scale``."""
+    return [[[scale * (r < p[arm]) for r in range(reps)] for p in PASSES] for arm in (1, 0)]
+
+
+def test_reps_scored_0_or_1_take_the_clustered_score_interval_and_keep_their_verdict():
+    """#2313: these pass rates over 3 reps kept the sign-flip inversion, [0.2, 0.6667]; p and the verdict do not move."""
+    docs, base = _raw()
+    outputs = [{"arms": ["baseline", "docs"], "answers": [], "evaluations": [
+        {"question_id": f"q{i:02d}", "scores": {"docs": {"aggregate": d[r]}, "baseline": {"aggregate": b[r]}}}
+        for i, (d, b) in enumerate(zip(docs, base, strict=True))]} for r in range(3)]
+    pooled = pool_reps(outputs, baseline_arm="baseline")
+    row = pooled["comparisons"]["docs"]
+    test = row["test"]
+    assert (test["ci_method"], test["ci_lo"], test["ci_hi"]) == ("tango_score_clustered", 0.1784, 0.6276)
+    assert (test["delta_mean"], test["p"], test["p_adjusted"], test["significant_adjusted"]) == (0.42, 0.0078, 0.0078, True)
+    assert (row["noise_floor"], row["verdict"]) == (0.25, DIFFERS)
+    assert "| [+0.2, +0.6] | 0.0078 |" in render_arms_reps_report({**pooled, "library_name": "p"})
+
+
+def test_the_fewest_reps_behind_a_question_set_the_interval():
+    """#2313: a question that lost a rep widens the interval; one with a single rep leaves the row to the inversion."""
+    docs, base = [[1.0, 1.0, 0.0]] * 8, [[1.0, 0.0, 0.0]] * 8
+    three = reps_test(docs, base)
+    two = reps_test([*docs[:7], [1.0, 0.0]], [*base[:7], [0.0, 0.0]])
+    one = reps_test([*docs[:7], [1.0]], [*base[:7], [0.0]])
+    assert [t["ci_method"] for t in (three, two, one)] == ["tango_score_clustered"] * 2 + ["sign_flip_inversion"]
+    assert three["ci_lo"] == 0.0154 and two["ci_lo"] < 0
+
+
+@pytest.mark.parametrize(("docs", "base"), [
+    (_raw(100.0)[0], _raw(100.0)[1]),
+    ([[0.5, 0.5, 1.0], *_raw()[0][1:]], _raw()[1]),
+    ([[0.4, 0.6, 1.0]] * 8, [[0.0, 0.5, 0.5]] * 8),
+], ids=["0 and 100", "one graded score", "graded scores"])
+def test_reps_with_another_score_keep_the_inversion(docs, base):
+    """#2313: decided on the raw scores: a mean of 2/3 or 1/2 can come from graded scores, which are no pass rate."""
+    assert reps_test(docs, base)["ci_method"] == "sign_flip_inversion"

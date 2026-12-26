@@ -21,7 +21,6 @@ from tests import calibration_registry as reg
 
 # The rows of BASELINE: delete one here when it leaves; a new row is a cell short of its claim, which needs a reviewer.
 BASELINE_ROWS = frozenset({
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5", "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9",
     "interaction.interval | 8 tasks, base 0.9", "interaction.interval | 12 tasks, base 0.9",
     "interaction.interval | 8 tasks, base 0.1", "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5",
     "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9", "mcnemar.level | 8 tasks x 5 runs, tau 3",

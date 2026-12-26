@@ -55,7 +55,7 @@
               }
             }
           },
-          "test": {"type": ["object", "null"], "description": "dokimi.eval.stats.paired_test over the per-question means, corrected across the treatment arms (correction_family arms_reps). Null under 2 paired questions."},
+          "test": {"type": ["object", "null"], "description": "dokimi.eval.stats.paired_test over the per-question means, corrected across the treatment arms (correction_family arms_reps). Null under 2 paired questions. Its ci_method is tango_score_clustered when every rep scored every compared question 0 or 1, over 2 or more reps a question, so the means are pass rates (tango_score when each mean is 0 or 1 too); sign_flip_inversion otherwise, and for any such row pooled before that."},
           "verdict": {"enum": ["differs", "within_noise", "not_significant", "inconclusive"], "description": "differs: significant after correction, one sign in every rep, and larger than the noise floor. within_noise: the reps disagree in sign or the delta is no larger than the floor. inconclusive: one rep, or no testable verdict."}
         }
       }
