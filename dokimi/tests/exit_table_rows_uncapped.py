@@ -50,11 +50,13 @@ NO_ROW_UNCAPPED: dict[str, str] = {
                "tests/test_scorecard_findings.py",
     "repo reach": "runs a harness binary as a subprocess: tests/test_repo_reach.py",
     "repo skill-reach": "runs a harness binary as a subprocess: tests/test_skill_reach.py",
-    "skill propose": "its default engine needs a SkillOpt interpreter (--skillopt-python): "
-                     "tests/test_skill_propose.py",
+    "skill propose": "its default engine needs a SkillOpt interpreter (--skillopt-python), and it exits 5 with a "
+                     "traceback on a failed model call (#2388): tests/test_skill_propose.py",
     "tasks run": "runs agent commands as subprocesses, which the fake model does not stand behind (#2253)",
-    "visibility generate": "needs product evidence collected from sources: tests/test_visibility_workflow.py",
-    "visibility repair-controls": "needs a scenario bundle and a review of it: tests/test_visibility_workflow.py",
+    "visibility generate": "needs product evidence collected from sources, and exits 5 with a traceback on a failed "
+                           "model call (#2388): tests/test_visibility_workflow.py",
+    "visibility repair-controls": "needs a scenario bundle and a review of it, and exits 5 with a traceback on a "
+                                  "failed model call (#2388): tests/test_visibility_workflow.py",
     "visibility review": "needs a scenario bundle and reference intents; it exits 1 on a failed review: "
                          "tests/test_visibility_workflow.py",
     "visibility run": "needs a scenario bundle; it exits 1 on a failed trial: tests/test_visibility_workflow.py",
