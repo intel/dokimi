@@ -25,6 +25,8 @@ _TOKEN = re.compile(r"#[ \t]*(?:if|el|endif)[^\n]*|\w+|::|->|[<>(){};:]")
 _HEAD = re.compile(
     rf"(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(?:{namespaces._ATTRIBUTE}|alignas\s*{namespaces._ARGS}\s*)*"
     rf"(?:[A-Z][A-Z0-9_]*\s+)?(?!final\b)({namespaces._NAME})")
+# `Tag{}` or `int{1}` as a template argument: its braces open no body
+_BRACED_ARGUMENT = re.compile(r"([<,]\s*[\w:]+\s*)\{([^{};]*)\}(?=\s*[,>])")
 _KEYWORDS = frozenset({"class", "struct", "union", "enum"})
 _INCLUDE_OR_CALL = r"^[ \t]*#[ \t]*include\b|\b(_*[A-Z][A-Z0-9_]+)\s*\("
 _MAY_DECLARE = re.compile(rf"{_INCLUDE_OR_CALL}|^[ \t]*_*[A-Z][A-Z0-9_]+[ \t]*(?:;[ \t]*)?$", re.MULTILINE)
@@ -41,6 +43,14 @@ class _Pending:
     angles: int = 0  # the open `<` of a specialisation's arguments
     based: bool = False
     scoped: bool = False  # a `::` waits for the name after it
+    parens: int = 0  # the open `(` of its arguments or base clause
+
+    def parenthesized(self, tok: str) -> bool:
+        """Whether ``tok`` is in a ``(...)`` there, where ``<``, ``>`` and braces are not the declaration's."""
+        if not (self.parens or tok == "(" and (self.angles or self.based)):
+            return False
+        self.parens += (tok == "(") - (tok == ")")
+        return True
 
 
 @dataclass
@@ -60,7 +70,7 @@ class _Reader:
     """One pass over the tokens of a text whose literals are blanked, filling a :class:`_File`."""
 
     def __init__(self, text: str) -> None:
-        self.file = _File(text)
+        self.file = _File(_BRACED_ARGUMENT.sub(r"\1 \2 ", text))  # no offset moves
         self._open: list[tuple[str, int, bool] | None] = []  # each open `{`: the type whose body it opens, if one
         self._names: dict[str, int] = {}  # how many bodies of a name are open
         self._pending: _Pending | None = None
@@ -75,6 +85,8 @@ class _Reader:
                 continue
             self._qualify(tok)
             if self._pending is not None and m.start() >= self._pending.after:
+                if self._pending.parenthesized(tok):
+                    continue
                 self._head(self._pending, tok)
             if tok in _KEYWORDS and self._pending is None:
                 self._declare(m.start(), tok == "enum")

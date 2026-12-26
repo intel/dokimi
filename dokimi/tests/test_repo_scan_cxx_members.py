@@ -57,9 +57,16 @@ def test_the_default_identifiers_setting_demotes_it_as_any_missing_name(tmp_path
     ({"w.hpp": "class Widget\n#ifdef HAS_BASE\n  : public Base\n#endif\n{ void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "enum class Widget : int { move, draw };\n"}, "w.hpp"),
     ({"w.h": "enum Widget {draw};\n"}, "w.h"),
+    ({"w.hpp": "template <bool B> struct Widget {};\ntemplate <> struct Widget<(2 > 1)> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "template <> struct Widget<(sizeof(int) > 1) && (Tag{} == Tag{})> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "template <> struct Widget<Tag{}> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "template <> struct Widget<int{1}, ns::Tag {2}> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "struct Widget : Base<decltype(Tag{})> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "struct Widget { MEMBERS(int) };\n", "w.cpp": "void Widget<Tag{}>::draw() {}\n"}, "w.cpp"),
 ], ids=["body", "out-of-class", "out-of-class-template", "nested-template-arguments", "spelled-in-another-language", "nested-type",
         "same-name-nested", "second-declaration", "specialisation", "defined-by-its-outer-type", "c-struct-with-a-typedef", "union",
-        "export-macro-final-and-base", "conditional-base", "enumerator", "first-word-of-the-body"])
+        "export-macro-final-and-base", "conditional-base", "enumerator", "first-word-of-the-body", "comparison-in-arguments",
+        "braces-in-parentheses", "braced-argument", "braced-arguments", "braces-in-the-base-clause", "out-of-class-braced-argument"])
 def test_a_member_of_the_type_is_ok_and_names_its_file(tmp_path, capsys, files, where):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, **files}) == (0, "ok", f"`draw` in {where}")
 
@@ -69,11 +76,12 @@ def test_a_member_of_the_type_is_ok_and_names_its_file(tmp_path, capsys, files, 
     ("template <> struct Widget<int> : Base {};\n", "its base clause in w.hpp may bring it in"),
     ("class Widget;\n", "w.hpp only declares the type forward"),
     ("enum class Widget : int;\n", "w.hpp only declares the type forward"),
+    ("template <> struct Widget<(2 > 1)>;\n", "w.hpp only declares the type forward"),
     ('struct Widget {\n#include "members.inc"\n};\n', "its body in w.hpp holds an #include or a macro that may declare it"),
     ("struct Widget { MEMBERS(int) };\n", "its body in w.hpp holds an #include or a macro that may declare it"),
     ("struct Widget {\n  WIDGET_BODY\n};\n", "its body in w.hpp holds an #include or a macro that may declare it"),
     ("struct Widget { void f() {\n#if A\n }\n#else\n }\n#endif\n};\n", "the braces of w.hpp do not balance, so its body may be longer"),
-], ids=["base-clause", "specialisation-with-a-base", "forward-only", "opaque-enum", "include", "macro-call", "macro-line", "conditional-braces"])
+], ids=["base-clause", "specialisation-with-a-base", "forward-only", "opaque-enum", "forward-with-a-comparison", "include", "macro-call", "macro-line", "conditional-braces"])
 def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, capsys, body, doubt):
     files = {"base.hpp": "struct Base { void draw(); };\n", "w.hpp": body}
     assert _one(tmp_path, capsys, files) == (0, "unresolved", f"`draw` is in no body of the type `Widget`; {doubt}")
@@ -179,7 +187,11 @@ def test_the_index_lists_the_files_whose_code_holds_a_word_in_the_order_read():
     lambda k: "struct a" + "<" * k,
     lambda k: "a<(" * k + "::b",
     lambda k: "}" * k,
-], ids=["never-closed", "nested", "repeated", "base-clauses", "unclosed-base", "unclosed-angles", "unclosed-arguments", "closing-only"])
+    lambda k: "<a{" * k,
+    lambda k: "<" + " " * k + "a" * k + "{" + "," * k,
+    lambda k: "struct a<(" * k,
+], ids=["never-closed", "nested", "repeated", "base-clauses", "unclosed-base", "unclosed-angles", "unclosed-arguments", "closing-only",
+        "unclosed-braced-argument", "long-braced-argument", "unclosed-parentheses"])
 def test_the_body_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, _ = growth(lambda k: partial(lambda text: _Reader(text).read(), shape(k)), 375)
     assert ratio < GROWTH_LIMIT
