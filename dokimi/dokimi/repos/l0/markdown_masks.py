@@ -8,12 +8,14 @@ markdown-it-py reads the file: the lines of an indented code block, and a code s
 an autolink, inline raw HTML (a tag with its attributes, a comment) and the lines of an HTML block (#2246). A code span
 of one backtick stays, for ``split`` to read as a span. Every line end stays where it is, so ``split`` reads the same lines.
 :func:`shown` also blanks what a reader never sees of a link, for the words of a dependency (#2089).
+:func:`without_code_and_html` is for a reader with link and code-span patterns of its own (#2323).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 from typing import Any
 
 from markdown_it import MarkdownIt
@@ -31,6 +33,8 @@ _PARSER = MarkdownIt("commonmark", {"maxNesting": markdown_blocks.NESTING}).disa
 _LINE_END = re.compile(r"\r\n|\r|\n")
 # A blanked piece reads "(<(<...": a bare link target stops at "(<(", an angle-bracket one at "<", and no span holds it.
 _BLANK = "(<"
+# For a reader whose link pattern takes spaces around a destination: with "<" first, `[a]<b>` does not become `[a](`.
+_NO_LINK = "<("
 _KEEP = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")  # every line end `str.splitlines` cuts at stays
 
 Rule = Callable[[StateInline, bool], bool]
@@ -50,6 +54,8 @@ def _recorded(rule: Rule, blanks: Blanks) -> Rule:
     def run(state: StateInline, silent: bool) -> bool:
         start, count = state.pos, len(state.tokens)
         found = rule(state, silent)
+        for token in state.tokens[count:]:
+            token.meta["at"] = start
         if blanks(state.tokens[count:], state.src[start:state.pos]):
             state.env["dokimi_blanks"].append((start, state.pos))
         return found
@@ -113,6 +119,17 @@ def _blank_lines(chars: list[str], span: list[int], lines: list[str], starts: li
         _blank(chars, range(starts[k], starts[k] + len(lines[k])), fill)
 
 
+def _no_spans(ranges: list[tuple[int, int]], content: str) -> list[tuple[int, int]]:
+    """The recorded ``ranges`` of ``content`` that are no code span: only a span starts with a backtick."""
+    return [(start, end) for start, end in ranges if content[start] != "`"]
+
+
+def without_code_and_html(text: str) -> str:
+    """``text`` with the lines of an indented code block and of an HTML block as spaces, so that the paragraph above ends
+    there, and each autolink and inline raw HTML blanked so that no link is read in or through it. Code spans stay."""
+    return _parsed(text, hide=False, spans=True)[0]
+
+
 def masked(text: str) -> str:
     """``text`` with the code ``split`` must not read blanked, of the same length and with the same line ends."""
     return read(text)[0]
@@ -129,38 +146,53 @@ def shown(text: str) -> str:
     return _parsed(text, hide=True)[0]
 
 
-def read(text: str) -> tuple[str, frozenset[int], frozenset[int], frozenset[int]]:
-    """:func:`masked` text, the 0-based lines that markdown-it reads as paragraph or heading text (a ``` four columns in
-    after a paragraph line is one of them, and opens no fence), those of them where a paragraph starts, and those where
-    no list item opens (a marker there is text)."""
+def bold_code(text: str) -> frozenset[int]:
+    """The offsets in ``text``, one paragraph's, of each code span that is alone in strong emphasis as CommonMark reads it,
+    or with only a ``:`` or ``.`` after it there."""
+    env: dict[str, Any] = {"dokimi_blanks": [], "dokimi_hidden": []}
+    tokens = _PARSER.inline.parse(text, _PARSER, env, [])
+    out: set[int] = set()
+    for i, (before, code) in enumerate(pairwise(tokens), 1):
+        if before.type == "strong_open" and code.type == "code_inline":
+            end = i + 1 + (tokens[i + 1].content in (":", "."))
+            if tokens[end].type == "strong_close":
+                out.add(code.meta["at"])
+    return frozenset(out)
+
+
+def read(text: str) -> tuple[str, dict[int, int], frozenset[int], frozenset[int]]:
+    """:func:`masked` text, the 0-based lines that markdown-it reads as paragraph or heading text, each with the first line
+    of its paragraph or heading (a ``` four columns in after a paragraph line is one of them, and opens no fence), those of
+    them where a paragraph starts, and those where no list item opens (a marker there is text)."""
     return _parsed(text, hide=False)
 
 
-def _parsed(text: str, *, hide: bool) -> tuple[str, frozenset[int], frozenset[int], frozenset[int]]:
+def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, dict[int, int], frozenset[int], frozenset[int]]:
+    block, inline = (" ", _NO_LINK) if spans else (_BLANK, _BLANK)
     lines = markdown_blocks.lines(text)
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
     chars = list(text)
     env: dict[str, Any] = {}
-    prose: set[int] = set()
+    prose: dict[int, int] = {}
     heads: set[int] = set()
     tokens = _PARSER.parse(text, env)
     for tok in tokens:
         if tok.map is None:
             continue  # mutation-ok[delete-statement]: every token blanked below has a map; this only keeps the type checker sure
         if tok.type in ("code_block", "html_block"):
-            _blank_lines(chars, tok.map, lines, starts)
+            _blank_lines(chars, tok.map, lines, starts, block)
         elif tok.type == "paragraph_open":
             heads.add(tok.map[0])
         elif tok.type == "inline":
-            prose.update(range(*tok.map))
+            prose.update(dict.fromkeys(range(*tok.map), tok.map[0]))
             env["dokimi_blanks"], env["dokimi_hidden"] = [], []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
             at = _offsets(tok.content, tok.map[0], lines, starts)
-            for start, end in env["dokimi_blanks"]:
-                _blank(chars, [i for i in at[start:end] if i is not None])
+            for start, end in _no_spans(env["dokimi_blanks"], tok.content) if spans else env["dokimi_blanks"]:
+                _blank(chars, [i for i in at[start:end] if i is not None], inline)
             for start, end in env["dokimi_hidden"] if hide else ():
                 _blank(chars, [i for i in at[start:end] if i is not None], " ")
     for ref in [*env.get("references", {}).values(), *env.get("duplicate_refs", ())] if hide else ():
         _blank_lines(chars, ref["map"], lines, starts, " ")
     items = {tok.map[0] for tok in tokens if tok.map and tok.type == "list_item_open"}
-    return "".join(chars), frozenset(prose), frozenset(heads), frozenset(prose - items)
+    return "".join(chars), prose, frozenset(heads), frozenset(prose.keys() - items)
