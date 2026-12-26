@@ -219,6 +219,91 @@ def test_comment_removal_beside_a_tag_still_removes_the_comment(text, left):
     assert cr.uncommented(text) == left
 
 
+#: Markdown text that is no CommonMark raw HTML: it shows as written, so a comment in it is one.
+_NO_MARKDOWN_TAG = {
+    "bang-in-name": "<a! t=C>",
+    "underscore-in-name": "<b_c t=C>",
+    "dot-in-name": "<a.b t=C>",
+    "colon-in-name": "<a:b t=C>",
+    "bang-attribute": "<a !=C>",
+    "digit-attribute": "<a 1=C>",
+    "no-space-between-attributes": '<a t="1"u=C>',
+    "slash-before-attribute": "<a/t=C>",
+    "control-character-in-value": "<a t=\x01 u=C>",
+    "end-tag-with-attribute": "</a t=C>",
+    "element-with-a-bad-attribute": "<textarea !>C</textarea>",
+    "element-never-closed": "<textarea>C",
+}
+
+
+@pytest.mark.parametrize("shape", _NO_MARKDOWN_TAG.values(), ids=_NO_MARKDOWN_TAG)
+def test_a_comment_in_text_that_is_no_commonmark_tag_is_removed(shape):
+    """#2303: CommonMark's grammar decides what a tag is in Markdown text."""
+    text = f"See {shape} here."
+    assert cr.uncommented(text.replace("C", '"<!-- x -->"')) == text.replace("C", '""')
+
+
+@pytest.mark.parametrize("text", [
+    '<a-1 :b._-c="<!-- x -->" d = \'<!-- x -->\' e=f />',
+    '<a\nt="<!-- x -->">',
+    "<?pi <!-- x --> ?>",
+    "<!DOCTYPE <!-- x -->",
+    "<![CDATA[<!-- x -->]]>",
+    '<textarea title="</textarea>"><!-- x --></textarea>',
+    "<TITLE a='</title>'><!-- x --></title >",
+], ids=["names-and-values", "over-a-line-end", "processing", "declaration", "cdata", "close-in-attribute",
+        "close-in-attribute-any-case"])
+def test_comment_removal_keeps_what_commonmark_raw_html_holds(text):
+    """#2303: in Markdown text too."""
+    assert cr.uncommented(f"See {text} here.") == f"See {text} here."
+
+
+#: A line of a raw HTML block, which a browser reads: none of these ``<!--`` opens a comment there.
+_HELD_BY_A_BROWSER = {
+    "bang-in-name": '<a! t="<!-- x -->">',
+    "no-space-between-attributes": '<a t="1"u="<!-- x -->">',
+    "slash-before-attribute": '<a/t="<!-- x -->">',
+    "quote-in-name": '<a b"c t="<!-- x -->">',
+    "quote-starts-name": '<a "b" t="<!-- x -->">',
+    "equals-in-tag-name": '<a= t="<!-- x -->">',
+    "blanks-around-equals": '<a t =\n "<!-- x -->">',
+    "greater-than-in-value": '<a t="1>2" u="<!-- x -->">',
+    "single-quoted-value": "<a t='<!-- x -->'>",
+    "quote-in-value": '<a b=c"d t="<!-- x -->">',
+    "end-tag-with-attribute": '</a t="<!-- x -->">',
+    "processing": "<?pi <!-- x -->",
+    "declaration": "<!DOCTYPE <!-- x -->",
+    "cdata": "<![CDATA[ <!-- x -->",
+    "end-tag-with-no-name": "</ <!-- x -->",
+    "close-in-attribute": '<textarea title="</textarea>"><!-- x --></textarea>',
+    "close-in-attribute-never-closed": '<textarea title="</textarea>"><!-- x',
+    "close-in-attribute-without-space": '<style a="1"b="</style>"><!-- x --></style>',
+    "close-in-end-tag": '<script></script t="<!-- x -->">',
+    "longer-end-tag": "<script></scripts><!-- x --></script>",
+}
+
+
+@pytest.mark.parametrize("html", _HELD_BY_A_BROWSER.values(), ids=_HELD_BY_A_BROWSER)
+def test_comment_removal_keeps_what_a_browser_reads_in_a_tag_of_raw_html(html):
+    """#2303: a raw HTML block is the browser's to read."""
+    assert cr.uncommented(f"<div>\n{html}") == f"<div>\n{html}"
+
+
+@pytest.mark.parametrize("html", [
+    "<script></script x>",
+    "<script></SCRIPT/>",
+    "<scripts>",
+    "<\u017fcript>",
+    '<a t="y>',
+    "<a t='y>",
+    "<a ",
+], ids=["end-tag-with-junk", "self-closing-end-tag", "longer-name", "long-s-is-no-s", "open-double-quote",
+        "open-single-quote", "less-than-ends-the-reading"])
+def test_a_comment_past_the_end_of_a_tag_of_raw_html_is_removed(html):
+    """#2303: the tag or the element ended, or there was none."""
+    assert cr.uncommented(f"<div>\n{html}<!-- x -->") == f"<div>\n{html}"
+
+
 @pytest.mark.parametrize("text, left", [
     ("<div>\n<!-- open\n\n<div>--> Visible text\n\nthen --> this", "<div>\n\n\n Visible text\n\nthen --> this"),
     ("<div>\n<!-- open\n\n<!-- b --> a <!-- c --> d", "<div>\n\n\n a  d"),

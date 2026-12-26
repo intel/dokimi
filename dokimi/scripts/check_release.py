@@ -30,6 +30,7 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
     sys.path.insert(0, str(PROJECT))
 
 from markdown_it import MarkdownIt  # noqa: E402 - after the sys.path line, like the import below
+from markdown_it.common import html_re  # noqa: E402 - as above
 from markdown_it.token import Token  # noqa: E402 - as above
 
 from dokimi.markdown_blocks import Blocks, fenced_lines, read as read_blocks  # noqa: E402 - use the source checkout
@@ -40,18 +41,25 @@ _PARAGRAPHS = MarkdownIt("commonmark").disable(["inline", "text_join"])   # the 
 _ENTRY = re.compile(r"^\s*[-*] \S")
 
 
-# A closed HTML comment, a tag with its attributes, and a raw-text element: a ``<!--`` inside the last two opens nothing.
+# A closed HTML comment. A ``<!--`` inside a tag or a raw-text element opens none.
 _COMMENT = r"<!--(?:-?>|.*?-->)"
-_TAG = r"<[A-Za-z][^\s/<>]*(?:\s+[^\s\"'=<>/]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*\s*/?>"
-_ELEMENT = r"<(?P<element>script|style|textarea|title)(?=[\s/>]).*?"
+_NAME = r"(?P<element>(?ai:script|style|textarea|title))"
 
-# Markdown text, where an escape or a code span comes first too; a code span does not cross a blank line.
+# Markdown text takes CommonMark's raw HTML, from markdown-it: what is no tag there is text, so its ``<!--`` is one.
+_MD_ELEMENT = rf"<{_NAME}{html_re.attribute}*\s*/?>.*?</(?ai:(?P=element))\s*>"
+_MD_HELD = "|".join((html_re.open_tag, html_re.processing, html_re.declaration, html_re.cdata))
+# There an escape or a code span comes first too; a code span does not cross a blank line.
 _INLINE = re.compile(
-    rf"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|{_COMMENT}|{_ELEMENT}</(?P=element)\s*>|{_TAG}",
-    re.DOTALL | re.IGNORECASE)
-# Raw HTML, where an element left open runs to the end, and the ``<!--`` that is left opens a comment.
-_HTML = re.compile(rf"{_COMMENT}|{_ELEMENT}(?:</(?P=element)\s*>|\Z)|{_TAG}|(?P<opener><!--)",
-                   re.DOTALL | re.IGNORECASE)
+    rf"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|{_COMMENT}|{_MD_ELEMENT}|{_MD_HELD}", re.DOTALL)
+
+# Raw HTML is read by the browser: _REST is a tag after its name, _BOGUS what it takes for a comment up to a ``>``.
+# A ``<`` outside quotes ends the reading, which also keeps a run of unclosed tags linear.
+_REST = r"(?>=[\t\n\f\r ]*+(?>\"[^\"]*+\"|'[^']*+')|[^<>])*+>"   # only a quoted value holds a ``<`` or ``>``
+_TAG = rf"</?[A-Za-z]{_REST}"
+_BOGUS = r"<(?:\?|!(?!--)|/(?![A-Za-z>]))[^>]*+>"
+# An element left open runs to the end, and the ``<!--`` that is left opens a comment.
+_ELEMENT = rf"<{_NAME}(?=[\t\n\f\r />]){_REST}.*?(?:</(?ai:(?P=element))(?=[\t\n\f\r />]){_REST}|\Z)"
+_HTML = re.compile(rf"{_COMMENT}|{_ELEMENT}|{_TAG}|{_BOGUS}|(?P<opener><!--)", re.DOTALL)
 # The block quote and list markers a block's first line starts with.
 _MARKERS = re.compile(r"\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*")
 
