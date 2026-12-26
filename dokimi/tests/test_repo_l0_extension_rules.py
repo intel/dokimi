@@ -53,6 +53,25 @@ def test_ext_package_makes_a_setup_name_a_last_part_too(tmp_path):
     assert rules == ExtensionRules(dotted={"sub._ext"}, bare={"_ext"})
 
 
+@pytest.mark.parametrize("options", [
+    'options = {"ext_package": "pkg"}\n',
+    'options = {}\noptions["ext_package"] = "pkg"\n',
+], ids=["dict-key", "subscript"])
+def test_ext_package_given_as_an_option_key_makes_a_name_a_last_part(tmp_path, options):
+    rules = _rules(tmp_path, {"setup.py": f'{options}setup(ext_modules=[Extension("sub._ext", [])], **options)\n'})
+    assert rules == ExtensionRules(dotted={"sub._ext"}, bare={"_ext"})
+
+
+@pytest.mark.parametrize("mention", [
+    "# ext_package is not used\n",
+    '"""ext_package is not used."""\n',
+    'print("set no ext_package")\n',
+    "ext_package = None\n",
+], ids=["comment", "docstring", "message", "variable"])
+def test_a_mention_of_ext_package_that_passes_none_leaves_a_name_whole(tmp_path, mention):
+    assert _rules(tmp_path, {"setup.py": f'{mention}Extension("other._ext", [])\n'}) == ExtensionRules(dotted={"other._ext"})
+
+
 @pytest.mark.parametrize(("path", "text"), [
     ("setup.py", 'Extension(f"{PKG}._ext", [])\n'),
     ("setup.py", "[Extension(name, []) for name in NAMES]\n"),

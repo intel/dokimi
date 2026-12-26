@@ -116,9 +116,16 @@ def _python(text: str) -> tuple[set[str], set[str], bool]:
             bare.add(name.rpartition(".")[2])
         else:
             dotted.add(name)
-    if "ext_package" in text:  # `setup(ext_package="pkg")` puts each extension below that package
+    if any(map(_passes_ext_package, ast.walk(tree))):  # `setup(ext_package="pkg")` puts each extension below that package
         bare |= {name.rpartition(".")[2] for name in dotted}
     return dotted, bare, literal
+
+
+def _passes_ext_package(node: ast.AST) -> bool:
+    """Whether ``node`` is the keyword ``ext_package=``, or the string ``"ext_package"`` alone, a key of options a call is given as ``**``."""
+    if isinstance(node, ast.keyword):
+        return node.arg == "ext_package"
+    return isinstance(node, ast.Constant) and node.value == "ext_package"
 
 
 def _callee(node: ast.AST) -> str:
