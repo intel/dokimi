@@ -29,7 +29,7 @@ def _claims(tmp_path, capsys, files: dict[str, str], name: str = NAME) -> tuple[
     ({"pkg/a.py": "x = 1\n", "pkg/b.py": "time_fft = 1\n"}, "pkg.time_*", "`time_*` matches `time_fft` in pkg/b.py"),
     ({"pkg/bench.py": "class Suite:\n    def time_fft(self): pass\n"}, "pkg.bench.Suite.time_*", WHOLE),
     ({"pkg/bench.py": "def __getattr__(name): pass\n"}, NAME, WHOLE),
-    ({"src/ext.c": "int _ext;\n"}, "pkg._ext.time_*", WHOLE),
+    ({"src/ext.c": "int _ext;\n", "setup.py": 'Extension("pkg._ext", ["src/ext.c"])\n'}, "pkg._ext.time_*", WHOLE),
     ({"pkg/a.py": "time_fft = 1\n", "pkg/time_data.json": "{}\n", "oth/time_x.py": "x = 1\n"}, "pkg.time_*", "`time_*` matches `time_fft` in pkg/a.py"),
     ({"pkg/a.py": "my_time = 1\n", "pkg/sub/a_time.py": "x = 1\n"}, "pkg.*_time", "`*_time` matches `my_time` in pkg/a.py"),
     ({"pkg/sub/a.py": "time_fft = 1\n"}, "pkg.sub.time_*", "`time_*` matches `time_fft` in pkg/sub/a.py"),
