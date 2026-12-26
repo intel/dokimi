@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,10 @@ class Run:
     output: Path
     runner: process.Runner = process.run
     helpers: tuple[Helper, ...] | None = None
+    # Called with each session's row once it ends, so a caller keeps the verdicts of a run that stops.
+    on_session: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
+    # The caller made ``output`` (a run directory, docs/run-directories.md): it is not made here.
+    output_made: bool = False
     before_session: SessionStop | None = None
 
     def arm_names(self) -> list[str]:
@@ -93,7 +97,8 @@ class Run:
             raise InputError("selected sessions must be distinct cells in the run plan")
         cells = selected if selected is not None else self._cells(tasks, arms)
         try:
-            self.output.mkdir(parents=True, exist_ok=False)
+            if not self.output_made:
+                self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
@@ -105,6 +110,7 @@ class Run:
             if stop is not None:
                 break
             rows.append(self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm]))
+            self.on_session(rows[-1])
         # A run a cap stopped has no usage or helper verdict: a part of the cells is no measurement.
         whole = selected is None and stop is None
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,

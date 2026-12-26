@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/runs/rundir.py
   - dokimi/dokimi/commands/pipeline_run.py
+  - dokimi/dokimi/commands/harness_rundir.py
   - dokimi/dokimi/schemas/run.v1.json
 ---
 <!--
@@ -15,7 +16,8 @@ A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
 The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and `benchmark run|batch` write one
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `tasks run --out-dir`,
+`agent run`, `explore run --out-dir`, `evaluate` and `benchmark run|batch` write one
 (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
@@ -81,7 +83,7 @@ ends; while the run runs it is empty.
 | finishes with cells left unmeasured | `incomplete` | - | the cells left are `not_run` |
 | gets SIGTERM or SIGHUP | `incomplete` | `terminated` | the cells left are `not_run` |
 | gets Ctrl-C (`KeyboardInterrupt`) | `incomplete` | `interrupted` | the cells left are `not_run` |
-| hits its `--max-usd` cap, or a call with no price | `incomplete` | `spend_cap`, `no_price` | the cells left are `not_run` |
+| hits its `--max-usd` cap, a call with no price, or its `--max-calls` cap | `incomplete` | `spend_cap`, `no_price`, `call_cap` | the cells left are `not_run` |
 | stops on a run-wide CLI failure (a usage limit, no login) | `incomplete` | `run_stopped` | the cells left are `not_run` |
 | calls `sys.exit` with 0, 1 (a failed verdict) or 3 (inconclusive) | as its cells say, `complete` or `incomplete` | - | as above |
 | raises any other error, or exits with another code | `failed` | `error` | the cells left are `not_run` |
@@ -321,6 +323,71 @@ under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
 them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1
 leaves the run `complete`; a scan that raises (a `--typecheck` tool that cannot
 run, exit 2) ends it `failed`, the cell `not_run`.
+
+## `tasks run`, `agent run` and `explore run`
+
+`tasks run --out-dir DIR`, `agent run --out-dir DIR` (the flag is required) and
+`explore run --out-dir DIR` run in the run directory `DIR`. The files each wrote
+in `DIR` before stay where they were, beside `run.json`, the plan and the result:
+each cell's own directory, and the artifact that `run.json` lists (`task_runs.json`
+with its report `task_runs.md`, `agent-run.json`, `explore_runs.json`). Without
+`--out-dir`, `tasks run` writes to `results/task-runs` and `explore run` to
+`results/explore-runs` as before, with no run directory, and so does
+`tasks run --resume`, whose journal is the existing `--out-dir`. Then they refuse (exit 2)
+an output directory, `--out` or `--out-md` that holds a `run.json` or is inside a directory
+that does, rather than overwrite a run made there with `--out-dir`. With `--out-dir`,
+`--out FILE` gets a copy of the artifact once the run has ended (for `tasks run`
+`--out-md FILE` a copy of the report, beside `--out` by default), and
+`explore run --out-md FILE` writes the report then. Before any cell runs, the command refuses
+(exit 2) a `DIR` that is not new or empty or cannot be made, a copy in a run directory, holding
+`DIR` or that cannot be written, a task whose directory would be one of the
+run's own files (`run.json`, `task_runs.json`, ...), an `explore run` task named
+twice, and an `agent run` `DIR` inside a task directory.
+
+```text
+out/                                     tasks run --out-dir out
+  run.json, plan.v1.json, result.v1.json
+  task_runs.json, task_runs.md           the matrix and its report
+  <task>/<harness>/run<rep>/             each cell's output
+  swe-bench-tasks/<instance>/            with --swe-bench, the staged rows
+out/                                     agent run --out-dir out
+  run.json, plan.v1.json, result.v1.json
+  agent-run.json                         the sessions, controls and Usage
+  session-<n>/                           each session's session.json and transcript
+out/                                     explore run --out-dir out
+  run.json, plan.v1.json, result.v1.json
+  explore_runs.json                      the scored answers
+  <task>/<arm>/                          a command arm's output
+```
+
+The cells' output (`<task>/<harness>/run<rep>/`, `swe-bench-tasks/`, `session-<n>/`,
+`<task>/<arm>/`) is not an artifact and run.json does not list it: `runs rm` removes the
+artifacts above and leaves it, so the directory is not empty and its name stays taken until
+you remove it.
+
+A `tasks run` cell is one harness on one task and rep (arm `<harness>`, its model
+`--model`): `pass` or `fail` by the task's verifier, `infra_error` for a cell with
+no verdict (the harness raised, the solver made no attempt), `not_run` under
+`--dry-run`. The plan's subjects are the harnesses, pinned by `--command-template`,
+`--network` and the content of the skill directory a harness names
+(`docker-claude-skill:<skill>`, `benchflow-skill:<agent>:<dir>`, ...); its suite is the tasks, pinned by their content. An `agent run`
+cell is one session (arm `<agent>/<arm>`, `base` or a helper's name; its model the
+agent's): `pass`, `fail` or `inconclusive` as its checker decided, the reason in
+its detail. Its subjects are the agents, pinned by the mode and the model route,
+and the helpers, pinned by their content. An `explore run` cell is one arm on one
+task; it has scores and no verdict, so a cell is `inconclusive` with its file F1,
+or `infra_error` when the explorer failed; its subjects are the arm specs, pinned by their
+text, and its suite is the task files, pinned by their content and by the content of the
+`--repo-root` tree each is scored against (as git stores it, the run directory left out; a tree that is not there is pinned as absent, and a tree
+with a part that cannot be read is refused, exit 2, before the run directory is made). Each cell is recorded once it ends, so
+a stop keeps the cells before it. The artifact is written once every cell has run:
+a run stopped by Ctrl-C or a signal has `result.v1.json`, and no `task_runs.json`,
+`agent-run.json` or `explore_runs.json`. Of the three only `agent run` has caps (`--max-usd`, `--max-calls`):
+one stops it before the next session, `incomplete` with the cap as `stop.reason`, and its `agent-run.json`
+keeps the sessions before the stop, marked `partial`. A
+verdict's exit (1 for a failed cell or an incomplete matrix, 3 for an inconclusive
+`agent run`) ends the run by its cells; a `tasks run` preflight that fails (no
+`bench`, no Docker Compose) ends it `failed`.
 
 ## `eval personas discover` and `eval questions`
 

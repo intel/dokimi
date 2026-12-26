@@ -27,12 +27,13 @@ from dokimi.harnesses.swebench import (
     SweBenchError,
     eval_script,
     instance_image,
-    load_swebench,
+    build_swebench,
     patch_files,
     read_instances,
     repo_spec,
     specs,
     stage,
+    write_staged,
     test_directives as directives,
 )
 from dokimi.harnesses.tasks import FORMAT_SWE_BENCH
@@ -41,6 +42,13 @@ FIXTURE = Path(__file__).parent / "fixtures" / "swebench" / "lite-2.json"
 PYTEST_ID = "pytest-dev__pytest-5227"
 DJANGO_ID = "django__django-11099"
 
+
+
+def _load(path, root, ids=None):
+    """Stage the rows as tasks run does: build them all, then write them."""
+    built = build_swebench(path, root, ids)
+    write_staged(built)
+    return [task for task, _ in built]
 
 def _row(iid: str) -> dict:
     return next(r for r in read_instances(FIXTURE) if r["instance_id"] == iid)
@@ -94,10 +102,10 @@ def test_a_row_image_name_with_a_newline_is_refused_not_written_into_the_dockerf
 
 
 def test_load_selects_ids_in_order_and_names_an_unknown_one(tmp_path):
-    tasks = load_swebench(FIXTURE, tmp_path, [DJANGO_ID, PYTEST_ID])
+    tasks = _load(FIXTURE, tmp_path, [DJANGO_ID, PYTEST_ID])
     assert [t.name for t in tasks] == [DJANGO_ID, PYTEST_ID]
     with pytest.raises(SweBenchError, match="no instance nope__nope-1"):
-        load_swebench(FIXTURE, tmp_path, ["nope__nope-1"])
+        _load(FIXTURE, tmp_path, ["nope__nope-1"])
 
 
 def test_all_skips_the_known_bad_rows_and_an_explicit_id_still_runs(tmp_path):
@@ -109,8 +117,8 @@ def test_all_skips_the_known_bad_rows_and_an_explicit_id_still_runs(tmp_path):
     data = tmp_path / "rows.json"
     data.write_text(json.dumps([*rows, bad]), encoding="utf-8")
     assert "psf__requests-863" in KNOWN_BAD
-    assert "psf__requests-863" not in {t.name for t in load_swebench(data, tmp_path / "a")}
-    (task,) = load_swebench(data, tmp_path / "b", ["psf__requests-863"])
+    assert "psf__requests-863" not in {t.name for t in _load(data, tmp_path / "a")}
+    (task,) = _load(data, tmp_path / "b", ["psf__requests-863"])
     plan = resolve(task, agent=True)
     assert plan.solve.mode == "none"  # the agent gets no network
     assert (plan.verify.mode, plan.verify.hosts) == ("allowlist", ("files.pythonhosted.org:443", "pypi.org:443"))
@@ -138,7 +146,7 @@ def test_a_bad_row_late_in_the_file_stages_nothing(tmp_path):
     data = tmp_path / "rows.json"
     data.write_text(json.dumps([*rows, dict(rows[0], instance_id="x__y-1", version="0.0")]), encoding="utf-8")
     with pytest.raises(SweBenchError, match="version '0.0'"):
-        load_swebench(data, tmp_path / "root")
+        _load(data, tmp_path / "root")
     assert not (tmp_path / "root").exists()
 
 
@@ -188,7 +196,7 @@ def test_an_unsafe_or_duplicate_instance_id_is_refused(tmp_path):
     data.write_text(json.dumps([row, dict(row, patch="SECOND")]), encoding="utf-8")
     for ids in (None, [PYTEST_ID]):
         with pytest.raises(SweBenchError, match=f"duplicate instance_id {PYTEST_ID}"):
-            load_swebench(data, tmp_path / "d", ids)
+            _load(data, tmp_path / "d", ids)
     assert not (tmp_path / "d").exists()
 
 

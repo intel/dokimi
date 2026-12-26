@@ -40,6 +40,8 @@ class ExploreRunner:
     model: str | None = None
     baseline_arm: str | None = None
     output_root: Path = Path("results/explore-runs")
+    # Called with each results[] row once its cell ends, so a caller keeps the rows of a run that stops.
+    on_row: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
     _clock: Callable[[], float] = field(default=time.time, repr=False)
 
     def run(self) -> dict[str, Any]:
@@ -58,6 +60,7 @@ class ExploreRunner:
                 # (>0); 0.0 means "did not measure" (e.g. StaticExplorer).
                 elapsed = result.elapsed_sec if result.elapsed_sec > 0 else wall
                 rows.append(self._row(task, arm, result, reference, elapsed))
+                self.on_row(rows[-1])
 
         summary = summarize_explore_results(rows, baseline_arm=self.baseline_arm)
         return {

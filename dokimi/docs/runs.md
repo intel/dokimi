@@ -206,7 +206,8 @@ takes the report beside each of its artifacts there (`arms.v1.md` beside
 `arms.v1.json`, `cells/c1.md`; none beside `run.json`, `plan.v1.json` or
 `result.v1.json`) and the subdirectories it leaves empty, so the
 directory is empty and its name free for the next run; a file of yours in it stays,
-and so does the directory itself.
+and so does the directory itself. So does the cells' output of a `tasks run`, `agent run`
+or `explore run` directory, which is no artifact (docs/run-directories.md).
 
 ```text
 $ python cli.py runs rm 20261028T093512Z-77c2e0b4
@@ -375,11 +376,12 @@ of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report ev
 `eval questions analyze|refine|review --questions RUN` its questions and `eval questions generate
 --personas RUN` its personas.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate`,
-`benchmark run|batch`, `eval score pointwise|reference|pairwise|checklist`, `eval personas discover --out-dir`
-and `eval questions generate|analyze|refine|review --out-dir` write a [run directory](run-directories.md) so far;
-of them `answers generate`, `evaluate` and `benchmark run|batch` list `answers`, and `evaluate`,
-`benchmark run|batch`, `eval score pointwise` and `eval score reference` (on an answers.v1 file) an `eval`:
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `tasks run --out-dir`,
+`agent run`, `explore run --out-dir`, `evaluate`, `benchmark run|batch`, `eval score pointwise|reference|pairwise|checklist`,
+`eval personas discover --out-dir` and `eval questions generate|analyze|refine|review --out-dir` write a
+[run directory](run-directories.md) so far; of them `answers generate`, `evaluate` and `benchmark run|batch` list
+`answers`, and `evaluate`, `benchmark run|batch`, `eval score pointwise` and `eval score reference` (on an answers.v1
+file) an `eval`:
 until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:
 
 - **a file**, read as before: a file at that path always wins;

@@ -84,6 +84,10 @@ def _build_arms(specs: list[str], output_root: Path):
     return arms
 
 
+DEFAULT_OUT_DIR = "results/explore-runs"  # without --out-dir: no run directory, the output where it always was
+EXPLORE_RUNS_FILE = "explore_runs.json"
+
+
 def _check_report_writable(out_md: str | None) -> None:
     """Refuse an --out-md that cannot be written (exit 2, quickstart "Exit codes") before the run writes anything."""
     if out_md:
@@ -92,13 +96,8 @@ def _check_report_writable(out_md: str | None) -> None:
         check_artifact_output(out_md, replace_read_only=False, keep_parents=False)
 
 
-def cmd_explore_run(args: argparse.Namespace) -> None:
-    from dokimi.artifacts import save_artifact
-    from dokimi.explore import (
-        ExploreRunner,
-        discover_explore_tasks,
-        load_explore_task,
-    )
+def _selected_tasks(args: argparse.Namespace) -> list:
+    from dokimi.explore import discover_explore_tasks, load_explore_task
 
     root = Path(args.tasks_root) if args.tasks_root else None
     default_repo_root = Path(args.repo_root) if getattr(args, "repo_root", None) else None
@@ -116,14 +115,21 @@ def cmd_explore_run(args: argparse.Namespace) -> None:
         if args.all:
             _no_tasks(root)
         raise InputError("No tasks selected. Pass --tasks <id[,id]> or --all.")
+    return tasks
 
+
+def cmd_explore_run(args: argparse.Namespace) -> None:
+    from dokimi.explore import ExploreRunner
+
+    tasks = _selected_tasks(args)
     arms_value = "oracle,empty" if args.arms is None else args.arms
     specs = [s.strip() for s in arms_value.split(",") if s.strip()]
     if not specs:
         raise InputError("No arms selected. Pass --arm oracle,empty[,command:<tmpl>].")
-    output_root = Path(args.output_dir)
+    output_root = Path(args.output_dir or DEFAULT_OUT_DIR)
     _check_report_writable(args.out_md)
     arms = _build_arms(specs, output_root)
+    home = _run_home(args, tasks)
 
     runner = ExploreRunner(
         tasks=tasks,
@@ -132,15 +138,67 @@ def cmd_explore_run(args: argparse.Namespace) -> None:
         baseline_arm=args.baseline_arm,
         output_root=output_root,
     )
-    output = runner.run()
+    if home is None:
+        output = runner.run()
+        _save_outputs(args, output, Path(args.out_json) if args.out_json else output_root / EXPLORE_RUNS_FILE)
+    else:
+        output = _run_in_dir(args, runner, home)
+    _print_summary(output)
 
-    out_json = Path(args.out_json) if args.out_json else output_root / "explore_runs.json"
+
+def _run_home(args: argparse.Namespace, tasks: list) -> Path | None:
+    """The run directory, ``--out-dir`` (docs/run-directories.md), checked before any arm runs; None without it:
+    then the output directory and the --out and --out-md files are refused in a run directory, which they would
+    overwrite."""
+    from dokimi.commands.harness_rundir import checked_dir, refuse_outputs_in_a_run, refuse_own_names
+
+    if args.output_dir is None:
+        refuse_outputs_in_a_run(DEFAULT_OUT_DIR, [("--out", args.out_json), ("--out-md", args.out_md)])
+        return None
+
+    ids = [task.id for task in tasks]
+    repeated = sorted({i for i in ids if ids.count(i) > 1})
+    if repeated:  # a plan's cell ids are unique, and two command arms would write one directory
+        raise InputError(f"Repeated task: {', '.join(repeated)}. List each once with --out-dir.")
+    home = checked_dir(args.output_dir, [("--out", args.out_json), ("--out-md", args.out_md)])
+    refuse_own_names(home, "task", (task.id for task in tasks), (EXPLORE_RUNS_FILE,))
+    return home
+
+
+def _run_in_dir(args: argparse.Namespace, runner, home: Path) -> dict:
+    """The arms in the run directory ``home``: its plan, a result.v1 status per cell as it ends, explore_runs.json
+    beside the command arms' directories; then the --out copy and the --out-md report."""
+    from dokimi.commands.harness_rundir import copy_out, open_dir
+    from dokimi.runs.harness_plan import explore_plan, record_explore
+
+    out_json = home / EXPLORE_RUNS_FILE
+    plan = explore_plan([(task.id, task.path, task.repo_root) for task in runner.tasks], list(runner.arms),
+                        model=runner.model, home=home)  # before the run directory: a tree it cannot read is exit 2
+    with open_dir(home) as run:
+        run.write_plan(plan)
+        runner.on_row = lambda row: record_explore(run, row)
+        output = runner.run()
+        run.add_artifact("explore_runs", out_json)
+        _save_outputs(args, output, out_json, report=False)
+    copy_out(out_json, args.out_json)
+    _write_report(args, output)
+    print(f"Run directory: {home}")
+    return output
+
+
+def _save_outputs(args: argparse.Namespace, output: dict, out_json: Path, *, report: bool = True) -> None:
+    from dokimi.artifacts import save_artifact
+
     try:
         save_artifact("explore_runs", output, out_json)
     except OSError as exc:
         raise InputError(f"cannot write {out_json}: {exc}") from exc
     print(f"Saved explore run artifact: {out_json}")
+    if report:
+        _write_report(args, output)
 
+
+def _write_report(args: argparse.Namespace, output: dict) -> None:
     if args.out_md:
         from dokimi.report.exploration_report import render_explore_report
         from dokimi.commands._output import write_text_or_exit
@@ -148,6 +206,8 @@ def cmd_explore_run(args: argparse.Namespace) -> None:
         write_text_or_exit(Path(args.out_md), render_explore_report(output))
         print(f"Saved exploration report: {args.out_md}")
 
+
+def _print_summary(output: dict) -> None:
     for arm, stats in output["summary"]["per_arm"].items():
         print(
             f"{arm}: n={stats['n']} "
@@ -193,9 +253,12 @@ def register(sub, positive_int) -> None:
     run_p.add_argument("--baseline-arm", default=None,
                        help="Baseline arm for deltas. Deltas are omitted if the baseline is absent from the run or unspecified")
     run_p.add_argument("--model", default=None, help="Model for the explore runner, recorded in the run (default: none)")
-    cli_flags.add(run_p, "output", "--out-dir", dest="output_dir", default="results/explore-runs",
-                  help="Directory for the run output (default: results/explore-runs)")
+    cli_flags.add(run_p, "output", "--out-dir", dest="output_dir", default=None,
+                  help="Run directory: new or empty, it gets run.json, the plan, the result and the run output "
+                  "(docs/run-directories.md). Without it the output goes to results/explore-runs, with no run "
+                  "directory")
     cli_flags.add(run_p, "output", "--out", dest="out_json", default=None,
-                  help="explore_runs JSON path (default: explore_runs.json in --out-dir)")
+                  help="explore_runs JSON path (default: explore_runs.json in --out-dir); with --out-dir, a copy of the file "
+                  "written there")
     run_p.add_argument("--out-md", default=None, help="Also render a Markdown report")
     run_p.set_defaults(func=cmd_explore_run)

@@ -20,6 +20,7 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
+    from dokimi.agent_run.runner import Run
     from dokimi.harnesses.tasks import TaskSpec
 
 _PRICED_TRACE = "claude-stream-json"  # the one trace format that carries the session's cost
@@ -34,9 +35,12 @@ def _unmetered(args: argparse.Namespace, rows: list[dict[str, Any]], cost: dict[
             f"under --max-usd {cap:g} is unknown. Usage and helper effect are scored; drop --max-usd to run unmetered")
 
 
+AGENT_RUN_FILE = "agent-run.json"
+
+
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     live = kind == "agent run"
-    path = args.out_dir / "agent-run.json" if live else args.out
+    path = args.out_dir / AGENT_RUN_FILE if live else args.out
     data = {**data, "generated_at": datetime.now(UTC).isoformat()}
     payload = save_artifact("agent_run", data, path) if path else stamp("agent_run", data)
     rows = payload["sessions"]
@@ -98,6 +102,55 @@ def _load_tasks(path: Path) -> list[TaskSpec]:
 
 
 def _run(args: argparse.Namespace) -> None:
+    """``agent run`` in its run directory, ``--out-dir`` (docs/run-directories.md): the plan, a result.v1 status per
+    session as it ends, agent-run.json beside the sessions; checked before any session runs. A run a cap stopped
+    ends ``incomplete`` with the cap as its stop, and exits as :func:`_publish` says."""
+    from dokimi.commands.harness_rundir import checked_dir, open_dir
+    from dokimi.runs.harness_plan import agent_plan, record_session
+    from dokimi.spend import SpendCapReached
+
+    run = _capped(args, _prepared(args))
+    if run is None:
+        return
+    run.validate()
+    home = checked_dir(args.out_dir, [])
+    exited: list[SystemExit] = []
+    try:
+        with open_dir(home) as directory:
+            directory.write_plan(agent_plan({task.name: task.path for task in run.tasks},
+                                            [(agent.name, agent.model) for agent in run.agents],
+                                            None if run.helpers is None else {h.name: h.root for h in run.helpers},
+                                            repeats=run.repeats, route=_route(run)))
+            directory.add_artifact("agent_run", home / AGENT_RUN_FILE)
+            run = replace(run, output_made=True, on_session=lambda row: record_session(directory, row))
+            _publish_stopped(args, run.execute(), exited)
+    except SpendCapReached:
+        if not exited:
+            raise
+        raise exited[0] from None
+
+
+def _publish_stopped(args: argparse.Namespace, data: dict[str, Any], exited: list[SystemExit]) -> None:
+    """:func:`_publish` the run; a run a cap stopped (``partial``) keeps the exit in ``exited`` and raises the stop
+    as a :class:`SpendCapReached`, so its run directory records the reason (``spend_cap``, ``no_price``, ``call_cap``)."""
+    from dokimi.spend import SpendCapReached
+
+    stopped = data.get("partial")
+    try:
+        _publish(args, data, "agent run")
+    except SystemExit as exc:
+        if stopped is None:
+            raise
+        exited.append(exc)
+        raise SpendCapReached(stopped["message"], reason=stopped["reason"]) from None
+
+
+def _route(run: Run) -> tuple[str, ...]:
+    """What the sessions run under beyond the agent and model: the mode and the model route."""
+    return run.mode, run.route.name, run.route.endpoint or "", run.route.key_env or ""
+
+
+def _prepared(args: argparse.Namespace) -> Run:
     from dokimi.agent_run.adapters import Route
     from dokimi.agent_run.helpers import Helper
     from dokimi.agent_run.runner import Agent, Run
@@ -110,12 +163,8 @@ def _run(args: argparse.Namespace) -> None:
     if args.helper and args.arms != "base,assets":
         raise InputError("--helper needs --arms base,assets")
     helpers = tuple(Helper(name, Path(directory).resolve()) for name, directory in (args.helper or []))
-    run = Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
-              helpers=helpers if args.arms == "base,assets" else None)
-    run = _capped(args, run)
-    if run is None:
-        return
-    _publish(args, run.execute(), "agent run")
+    return Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
+               helpers=helpers if args.arms == "base,assets" else None)
 
 
 def _price_refusal(adapters: dict[str, Any], max_usd: float) -> str | None:
@@ -168,9 +217,10 @@ def _capped(args: argparse.Namespace, run: Any) -> Any:
 
 def _dry_run(args: argparse.Namespace, run: Any) -> None:
     """Print the planned sessions and the controls a real run would check; validate the inputs, start nothing."""
+    from dokimi.commands.harness_rundir import checked_dir
+
     run.validate()
-    if run.output.exists():
-        raise InputError(f"output directory already exists: {run.output}")
+    checked_dir(args.out_dir, [])  # the run directory a run would open: new or empty, nothing made
     cells = run.planned()
     arms = run.arm_names()
     names = [task.name for task in run.tasks]
@@ -260,7 +310,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run, "dry_run", "--dry-run", action="store_true",
                   help="Print the planned sessions and the controls that would be checked; start no session and "
                        "make no --out-dir")
-    cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="New directory for transcripts and results")
+    cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="Run directory: new or empty, it gets run.json, the plan, the result, "
+                  "the transcripts and agent-run.json (docs/run-directories.md)")
     cli_flags.add(run, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     run.set_defaults(func=_run, emits_cli_output=True, cli_kind="agent run")
     offline = leaves.add_parser("replay", help="Re-score an archived pilot without model calls",

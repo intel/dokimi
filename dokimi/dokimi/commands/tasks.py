@@ -138,7 +138,14 @@ def _launch_mismatches(harnesses: list[str], baseline: str | None) -> list[str]:
 
 def _select_swebench(args: argparse.Namespace) -> list:
     """Stage the selected rows of a SWE-bench dataset file under the output dir."""
-    from dokimi.harnesses.swebench import KNOWN_BAD, load_swebench, read_instances
+    built = _swebench_rows(args)
+    _stage(built)
+    return [task for task, _ in built]
+
+
+def _swebench_rows(args: argparse.Namespace) -> list:
+    """The selected rows of a SWE-bench dataset file, each a task and its files, checked and not written yet."""
+    from dokimi.harnesses.swebench import KNOWN_BAD, build_swebench, read_instances
 
     ids = None if args.all else [t.strip() for t in (args.tasks or "").split(",") if t.strip()]
     if ids == []:
@@ -150,13 +157,22 @@ def _select_swebench(args: argparse.Namespace) -> list:
             if skipped:
                 print(f"--swe-bench --all skips {len(skipped)} known-bad rows (name them in --tasks to run them): "
                       + ", ".join(skipped), file=sys.stderr)
-        tasks = load_swebench(Path(args.swe_bench), Path(args.output_dir) / "swe-bench-tasks", ids)
+        built = build_swebench(Path(args.swe_bench), _output_dir(args) / SWE_BENCH_DIR, ids)
     except (OSError, ValueError) as exc:  # SweBenchError and bad JSON are ValueErrors
         raise InputError(f"--swe-bench: {exc}") from exc
-    if not tasks:  # an empty run must not exit 0 with an empty artifact
+    if not built:  # an empty run must not exit 0 with an empty artifact
         raise InputError(f"--swe-bench: no runnable rows in {args.swe_bench} "
                          "(--all skips the known-bad rows)")
-    return tasks
+    return built
+
+
+def _stage(built: list) -> None:
+    from dokimi.harnesses.swebench import write_staged
+
+    try:
+        write_staged(built)
+    except OSError as exc:
+        raise InputError(f"--swe-bench: {exc}") from exc
 
 
 def _refuse_repeats(kind: str, names: list[str]) -> None:
@@ -265,6 +281,13 @@ def _print_null_check(output: dict) -> bool:
 
 
 TASKS_RUN_KIND = "tasks run"  # the cli_output.v1 kind of this leaf
+DEFAULT_OUT_DIR = "results/task-runs"  # without --out-dir: no run directory, the output where it always was
+TASK_RUNS_FILE = "task_runs.json"
+SWE_BENCH_DIR = "swe-bench-tasks"
+
+
+def _output_dir(args: argparse.Namespace) -> Path:
+    return Path(args.output_dir or DEFAULT_OUT_DIR)
 
 
 def cmd_tasks_run(args: argparse.Namespace) -> None:
@@ -314,17 +337,52 @@ def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     from .tasks_checkpoint import locked_run
 
     if getattr(args, "resume", False):
-        with locked_run(Path(args.output_dir)):
+        from dokimi.commands.harness_rundir import refuse_in_a_run
+
+        refuse_in_a_run("--out-dir", _output_dir(args))  # before the lock file is made there
+        with locked_run(_output_dir(args)):
             _run_task_matrix(args, result)
     else:
         _run_task_matrix(args, result)
 
 
 def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
-    from dokimi.harnesses import PreflightError, TaskSuiteRunner
+    from dokimi.harnesses import TaskSuiteRunner
 
-    tasks = _select_tasks(args)
+    home = _run_home(args)
+    # a run directory stages the --swe-bench rows once it is open: a directory written before is refused
+    staged = _swebench_rows(args) if home is not None and args.swe_bench else []
+    tasks = [task for task, _ in staged] if staged else _select_tasks(args)
+    harnesses = _harness_list(args)
+    runner = TaskSuiteRunner(
+        tasks=tasks,
+        harnesses=harnesses,
+        model=args.model,
+        baseline_harness=args.baseline_harness,
+        output_root=_output_dir(args),
+        command_template=args.command_template,
+        dry_run=args.dry_run,
+        repeats=args.repeats,
+        network=tuple(args.network),
+    )
+    try:
+        runner.validate_harnesses()
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    if home is None:
+        output = _execute(runner, args)
+        out_json = Path(args.out_json) if args.out_json else _output_dir(args) / TASK_RUNS_FILE
+        _save_outputs(args, output, result, out_json, Path(args.out_md) if args.out_md else out_json.with_suffix(".md"))
+    else:
+        output = _run_in_dir(args, runner, home, result, staged)
+    _print_summary(output)
+    null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
+    _check_completion(output, dry_run=args.dry_run)
+    if not null_ok:
+        sys.exit(EXIT_FAILURE)
 
+
+def _harness_list(args: argparse.Namespace) -> list[str]:
     harnesses = [h.strip() for h in args.harnesses.split(",") if h.strip()]
     if not harnesses:
         raise InputError("No harnesses selected. Pass --harness codex,claude-code.")
@@ -337,45 +395,75 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
     for mismatch in _launch_mismatches(harnesses, args.baseline_harness):
         print(f"WARNING: {mismatch}; their pass rates come from different sandboxes and "
               "should not be compared", file=sys.stderr)
+    return harnesses
 
-    runner = TaskSuiteRunner(
-        tasks=tasks,
-        harnesses=harnesses,
-        model=args.model,
-        baseline_harness=args.baseline_harness,
-        output_root=Path(args.output_dir),
-        command_template=args.command_template,
-        dry_run=args.dry_run,
-        repeats=args.repeats,
-        network=tuple(args.network),
-    )
-    try:
-        runner.validate_harnesses()
-    except ValueError as exc:
-        raise InputError(str(exc)) from exc
+
+def _run_home(args: argparse.Namespace) -> Path | None:
+    """The run directory, ``--out-dir`` (docs/run-directories.md), checked before anything runs; None without
+    --out-dir, and with --resume, whose journal is the existing --out-dir: then the output directory and the
+    --out and --out-md files are refused in a run directory, which they would overwrite."""
+    from dokimi.commands.arms_rundir import _copies
+    from dokimi.commands.harness_rundir import checked_dir, refuse_outputs_in_a_run
+
+    out_json, out_md = _copies(args)  # --out alone puts the report beside it, as without a run directory
+    if args.output_dir is None or getattr(args, "resume", False):  # _run_tasks checked --resume's directory
+        default = DEFAULT_OUT_DIR if args.output_dir is None else None
+        refuse_outputs_in_a_run(default, [("--out", out_json), ("--out-md", out_md)])
+        return None
+    return checked_dir(args.output_dir, [("--out", out_json), ("--out-md", out_md)])
+
+
+def _run_in_dir(args: argparse.Namespace, runner, home: Path, result: dict, staged: list) -> dict:
+    """The matrix in the run directory ``home``, the ``staged`` --swe-bench rows written in it first: its plan, a
+    result.v1 status per cell as it ends, task_runs.json and its report beside the cells' directories; then the --out
+    and --out-md copies."""
+    from dokimi.commands.arms_rundir import _copies
+    from dokimi.commands.harness_rundir import copy_out, open_dir, refuse_own_names
+    from dokimi.runs.harness_plan import record_task, tasks_plan
+
+    own = (TASK_RUNS_FILE, Path(TASK_RUNS_FILE).with_suffix(".md").name, SWE_BENCH_DIR)
+    refuse_own_names(home, "task", (task.name for task in runner.tasks), own)
+    out_json = home / TASK_RUNS_FILE
+    with open_dir(home) as run:
+        _stage(staged)  # the --swe-bench rows checked before the directory was opened
+        run.write_plan(tasks_plan({task.name: task.path for task in runner.tasks}, runner.harnesses,
+                                  model=runner.model, repeats=runner.repeats, command_template=runner.command_template,
+                                  network=runner.network, reason="--swe-bench" if args.swe_bench else "--tasks or --all"))
+        runner.on_row = lambda row: record_task(run, row, dry_run=args.dry_run)
+        output = _execute(runner, args)
+        run.add_artifact("task_runs", out_json)
+        _save_outputs(args, output, result, out_json, out_json.with_suffix(".md"))
+    for src, dst in zip((out_json, out_json.with_suffix(".md")), _copies(args), strict=True):
+        copy_out(src, dst)
+    print(f"Run directory: {home}")
+    return output
+
+
+def _execute(runner, args: argparse.Namespace) -> dict:
+    from dokimi.harnesses import PreflightError
+
     try:
         from .tasks_checkpoint import run_matrix
-        output = run_matrix(runner, getattr(args, "resume", False))
+        return run_matrix(runner, getattr(args, "resume", False))
     except PreflightError as exc:
         # A missing tool (bench, Compose v2): one line, not a traceback.
         raise SystemExit(f"Error: {exc}") from None
+
+
+def _save_outputs(args: argparse.Namespace, output: dict, result: dict, out_json: Path, out_md: Path) -> None:
+    """Save the task_runs artifact and its report, naming both in ``result`` for the --json document."""
+    from dokimi.artifacts import save_artifact
+    from dokimi.commands._output import write_report_text
+    from dokimi.report.task_runs_report import render_task_runs_report
+
     artifacts: dict[str, str] = {}
     result.update(output=output, artifacts=artifacts)
-
-    out_json = Path(args.out_json) if args.out_json else Path(args.output_dir) / "task_runs.json"
-    from dokimi.artifacts import save_artifact
-
     try:
         save_artifact("task_runs", output, out_json)
     except OSError as exc:
         raise InputError(f"cannot write {out_json}: {exc}") from exc
     print(f"Saved task run artifact: {out_json}")
     artifacts["task_runs"] = str(out_json)
-
-    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
-    from dokimi.commands._output import write_report_text
-    from dokimi.report.task_runs_report import render_task_runs_report
-
     try:
         out_md.parent.mkdir(parents=True, exist_ok=True)
         write_report_text(out_md, render_task_runs_report(output))
@@ -383,12 +471,6 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
         raise InputError(f"cannot write {out_md}: {exc} (the artifact is saved at {out_json})") from exc
     print(f"Saved task run report:   {out_md}")
     artifacts["report"] = str(out_md)
-
-    _print_summary(output)
-    null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
-    _check_completion(output, dry_run=args.dry_run)
-    if not null_ok:
-        sys.exit(EXIT_FAILURE)
 
 
 def register(sub, positive_int, eval_sub) -> None:
@@ -454,10 +536,13 @@ def register(sub, positive_int, eval_sub) -> None:
         help=("A SWE-bench dataset (.jsonl or .json rows); --tasks names instance ids. "
               "Each row runs in its prebuilt swebench/sweb.eval.* image (docker-* harnesses)."),
     )
-    cli_flags.add(run_p, "output", "--out-dir", default="results/task-runs", dest="output_dir",
-                  help="Directory for the per-task run output (default: results/task-runs)")
+    cli_flags.add(run_p, "output", "--out-dir", default=None, dest="output_dir",
+                  help="Run directory: new or empty, it gets run.json, the plan, the result and the per-task run "
+                  "output (docs/run-directories.md). Without it the output goes to results/task-runs, with no "
+                  "run directory; with --resume it is the journal's directory, as before, outside every run directory")
     cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
-                  help="task_runs JSON path (default: task_runs.json in --out-dir)")
+                  help="task_runs JSON path (default: task_runs.json in --out-dir); with --out-dir, a copy of the file "
+                  "written there")
     run_p.add_argument("--resume", action="store_true", help="Journal Docker attempts and reuse completed cells from --out-dir")
     run_p.add_argument("--out-md", default=None, dest="out_md",
                        help="Markdown report path (default: alongside --out)")
