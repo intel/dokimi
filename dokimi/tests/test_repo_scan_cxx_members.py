@@ -98,6 +98,15 @@ def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, cap
     assert _one(tmp_path, capsys, files) == (0, "unresolved", f"`draw` is in no body of the type `Widget`; {doubt}")
 
 
+@pytest.mark.parametrize("directive", ["include_next", "import"])
+@pytest.mark.parametrize("name", ["Widget::draw", "Widget::dr*"])
+def test_each_directive_that_pulls_a_file_into_a_body_leaves_the_member_unresolved(tmp_path, capsys, directive, name):
+    files = {"a_other.cpp": OTHER, "w.hpp": f'struct Widget {{\n  # {directive} "members.inc"\n}};\n'}
+    code, status, why = _one(tmp_path, capsys, files, name)
+    assert (code, status) == (0, "unresolved")
+    assert why.endswith("its body in w.hpp holds an #include or a macro that may declare it")
+
+
 @pytest.mark.parametrize("body", [
     "enum class Widget {\n  A1,\n  LAST_ONE\n};\n",
     "enum class Widget : int { move };\n",

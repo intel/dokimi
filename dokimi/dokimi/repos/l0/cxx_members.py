@@ -33,7 +33,7 @@ _BRACES = r"\{(?:[^{};]|\{[^{};]*\})*\}(?=\s*[,>])"
 _BRACED_ARGUMENT = re.compile(rf"[<,]\s*[\w:]+\s*(?:{namespaces._ARGS}\s*)?{_BRACES}")
 _NO_BRACES = str.maketrans("{}", "  ")  # a space for each, so no offset moves
 _KEYWORDS = frozenset({"class", "struct", "union", "enum"})
-_INCLUDE_OR_CALL = r"^[ \t]*#[ \t]*include\b|\b(_*[A-Z][A-Z0-9_]+)\s*\("
+_INCLUDE_OR_CALL = r"^[ \t]*#[ \t]*(?:include|include_next|import)\b|\b(_*[A-Z][A-Z0-9_]+)\s*\("
 _MAY_DECLARE = re.compile(rf"{_INCLUDE_OR_CALL}|^[ \t]*_*[A-Z][A-Z0-9_]+[ \t]*(?:;[ \t]*)?$", re.MULTILINE)
 _ENUM_MAY_DECLARE = re.compile(_INCLUDE_OR_CALL, re.MULTILINE)  # a last enumerator alone on its line is no macro
 
