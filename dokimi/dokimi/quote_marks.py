@@ -12,14 +12,14 @@ QUOTE_MARK = re.compile(r" {0,3}>[ \t]?")
 
 def strip_quote_marks(line: str, depth: int | None = None) -> tuple[str, int]:
     """``line`` without its first ``depth`` block-quote markers (all of them when ``depth`` is None), and how many it lost."""
-    count = 0
+    count = start = 0
     while depth is None or count < depth:
-        mark = QUOTE_MARK.match(line)
+        mark = QUOTE_MARK.match(line, start)
         if not mark:
             break
-        line = line[mark.end():]
+        start = mark.end()
         count += 1
-    return line, count
+    return line[start:], count
 
 
 def code_indented(line: str, depth: int) -> bool:
