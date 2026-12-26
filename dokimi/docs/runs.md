@@ -372,12 +372,13 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
 --eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers,
-`eval questions analyze|refine|review --questions RUN` its questions and `eval questions generate
---personas RUN` its personas.
+`eval questions analyze|refine|review --questions RUN` its questions, `eval questions generate
+--personas RUN` its personas and `catalog routing-compare BASE OTHER` the routing of a `catalog routing` run.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
 `arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate`,
-`benchmark run|batch`, `eval score pointwise|reference|pairwise|checklist`, `eval personas discover --out-dir`
-and `eval questions generate|analyze|refine|review --out-dir` write a [run directory](run-directories.md) so far;
+`benchmark run|batch`, `eval score pointwise|reference|pairwise|checklist`, `eval personas discover --out-dir`,
+`eval questions generate|analyze|refine|review --out-dir`, `skill routing --out-dir`, `catalog routing --out-dir`
+and `skill sensitivity --out-dir` write a [run directory](run-directories.md) so far;
 of them `answers generate`, `evaluate` and `benchmark run|batch` list `answers`, and `evaluate`,
 `benchmark run|batch`, `eval score pointwise` and `eval score reference` (on an answers.v1 file) an `eval`:
 until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:
