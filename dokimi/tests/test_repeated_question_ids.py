@@ -432,6 +432,132 @@ def test_report_generate_reads_a_float_like_string_beside_its_integer(monkeypatc
     assert _report_generate(monkeypatch, _questions(1, "1.0")) == 0
 
 
+#: (the two ids of a question set, the id the message names)
+SET_SHAPES = {
+    "an integer and its whole float": ((1, 1.0), "'1'"),
+    "an integer and its string": ((1, "1"), "'1'"),
+    "one string twice": (("q1", "q1"), "'q1'"),
+}
+SET_TEXTS = ("How do I install the library on Linux?", "Which allocator does the flow graph use?")
+
+
+def _set(name: str, ids: tuple, texts: tuple[str, str] = SET_TEXTS) -> str:
+    return _write(name, {"questions": [{"id": qid, "question": text} for qid, text in zip(ids, texts, strict=True)]})
+
+
+def _refused(err: str, flag: str, path: str, named: str) -> None:
+    assert f"Error: {flag}: duplicate question ids in {path}: {named}; {named} is the id of questions 0, 1;" in err
+
+
+def _propose(monkeypatch, option: str, path: str, *, holdout: bool) -> int:
+    """`skill propose` with *path* as *option*; ``--max-evals 1`` ends a run that read every set, before any call."""
+    Path("skill").mkdir()
+    Path("skill/SKILL.md").write_text("---\nname: skill\ndescription: d\n---\nBody.\n", encoding="utf-8")
+    sets = {name: _write(f"{name}.json", {"questions": [{"id": name, "question": f"What is {name}?"}]})
+            for name in ("train", "validation", "holdout")}
+    sets[option] = path
+    if not holdout:
+        del sets["holdout"]
+    return _cli(monkeypatch, "skill", "propose", "skill", "--engine", "gepa", "--max-evals", "1", "--product", "x",
+                "--answerer", "anthropic/claude-haiku-5-5", "--judge", "anthropic/claude-sonnet-5-5",
+                "--model", "openai/gpt-4o-mini", "--out-dir", "proposal",
+                *[word for name, file in sets.items() for word in (f"--{name}-questions", file)])
+
+
+PROPOSE = [("train", False), ("validation", False), ("train", True), ("validation", True), ("holdout", True)]
+
+
+@pytest.mark.parametrize("option, holdout", PROPOSE)
+@pytest.mark.parametrize("shape", SET_SHAPES)
+def test_skill_propose_refuses_two_questions_of_one_id(provider_calls, monkeypatch, capsys, shape, option, holdout):
+    """docs/methodology.md: exit 2 naming the flag, file, id and records, before any model call."""
+    ids, named = SET_SHAPES[shape]
+    path = _set("q.json", ids)
+    assert _propose(monkeypatch, option, path, holdout=holdout) == 2
+    _refused(capsys.readouterr().err, f"--{option}-questions", path, named)
+    assert provider_calls.calls == []
+
+
+@pytest.mark.parametrize("option, holdout", PROPOSE)
+def test_skill_propose_reads_a_set_of_distinct_ids(provider_calls, monkeypatch, capsys, option, holdout):
+    """docs/methodology.md: two ids are two records, so the run goes on to its next check."""
+    assert _propose(monkeypatch, option, _set("q.json", (1, "1.0")), holdout=holdout) == 2
+    assert "--max-evals must cover" in capsys.readouterr().err
+    assert provider_calls.calls == []
+
+
+def _evaluate(monkeypatch, path: str) -> int:
+    Path("docs").mkdir()
+    return _cli(monkeypatch, "evaluate", "--product", "x", "--description", "d", "--doc-source", "local:docs",
+                "--model", "anthropic/claude-haiku-5-5", "--judge", "openai/gpt-4o-mini", "--questions", path,
+                "--out-dir", "run")
+
+
+@pytest.mark.parametrize("shape", SET_SHAPES)
+def test_evaluate_refuses_two_questions_of_one_id(provider_calls, monkeypatch, capsys, shape):
+    """docs/methodology.md: `evaluate --questions` exits 2 before any model call."""
+    ids, named = SET_SHAPES[shape]
+    path = _set("q.json", ids)
+    assert _evaluate(monkeypatch, path) == 2
+    _refused(capsys.readouterr().err, "--questions", path, named)
+    assert provider_calls.calls == []
+
+
+def test_evaluate_reads_a_set_of_distinct_ids(monkeypatch, capsys):
+    """docs/methodology.md: two ids are two records, so the pipeline goes on to its persona step."""
+    from dokimi.files import InputError
+    from dokimi.orchestrator.pipeline import EvaluationPipeline
+
+    def personas(self, results):
+        raise InputError("reached the persona step")
+
+    monkeypatch.setattr(EvaluationPipeline, "_personas_step", personas)
+    assert _evaluate(monkeypatch, _set("q.json", (1, "1.0"))) == 2
+    assert "Error: reached the persona step" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--questions-from", None])
+def test_a_refused_set_is_an_input_error_only_when_a_flag_named_it(flag):
+    """docs/methodology.md: from a flag it is exit 2; a Python caller catches the schema refusal either way."""
+    from dokimi.artifacts import ArtifactValidationError
+    from dokimi.files import InputError
+    from dokimi.orchestrator.question_sets import load_questions_payload
+
+    path = Path(_set("q.json", (1, 1.0)))
+    with pytest.raises(ArtifactValidationError) as refused:
+        load_questions_payload(path, flag)
+    assert isinstance(refused.value, InputError) is (flag is not None)
+    assert str(refused.value).startswith(f"{flag}: duplicate" if flag else "duplicate")
+
+
+def _refine(monkeypatch, path: str, *extra: str) -> int:
+    return _cli(monkeypatch, "eval", "questions", "refine", "--product", "x", "--questions", path,
+                "--out", "refined.json", *extra)
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"], ["--fill-gaps"]], ids=["run", "dry run", "fill gaps"])
+@pytest.mark.parametrize("shape", SET_SHAPES)
+def test_refine_refuses_two_questions_of_one_id_that_it_would_keep(provider_calls, monkeypatch, capsys, shape, extra):
+    """docs/methodology.md: exit 2 naming the flag, file, id and records, before any model call."""
+    ids, named = SET_SHAPES[shape]
+    path = _set("q.json", ids)
+    assert _refine(monkeypatch, path, *extra) == 2
+    assert (f"Error: --questions {path}: duplicate question ids {named}; {named} is the id of questions 0, 1;"
+            in capsys.readouterr().err)
+    assert provider_calls.calls == []
+    assert not Path("refined.json").exists()
+
+
+@pytest.mark.parametrize("ids, texts, kept", [
+    ((1, "1.0"), SET_TEXTS, 2),
+    ((1, 1.0), (SET_TEXTS[0], SET_TEXTS[0]), 1),
+], ids=["distinct ids", "a repeat its filters drop"])
+def test_refine_reads_a_set_its_save_accepts(monkeypatch, ids, texts, kept):
+    """docs/methodology.md: a repeat the filters drop is repaired."""
+    assert _refine(monkeypatch, _set("q.json", ids, texts)) == 0
+    assert len(json.loads(Path("refined.json").read_text(encoding="utf-8"))["questions"]) == kept
+
+
 def test_repeated_ask_rows_hide_nothing_from_judge_agreement(provider_calls, monkeypatch):
     """docs/benchmarking-and-comparison.md: an ask row is not judged by `eval judge agreement`."""
     Path("answers.json").write_text(json.dumps({"answers": [
