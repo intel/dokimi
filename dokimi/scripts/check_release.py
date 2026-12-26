@@ -30,6 +30,8 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
     sys.path.insert(0, str(PROJECT))
 
 from markdown_it import MarkdownIt  # noqa: E402 - after the sys.path line, like the import below
+from markdown_it.common import html_re  # noqa: E402 - as above
+from markdown_it.token import Token  # noqa: E402 - as above
 
 from dokimi.markdown_blocks import Blocks, fenced_lines, read as read_blocks  # noqa: E402 - use the source checkout
 
@@ -39,32 +41,60 @@ _PARAGRAPHS = MarkdownIt("commonmark").disable(["inline", "text_join"])   # the 
 _ENTRY = re.compile(r"^\s*[-*] \S")
 
 
-# What a closed HTML comment, an escape or a code span may cover; a code span does not cross a blank line.
+# A closed HTML comment. A ``<!--`` inside a tag or a raw-text element opens none.
+_COMMENT = r"<!--(?:-?>|.*?-->)"
+_NAME = r"(?P<element>(?ai:script|style|textarea|title))"
+
+# Markdown text takes CommonMark's raw HTML, from markdown-it: what is no tag there is text, so its ``<!--`` is one.
+_MD_ELEMENT = rf"<{_NAME}{html_re.attribute}*\s*/?>.*?</(?ai:(?P=element))\s*>"
+_MD_HELD = "|".join((html_re.open_tag, html_re.processing, html_re.declaration, html_re.cdata))
+# There an escape or a code span comes first too; a code span does not cross a blank line.
 _INLINE = re.compile(
-    r"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|<!--(?:-?>|.*?-->)", re.DOTALL)
+    rf"\\.|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)|{_COMMENT}|{_MD_ELEMENT}|{_MD_HELD}", re.DOTALL)
+
+# Raw HTML is read by the browser: _REST is a tag after its name, _BOGUS what it takes for a comment up to a ``>``.
+# A ``<`` outside quotes ends the reading, which also keeps a run of unclosed tags linear.
+_REST = r"(?>=[\t\n\f\r ]*+(?>\"[^\"]*+\"|'[^']*+')|[^<>])*+>"   # only a quoted value holds a ``<`` or ``>``
+_TAG = rf"</?[A-Za-z]{_REST}"
+_BOGUS = r"<(?:\?|!(?!--)|/(?![A-Za-z>]))[^>]*+>"
+# An element left open runs to the end, and the ``<!--`` that is left opens a comment.
+_ELEMENT = rf"<{_NAME}(?=[\t\n\f\r />]){_REST}.*?(?:</(?ai:(?P=element))(?=[\t\n\f\r />]){_REST}|\Z)"
+_HTML = re.compile(rf"{_COMMENT}|{_ELEMENT}|{_TAG}|{_BOGUS}|(?P<opener><!--)", re.DOTALL)
+# The block quote and list markers a block's first line starts with.
+_MARKERS = re.compile(r"\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*")
 
 
-# A closed HTML comment in raw HTML.
-_CLOSED = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
+def _unquoted(rows: list[str]) -> str:
+    """``rows`` joined, their block quote markers blanked at the same offsets: a ``>`` of one ends no tag."""
+    depth = "".join(_MARKERS.findall(rows[0])).count(">")
+    quote = re.compile(rf"(?:[ \t]*>){{0,{depth}}}")
+    return "\n".join(quote.sub(lambda found: " " * len(found[0]), row, count=1) for row in rows)
 
 
-def _strip(rows: list[str]) -> tuple[list[str], set[int]]:
-    """``rows`` without their closed comments, and the rows that start inside one."""
+def _opener(text: str) -> int | None:
+    """Where raw HTML ``text`` opens a comment it does not close, or None."""
+    return next((found.start() for found in _HTML.finditer(text) if found.lastgroup == "opener"), None)
+
+
+def _strip(rows: list[str], pattern: re.Pattern[str], code_spans: bool) -> tuple[list[str], set[int]]:
+    """``rows`` without their closed comments, and the rows that start inside one; ``code_spans`` keeps their text."""
     text = "\n".join(rows)
     starts = [0]
     for row in rows[:-1]:
         starts.append(starts[-1] + len(row) + 1)
     inside: set[int] = set()
-
-    def remove(found: re.Match[str]) -> str:
-        if found[0].startswith("`"):
-            return re.sub(r"[^\n]", "x", found[0])   # a code span's text is no entry
-        if not found[0].startswith("<!--"):
-            return found[0]
-        inside.update(range(bisect_right(starts, found.start()), bisect_right(starts, found.end() - 1)))
-        return "\n" * found[0].count("\n")
-
-    return _INLINE.sub(remove, text).split("\n"), inside
+    kept: list[str] = []
+    done = 0
+    for found in pattern.finditer(_unquoted(rows)):
+        covered = text[found.start():found.end()]
+        if covered.startswith("`") and not code_spans:
+            covered = re.sub(r"[^\n]", "x", covered)   # a code span's text is no entry
+        elif covered.startswith("<!--") and found.lastgroup != "opener":
+            inside.update(range(bisect_right(starts, found.start()), bisect_right(starts, found.end() - 1)))
+            covered = "\n" * covered.count("\n")
+        kept += text[done:found.start()], covered
+        done = found.end()
+    return "".join([*kept, text[done:]]).split("\n"), inside
 
 
 def _raw_html(blocks: Blocks) -> set[int]:
@@ -72,45 +102,75 @@ def _raw_html(blocks: Blocks) -> set[int]:
     return set().union(*blocks.html) - set().union(*blocks.comments)
 
 
-def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
+def _left_open(tokens: list[Token], lines: list[str], code: set[int]) -> dict[int, int]:
+    """The rows past a top-level HTML block that leaves a comment open, up to the next ``-->`` as in the page, each
+    with the number of its characters that are inside that comment."""
+    # ``<!-- a --> <!-- b``, or ``<details>`` then ``<!-- b``.
+    inside: dict[int, int] = {}
+    for tok in tokens:
+        if tok.type == "html_block" and tok.level == 0 and tok.map and _opener(tok.content) is not None:
+            for row in range(tok.map[1], len(lines)):
+                closes = row not in code and "-->" in lines[row]
+                inside[row] = lines[row].index("-->") + 3 if closes else len(lines[row])
+                if closes:
+                    break
+    return inside
+
+
+def _read(lines: list[str], comments_only: bool = False) -> tuple[list[bool], list[str]]:
     """For each line, whether it starts outside fenced code, indented code and an HTML comment, and its text.
 
     A fence or a comment inside a block quote or a list item is one too. ``markdown_blocks.read`` has the blocks.
     The text of a line has each closed comment removed, also a multi-line one that is inline in a paragraph, and
-    the rest of a comment block that is not closed (it runs to the end of its container); a code span or an escape
-    hides a ``<!--`` from this. A code span's characters are ``x``. A line in code or in a raw HTML block has no text.
+    the rest of a comment block that is not closed (it runs to the end of its container); a code span, an escape, a
+    tag or a raw-text element hides a ``<!--`` from this. A code span's characters are ``x``. A line in code or in a
+    raw HTML block has no text.
+    With ``comments_only`` the texts lose their comments alone, those of headings and raw HTML blocks too.
     """
     source = "\n".join(line.replace("\r", "") for line in lines)
     blocks = read_blocks(source)
     code = fenced_lines(blocks.fences).union(*blocks.indented)
-    shown = ["" if row in code else line.replace("\r", "") for row, line in enumerate(lines)]
+    shown = ["" if row in code and not comments_only else line.replace("\r", "") for row, line in enumerate(lines)]
     # A comment opened in a paragraph closes only inside it (a heading or a bullet ends the paragraph), and a comment
     # block's line may hold text after its comment.
     tokens = _PARAGRAPHS.parse(source)
-    paragraphs = [range(*tok.map) for tok in tokens if tok.type == "paragraph_open" and tok.map]
-    inside: set[int] = set()   # the rows that start inside a comment
-    for span in (*paragraphs, *blocks.comments):
-        stripped, rows = _strip(shown[span.start:span.stop])
+    kinds = ("paragraph_open", "heading_open") if comments_only else ("paragraph_open",)
+    spans = [range(*tok.map) for tok in tokens if tok.type in kinds and tok.map]
+    held = blocks.html if comments_only else blocks.comments
+    past = _left_open(tokens, source.split("\n"), code)
+    inside = set(past)   # the rows that start inside a comment
+    if comments_only:   # blank what that comment holds before the spans are read; block markers stay for _unquoted
+        for row, held_to in past.items():
+            markers = _MARKERS.findall(shown[row][:held_to])[0]
+            shown[row] = markers + " " * (held_to - len(markers)) + shown[row][held_to:]
+    raw_html = _HTML if comments_only else _INLINE   # a backtick in an HTML block opens no code span
+    for span, pattern in (*((span, _INLINE) for span in spans), *((span, raw_html) for span in held)):
+        stripped, rows = _strip(shown[span.start:span.stop], pattern, comments_only)
         shown[span.start:span.stop] = stripped
         inside.update(span.start + row for row in rows)
-    for span in blocks.comments:
-        cut = next((row for row in span if "<!--" in shown[row]), None)
-        if cut is not None:
-            shown[cut] = shown[cut][:shown[cut].index("<!--")]
+    for span in held:
+        text = _unquoted(shown[span.start:span.stop])
+        at = _opener(text)
+        if at is not None:
+            cut = span.start + text.count("\n", 0, at)
+            shown[cut] = shown[cut][:at - text.rfind("\n", 0, at) - 1]
             inside.update(span[span.index(cut) + 1:])
             shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
-    # A comment a top-level HTML block leaves open (``<!-- a --> <!-- b``, ``<details>`` then ``<!-- b``) goes on past
-    # the block, as in the page: its rows up to the next ``-->`` are inside it.
-    for tok in tokens:
-        if tok.type == "html_block" and tok.level == 0 and tok.map and "<!--" in _CLOSED.sub("", tok.content):
-            rows = range(tok.map[1], len(lines))
-            end = next((row for row in rows if row not in code and "-->" in lines[row]), len(lines) - 1)
-            inside.update(range(tok.map[1], end + 1))
-    # A line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry (a browser hides a comment in it).
-    for row in _raw_html(blocks):
-        shown[row] = ""
+    if comments_only:
+        for row, held_to in past.items():
+            shown[row] = shown[row][held_to:]
+    else:   # a line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry
+        for row in _raw_html(blocks):
+            shown[row] = ""
     visible = [row not in code and row not in inside for row in range(len(lines))]
+    if comments_only:
+        return visible, shown
     return visible, [line if shown_ else "" for line, shown_ in zip(shown, visible, strict=True)]
+
+
+def uncommented(text: str) -> str:
+    """``text`` without its HTML comments as CommonMark reads them; code, code spans and raw HTML stay."""
+    return "\n".join(_read(text.split("\n"), comments_only=True)[1])
 
 
 def _visible(lines: list[str]) -> list[bool]:
