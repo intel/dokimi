@@ -187,7 +187,7 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("5 tasks x 3 runs, rate 0.5, rho 0.5", tasks=5, reps=3, mu=0.5, rho=0.5),
            _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
     Entry("mean_ci.interval", "eval/stats.py mean_ci",
-          "tools preference: ci95; catalog novelty: the new-rate interval",
+          "tools preference: ci95",
           "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
           "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
           tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
@@ -228,6 +228,12 @@ ENTRIES: tuple[Entry, ...] = (
           "intraclass correlation 0.3; the truth is mu", "coverage", u.draw_grounding,
           tuple(_scores(f"{n} answers x {k or '4 to 60'} tokens, rate {r}", n=n, tokens=k, rate=r, rho=0.3)
                 for k in (4, 0) for r in (0.5, 0.95) for n in (5, 12))),
+    Entry("novelty_sweep.interval", "eval/unit_interval.py share_ci (proportion_ci.clopper_pearson)",
+          "catalog novelty: new_lenient, known_lenient and new_strict lo and hi, overall and per stratum",
+          "skills of 1 or 5 probes, each new to the model at the skill's Beta rate of mean mu and intraclass correlation "
+          "0.3; the truth is 1 - mu, the known share", "coverage", u.draw_sweep,
+          tuple(_scores(f"{n} skills x {k} probes, rate {r}", n=n, probes=k, rate=r, rho=0.3)
+                for k in (1, 5) for r in (0.5, 0.95) for n in (5, 12, 30))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -558,6 +564,11 @@ def _grounding(tokens: list[tuple[int, int]]) -> tuple[Any, ...]:
     return tuple(u.grounding_ci(tokens)[k] for k in SPAN)
 
 
+def _sweep(shares: list[float]) -> dict[str, tuple[Any, Any]]:
+    stats_ = u.sweep_stats(shares)
+    return {k: (stats_[k]["lo"], stats_[k]["hi"]) for k in ("new_lenient", "known_lenient", "new_strict")}
+
+
 _EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
 
 DEGENERATE: tuple[Degenerate, ...] = (
@@ -633,6 +644,14 @@ DEGENERATE: tuple[Degenerate, ...] = (
     Degenerate("grounding.interval", "5 answers, no token in the context", lambda: _grounding([(0, 4)] * 5), (0.0, 0.0, 0.4345, "wilson")),
     Degenerate("grounding.interval", "5 answers, every score 0.5", lambda: _grounding([(2, 4)] * 5), (0.5, 0.1704, 0.8296, "wilson")),
     Degenerate("grounding.interval", "one answer", lambda: _grounding([(4, 4)]), (1.0, 0.025, 1.0, "clopper_pearson")),
+    Degenerate("novelty_sweep.interval", "5 skills, every probe new", lambda: _sweep([1.0] * 5),
+               {"new_lenient": (0.4782, 1.0), "known_lenient": (0.0, 0.5218), "new_strict": (0.4782, 1.0)}),
+    Degenerate("novelty_sweep.interval", "5 skills, no probe new", lambda: _sweep([0.0] * 5),
+               {"new_lenient": (0.0, 0.5218), "known_lenient": (0.4782, 1.0), "new_strict": (0.0, 0.5218)}),
+    Degenerate("novelty_sweep.interval", "5 skills, every share 0.5", lambda: _sweep([0.5] * 5),
+               {"new_lenient": (0.0944, 0.9056), "known_lenient": (0.0944, 0.9056), "new_strict": (0.0944, 0.9056)}),
+    Degenerate("novelty_sweep.interval", "one skill", lambda: _sweep([1.0]),
+               {"new_lenient": (0.025, 1.0), "known_lenient": (0.0, 0.975), "new_strict": (0.025, 1.0)}),
     Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),

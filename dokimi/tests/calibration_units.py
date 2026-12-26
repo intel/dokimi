@@ -16,6 +16,7 @@ from typing import Optional
 from dokimi.eval.checklist import ChecklistReport, PointVerdict
 from dokimi.eval.cross_judge import Measure, coverage_measure, pairwise_measure
 from dokimi.eval.grounding import evaluate_grounding
+from dokimi.novelty.sweep import group_stats
 from tests.calibration_models import Params, covers, expit, logit_delta, rng_of, task_beta_rates
 
 
@@ -127,3 +128,18 @@ def draw_grounding(p: Params, seed: int) -> Optional[bool]:
     rates = task_beta_rates(rng, p["n"], p["rate"], p["rho"])
     ci = grounding_ci([(sum(rng.random() < r for _ in range(k)), k) for k, r in zip(totals, rates, strict=True)])
     return covers(ci["lo"], ci["hi"], p["rate"])
+
+
+# ── catalog novelty ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def sweep_stats(new_shares: Sequence[float]) -> dict:
+    """``group_stats`` of one measured row a skill; the strict share is the lenient one."""
+    return group_stats([{"new_lenient": s, "new_strict": s, "usd": 0.0, "tokens": None} for s in new_shares])
+
+
+def draw_sweep(p: Params, seed: int) -> Optional[bool]:
+    """``known_lenient`` holds the mean known share: skills of ``probes`` probes, new to the model at the skill's Beta rate."""
+    rng = rng_of("sw", p, seed)
+    rates = task_beta_rates(rng, p["n"], p["rate"], p["rho"])
+    ci = sweep_stats([round(sum(rng.random() < r for _ in range(p["probes"])) / p["probes"], 6) for r in rates])["known_lenient"]
+    return covers(ci["lo"], ci["hi"], 1 - p["rate"])

@@ -1494,9 +1494,11 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
 - **Summary.** The first line of the summary is the count of measured, partial and error skills
   and the spend. The second line is the share the model already knew without the
   skill, `k0.lenient`, and the share it did not know (`1 - known`): the new-to-the-model share.
-  Each interval is a 95% Student-t interval of the mean over the skills, clipped to [0, 1]; without
-  SciPy it is a percentile bootstrap (2000 resamples, `--bootstrap-resamples`), which covers less than
-  95% at a few skills. `--strata CSV` adds one line per stratum: the CSV has a `skill`
+  Each interval is a 95% Clopper-Pearson interval of the mean over the skills that counts each skill as
+  one trial (`method` `clopper_pearson` in the JSON), so it has a width when every skill has the same share;
+  it covered the true share in at least 95.3% of 2,000 simulated sweeps a cell, at 5 to 30 skills. Without SciPy it is
+  Wilson's (`wilson`), which covered as little as 91.3% there. `--bootstrap-resamples` is still accepted and has
+  no effect. A `--summary-out` file written before this holds Student-t intervals. `--strata CSV` adds one line per stratum: the CSV has a `skill`
   column (the skill's directory under ROOT, or its name) and a stratum column (`--stratum-column`,
   default `stratum`); a skill the CSV does not name is `(unassigned)`.
 - **Summary only.** `--summary-only --jsonl FILE` prints the summary of a finished or partial

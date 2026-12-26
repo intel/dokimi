@@ -17,6 +17,7 @@ from dokimi.commands.evaluate import cmd_eval_grounding
 from dokimi.eval import cross_judge as cj
 from dokimi.eval import stats
 from dokimi.eval.unit_interval import share_ci, share_delta_ci
+from dokimi.novelty.sweep import summarize, summary_lines
 from tests.calibration_units import checklist_report, pairwise_scores
 
 
@@ -194,3 +195,26 @@ def test_grounding_prints_an_interval_with_a_width_when_every_answer_is_grounded
     (tmp_path / "a.json").write_text(json.dumps({"answers": rows}), encoding="utf-8")
     cmd_eval_grounding(argparse.Namespace(answers=str(tmp_path / "a.json"), threshold=0.5, output=None))
     assert line in capsys.readouterr().out.splitlines()
+
+
+# ── catalog novelty ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _sweep_lines(*shares: float) -> list[str]:
+    rows = [{"key": f"s{i}", "name": f"s{i}", "status": "ok", "skill_sha256": f"d{i}", "new_lenient": s, "new_strict": s,
+             "usd": 0.0, "tokens": None} for i, s in enumerate(shares)]
+    return summary_lines(summarize(rows, {}))
+
+
+@pytest.mark.parametrize(("shares", "known", "new"), [
+    ((1.0,) * 5, "0.00 [0.00, 0.52]", "1.00 [0.48, 1.00]"), ((1.0,), "0.00 [0.00, 0.97]", "1.00 [0.03, 1.00]")])
+def test_a_sweep_of_equal_shares_prints_intervals_with_a_width(shares: tuple[float, ...], known: str, new: str) -> None:
+    """#2312: five skills all new to the model, and one skill, printed "0.00 [0.00, 0.00]" and "1.00 [1.00, 1.00]"."""
+    lines = _sweep_lines(*shares)
+    assert lines[1] == f"already known by the model: {known} (new to it: {new}; 95% CI, n={len(shares)})"
+    assert known in lines[3] and lines[3].count(new) == 2  # the stratum's lenient and strict shares
+
+
+def test_a_sweep_row_outside_the_unit_range_prints_open_ends() -> None:
+    """#2312: the JSONL reader accepts any finite share; the summary of such a file still prints, with no interval."""
+    lines = _sweep_lines(1.5, 0.5)
+    assert lines[1] == "already known by the model: 0.00 [open] (new to it: 1.00 [open]; 95% CI, n=2)"

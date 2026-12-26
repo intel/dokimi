@@ -6,8 +6,8 @@
 No model call and no CLI here: :mod:`dokimi.commands.catalog_novelty` runs the paid
 ``analyze`` per skill and writes the rows this module builds. The per-skill measure is the
 share the model did not already know, ``1 - k0.lenient`` (the lenient K0 of the novelty
-artifact, the ``new`` column of the S2/S3 summaries); a stratum's CI is a Student-t interval of that
-share over its skills (:func:`dokimi.eval.stats.mean_ci`).
+artifact, the ``new`` column of the S2/S3 summaries); a stratum's CI is the Clopper-Pearson interval of that
+share over its skills, each skill one trial (:func:`dokimi.eval.unit_interval.share_ci`).
 """
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ STATUSES = ("ok", "partial", "error")
 UNASSIGNED = "(unassigned)"
 #: The stratum name when no strata file is given.
 ALL = "all"
-#: Bootstrap resamples of a stratum interval; fixed so two summaries of one JSONL agree.
-RESAMPLES = 2000
 
 
 def new_share(known: Optional[float]) -> Optional[float]:
@@ -201,19 +199,19 @@ def resumable(prior: Iterable[dict], selected: Mapping[str, Optional[str]], sett
     return kept
 
 
-def group_stats(rows: list[dict], *, resamples: int = RESAMPLES) -> dict[str, Any]:
+def group_stats(rows: list[dict]) -> dict[str, Any]:
     """The n, the new-share and already-known-share intervals, the spend and the median size of *rows*.
 
-    An interval is :func:`dokimi.eval.stats.mean_ci` clipped to [0, 1]: Student-t, or with *resamples*
-    draws a percentile bootstrap where SciPy is absent.
+    An interval is :func:`dokimi.eval.unit_interval.share_ci` over the skills; both ends are ``None`` when a row holds a
+    share outside [0, 1], which a hand-edited JSONL can. The known share's ends are one minus the new share's, swapped.
     """
-    from dokimi.eval.stats import mean_ci
+    from dokimi.eval.unit_interval import share_ci
 
-    new = mean_ci([r["new_lenient"] for r in rows], bounds=(0.0, 1.0), n_resamples=resamples)
+    new = share_ci([r["new_lenient"] for r in rows])
     strict_values = [r["new_strict"] for r in rows if r.get("new_strict") is not None]
-    strict = mean_ci(strict_values, bounds=(0.0, 1.0), n_resamples=resamples) if strict_values else None
-    known = {"mean": round(1 - new["mean"], 4), "lo": round(1 - new["hi"], 4),
-             "hi": round(1 - new["lo"], 4)}
+    strict = share_ci(strict_values) if strict_values else None
+    known = {known_key: None if new[key] is None else round(1 - new[key], 4)
+             for known_key, key in (("mean", "mean"), ("lo", "hi"), ("hi", "lo"))}
     tokens = [r["tokens"] for r in rows if r.get("tokens")]
     return {
         "n": len(rows),
@@ -292,8 +290,7 @@ def _instance_slots(keys: list[str], known: dict[str, int]) -> dict[str, int]:
     return instances
 
 
-def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
-              resamples: int = RESAMPLES) -> dict[str, Any]:
+def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None) -> dict[str, Any]:
     """Counts by status, the spend, and the measure with 95% CIs overall and per stratum.
 
     Only ``ok`` rows with a measure are summarised, one per digest and coexisting bundle instance (the last): an identical
@@ -317,7 +314,7 @@ def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
     summary: dict[str, Any] = {
         "counts": counts,
         "usd": round(sum(r["usd"] for r in rows), 6),
-        "overall": group_stats(measured, resamples=resamples) if measured else None,
+        "overall": group_stats(measured) if measured else None,
         "strata": None,
         "ranking": ranking(rows, kept=latest.values()),
     }
@@ -329,14 +326,15 @@ def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
         groups: dict[str, list[dict]] = {}
         for row in measured:
             groups.setdefault(stratum_of(row, strata), []).append(row)
-        summary["strata"] = {name: group_stats(groups[name], resamples=resamples)
-                             for name in sorted(groups)}
+        summary["strata"] = {name: group_stats(groups[name]) for name in sorted(groups)}
     return summary
 
 
 def _interval(block: Optional[dict]) -> str:
     if not block or block["mean"] is None:
         return "-"
+    if block["lo"] is None:
+        return f"{block['mean']:.2f} [open]"
     return f"{block['mean']:.2f} [{block['lo']:.2f}, {block['hi']:.2f}]"
 
 
