@@ -49,7 +49,7 @@ class _Evidence:
             return
         if record.get("subtype") == "task_started":
             self.starts.add(task)
-        elif record.get("subtype") == "task_notification":
+        else:
             if record.get("status") == "completed":
                 self.done.add(task)
             elif record.get("status") in _FAILURES:
@@ -173,8 +173,8 @@ def handoffs(records: Iterable[dict]) -> dict:
             "nested": _counts([r for r in rows if r["parent"] is not None])}
 
 
-def _records(path: Path) -> Iterator[dict]:
-    for number, line in enumerate(text_input(path).split("\n"), 1):
+def _records(raw: str) -> Iterator[dict]:
+    for number, line in enumerate(raw.split("\n"), 1):
         if line.strip():
             try:
                 yield json.loads(line)
@@ -183,7 +183,8 @@ def _records(path: Path) -> Iterator[dict]:
 
 
 def read_handoffs(path: Path) -> dict:
+    raw = text_input(path)
     try:
-        return handoffs(_records(path))
+        return handoffs(_records(raw))
     except InputError as exc:
         raise InputError(f"{path}: {exc}") from exc

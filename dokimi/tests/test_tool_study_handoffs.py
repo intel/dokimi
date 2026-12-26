@@ -168,3 +168,12 @@ def test_damaged_tail_reports_location_without_payload(tmp_path):
     assert "private" not in str(exc.value)
     with pytest.raises(InputError, match="event 1"):
         handoffs([{}])
+
+
+def test_missing_call_id_cannot_bind_result(tmp_path):
+    result = _result(status="completed", agentType="private-agent")
+    result["message"]["content"][0].pop("tool_use_id")
+    data = handoffs([_request(), result])
+    assert data["missing_ids"] == data["root"]["unknown"] == 1
+    with pytest.raises(InputError, match="missing.jsonl"):
+        read_handoffs(tmp_path / "missing.jsonl")
