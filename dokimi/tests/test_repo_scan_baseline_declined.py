@@ -410,6 +410,16 @@ def test_a_directory_claim_put_back_is_gone_when_a_file_takes_the_directorys_nam
     assert code == 1 and _counts(data) == (1, 0, 0) and [(c["status"], c["match"]) for c in data["claims"]] == [("fail_regressed", "data/set@v2")]
 
 
+def test_a_directory_claim_put_back_is_held_by_a_link_to_a_directory(tmp_path, capsys):
+    root = _tree(tmp_path, "Run `pytest data/set@v2/`.\n", "conftest.py", "data/set@v2/x.py")
+    base = _base(capsys, root)
+    _delete(root, "conftest.py", "data/set@v2")
+    _write(root, {"AGENTS.md": "```bash\ncd other && pytest data/set@v2/\n```\n", "other/keep.txt": "", "real/x.py": ""})
+    (root / "data" / "set@v2").symlink_to("../real", target_is_directory=True)  # from other/ the command misses, so the baseline's directory is checked
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["claims"] == []
+
+
 def test_an_adapter_that_is_off_keeps_the_file_each_mention_on_a_line_tried(tmp_path, capsys):
     guidance = "```bash\n(cd other && pytest data/set@v2) && (cd sub && pytest data/set@v2)\n```\n"
     root = _tree(tmp_path, guidance, "conftest.py", "other/data/set@v2", "sub/keep.txt")
