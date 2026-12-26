@@ -32,7 +32,7 @@ else:  # a script under -I, loaded by main.py, which put this directory on sys.p
     typecheck = importlib.import_module("typecheck")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
-VERSION = "1"
+VERSION = "2"
 HIDDEN_DIR = "hidden"  # task dir: the hidden files, at their repository paths
 ORACLE_SUFFIX = ".oracle"  # task dir: a hidden BUILD file, stored as BUILD.oracle
 BUILD_NAMES = ("BUILD", "BUILD.bazel")
@@ -81,6 +81,18 @@ def hidden_source(rel: str, exists: Callable[[str], bool]) -> str | None:
     return None
 
 
+def _outcome(case: ElementTree.Element) -> str:
+    kinds = {child.tag for child in case}
+    if "error" in kinds:
+        return "error"
+    if "failure" in kinds:
+        return "failed"
+    # GoogleTest can report disabled cases with attributes alone.
+    if "skipped" in kinds or case.get("status") == "notrun" or case.get("result") in ("suppressed", "skipped"):
+        return "skipped"
+    return "passed"
+
+
 def _cases(run_dir: Path) -> tuple[list[tuple[str, str]], str | None]:
     """``[(test id, outcome)]`` of the JUnit report, outcome ``passed``, ``failed``, ``error`` or ``skipped``;
     and why there are none to read (no report, too large, not XML), or ``None``."""
@@ -102,10 +114,7 @@ def _cases(run_dir: Path) -> tuple[list[tuple[str, str]], str | None]:
     cases = []
     for case in root.iter("testcase"):
         name = "::".join(p for p in (case.get("classname") or "", case.get("name") or "") if p)
-        kinds = {child.tag for child in case}
-        outcome = ("error" if "error" in kinds else "failed" if "failure" in kinds
-                   else "skipped" if "skipped" in kinds else "passed")
-        cases.append((name, outcome))
+        cases.append((name, _outcome(case)))
     return cases, None
 
 

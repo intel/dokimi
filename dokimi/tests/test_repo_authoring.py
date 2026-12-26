@@ -636,6 +636,27 @@ def test_the_grade_passes_only_when_every_hidden_test_ran_and_passed(tmp_path, o
     assert doc["metrics"]["n_tests"] == len(outcomes) and doc["metrics"]["tests_rc"] == rc
 
 
+@pytest.mark.parametrize("marker", [
+    'status="notrun" result="suppressed"', 'status="notrun"', 'result="suppressed"', 'status="run" result="skipped"',
+])
+def test_google_test_marks_unexecuted_cases_even_without_a_skipped_element(tmp_path, marker):
+    """Repository evaluation contract §4.5, hidden_tests: a skipped case fails the gate and counts against pass_share."""
+    report = ('<testsuite><testcase classname="T" name="ok" status="run" result="completed"/>'
+              f'<testcase classname="T" name="other" {marker}/></testsuite>')
+    doc = main.grade("hidden_tests", tmp_path, _run_dir(tmp_path, report))
+    assert doc["pass"] is False
+    assert doc["metrics"]["n_skipped"] == 1 and doc["metrics"]["pass_share"] == 0.5
+    assert doc["details"]["not_passed"] == ["T::other"]
+
+
+@pytest.mark.parametrize(("element", "counter"), [("failure", "n_failed"), ("error", "n_errors")])
+def test_explicit_failure_overrides_a_skipped_attribute(tmp_path, element, counter):
+    """Repository evaluation contract §4.5 counts a skip only in the absence of failure and error elements."""
+    report = f'<testsuite><testcase name="check" result="skipped"><{element}/></testcase></testsuite>'
+    doc = main.grade("hidden_tests", tmp_path, _run_dir(tmp_path, report))
+    assert doc["metrics"][counter] == 1 and doc["metrics"]["n_skipped"] == 0
+
+
 @pytest.mark.parametrize(("report", "why"), [(None, "wrote no JUnit report"), ("<testsuite", "is not XML"),
                                              ("<!DOCTYPE x [<!ENTITY a 'b'>]><testsuite/>", "declares a DOCTYPE")])
 def test_a_missing_or_unreadable_report_fails_the_run(tmp_path, report, why):

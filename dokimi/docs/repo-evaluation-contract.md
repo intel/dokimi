@@ -942,7 +942,8 @@ the grade fails and reports a backup directory beside the run with the unrestore
 workspace-relative paths. If grading already failed, its error comes before the restoration error.
 Files the grader's commands write elsewhere in the workspace (a build cache, for one) stay in place.
 A test case with a `failure` element failed, one with `error` errored,
-one with `skipped` was skipped, and any other passed. No report, an unreadable one, one over 64 MB,
+and a case with neither counts as skipped if it has a `skipped` element or the GoogleTest
+attributes `status="notrun"`, `result="suppressed"` or `result="skipped"`. Other cases pass. No report, an unreadable one, one over 64 MB,
 or one that declares a DOCTYPE or an entity is a failed run with no test case (`n_tests` 0,
 `details.report` says why), not a grader error: the subject's code may break the test command.
 The gate is the default `["pass"]`: every hidden test ran and passed; `pass_share` is the
