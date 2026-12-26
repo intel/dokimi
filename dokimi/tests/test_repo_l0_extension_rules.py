@@ -141,7 +141,8 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("setup.py", "class CMakeExtension(Extension):\n    pass\n"),
     ("setup.py", '# Extension("pkg._ext", [])\n'),
     ("notes.txt", 'Extension("pkg._ext", [])\n'),
-    ("notes.txt", "py.extension_module('_ext', 'a.c')\npybind11_add_module(_ext a.cpp)\n"),
+    ("setup.py", 'print "python 2"\n'),
+    ("notes.txt","py.extension_module('_ext', 'a.c')\npybind11_add_module(_ext a.cpp)\n"),
     ("meson.build", "x = extension_module\ny = '_ext'\n"),
     ("meson.build", "# extension_module('_ext', 'a.c')\n"),
     ("CMakeLists.txt", "add_library(_ext SHARED a.c)\nadd_executable(_ext a.c)\npybind11_add_module()\n"),
@@ -152,7 +153,7 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("pyproject.toml", '[tool.maturin]\nmodule-name = 1\n[tool.setuptools]\next-modules = [1, {name = 2}, {sources = []}]\n'),
     ("pyproject.toml", "x = " + "[" * 5000 + "\n"),
     ("pyproject.toml", "x = " + "1" * 5000 + "\n"),
-], ids=["other-class", "class-definition", "python-comment", "doc", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
+], ids=["other-class", "class-definition", "python-comment", "doc", "unparsed-setup-without-a-rule", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
         "not-toml", "tool-no-table", "tables-of-another-shape", "values-of-another-shape", "deep", "digits"])
 def test_a_file_that_declares_no_extension_gives_no_rule(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules()
