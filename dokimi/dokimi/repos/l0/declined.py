@@ -22,7 +22,7 @@ from .dependencies import noted
 if TYPE_CHECKING:  # mutation-ok[negate-condition]: the import is read by type checkers only, `from __future__ import annotations` keeps the names unevaluated
     from .core import Scan
 
-KEY = "declined"  # in the scan's cache: each note as (the claims made before it, the claim), absent when none are kept
+KEY = "declined"  # in the scan's cache: each note as (the claims made before it, the claim, the paths tried), absent when none are kept
 DETECTED = "adapters_detected"
 
 
@@ -44,18 +44,21 @@ def hand_over(scan: Scan, wanted: list[dict[str, Any]] | None, superseded: Calla
     for place, c in enumerate(scan.claims):
         if not superseded(c.to_dict()):
             lines.setdefault((c.file, c.line), []).append(place)
-    for made, claim in scan.cached(KEY):
+    for made, claim, paths in scan.cached(KEY):
         note = claim.to_dict()
         if not superseded(note):
-            wanted.append({**note, "source": "framework", "before": bisect_left(lines.get((claim.file, claim.line), []), made)})
+            wanted.append({**note, "source": "framework", "before": bisect_left(lines.get((claim.file, claim.line), []), made), "paths": paths})
 
 
-def _divert(scan: Scan, check: Callable[[], None]) -> None:
-    """Run ``check`` and keep the claims it makes as notes, not as claims of the scan; a note it leaves itself takes the same place."""
+def _divert(scan: Scan, check: Callable[[], None], paths: tuple[str, ...] = ()) -> None:
+    """Run ``check`` and keep the claims it makes as notes, not as claims of the scan; a note it leaves itself takes the same place.
+
+    ``paths`` are the files a claim ``check`` makes would be at, which tell it from another mention on its line."""
     notes, made = scan.cached(KEY), len(scan.claims)
     before = len(notes)
     check()
-    notes[before:] = [(made, c) for c in [*(c for _, c in notes[before:]), *scan.claims[made:]]]
+    inner = [(c, tried) for _, c, tried in notes[before:]]
+    notes[before:] = [(made, c, tried) for c, tried in inner + [(c, paths) for c in scan.claims[made:]]]
     del scan.claims[made:]
 
 
@@ -72,7 +75,7 @@ def _decline(scan: Scan, claim: tuple[str, int, str, str], bases: list[str], pat
     if scan.cached(KEY) is None:
         return
     status, why = _explained(scan, bases, paths, target, why)
-    _divert(scan, lambda: scan.add(*claim, status, why, text))
+    _divert(scan, lambda: scan.add(*claim, status, why, text), tuple(paths))
 
 
 def cmake_miss(scan: Scan, bases: list[str], dirs: list[str], src: str, status: str, why: str) -> tuple[str, str]:
@@ -114,12 +117,12 @@ def _stdlib_runs(name: str) -> bool:
     """Whether ``python -m name`` finds a module, or a package with a ``__main__``, in the standard library of this Python. Nothing is imported."""
     parts = name.split(".")
     if parts[0] not in sys.stdlib_module_names:
-        return False
+        return False  # mutation-ok[return-none]: the only caller reads the result as a condition
     where = [os.path.dirname(os.__file__)]
     for part in parts:
         spec = PathFinder.find_spec(part, where)
         if spec is None:
-            return False
+            return False  # mutation-ok[return-none]: the only caller reads the result as a condition
         where = list(spec.submodule_search_locations or ())
     return not where or PathFinder.find_spec("__main__", where) is not None
 

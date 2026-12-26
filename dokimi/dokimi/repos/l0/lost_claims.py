@@ -61,7 +61,7 @@ def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Co
             claims.append(claim)
             continue
         reached = _lost(claim, old, meant(old), gone) if old else None
-        back = {name: value for name, value in claim.items() if name != "before"}
+        back = {name: value for name, value in claim.items() if name not in ("before", "paths")}
         if reached is None:
             if old:
                 claims.append({**back, "status": OMITTED})
@@ -86,20 +86,47 @@ def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Co
 def _placed(rows: list[dict[str, Any]], baseline: dict[str, Any], key: Callable[[dict[str, Any]], Key]) -> list[dict[str, Any]]:
     """``rows`` without the notes that take no place: a baseline lists no note, so a mention omitted in both scans has no claim there.
 
-    A key's notes are left out on lines with no baseline claim of it, after the shift of :func:`_shift`. With no such shift
-    the guidance changed between its mentions, so every note of the key stays and only the places pair them."""
-    old: dict[Key, Counter] = {}
+    After the shift of :func:`_shift`, a line holds as many notes of a key as the baseline has claims of it there that no
+    claim of the head takes (:func:`_surplus` picks them). With no such shift the guidance changed between its mentions, so
+    every note of the key stays and only the places pair them."""
+    old: dict[Key, dict[int, list[dict[str, Any]]]] = {}
+    for c in baseline.get("claims") or []:
+        old.setdefault(key(c), {}).setdefault(_line(c), []).append(c)
     here: dict[Key, Counter] = {}
-    for found, claims in ((old, baseline.get("claims") or []), (here, rows)):
-        for c in claims:
-            found.setdefault(key(c), Counter())[_line(c)] += 1
-    shifts = {k: _shift(old[k], here[k]) for k in {key(c) for c in rows if "before" in c} & old.keys()}
+    claimed: Counter = Counter()
+    notes: dict[tuple[Key, int], list[dict[str, Any]]] = {}
+    for c in rows:
+        here.setdefault(key(c), Counter())[_line(c)] += 1
+        if "before" in c:
+            notes.setdefault((key(c), _line(c)), []).append(c)
+        else:
+            claimed[key(c), _line(c)] += 1
+    shifts = {k: _shift(Counter({line: len(same) for line, same in old[k].items()}), here[k]) for k in {k for k, _ in notes} & old.keys()}
+    out: set[int] = set()
+    for (k, line), same in notes.items():
+        if (shift := shifts.get(k)) is not None:
+            there = old[k].get(line - shift, [])
+            out.update(map(id, _surplus(same, there, len(there) - claimed[k, line])))
+    return [c for c in rows if id(c) not in out]
 
-    def takes_a_place(c: dict[str, Any]) -> bool:
-        shift = shifts.get(key(c))
-        return "before" not in c or shift is None or _line(c) - shift in old[key(c)]
 
-    return [c for c in rows if takes_a_place(c)]
+def _surplus(notes: list[dict[str, Any]], there: list[dict[str, Any]], room: int) -> list[dict[str, Any]]:
+    """The notes of one key on one line that take no place, given the baseline's claims of the line (``there``) and how many of them no claim of the head takes (``room``).
+
+    A note that tried the file of one of those claims takes a place first, then one nothing explains, then the others."""
+    files = {str(c["match"]) for c in there if c.get("match")}
+    rest, tried = [], 0
+    for note in notes:
+        if files.isdisjoint(note.get("paths", ())):
+            rest.append(note)
+        else:
+            tried += 1
+    return sorted(rest, key=_needs_no_file)[max(room - tried, 0):]
+
+
+def _needs_no_file(note: dict[str, Any]) -> bool:
+    """Whether the miss of ``note`` needs no file of the tree: it resolves, or a ``.gitignore`` rule, a build rule or a declared dependency explains it."""
+    return bool(note["status"].startswith("ok") or note.get("gitignore") or note.get("generated") or note.get("dependency"))
 
 
 def _line(claim: dict[str, Any]) -> int:
@@ -142,7 +169,7 @@ def _lost(note: dict[str, Any], old: dict[str, Any], meant: str | None, gone: Ca
 
     Empty for a ``fail_regressed`` claim that kept no file (a name that had one match), which is still nowhere."""
     status = str(old.get("status", ""))
-    if note["status"].startswith("ok") or note.get("gitignore") or note.get("generated") or note.get("dependency"):
+    if _needs_no_file(note):
         return None
     if status == "fail_regressed" and not meant:
         return ""

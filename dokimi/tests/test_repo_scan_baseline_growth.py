@@ -83,7 +83,7 @@ def test_pairing_many_mentions_of_one_key_copies_none_of_the_baseline_list():
 def test_the_notes_are_handed_over_in_linear_time(per_line):
     def timed(n: int):
         claims = [Claim("AGENTS.md", i // (per_line or n), "path", f"f{i}", "ok", "w") for i in range(n)]
-        notes = [(i + 1, Claim("AGENTS.md", i // (per_line or n), "script_path", "tool", "unresolved", "w")) for i in range(n)]
+        notes = [(i + 1, Claim("AGENTS.md", i // (per_line or n), "script_path", "tool", "unresolved", "w"), ()) for i in range(n)]
         scan = SimpleNamespace(claims=claims, cached=lambda key, *_: notes if key == KEY else None)
 
         def call() -> list[int]:
@@ -101,7 +101,7 @@ def test_a_note_counts_the_claims_before_it_on_its_line_that_the_report_keeps():
     claims = [Claim(file, line, "path", name, "ok", "w") for file, line, name in
               [("A.md", 1, "kept"), ("B.md", 1, "kept"), ("A.md", 1, "replaced"), ("A.md", 2, "kept"), ("A.md", 1, "kept"), ("A.md", 1, "kept")]]
     note = Claim("A.md", 1, "script_path", "tool", "unresolved", "w")
-    scan = SimpleNamespace(claims=claims, cached=lambda key, *_: [(0, note), (5, note), (6, note)])
+    scan = SimpleNamespace(claims=claims, cached=lambda key, *_: [(0, note, ()), (5, note, ()), (6, note, ())])
     wanted: list[dict] = []
     hand_over(scan, wanted, lambda c: c["claim"] == "replaced")
     assert [w["before"] for w in wanted] == [0, 2, 3]
@@ -137,6 +137,32 @@ def test_a_whole_float_line_of_the_baseline_reads_as_its_number():
     payload = _report([], ["AGENTS.md"])
     apply_baseline(payload, {"claims": old}, "b", files=["AGENTS.md"], declined=notes)
     assert [c["line"] for c in payload["claims"]] == [5]
+
+
+def test_a_baseline_with_no_claim_list_puts_nothing_back():
+    payload = _report([], ["AGENTS.md"])
+    assert apply_baseline(payload, {"claims": None}, "b", files=["AGENTS.md"], declined=[_note(1)])["new"] == 0 and payload["claims"] == []
+
+
+def test_a_line_counts_each_mention_once_when_the_shift_of_a_key_is_sought():
+    old = [_claim(1, match="tool.py"), _claim(1, match="tool.py")]
+    payload = _report([], ["AGENTS.md"])
+    apply_baseline(payload, {"claims": old}, "b", files=["AGENTS.md"], declined=[_note(1), _note(3), _note(3)])
+    assert [c["line"] for c in payload["claims"]] == [3, 3]  # only line 3 holds both claims of line 1
+
+
+def test_a_claim_of_the_head_takes_one_place_of_its_line():
+    kept = _claim(1, match="sub/tool.py")
+    payload = _report([kept], ["AGENTS.md"])
+    apply_baseline(payload, {"claims": [kept, _claim(1, match="tool.py")]}, "b", files=["AGENTS.md", "sub/tool.py"], declined=[{**_note(1), "before": 1}])
+    assert [c["match"] for c in payload["claims"]] == ["sub/tool.py", "tool.py"]
+
+
+def test_a_mention_that_tried_a_file_takes_one_place_of_its_line():
+    old = [_claim(1, match="tool.py"), _claim(1, match="sub/tool.py")]
+    payload = _report([], ["AGENTS.md"])
+    apply_baseline(payload, {"claims": old}, "b", files=["AGENTS.md"], declined=[{**_note(1), "paths": ("tool.py",)}, _note(1)])
+    assert [c["match"] for c in payload["claims"]] == ["tool.py", "sub/tool.py"]
 
 
 def test_the_groups_of_the_claims_put_back_are_in_their_sorted_places():

@@ -17,6 +17,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.repos import parse_manifest
 from dokimi.repos.l0 import scan_repo
+from dokimi.repos.l0.lost_claims import OMITTED
 from dokimi.repos.source import WorkTree
 
 RUN = "Run `python -m tool`.\n"
@@ -96,7 +97,7 @@ def test_deleting_the_module_python_dash_m_runs_is_a_new_failure_at_the_heads_li
     assert (claim["line"], claim["kind"], claim["status"], claim["match"], claim["baselined"], claim["source"]) == (3, "script_path", "fail_regressed", "tool.py", False, "framework")
     assert claim["why"] == "resolved at the baseline to tool.py, which the tree no longer holds; no import root holds tool now"
     assert (data["baseline"]["n_gone"], data["baseline"]["changed_by"]) == (0, {"ok -> fail_regressed": 1})
-    assert "before" not in claim
+    assert not {"before", "paths"} & claim.keys()
 
 
 def test_deleting_a_package_fails_a_fenced_command_that_gained_an_argument(tmp_path, capsys):
@@ -370,6 +371,64 @@ def test_two_mentions_on_one_line_keep_the_order_of_the_scan(tmp_path, capsys):
     _delete(root, "tool.py")
     data = _gate(capsys, root, base)[1]
     assert [(c["status"], c["match"]) for c in data["claims"]] == [("ok", "sub/tool.py"), ("fail_regressed", "tool.py")]
+
+
+OTHER_FIRST = "(cd other && python -m tool) && python -m tool\n"
+
+
+@pytest.mark.parametrize("title", ["", "# Title\n\n"], ids=["lines-unchanged", "lines-moved"])
+@pytest.mark.parametrize("line", [OTHER_FIRST, "python -m tool && (cd other && python -m tool)\n"], ids=["explained-first", "explained-last"])
+def test_a_mention_omitted_in_both_scans_on_the_same_line_takes_no_place(tmp_path, capsys, line, title):
+    guidance = f"```bash\n{line}```\n"
+    root = _write(_tree(tmp_path, guidance, "tool.py", "other/keep.txt"), {".gitignore": "/other/tool.py\n"})
+    base = _base(capsys, root)
+    _write(root, {"AGENTS.md": title + guidance})
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and (data["baseline"]["n_added"], data["baseline"]["n_gone"]) == (0, 0)
+    assert OMITTED not in [c["status"] for c in data["claims"]]
+    _delete(root, "tool.py")
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0) and [(c["status"], c["match"]) for c in data["claims"]] == [("fail_regressed", "tool.py")]
+
+
+def test_a_mention_on_the_same_line_takes_the_baseline_claim_whose_file_it_tried(tmp_path, capsys):
+    root = _tree(tmp_path, "```bash\n(cd other && python -m tool) && (cd $BUILD && python -m tool)\n```\n", "other/tool.py")
+    base = _base(capsys, root)
+    _delete(root, "other/tool.py")
+    _write(root, {".gitignore": "/other/tool.py\n", "other/keep.txt": ""})
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["claims"] == [] and data["baseline"]["n_gone"] == 1
+
+
+def test_an_adapter_that_is_off_keeps_the_file_each_mention_on_a_line_tried(tmp_path, capsys):
+    guidance = "```bash\n(cd other && pytest data/set@v2) && (cd sub && pytest data/set@v2)\n```\n"
+    root = _tree(tmp_path, guidance, "conftest.py", "other/data/set@v2", "sub/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, "conftest.py", "other/data/set@v2")
+    _write(root, {".gitignore": "/other/data/set@v2\n", "other/keep.txt": ""})
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0) and data["claims"] == [] and data["baseline"]["n_gone"] == 1
+
+
+def test_mentions_past_the_claims_of_their_line_take_no_place_from_a_later_line(tmp_path, capsys):
+    line = "(cd a && python -m tool) && (cd b && python -m tool) && python -m tool\n"
+    root = _tree(tmp_path, f"```bash\n{line}python -m tool\n```\n", "tool.py", "a/keep.txt", "b/keep.txt")
+    base = _base(capsys, root)
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and (data["baseline"]["n_added"], data["baseline"]["n_gone"]) == (0, 0)
+
+
+def test_a_baseline_claim_with_no_match_goes_to_the_mention_on_its_line_that_nothing_explains(tmp_path, capsys):
+    root = _write(_tree(tmp_path, f"```bash\n{OTHER_FIRST}```\n", "tool.py", "other/keep.txt"), {".gitignore": "/other/tool.py\n"})
+    base = _base(capsys, root)
+    report = json.loads(base.read_text(encoding="utf-8"))
+    claim, = report["claims"]
+    claim["status"] = "fail_regressed"  # as a later report holds a guess with one match that stopped resolving
+    del claim["match"]
+    base.write_text(json.dumps(report), encoding="utf-8")
+    _delete(root, "tool.py")
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 1, 0) and [c["status"] for c in data["claims"]] == ["fail_regressed"]
 
 
 def test_a_word_of_a_command_whose_adapter_is_off_keeps_its_place_on_the_line(tmp_path, capsys):
