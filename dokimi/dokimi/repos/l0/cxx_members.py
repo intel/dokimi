@@ -19,8 +19,11 @@ from .own_files import _word_pattern
 if TYPE_CHECKING:
     from .core import Scan
 
-# A conditional line is one token, so the word after `#ifdef` does not end the head of a declaration
-_TOKEN = re.compile(r"#[ \t]*(?:if|el|endif)[^\n]*|\w+|::|->|[<>(){};:]")
+_WORDS = r"\w+|::|->|[<>(){};:]"
+# A preprocessor directive with its `\` continuation lines is one token: what it holds ends no head and opens no body
+_DIRECTIVE = (r"^[ \t]*#[ \t]*(?P<directive>(?:define|undef|if|ifdef|ifndef|elif|elifdef|elifndef|else|endif|include|include_next|"
+              r"import|line|error|warning|pragma)\b[^\n\\]*(?:\\(?:\r?\n|.)?[^\n\\]*)*)")
+_TOKEN = re.compile(rf"{_DIRECTIVE}|{_WORDS}", re.MULTILINE)
 # The keyword of a declaration with what may stand before the name, as `namespaces._TYPE` reads it, up to the name
 _HEAD = re.compile(
     rf"(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(?:{namespaces._ATTRIBUTE}|alignas\s*{namespaces._ARGS}\s*)*"
@@ -83,7 +86,8 @@ class _Reader:
     def read(self) -> _File:
         for m in _TOKEN.finditer(self.file.text):
             tok = m.group()
-            if tok[0] == "#":
+            if directive := m["directive"]:
+                self._spell(directive)
                 continue
             self._qualify(tok)
             if self._pending is not None and m.start() >= self._pending.after:
@@ -100,6 +104,13 @@ class _Reader:
         while self._open:  # a body that never closes runs to the end of the file
             self._close(len(self.file.text))
         return self.file
+
+    def _spell(self, directive: str) -> None:
+        """Record what a directive spells (``#define DRAW(w) w.Widget::draw()``), apart from the state of the file's own tokens."""
+        reader = _Reader("")
+        reader.file = self.file
+        for tok in re.findall(_WORDS, directive):
+            reader._qualify(tok)
 
     def _qualify(self, tok: str) -> None:
         """Record ``m`` of ``S::m``, with template arguments between them too: the word before a ``<`` comes back at its ``>``."""

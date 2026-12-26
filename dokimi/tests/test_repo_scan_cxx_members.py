@@ -65,10 +65,18 @@ def test_the_default_identifiers_setting_demotes_it_as_any_missing_name(tmp_path
     ({"w.hpp": "template <> struct Widget<decltype(f(g(x))) {}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "struct Widget : Base<decltype(Tag{})> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "struct Widget { MEMBERS(int) };\n", "w.cpp": "void Widget<Tag{}>::draw() {}\n"}, "w.cpp"),
+    ({"w.hpp": "struct Widget {\n#define END }\n void draw();\n};\n"}, "w.hpp"),
+    ({"w.hpp": "struct Widget {\n  #  define END \\\n }\n void draw();\n};\n"}, "w.hpp"),
+    ({"w.hpp": "struct Widget {\r\n#define END \\\r\n }\r\n void draw();\r\n};\r\n"}, "w.hpp"),
+    ({"w.hpp": "struct Widget {\n#error missing }\n void draw();\n};\n"}, "w.hpp"),
+    ({"w.hpp": "class Widget\n#if defined(A) && \\\n    defined(B)\n  : public Base\n#endif\n{ void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "struct Widget { MEMBERS(int) };\n", "w.cpp": "#define CALL(w) \\\n  (w).Widget::draw()\n"}, "w.cpp"),
 ], ids=["body", "out-of-class", "out-of-class-template", "nested-template-arguments", "spelled-in-another-language", "nested-type",
         "same-name-nested", "second-declaration", "specialisation", "defined-by-its-outer-type", "c-struct-with-a-typedef", "union",
         "export-macro-final-and-base", "conditional-base", "enumerator", "first-word-of-the-body", "comparison-in-arguments",
-        "braces-in-parentheses", "braced-argument", "braced-arguments", "nested-braces", "braces-after-parentheses", "braces-in-the-base-clause", "out-of-class-braced-argument"])
+        "braces-in-parentheses", "braced-argument", "braced-arguments", "nested-braces", "braces-after-parentheses", "braces-in-the-base-clause", "out-of-class-braced-argument",
+        "brace-in-a-macro", "brace-in-a-continued-macro", "crlf-continued-macro", "brace-in-an-error-line", "continued-conditional",
+        "spelled-in-a-macro"])
 def test_a_member_of_the_type_is_ok_and_names_its_file(tmp_path, capsys, files, where):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, **files}) == (0, "ok", f"`draw` in {where}")
 
@@ -102,9 +110,11 @@ def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, cap
     "struct Widget {};\nbool a = Widget < 1;\nbool b = 2 > ::draw;\n",
     "struct Widget {};\n#define END )\n",
     "struct Widget {};\nstruct Widget (*make(void)) { draw(); }\n",
+    "struct Widget {};\n#define BEGIN struct Widget {\nvoid draw();\n",
+    "struct Widget {};\n#define IN_WIDGET Widget::\nint x = draw;\n",
 ], ids=["enumerator-alone-on-its-line", "enum-with-an-underlying-type", "trailing-comment", "string", "block-comment", "function-that-returns-it",
         "function-that-takes-it", "template-parameter", "argument-of-its-constructor", "comparison", "unmatched-parenthesis",
-        "function-that-returns-it-in-parentheses"])
+        "function-that-returns-it-in-parentheses", "type-body-only-in-a-macro", "scope-that-ends-a-macro"])
 def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body})[:2] == (1, "fail")
 
@@ -213,8 +223,12 @@ def test_the_index_lists_the_files_whose_code_holds_a_word_in_the_order_read():
     lambda k: "<a(" * k,
     lambda k: "<" + " " * k + "a" * k + "{" + "," * k,
     lambda k: "struct a<(" * k,
+    lambda k: "#define a \\\n" * k,  # one directive that runs over every line
+    lambda k: "#define a {\n" * k,
+    lambda k: " " * k + "\n" * k,
 ], ids=["never-closed", "nested", "repeated", "base-clauses", "unclosed-base", "unclosed-angles", "unclosed-arguments", "closing-only",
-        "unclosed-braced-argument", "unclosed-nested-braces", "unclosed-call-before-braces", "long-braced-argument", "unclosed-parentheses"])
+        "unclosed-braced-argument", "unclosed-nested-braces", "unclosed-call-before-braces", "long-braced-argument", "unclosed-parentheses",
+        "continued-directive", "repeated-directives", "blank-lines"])
 def test_the_body_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, _ = growth(lambda k: partial(lambda text: _Reader(text).read(), shape(k)), 375)
     assert ratio < GROWTH_LIMIT
