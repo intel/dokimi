@@ -16,6 +16,7 @@ from typing import Any, Dict
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.commands.datagen_rundir import LeafRun, invalid_if_rejected
 from dokimi.commands.datagen_rundir import output_path as out_path
+from dokimi.eval.call_counts import Calls, total
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
@@ -59,10 +60,10 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
 
 
 def generate_into(args: argparse.Namespace, subject: str, personas: list, topics: list,
-                  run: LeafRun | None) -> tuple[list, Path]:
+                  run: LeafRun | None) -> tuple[list, Path, Calls]:
     """The generation, the optional validation and the save of `eval questions generate`, in the run directory
     of --out-dir when given, whose cell it records: ``inconclusive`` with questions, ``infra_error`` with none,
-    ``invalid`` for a set the save refuses."""
+    ``invalid`` for a set the save refuses. Returns the set, its path and the model calls lost and kept."""
     from dokimi.questions import QuestionGenerator, QuestionValidator
 
     # Generate questions
@@ -92,6 +93,10 @@ def generate_into(args: argparse.Namespace, subject: str, personas: list, topics
 
         print_validation_stats(stats)
 
+    # A stand-in generator or validator (tests) may not count its calls.
+    made = [generator, validator] if args.validate else [generator]
+    calls = total(Calls(getattr(m, "failed_calls", 0), getattr(m, "kept_calls", 0)) for m in made)
+
     # Save output
     output_path = out_path(args, run, "questions", f"questions/{args.product}.json")
     try:
@@ -104,7 +109,7 @@ def generate_into(args: argparse.Namespace, subject: str, personas: list, topics
         sys.exit(EXIT_FAILURE)
     if run is not None:
         run.made(bool(questions), f"{len(questions)} questions")
-    return questions, output_path
+    return questions, output_path, calls
 
 
 def check_fillable(refiner, raw: list, before_fill) -> None:

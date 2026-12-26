@@ -9,6 +9,7 @@ None of these commands takes ``--max-usd``. The model is faked through ``llm.use
 from __future__ import annotations
 
 import json
+import random
 import re
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import pytest
 from dokimi import llm
 from dokimi.artifacts import load_artifact
 from dokimi.commands import lost_calls
+from dokimi.eval.call_counts import Calls, judge_calls
 from dokimi.metrics.usage import UsageRecord
 from dokimi.orchestrator import pipeline as pipeline_mod
 from tests import lost_call_commands as commands
@@ -403,6 +405,164 @@ def test_a_lost_call_of_an_agentic_arm_is_counted(tmp_path, monkeypatch, capsys)
     assert code == 1 and _line(err).startswith("1 of 6 model call(s) failed"), err
     (error,) = _cell_errors(tmp_path / "run" / "arms.v1.json")
     assert error.startswith("agent_failed: "), error
+
+
+#: Of the two ``eval`` commands: the file each saves, what its line counts, how many of those one run has and the
+#: model calls they make (a judged check asks the judge twice).
+EVAL = {"eval questions generate": ("generated.json", "model call(s)", 4, 4),
+        "eval score reference": ("reference.json", "judge check(s)", 3, 6)}
+
+
+def _one_of_eval(name: str):
+    return asks("Persona: Ada", "Topic: parallel_for") if name == "eval questions generate" else _first(every_call)
+
+
+@pytest.mark.parametrize("name", EVAL)
+def test_one_lost_call_of_an_eval_command_exits_1_after_its_file_is_saved(name, tmp_path, monkeypatch, capsys):
+    code, out, err = drive(monkeypatch, capsys, commands.COMMANDS[name](tmp_path), lost=_one_of_eval(name))
+
+    path, what, calls, _asked = EVAL[name]
+    assert code == 1, err
+    assert _line(err) == f"1 of {calls} {what} failed; the result is in {tmp_path / path}, so this exits 1"
+    assert str(tmp_path / path) in out  # its "saved" line came first
+    saved = _read(tmp_path / path)
+    if name == "eval questions generate":
+        assert len(saved["questions"]) == calls - 1, saved
+    else:
+        assert saved["run_metadata"]["summary"]["without_docs"]["errors"] == 1, saved["run_metadata"]
+
+
+@pytest.mark.parametrize("name", EVAL)
+def test_every_call_of_an_eval_command_lost_exits_1(name, tmp_path, monkeypatch, capsys):
+    code, _out, err = drive(monkeypatch, capsys, commands.COMMANDS[name](tmp_path), lost=every_call)
+
+    path, what, calls, _asked = EVAL[name]
+    assert code == 1 and _line(err).startswith(f"all {calls} {what} failed"), err
+    assert (tmp_path / path).is_file()
+
+
+@pytest.mark.parametrize("name", EVAL)
+def test_an_eval_command_that_lost_no_call_exits_0_with_no_line(name, tmp_path, monkeypatch, capsys):
+    seen: list[str] = []
+
+    def once(request: llm.Request) -> bool:  # a rate limit the retry absorbs
+        first = not seen
+        seen.append(llm.prompt_text(request))
+        if first:
+            raise type("RateLimitError", (Exception,), {})("429")
+        return False
+
+    code, _out, err = drive(monkeypatch, capsys, commands.COMMANDS[name](tmp_path), lost=once)
+
+    assert code == 0 and "failed; the result is in" not in err and len(seen) == EVAL[name][3] + 1, err
+
+
+@pytest.mark.parametrize("name", EVAL)
+def test_the_file_of_an_eval_command_is_that_of_a_run_that_did_not_exit(name, tmp_path, monkeypatch, capsys):
+    def saved_by(root: Path) -> tuple[int, str]:
+        root.mkdir()
+        commands.isolate(monkeypatch, root)
+        random.seed(0)  # the generator samples the order of the topics
+        code = drive(monkeypatch, capsys, commands.COMMANDS[name](root), lost=_one_of_eval(name))[0]
+        return code, _VOLATILE.sub("", (root / EVAL[name][0]).read_text(encoding="utf-8")).replace(str(root), "")
+
+    code, saved = saved_by(tmp_path / "a")
+    monkeypatch.setattr(lost_calls, "exit_if_lost", lambda *args: None)
+    monkeypatch.setattr("dokimi.commands.questions.exit_if_lost", lambda *args: None)  # it binds the name itself
+
+    assert code == 1 and saved_by(tmp_path / "b") == (0, saved)
+
+
+def test_an_arm_with_no_answer_cell_is_no_judge_call():
+    scored = {"aggregate": 5, "judge_context_source": "none"}
+
+    assert judge_calls([{"scores": {"a": None, "b": scored, "c": {"error": "empty_reply"}}}]) == Calls(0, 1)
+
+
+def test_score_reference_counts_only_the_judged_checks_that_made_a_call(tmp_path, monkeypatch, capsys):
+    argv = commands.score_reference(tmp_path)
+    questions = _read(tmp_path / "graded.json")
+    exact, judge = {"type": "exact", "value": "parallel_for"}, {"type": "judge", "criterion": "names parallel_for"}
+    questions["questions"][0]["grading"]["checks"] = [exact, judge]
+    second = {"type": "judge", "criterion": "names a loop"}  # skipped once the first judge check failed
+    questions["questions"][1]["grading"]["checks"] = [judge, second]
+    del questions["questions"][2]
+    (tmp_path / "graded.json").write_text(json.dumps(questions), encoding="utf-8")
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=asks("split loop 2 "))
+
+    assert code == 1 and _line(err).startswith("1 of 2 judge check(s) failed"), err
+
+
+@pytest.mark.parametrize("fetched", [True, False])
+def test_the_hybrid_generation_counts_its_persona_and_chunk_calls(fetched, monkeypatch):
+    from dokimi.questions.llm_gen import QuestionGenerator
+
+    page = "\n\n".join(f"Section {i}. " + "Split the loop over threads. " * 60 for i in range(6))
+
+    def fetch(_url: str) -> str:
+        if not fetched:
+            raise OSError("unreachable")
+        return page
+
+    monkeypatch.setattr("dokimi.questions.chunk_gen._fetch_url", fetch)
+    chunks: list[llm.Request] = []
+
+    def model(request: llm.Request) -> llm.Reply:
+        if "- Persona: " not in llm.prompt_text(request):
+            chunks.append(request)
+            if len(chunks) == 1:
+                raise RuntimeError("boom")
+        usage = UsageRecord(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost_usd=0.0,
+                            model=request.model, provider=request.provider)
+        return llm.Reply(text='["a?", "b?"]', usage=usage, finish_reason="stop")
+
+    generator = QuestionGenerator(model="m", provider="openai")
+    persona = {"id": "p1", "name": "Ada", "description": "d", "skill_level": "advanced", "concerns": ["speed"]}
+    with llm.use_adapter(model):
+        generator.generate_hybrid("lib", [persona], ["parallel_for"], "http://x", total_questions=8)
+
+    lost = 1 if fetched else 0
+    assert (generator.failed_calls, generator.kept_calls) == (lost, 1 + len(chunks) - lost)
+    assert len(chunks) > 1 if fetched else not chunks
+
+
+def test_a_reply_that_cannot_be_recorded_is_counted_once(monkeypatch):
+    from dokimi.questions.llm_gen import QuestionGenerator
+
+    monkeypatch.setattr(QuestionGenerator, "_call_llm", lambda self, **kwargs: ["a?"])
+    generator = QuestionGenerator(model="m", provider="openai")
+    persona = {"name": "Ada", "skill_level": "advanced"}  # no id: the question cannot be recorded
+
+    assert generator.generate_questions("lib", [persona], ["parallel_for"]) == []
+    assert (generator.failed_calls, generator.kept_calls) == (1, 0)
+
+
+def test_score_reference_with_no_judge_loses_no_call(tmp_path, monkeypatch, capsys):
+    argv = commands.score_reference(tmp_path)
+    at = argv.index("--judge")
+    argv[at:at + 2] = ["--no-judge"]
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=every_call)
+
+    assert code == 0 and "failed; the result is in" not in err, err
+
+
+def test_a_judge_reply_score_reference_cannot_read_is_a_lost_call(tmp_path, monkeypatch, capsys):
+    code, _out, err = drive(monkeypatch, capsys, commands.score_reference(tmp_path), text=lambda _request: "Perhaps.")
+
+    assert code == 1 and _line(err).startswith("all 3 judge check(s) failed"), err
+
+
+def test_a_lost_validation_call_of_questions_generate_is_counted(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("dokimi.questions.QuestionValidator._deduplicate",
+                        lambda self, qs, protect=None: (qs, []))
+
+    code, _out, err = drive(monkeypatch, capsys, [*commands.questions_generate(tmp_path), "--validate"],
+                            lost=_first(lambda request: "answerability" in llm.prompt_text(request)))
+
+    assert code == 1 and _line(err).startswith("1 of 8 model call(s) failed"), err
+    assert len(_read(tmp_path / "generated.json")["questions"]) == 4  # the unscored question is kept
 
 
 def test_a_batch_lists_a_library_that_lost_calls_apart_from_one_that_raised(tmp_path, monkeypatch, capsys):

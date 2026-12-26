@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from dokimi import caching, cli, llm
 from dokimi.eval import reranker
+from dokimi.eval.checklist import ASK_COVERED
 from dokimi.metrics.usage import UsageRecord
 
 QUESTIONS = [{"id": f"q{i}", "question": f"How do I split loop {i} over threads?"} for i in (1, 2, 3)]
@@ -36,6 +37,10 @@ def reply_text(request: llm.Request) -> str:
         topic = prompt.split("- Topic: ", 1)[1].split("\n", 1)[0]
         persona = prompt.split("- Persona: ", 1)[1].split(" (", 1)[0]
         return json.dumps([f"How does {persona} use {topic}?"])
+    if "Reply with exactly one word: YES or NO" in prompt:
+        return "YES" if ASK_COVERED in prompt else "NO"
+    if "answerability" in prompt:
+        return json.dumps({"relevance": 90, "answerability": 90, "specificity": 90, "aggregate": 90})
     if "actionability" in prompt:
         return SCORES
     return "Use parallel_for."
@@ -176,6 +181,26 @@ def subjects_run(tmp: Path) -> list[str]:
             "--out-dir", str(tmp / "run")]
 
 
+def questions_generate(tmp: Path) -> list[str]:
+    """Two personas by two topics: four generation calls."""
+    personas = {"personas": [{"id": f"p{i}", "name": name, "description": "d", "skill_level": "advanced",
+                              "concerns": ["speed"]} for i, name in enumerate(("Ada", "Bo"), 1)]}
+    return ["eval", "questions", "generate", "--product", "lib", "--personas", _write(tmp / "personas.json", personas),
+            "--topics", _write(tmp / "topics.json", ["parallel_for", "task_arena"]), "--model", MODEL,
+            "--out", str(tmp / "generated.json")]
+
+
+def score_reference(tmp: Path) -> list[str]:
+    """Three answers, each with one judged check: three judge calls."""
+    graded = [{**q, "grading": {"checks": [{"type": "judge", "criterion": "names parallel_for"}]}} for q in QUESTIONS]
+    questions = {"schema_version": "questions.v2", "questions": graded}
+    answers = {"answers": [{"question_id": q["id"], "question_text": q["question"],
+                            "without_docs": {"answer": "Use parallel_for."}} for q in QUESTIONS]}
+    return ["eval", "score", "reference", "--answers", _write(tmp / "scored-answers.json", answers), "--questions",
+            _write(tmp / "graded.json", questions), "--judge", JUDGE, "--concurrency", "1",
+            "--out", str(tmp / "reference.json")]
+
+
 #: Each command by its leaf in the parser tree.
 COMMANDS: dict[str, Callable[[Path], list[str]]] = {
     "arms run": arms_run,
@@ -185,4 +210,6 @@ COMMANDS: dict[str, Callable[[Path], list[str]]] = {
     "evaluate": evaluate,
     "benchmark run": benchmark_run,
     "benchmark batch": benchmark_batch,
+    "eval questions generate": questions_generate,
+    "eval score reference": score_reference,
 }

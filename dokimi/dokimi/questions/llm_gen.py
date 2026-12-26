@@ -270,7 +270,6 @@ class QuestionGenerator:
                     topic=topic,
                     count=questions_per_topic
                 )
-                self.kept_calls += 1
 
                 for text in questions_text:
                     persona_questions.append({
@@ -284,7 +283,8 @@ class QuestionGenerator:
                             "provider": self.provider
                         }
                     })
-                    
+                self.kept_calls += 1
+
             except Exception as e:  # noqa: BLE001 - logged and counted; one failed persona x topic does not lose the rest
                 self.failed_calls += 1
                 logger.error(

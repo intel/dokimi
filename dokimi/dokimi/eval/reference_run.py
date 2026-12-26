@@ -25,8 +25,9 @@ from typing import Any, Mapping, Optional, Sequence
 
 from dokimi.caching import is_empty_reply
 from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
+from dokimi.eval.call_counts import Calls
 from dokimi.eval.leakgate import item_digests
-from dokimi.eval.reference_checks import Ask, Grade, grade, validate_grading
+from dokimi.eval.reference_checks import JUDGED, Ask, Grade, grade, validate_grading
 from dokimi.records import NO_RETRIEVAL_SOURCES, Answer, Record, Run, read
 
 SCORER = "reference"
@@ -78,6 +79,14 @@ class ReferenceRun:
     evaluations: list[dict[str, Any]]
     tally: dict[str, ConditionTally] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)
+    calls: Calls = field(default_factory=Calls)  # the judged checks whose call failed, and those it answered; not in the artifact
+
+
+def _judge_checks(grades: Sequence[Mapping[str, Grade]]) -> Calls:
+    """A judged check with an error lost its call; one with no detail ran (a failed or skipped one has a detail)."""
+    checks = [c for per_condition in grades for g in per_condition.values() for c in g.checks if c.type in JUDGED]
+    lost = sum(c.error is not None for c in checks)
+    return Calls(lost, sum(not c.detail for c in checks))
 
 
 def grading_by_id(questions: list[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
@@ -146,7 +155,7 @@ def score(data: Any, questions: list[Mapping[str, Any]], *, ask: Optional[Ask] =
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         grades = list(pool.map(lambda r: _grade_record(r, gradings[r.key], ask), graded))
 
-    out = ReferenceRun(run=run, evaluations=[], missing=missing)
+    out = ReferenceRun(run=run, evaluations=[], missing=missing, calls=_judge_checks(grades))
     for rec, per_condition in zip(graded, grades, strict=True):
         blocks = {}
         for name, g in per_condition.items():
