@@ -44,8 +44,9 @@ def _body_start(lines: list[bytes]) -> int:
 
 
 def prepare_ablation(
-    skill: Path, output_dir: Path, *, claim_id: str, category: str,
+    skill: Path, output_dir: Path, *, claim_id: str, category: str | None,
     target_lines: str, control_lines: str, source: str = "SKILL.md",
+    probe_evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Copy three variants, keeping the plugin identity and all unrelated bytes fixed.
 
@@ -68,6 +69,10 @@ def prepare_ablation(
     control = _range(control_lines, lines, body)
     if target.start < control.stop and control.start < target.stop:
         raise ValueError("target and control ranges overlap")
+    source_sha256 = bytes_hex(raw)
+    target_text = b"".join(lines[target.start:target.stop])
+    target_sha256 = bytes_hex(target_text)
+    category = _bound_category(category, probe_evidence, path, source_sha256, target_sha256)
     output_dir.mkdir(parents=True, exist_ok=False)
     arms = {"no_skill": "docker-claude"}
     variants = {}
@@ -88,19 +93,31 @@ def prepare_ablation(
             "tree_sha256": tree_digest(dest, tracked={}),
             "source_sha256": bytes_hex((dest / path).read_bytes()),
         }
-    target_text = b"".join(lines[target.start:target.stop])
     control_text = b"".join(lines[control.start:control.stop])
     return {
         "claim_id": claim_id, "category": category, "source": path.as_posix(),
-        "source_sha256": bytes_hex(raw),
+        "source_sha256": source_sha256,
         "target_lines": target_lines, "control_lines": control_lines,
         "target_bytes": len(target_text), "control_bytes": len(control_text),
         "arms": arms,
+        **({"probe_evidence": probe_evidence} if probe_evidence is not None else {}),
         "manifest": {
-            "target_sha256": bytes_hex(target_text), "control_sha256": bytes_hex(control_text),
+            "target_sha256": target_sha256, "control_sha256": bytes_hex(control_text),
             "variants": variants,
         },
     }
+
+
+def _bound_category(
+    declared: str | None, evidence: dict[str, Any] | None, path: Path, source_sha256: str, target_sha256: str,
+) -> str:
+    if evidence is None:
+        return declared or "unmeasured"
+    expected = {"source": path.as_posix(), "source_sha256": source_sha256, "target_sha256": target_sha256}
+    for key, value in expected.items():
+        if evidence["artifact"][key] != value:
+            raise ValueError(f"--probe-evidence: {key} does not match the deletion's source or target bytes")
+    return declared or evidence["category"]
 
 
 def complete_manifest(study: dict[str, Any], runner: TaskSuiteRunner) -> None:

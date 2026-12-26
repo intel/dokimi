@@ -118,6 +118,29 @@
           "required": ["no_skill", "full", "minus_claim", "minus_control"],
           "additionalProperties": {"type": "string"}
         },
+        "probe_evidence": {
+          "description": "Frozen claim_probe_evidence.v1 input, its byte digest, and computed strict-label agreement.",
+          "type": "object",
+          "required": ["artifact", "sha256", "category", "agreement"],
+          "properties": {
+            "artifact": {"type": "object"},
+            "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "category": {"enum": ["added", "redundant", "degraded", "still_missing", "mixed", "unmeasured"]},
+            "agreement": {
+              "type": "object",
+              "required": ["probes", "repeats", "judges"],
+              "additionalProperties": {
+                "type": "object",
+                "required": ["same", "scored", "planned"],
+                "properties": {
+                  "same": {"type": "integer", "minimum": 0},
+                  "scored": {"type": "integer", "minimum": 0},
+                  "planned": {"type": "integer", "minimum": 0}
+                }
+              }
+            }
+          }
+        },
         "manifest": {
           "description": "Path-independent plan with the content digests, limits and intended cell order recorded before launch.",
           "type": "object",

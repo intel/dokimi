@@ -18,6 +18,8 @@ from dokimi.harnesses.docker_solver import DockerSolverHarness
 from dokimi.harnesses.models import HarnessResult
 from dokimi.report.task_runs_report import render_task_runs_report
 
+PROBE_EVIDENCE = Path(__file__).parent / "fixtures" / "artifacts" / "claim_probe_evidence.v1.json"
+
 
 @pytest.fixture
 def skill(tmp_path):
@@ -78,7 +80,7 @@ def _args(skill, output, *flags):
     (task / "task.toml").write_text("[metadata]\n")
     return build_parser().parse_args([
         "tasks", "ablate", "--tasks-root", str(task.parent), "--tasks", task.name,
-        "--skill", str(skill), "--claim-id", "rule1", "--category", "mixed",
+        "--skill", str(skill), "--claim-id", "rule1",
         "--target-lines", "4:5", "--control-lines", "6", "--model", "test-model",
         "--out-dir", str(output), "--dry-run", "--reps", "2", *flags,
     ])
@@ -95,6 +97,7 @@ def test_cli_dry_run_writes_four_arms_without_effect(skill, capsys):
     data = json.loads((output / "task_runs.json").read_text())
     assert len(data["results"]) == 8
     assert data["claim_ablation"]["claim_id"] == "rule1"
+    assert data["claim_ablation"]["category"] == "unmeasured"
     manifest = data["claim_ablation"]["manifest"]
     assert manifest["target_sha256"] == bytes_hex(b"Rule\r\nQualifier\r\n")
     assert manifest["control_sha256"] == bytes_hex(b"Control\r\n")
@@ -116,6 +119,81 @@ def test_refuse_nested_output_and_duplicate_tasks(skill):
     args.tasks = "verify,verify"
     with pytest.raises(InputError, match="Repeated task"):
         args.func(args)
+
+
+def _evidence_command(skill, path):
+    return _args(skill, skill.parent / "out", "--probe-evidence", str(path))
+
+
+def test_frozen_evidence_derives_mixed_with_separate_agreement_axes(skill):
+    args = _evidence_command(skill, PROBE_EVIDENCE)
+    args.func(args)
+    out = Path(args.output_dir)
+    artifact = load_artifact("task_runs", out / "task_runs.json")
+    plan = artifact["claim_ablation"]
+    evidence = plan["probe_evidence"]
+    assert plan["category"] == evidence["category"] == "mixed"
+    assert evidence["artifact"] == load_artifact("claim_probe_evidence", PROBE_EVIDENCE)
+    assert evidence["sha256"] == bytes_hex(PROBE_EVIDENCE.read_bytes())
+    assert evidence["agreement"] == {
+        "probes": {"same": 3, "scored": 7, "planned": 12},
+        "repeats": {"same": 2, "scored": 3, "planned": 6},
+        "judges": {"same": 3, "scored": 4, "planned": 6},
+    }
+    assert "| `rule1` | mixed | mixed | 3/7 (12) | 3/4 (6) | 2/3 (6) | 0/2 | 0 | — |" in (
+        out / "task_runs.md").read_text()
+
+
+@pytest.mark.parametrize(("labels", "expected"), [
+    ({"first-judge": "redundant", "second-judge": "redundant"}, "redundant"),
+    ({"first-judge": "redundant", "second-judge": None}, "unmeasured"),
+    ({}, "unmeasured"),
+])
+def test_probe_evidence_requires_every_planned_grade_for_unanimity(skill, labels, expected):
+    path = skill.parent / "evidence.json"
+    data = load_artifact("claim_probe_evidence", PROBE_EVIDENCE)
+    data.update(repeats=["archival"], probes={"direct": {"archival": labels}})
+    path.write_text(json.dumps(data))
+    args = _evidence_command(skill, path)
+    args.func(args)
+    out = Path(args.output_dir)
+    plan = load_artifact("task_runs", out / "task_runs.json")["claim_ablation"]
+    assert plan["category"] == plan["probe_evidence"]["category"] == expected
+    assert plan["probe_evidence"]["agreement"]["judges"] == {
+        "same": int(expected == "redundant"), "scored": int(expected == "redundant"), "planned": 1,
+    }
+    assert "| — | 0/2 | 0 | — |" in (out / "task_runs.md").read_text()
+
+
+@pytest.mark.parametrize(("edit", "message"), [
+    ({"schema_version": "claim_probe_evidence.v0"}, "artifact validation failed"),
+    ({"model": "different-model"}, "claim_id and model must match"),
+    ({"claim_id": "wrong-rule"}, "claim_id and model must match"),
+    ({"source": "wrong.md"}, "source does not match"),
+    ({"source_sha256": "1" * 64}, "source_sha256 does not match"),
+    ({"target_sha256": "1" * 64}, "target_sha256 does not match"),
+    ({"judges": ["first-judge"]}, "undeclared judges"),
+    ({"repeats": ["fresh"]}, "undeclared repeats"),
+    ({"probes": {"wrong": {"fresh": {"first-judge": "unknown"}}}}, "artifact validation failed"),
+])
+def test_probe_evidence_refuses_mismatches_before_creating_variants(skill, edit, message):
+    path = skill.parent / "evidence.json"
+    path.write_text(json.dumps(load_artifact("claim_probe_evidence", PROBE_EVIDENCE) | edit))
+    args = _evidence_command(skill, path)
+    with pytest.raises(InputError, match=message):
+        args.func(args)
+    assert not Path(args.output_dir).exists()
+
+
+@pytest.mark.parametrize("raw", [None, "", "[]", "null", "{}"])
+def test_probe_evidence_refuses_unavailable_or_malformed_json(skill, raw):
+    path = skill.parent / "evidence.json"
+    if raw is not None:
+        path.write_text(raw)
+    args = _evidence_command(skill, path)
+    with pytest.raises(InputError, match="--probe-evidence"):
+        args.func(args)
+    assert not Path(args.output_dir).exists()
 
 
 def test_paired_task_weighting_excludes_incomplete_blocks(skill):
@@ -174,9 +252,15 @@ def _event(kind, block):
     return {"type": kind, "message": {"content": [block]}}
 
 
-def test_cli_ablation_replays_saved_metrics_after_move(skill, monkeypatch):
+@pytest.mark.parametrize("linked", [False, True])
+def test_cli_ablation_replays_saved_metrics_after_move(skill, monkeypatch, linked):
     output = skill.parent / "out"
     args = _args(skill, output, "--max-usd-per-cell", "0.5")
+    if linked:
+        path = skill.parent / "evidence.json"
+        path.write_bytes(PROBE_EVIDENCE.read_bytes())
+        args.probe_evidence = str(path)
+        args.category = "added"
     args.dry_run = False
 
     def fake_run(harness, task, *, model, output_dir, dry_run):
@@ -210,6 +294,10 @@ def test_cli_ablation_replays_saved_metrics_after_move(skill, monkeypatch):
     assert ops["minus_claim"]["budget_stops"] == 2
     assert ops["minus_control"]["source_reads"] == "0/2"
     assert ops["no_skill"]["timeouts"] == 2 and ops["no_skill"]["priced"] == 0
-    assert "**+100.0 percentage points**" in report
+    if linked:
+        path.unlink()
+        assert "| `rule1` | added | mixed | 3/7 (12) | 3/4 (6) | 2/3 (6) | 2/2 | 1 | +100.0 pp |" in report
+    else:
+        assert "**+100.0 percentage points**" in report
     assert "Execution and exposure" in report
     assert render_task_runs_report(data).strip() == report.strip()

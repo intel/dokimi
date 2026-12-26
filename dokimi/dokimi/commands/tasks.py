@@ -368,13 +368,17 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
 
 
 def _prepare_task_ablation(args: argparse.Namespace) -> dict:
+    from dokimi.harnesses.ablation_probe_evidence import read_probe_evidence
     from dokimi.harnesses.claim_ablation import prepare_ablation
 
+    evidence = (read_probe_evidence(args.probe_evidence, claim_id=args.claim_id, model=args.model)
+                if args.probe_evidence is not None else None)
     try:
         ablation = prepare_ablation(
             Path(args.skill), Path(args.output_dir), claim_id=args.claim_id,
             category=args.category, source=args.source,
             target_lines=args.target_lines, control_lines=args.control_lines,
+            probe_evidence=evidence,
         )
     except (ValueError, OSError) as exc:
         raise InputError(str(exc)) from exc
@@ -539,9 +543,10 @@ def register(sub, positive_int, eval_sub) -> None:
     ablate.add_argument("--tasks-root", help=_TASKS_ROOT_HELP)
     ablate.add_argument("--skill", required=True, help="Skill directory or SKILL.md")
     ablate.add_argument("--claim-id", required=True, help="Source claim identifier")
-    ablate.add_argument("--category", default="unmeasured",
+    ablate.add_argument("--category",
                         choices=("added", "redundant", "degraded", "still_missing", "mixed", "unmeasured"),
-                        help="Strict probe outcome for this model (redundant means already known)")
+                        help="Predeclared probe category (redundant means already known; defaults to evidence or unmeasured)")
+    ablate.add_argument("--probe-evidence", help="Frozen claim_probe_evidence.v1 JSON of strict probe labels")
     ablate.add_argument("--source", default="SKILL.md", help="Markdown path relative to the skill")
     ablate.add_argument("--target-lines", required=True, help="Rule to delete, e.g. 12 or 12:14 inclusive")
     ablate.add_argument("--control-lines", required=True, help="Matched unrelated passage, same syntax")

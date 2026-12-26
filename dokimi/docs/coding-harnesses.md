@@ -1165,10 +1165,29 @@ python cli.py tasks ablate --tasks-root <checkout>/evaluation/harbor/tasks \
   --model <claude-model> --reps 3 --out-dir results/claim-17-preview --dry-run
 ```
 
-The category records the strict probe result for that model. Use `redundant`
-for already known, `mixed` for disagreement and the default `unmeasured`
-when no corresponding probes are available. Review the three copies under
-`variants/` for residual duplicates, broken Markdown and unintended changes.
+Use `--category` to record a predeclared strict probe category for that model.
+Use `redundant` for already known and `mixed` for disagreement. To link the
+underlying evidence, pass `--probe-evidence <frozen-claim.json>` with a
+`claim_probe_evidence.v1` JSON file. It identifies the claim and `--model`, the
+skill-relative source path, and the SHA-256 digests of the original source and
+exact deleted bytes, including line endings. A mismatch stops the run before
+creating variants. Use `probe_model` if the provider spells the answerer's
+route differently from `--model`.
+
+The file lists the planned `judges` and `repeats`. In `probes`, map each probe
+ID to `repeat ID → judge ID → strict label`. A repeat identifies the same
+response set for every listed judge who scored it. Use `added`, `redundant`,
+`degraded`, or `still_missing` for scored labels. A missing or null entry marks
+an unavailable grade. The evidence category is `mixed` if any observed labels
+disagree, a single category if all planned labels are present and agree, or
+`unmeasured` otherwise. If `--category` is omitted, use the category derived
+from the linked evidence when available and `unmeasured` otherwise. If you set
+it explicitly before a subsequent round of probing, both categories remain
+visible in the report. The artifact embeds the input labels and their file
+digest so the report can be rendered offline.
+
+Review the three copies under `variants/` for residual duplicates, broken
+Markdown and unintended changes.
 Omit `--dry-run` and use a fresh output directory for a paid run. Three repeats
 cost twelve agent runs per task. The same Claude Code sandbox runs with no
 skill, the full skill, the target removed and the control removed.
@@ -1193,7 +1212,12 @@ image. The execution rows carry the image resolved by the harness when available
 The report compares only complete four-arm blocks paired by task and repeat.
 It averages repeats within a task before weighting each represented task
 equally. It shows the control-deletion pass rate minus the target-deletion
-pass rate. The execution section shows budget stops, timeouts, costs from
+pass rate. When frozen probe evidence is present, the same row displays the
+design and evidence categories, completeness of the paired blocks, and
+agreement across probes, judges, and repeats. Each agreement counts pairs
+with the other two dimensions fixed and shows matching labels / scored pairs
+(planned pairs). Treat already-known claims as candidates for task testing.
+The execution section shows budget stops, timeouts, costs from
 available receipts and the observed Claude Code versions by arm, including
 rows that had no verifier verdict. Its source-read column requires a successful
 Claude `Read` of the exact installed path. Reads through Bash and content
