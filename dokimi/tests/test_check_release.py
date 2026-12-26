@@ -183,6 +183,42 @@ def test_an_opener_inside_a_tag_or_a_raw_text_element_opens_nothing(html):
     assert cr._has_entry(f"{html}\n\n- Real entry.")
 
 
+_HELD_BY_HTML = {
+    "attribute-open": '<div title="<!--">\nx\n</div>',
+    "attribute-closed": '<div title="<!-- a -->">\nx\n</div>',
+    "script-open": '<script>\nvar s = "<!--";\n</script>',
+    "script-closed": '<SCRIPT>\nvar s = "<!-- a -->";\n</SCRIPT>',
+    "style": "<style>\n/* <!-- a --> */\n</style>",
+    "textarea": "<textarea><!-- a --></textarea>",
+    "title": "<title><!--</title>\nx",
+    "script-never-closed": "<script>\n<!-- a -->",
+    "paragraph": 'See <a title="<!-- a -->">x</a> here.',
+    "paragraph-element": "See <textarea><!-- a --></textarea> here.",
+    "heading": '### <a title="<!-- a -->">x</a>',
+    "list-item": '- <div title="<!--">\n  x\n  </div>',
+    "quoted-tag-over-lines": '> <div\n> title="<!--">\n> x\n> </div>',
+    "quoted-in-a-list": '- > <div\n  > title="<!-- a -->">\n  > x',
+    "backtick-in-raw-html": '<p>`</p><a title="`<!-- a -->">\nx',
+}
+
+
+@pytest.mark.parametrize("text", _HELD_BY_HTML.values(), ids=_HELD_BY_HTML)
+def test_comment_removal_keeps_what_a_tag_or_a_raw_text_element_holds(text):
+    """#2303: such a ``<!--`` opens no comment, so nothing of the text goes."""
+    assert cr.uncommented(text) == text
+
+
+@pytest.mark.parametrize("text, left", [
+    ('<div title="<!--"> <!-- open\nx', '<div title="<!--"> \n'),
+    ('<!-- c --> <a title="<!-- a -->">\nx', ' <a title="<!-- a -->">\nx'),
+    ("<div>\n`<!-- a -->`\n</div>", "<div>\n``\n</div>"),
+    ("Use the <style> tag <!-- note --> here.", "Use the <style> tag  here."),
+], ids=["opener-after-a-tag", "comment-block", "backticks-in-raw-html", "element-named-in-prose"])
+def test_comment_removal_beside_a_tag_still_removes_the_comment(text, left):
+    """#2303: a real comment beside a tag is one."""
+    assert cr.uncommented(text) == left
+
+
 def test_a_comment_opened_on_the_heading_hides_nothing(tmp_path):
     """A heading is one line: CommonMark reads ``<!--`` on it as text, so the bullet after it is an entry."""
     text = "## [0.2.0] <!-- draft\n- Real entry\n-->\n\n## [0.1.0]\n- Old entry\n"

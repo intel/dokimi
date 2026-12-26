@@ -347,6 +347,14 @@ def test_an_opener_inside_a_tag_or_a_script_hides_no_entry(tmp_path, html):
     assert release_notes.fragment_categories(tmp_path) == {"Fixed": 1}
 
 
+def test_a_fragment_entry_keeps_the_text_after_an_opener_in_an_attribute():
+    """#2303: the entry is not cut at such a ``<!--``."""
+    import release_notes
+
+    entry = '- **One.**\n  <div title="<!--">\n  x\n  </div>'
+    assert release_notes.fragment_entries(f"### Fixed\n\n{entry}\n") == {"Fixed": [entry]}
+
+
 def test_an_unclosed_comment_block_hides_the_rest_of_the_fragment(tmp_path):
     """#2303: as CommonMark renders it."""
     import release_notes
