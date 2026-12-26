@@ -88,6 +88,7 @@ FIELDS: dict[str, KindFields] = {
     "repo_readiness": KindFields(subject=("repo.id",), time=("generated_at",),
                                  counts=("files", "claims")),
     "tool_study": KindFields(subject=("variant",), model=("rows[].model",), counts=("rows",)),
+    "routing_study": KindFields(subject=("variant",), model=("rows[].model",), counts=("rows", "catalog")),
     "tool_interface": KindFields(subject=("interface",), counts=("operations",)),
     "tool_preference": KindFields(model=("model",), time=("generated_at",),
                                   counts=("items", "results")),
