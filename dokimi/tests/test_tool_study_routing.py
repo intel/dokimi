@@ -140,3 +140,41 @@ def test_duplicate_or_conflicting_cases(tmp_path, study):
         report(_write(tmp_path, study), None)
     with pytest.raises(InputError, match="expected a routing_study"):
         report(_write(tmp_path, None), None)
+
+
+def test_rejected_unresolved_and_wrong_requests(tmp_path, study):
+    row = study["rows"][0]
+    study["rows"] = [
+        dict(row, dispatch={"requested": "plan", "resolved": "apply", "accepted": True}),
+        dict(row, rep=2, model="second", dispatch={"requested": "apply", "resolved": None, "accepted": False}),
+    ]
+    result = report(_write(tmp_path, study), None)["all"]
+    assert result["dispatch"]["incorrect"] == 2
+    models = report(_write(tmp_path, study), None)["models"]
+    assert models["second"]["acceptance"]["rate"] == 0
+    assert models["test"]["acceptance"]["rate"] == 1
+    assert result["acceptance"]["correct"] == 1
+    study["rows"][1]["dispatch"]["requested"] = "unknown"
+    with pytest.raises(InputError, match="unknown catalog ID"):
+        report(_write(tmp_path, study), None)
+
+
+def test_decline_with_matching_specialist_and_unpaired_grade(tmp_path, study):
+    row = study["rows"][0]
+    row.update(decision="abstain", visible=None, turns=3, passed=None)
+    del row["chosen"]
+    study["rows"][1].update(turns=2, passed=True)
+    path = _write(tmp_path, study)
+    data = report(path, str(SAMPLE))
+    assert data["all"]["selection"]["incorrect"] == 1
+    assert data["all"]["resources"]["turns"]["total"] == 5
+    assert data["comparison"]["switches"][0]["new_position"] is None
+    assert data["comparison"]["passed"] == {
+        "gains": [], "losses": [], "unknown": [("publish", "test", 1), ("unrelated", "test", 1)]
+    }
+    row.update(allow_abstain=False)
+    assert report(_write(tmp_path, study), str(SAMPLE))["comparison"]["selection"]["losses"] == [
+        ("publish", "test", 1)]
+    study["protocol"] = "other"
+    with pytest.raises(InputError, match="protocol"):
+        report(_write(tmp_path, study), str(SAMPLE))

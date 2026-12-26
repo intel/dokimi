@@ -145,7 +145,7 @@ def _metrics(rows: list[dict]) -> dict:
         "decisions": dict(Counter(r["decision"] for r in rows)),
         "discovery_misses": sum(_exposed(r) is False for r in rows),
         "selection_when_visible": _summary([_selection(r) for r in visible]),
-        "dispatches": len(attempts), "no_dispatch": sum(r.get("dispatch", False) is None for r in rows),
+        "dispatches": len(attempts), "no_dispatch": sum("dispatch" in r and r["dispatch"] is None for r in rows),
         "acceptance": _summary([event["accepted"] for event in attempts]),
         "confusions": _confusions(rows),
         "resources": {key: _resource(rows, key) for key in _RESOURCES},
