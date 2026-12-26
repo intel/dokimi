@@ -57,14 +57,15 @@ def test_dropping_the_hooks_pattern_fails_the_baseline_beside_a_directory_of_tha
     ("Fix the `release/*` files.", {}, ["ok_suffix"]),
     ("On the branch `release/*`, stop.", {}, ["ok_suffix"]),
     ("Take the `release/*` files on a `release/*` branch.", {}, ["ok_suffix", "unresolved"]),
+    ("On a `release/*` branch, take the `release/*` files.", {}, ["unresolved", "ok_suffix"]),  # one scan: nothing is left of the first claim
     # a first directory at the root makes it a path, whatever the line calls it
     ("Fix a `docs/*` branch.", {}, ["ok"]),
     ("Fix the `tools/old/x` branch.", {"tools/keep/a": "", "pkg/tools/old/x": ""}, ["ok_suffix"]),
     ("Fix the `docs/gone.md` branch.", {}, ["fail"]),
     ("Fix the `release/x.yml` branch.", {}, ["fail"]),  # no suffix match: the reason stays `tried ...`
     ("- **release/notes.md** - the notes of a branch", {}, ["ok_suffix"]),
-], ids=["plural", "list", "name", "brace", "config-file-name", "no-word", "word-before", "second-only", "root-directory",
-        "root-directory-suffix", "fail-stays", "config-file-name-nowhere", "bold-name"])
+], ids=["plural", "list", "name", "brace", "config-file-name", "no-word", "word-before", "second-only", "first-only",
+        "root-directory", "root-directory-suffix", "fail-stays", "config-file-name-nowhere", "bold-name"])
 def test_only_a_suffix_match_the_line_calls_a_branch_is_unresolved(tmp_path, capsys, line, files, statuses):
     assert [status for _, status, _ in _paths(capsys, tmp_path, line, {**NOTES, **files})[1]] == statuses
 

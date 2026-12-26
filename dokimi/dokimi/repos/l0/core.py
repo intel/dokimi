@@ -270,6 +270,7 @@ class Scan:
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         A ``branch`` is a claim the line calls one (``a `release/*` branch``): ``ok_suffix`` only when its first directory is at the root (:meth:`_as_branch`).
         """
+        self.called_branch = branch  # set by every call, the alternatives of a brace included: `_as_branch` reads it
         self.matched = self.glob_hit = self.glob_rel = ""
         self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
         p = raw.strip().rstrip(".,:;")
@@ -299,7 +300,7 @@ class Scan:
         if held:
             return held
         verdict = glob_verdict(self, bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
-        return self._as_branch(p, verdict, branch)
+        return self._as_branch(p, verdict)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
         """The verdict of a path that is not a glob, tried at each of ``cands`` (see :meth:`resolve_path`)."""
@@ -352,25 +353,24 @@ class Scan:
         own = None if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
         return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
-    # mutation-ok[flip-bool]: the one caller that leaves `called` out has an `unresolved` and no match yet, which `called` does not change
-    def _as_branch(self, name: str, verdict: tuple[str, str], called: bool = False) -> tuple[str, str]:
+    def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` or ``ok_suffix`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
 
         A ``fail`` found the path's directory or the path itself at a base; an ``ok_suffix`` only a directory of that name
         below one the text does not name (``docs/release/`` for ``release/*``), which the branch reading comes before (#2087).
         A name whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
-        directory) is a path. An ``ok_suffix`` the line calls a branch (``called``) is ``unresolved`` when none names it, so ``--baseline``
+        directory) is a path. An ``ok_suffix`` the line calls a branch (``called_branch``) is ``unresolved`` when none names it, so ``--baseline``
         fails it once its pattern is dropped (#2208). An ``unresolved`` reason also names each file the branch reading skipped, once.
         A missing changelog fragment keeps its reading: like a ``fail``, it found the path's directory.
         """
         if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]) or self.missing_fragment(*verdict):
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
-        if branch or called:
+        if branch or self.called_branch:
             self.matched, self.glob_hit, self.glob_files = "", "", []  # a branch is no file of the tree: the suffix match is not the claim's
         if branch:
             return "ok", branch
-        if called and verdict[0] == "ok_suffix":
+        if self.called_branch and verdict[0] == "ok_suffix":
             verdict = "unresolved", f"the line calls it a branch, and no branch the repository configures has that name; as a path it is {verdict[1]}"
         notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
