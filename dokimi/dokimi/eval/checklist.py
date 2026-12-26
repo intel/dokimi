@@ -183,6 +183,7 @@ class ChecklistReport:
         """The fewest scored points behind a coverage of *arm* or the baseline, over the questions both covered."""
         scored = [[sum(v.score is not None for v in by_arm.get(a, [])) for a in (arm, self.baseline_arm)]
                   for by_arm in self.verdicts.values()]
+        # mutation-ok[bump-int]: with no such question there is no delta, and share_delta_ci reads 0 and 1 runs alike
         return min((min(pair) for pair in scored if all(pair)), default=0)
 
     def summary(self) -> Dict[str, Any]:

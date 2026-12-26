@@ -131,13 +131,13 @@ class Measure:
     def _interval(self, pairs: Sequence[Tuple[float, float]], runs: int) -> Dict[str, Any]:
         """The mean of ``score - baseline`` with its 95% interval, by what the scores are.
 
-        Pairwise verdicts (one of -1, 0, 1 against a baseline of 0) are pairs won and lost, and coverages are shares of
-        ``runs`` points or more: both take :func:`~dokimi.eval.unit_interval.share_delta_ci`, open when no question
-        changed. A 0-100 score, or a file's value outside those ranges, takes :func:`~dokimi.eval.stats.mean_ci`.
+        Pairwise verdicts (one of -1, 0, 1 against a baseline of 0) are pairs won and lost, whatever ``runs`` is, and
+        coverages are shares of ``runs`` points or more: both take :func:`~dokimi.eval.unit_interval.share_delta_ci`,
+        open when no question changed. A 0-100 score, or a file's value outside those ranges, takes :func:`~dokimi.eval.stats.mean_ci`.
         """
         deltas = [v - b for v, b in pairs]
         if self.kind == "pairwise" and all(d in (-1, 0, 1) for d in deltas):
-            return share_delta_ci([float(d > 0) for d in deltas], [float(d < 0) for d in deltas], 1)
+            return share_delta_ci([float(d > 0) for d in deltas], [float(d < 0) for d in deltas], runs)
         if self.kind == "coverage" and all(0 <= x <= 1 for pair in pairs for x in pair):
             return share_delta_ci([v for v, _ in pairs], [b for _, b in pairs], runs)
         return mean_ci(deltas)
@@ -332,6 +332,7 @@ def _number(x: Any) -> float:
 def _scored_points(answer: Dict[str, Any]) -> int:
     """How many points of a checklist answer hold a score; 0 when it lists none."""
     points = answer.get("points")
+    # mutation-ok[bump-int]: share_delta_ci reads 0 and 1 runs alike, at 2
     return sum(isinstance(p, dict) and p.get("score") is not None for p in points) if isinstance(points, list) else 0
 
 

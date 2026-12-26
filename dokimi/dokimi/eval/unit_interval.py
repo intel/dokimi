@@ -46,6 +46,7 @@ def share_ci(values: Sequence[float], *, wilson: bool = False) -> dict[str, Any]
         return _row(values, None, OPEN)
     if wilson and n >= MIN_WILSON_UNITS:
         return _row(values, stats.wilson(math.fsum(values) / n, n), "wilson")
+    # mutation-ok[bump-int]: the quantile is only asked whether SciPy is there, and it is None without it at any degrees of freedom
     method = "wilson" if proportion_ci.student_t_ppf(0.975, 1) is None else "clopper_pearson"
     return _row(values, proportion_ci.clopper_pearson(math.fsum(values), n), method)
 
@@ -59,7 +60,7 @@ def share_delta_ci(treatment: Sequence[float], baseline: Sequence[float], runs: 
     ``none``, as a paired row whose every pair ties is open (#2045).
     """
     deltas = stats.paired_differences(treatment, baseline)
-    counts = score_counts(treatment, baseline, max(2, runs))
-    if len(deltas) < 2 or counts is None or not any(deltas):
+    counts = score_counts(treatment, baseline, max(2, runs)) if len(deltas) >= 2 and any(deltas) else None
+    if counts is None:
         return _row(deltas, None, OPEN)
     return _row(deltas, paired_delta_ends(*counts[:3]), counts[3])

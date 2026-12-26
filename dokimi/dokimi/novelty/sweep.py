@@ -210,7 +210,9 @@ def group_stats(rows: list[dict]) -> dict[str, Any]:
     new = share_ci([r["new_lenient"] for r in rows])
     strict_values = [r["new_strict"] for r in rows if r.get("new_strict") is not None]
     strict = share_ci(strict_values) if strict_values else None
-    known = {known_key: None if new[key] is None else round(1 - new[key], 4)
+    known = {known_key: None if new[key] is None else round(
+                 1 - new[key],
+                 4)  # mutation-ok[bump-int]: the mean and the ends are at 4 places already, so this only drops float noise
              for known_key, key in (("mean", "mean"), ("lo", "hi"), ("hi", "lo"))}
     tokens = [r["tokens"] for r in rows if r.get("tokens")]
     return {

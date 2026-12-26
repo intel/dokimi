@@ -224,6 +224,7 @@ def _factor_effect(cells: Dict[str, List[Tuple[str, str, str]]], by_item: Dict[s
         treated.append(round(fmean(_item_share(by_item[item], role) for item, _, role in group), 12))
         baseline.append(round(fmean(_item_share(by_item[ref], role) for _, ref, role in group), 12))
         turns.append(min(sum(len(by_item[i]) for i in side) for side in ({c[0] for c in group}, {c[1] for c in group})))
+    # mutation-ok[bump-int]: with no group there is no effect, and share_delta_ci reads 0 and 1 runs alike
     return _estimate(share_delta_ci(treated, baseline, min(turns, default=0)))
 
 

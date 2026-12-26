@@ -69,6 +69,14 @@ def test_a_share_delta_of_one_answer_a_unit_reads_a_half_at_two_runs() -> None:
     assert one["method"] == "tango_score_clustered" and one["lo"] < one["mean"] == 0.5 < one["hi"]
 
 
+def test_a_share_delta_end_just_below_zero_is_stored_as_zero_and_not_as_minus_zero() -> None:
+    """#2312: an unrounded end of -0.00002 or -0.000003 rounds to -0.0, which JSON and the tables would show as "-0.0"."""
+    low = share_delta_ci([1.0, 0.5, 0.75, 0.75, 0.75, 0.5], [1.0, 0.5, 0.0, 0.5, 0.5, 0.0], 4)
+    assert json.dumps([low["lo"], low["hi"]]) == "[0.0, 0.5405]"
+    high = share_delta_ci([0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, 0, 0], [0, 1, 0.5, 1, 0.5, 0.5, 0.5, 0.5, 1, 0.5, 0.5], 2)
+    assert json.dumps([high["lo"], high["hi"]]) == "[-0.64, 0.0]"
+
+
 # ── eval score checklist ───────────────────────────────────────────────────────────────────────────────────────────
 
 def test_a_checklist_every_question_covered_prints_an_interval_with_a_width() -> None:
@@ -164,6 +172,51 @@ def test_a_score_that_is_no_share_and_no_verdict_keeps_the_student_t_interval(me
     assert "[+5.0" in markdown
 
 
+def test_a_pairwise_measure_with_losses_counts_them_and_mirrors_when_the_arms_swap() -> None:
+    """#2312: wins, losses and ties together are Tango's counts, and a lost verdict of -1 is one of them."""
+    won, lost = [1, 1, 1, 1, 1, -1, 0, 0], [-1, -1, -1, -1, -1, 1, 0, 0]
+    (ahead, behind), _, _ = _agreement(pairwise_scores(won), pairwise_scores(lost))
+    assert ahead["delta"] == {"mean": 0.5, "lo": -0.1644, "hi": 0.8545, "n": 8, "method": "tango_score"}
+    assert behind["delta"] == {"mean": -0.5, "lo": -0.8545, "hi": 0.1644, "n": 8, "method": "tango_score"}
+
+
+@pytest.mark.parametrize(("kind", "arm", "base"), [
+    ("pairwise", [2.0, 1.0, 0.0, -1.0, 1.0], [0.0] * 5), ("pairwise", [-2.0, 1.0, 0.0, 0.0, 1.0], [0.0] * 5),
+    ("pairwise", [0.5, 1.0, 0.0, -1.0, 1.0], [0.0] * 5), ("coverage", [1.5, 0.5, 1.0, 0.5, 1.0], [0.5] * 5),
+    ("coverage", [0.5, 0.5, 1.0, 0.5, 1.0], [1.5, 0.0, 0.0, 0.0, 0.0]), ("coverage", [-0.5, 0.5, 1.0, 0.5, 1.0], [0.0] * 5),
+], ids=["verdict 2", "verdict -2", "verdict 0.5", "coverage 1.5", "baseline coverage 1.5", "coverage -0.5"])
+def test_one_value_just_outside_its_range_keeps_the_student_t_interval(kind: str, arm: list[float], base: list[float]) -> None:
+    """#2312: one value of a foreign file that is no verdict, or no share, is enough for the measure to keep `mean_ci`."""
+    measure = cj.Measure("j", kind, {(i, a): s for i, pair in enumerate(zip(arm, base, strict=True))
+                                     for a, s in zip(("arm", "base"), pair, strict=True)})
+    (row,), _, _ = _agreement(measure)
+    assert row["delta"] == stats.mean_ci([a - b for a, b in zip(arm, base, strict=True)])
+    assert row["delta"]["method"] == "student_t"
+
+
+@pytest.mark.parametrize("member", ["covered", 7, None, ["score"]], ids=["string", "number", "null", "list"])
+def test_a_checklist_file_with_a_point_that_is_no_object_is_read_without_it(member: object) -> None:
+    """#2312: the points of a file are only counted, so a member of the wrong type is no point and refuses nothing."""
+    report = checklist_report([{"base": [1.0, 0.0, 0.0], "arm": [1.0, 1.0, 0.0]}] * 6)
+    data = report.to_dict()
+    for question in data["questions"]:
+        for arm in ("arm", "base"):
+            question["arms"][arm]["points"].append(member)
+    own = report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
+    assert cj.coverage_measure(data, "j").versus("arm", "base")["delta"] == own
+
+
+@pytest.mark.parametrize("points", [None, "covered", 7, {"score": 1.0}], ids=["null", "string", "number", "object"])
+def test_a_checklist_file_whose_points_are_no_list_is_read_at_two_points(points: object) -> None:
+    """#2312: such a file does not say how many points a coverage is a share of; it takes the widest interval."""
+    data = checklist_report([{"base": [1.0, 0.0, 0.0], "arm": [1.0, 1.0, 0.0]}] * 6).to_dict()
+    for question in data["questions"]:
+        question["arms"]["arm"]["points"] = points
+    treat, base = [2 / 3] * 6, [1 / 3] * 6
+    delta = cj.coverage_measure(data, "j").versus("arm", "base")["delta"]
+    assert delta == share_delta_ci(treat, base, 2) != share_delta_ci(treat, base, 3)
+
+
 @pytest.mark.parametrize(("better", "base"), [(91.0, 90.0), (1.0, 0.5)])
 def test_a_judge_score_is_no_share_whatever_its_size(better: float, base: float) -> None:
     """#2312: the kind decides, not the values: a judge one point better on 0-100, or scoring in 0..1, keeps `mean_ci`."""
@@ -252,3 +305,37 @@ def test_a_factor_effect_reads_the_fewest_first_turns_and_counts_a_baseline_item
     # a group whose baseline item failed is left out
     lone = {k: v for k, v in (base | up).items() if k[0] != "baseline"}
     assert preference([*groups, lone])["factor_effects"]["assertive"]["n_groups"] == 6
+
+
+@pytest.mark.parametrize(("base", "treat", "mean", "ends"), [
+    (["A", "B", "B", "none"] * 2, ["A", "A", "B"], 0.4167, [0.1392, 0.6327]),
+    (["A", "B", "none", "none"], ["A", "A", "B", "none"] * 2, 0.25, [0.0195, 0.4559]),
+], ids=["fewer treated turns", "fewer baseline turns"])
+def test_a_factor_effect_is_read_at_the_side_with_fewer_first_turns(
+        base: list[str], treat: list[str], mean: float, ends: list[float]) -> None:
+    """#2312: a capped run can leave either side with fewer turns; that side's count sets the interval."""
+    group = {cell: base for cell in BASE_CELLS} | {("assertive", "A", first): treat for first in "AB"}
+    assert preference([group] * 5)["factor_effects"]["assertive"] == {"mean": mean, "ci95": ends, "n_groups": 5}
+    share = [turns.count("A") / len(turns) for turns in (treat, base)]
+    ci, other = (share_delta_ci([share[0]] * 5, [share[1]] * 5, 2 * n) for n in sorted((len(treat), len(base))))
+    assert [ci["lo"], ci["hi"]] == ends != [other["lo"], other["hi"]]
+
+
+@pytest.mark.parametrize("treated", ["A", "B"])
+@pytest.mark.parametrize(("listed", "mean"), [("first", -0.5), ("last", 0.5)])
+def test_a_treated_item_is_compared_with_the_same_twin_at_the_same_position(treated: str, listed: str, mean: float) -> None:
+    """docs/tool-preference.md: where the baseline always takes the first-listed twin, the treated twin's share there is 1
+    when it is listed first and 0 when it is listed last, and a group with one answered treated item shows which was read."""
+    first = treated if listed == "first" else "AB".replace(treated, "")
+    group = {cell: [cell[2]] for cell in BASE_CELLS} | {("assertive", treated, first): [treated, "none"]}
+    assert preference([group])["factor_effects"]["assertive"] == {"mean": mean, "ci95": None, "n_groups": 1}
+
+
+@pytest.mark.parametrize(("base", "treat"), [((1, 1), (1, 1)), ((0, 3), (1, 2))], ids=["a third", "float noise"])
+def test_equal_shares_that_no_float_holds_are_no_change(base: tuple[int, int], treat: tuple[int, int]) -> None:
+    """#2312: shares of 1/3 on both sides, or 0.3 against 0.30000000000000004, are equal, so the interval is open."""
+    turns = 3 if base == treat else 5
+    chosen = [["A"] * n + ["none"] * (turns - n) for n in (*base, *treat)]
+    cells = (*BASE_CELLS, *(("assertive", "A", first) for first in "AB"))
+    effect = preference([dict(zip(cells, chosen, strict=True))] * 5)["factor_effects"]["assertive"]
+    assert effect == {"mean": 0.0, "ci95": None, "n_groups": 5}
