@@ -140,6 +140,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("benchmark batch", "--name"),
     ("repo security", "--baseline"),
     ("repo security", "--skills-root"),  # a prefix of the paths it prints: nothing is read from it
+    ("tools variants", "--patch-path"),  # a repository-relative filename written into the patch
 }
 
 # A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
@@ -889,7 +890,7 @@ def _argv(command: str, target: Param | None, value: str | None, root: Path) -> 
         else:
             words = _filler(command, action, params, root)
         if action.option_strings:
-            options.extend([action.option_strings[0], *words])
+            options.extend([action.option_strings[0], *cli_fault_fixtures.PATH_PREFIXES.get((command, name), ()), *words])
         else:
             operands.extend(words)
     return [*command.split(), *options, *operands]

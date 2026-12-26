@@ -85,6 +85,7 @@ CONTENTS = {
     "visibility_review.v1": {"results": 1},
     "visibility_journey.v1": {},
     "tool_study.v1": {"rows": 2},
+    "tool_interface.v1": {"operations": 3},
     "visibility_split_manifest.v1": {},
     "tool_preference.v1": {"items": 16, "results": 16},
     "ragas.v1": {},

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/tool_interface.v1.json",
+  "title": "Public operations and discovery links of one interface variant",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "interface", "operations"],
+  "properties": {
+    "schema_version": {"const": "tool_interface.v1"},
+    "interface": {"enum": ["cli", "mcp", "skill", "library"]},
+    "operations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/operation"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"},
+    "operation": {
+      "type": "object",
+      "required": ["id", "name", "purpose"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/text"},
+        "purpose": {"$ref": "#/$defs/text"},
+        "description": {"$ref": "#/$defs/text"},
+        "aliases": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+        "parent": {"$ref": "#/$defs/id"},
+        "alternatives": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+      }
+    }
+  }
+}

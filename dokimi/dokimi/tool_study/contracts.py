@@ -10,6 +10,11 @@ from itertools import takewhile
 from dokimi.files import InputError
 
 
+def first_choice(row: dict) -> dict | None:
+    """First recognized operation, even if help came before it or its arguments failed."""
+    return next((c for c in row["calls"] if c["kind"] in ("target", "other")), None)
+
+
 def labels(row: dict) -> tuple:
     return (row["split"], row["control"], row.get("cohort"), row.get("family", row["task"]), row.get("policy"))
 

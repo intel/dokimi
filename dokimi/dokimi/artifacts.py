@@ -111,6 +111,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "repo_readiness": "repo_readiness.v1",
     "tool_preference": "tool_preference.v1",
     "tool_study": "tool_study.v1",
+    "tool_interface": "tool_interface.v1",
     "repo_environment": "repo_environment.v1",
     "memory_probe": "memory_probe.v1",
     "memory_event": "memory_event.v1",
@@ -175,7 +176,7 @@ INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "ski
                                          "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
                                          "memory_event", "memory_snapshot", "memory_dream",
-                                         "context_trace_summary", "tool_study", "visibility_journey",
+                                         "context_trace_summary", "tool_study", "tool_interface", "visibility_journey",
                                          "visibility_split_manifest"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.

@@ -8,29 +8,16 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from tool_study_cli import FIXTURE, invoke
 
-from dokimi.artifacts import schema_errors
-from dokimi.cli import build_parser
+from dokimi import process
 from dokimi.files import InputError
 from dokimi.tool_study.collect import collect
 from dokimi.tool_study.compare import benchmark, checked, compare, load, optimize
 from dokimi.tool_study.contracts import route
 from dokimi.tool_study.rules import diagnose, inspect_mcp
 
-FIXTURE = Path(__file__).parent / "fixtures" / "artifacts" / "tool_study.v1.json"
-
-
-def invoke(capsys, *args, code=0):
-    parsed = build_parser().parse_args(["tools", *map(str, args), "--json"])
-    if code:
-        with pytest.raises(SystemExit) as caught:
-            parsed.func(parsed)
-        assert caught.value.code == code
-    else:
-        parsed.func(parsed)
-    doc = json.loads(capsys.readouterr().out)
-    assert schema_errors("cli_output.v1", doc) == []
-    return doc
+GRAPH = FIXTURE.with_name("tool_interface.v1.json")
 
 
 def test_cli_inspects_saved_evidence(tmp_path, capsys):
@@ -133,6 +120,21 @@ def test_rank_prefers_input_savings_after_quality():
         optimize(base, [candidate, candidate])
     with pytest.raises(InputError, match="holdout"):
         optimize({**base, "rows": base["rows"][:1]}, [candidate])
+    with pytest.raises(InputError, match="train"):
+        optimize({**base, "rows": base["rows"][1:]}, [candidate])
+
+
+def test_optimizer_rejects_a_training_loss_even_with_a_gain():
+    base = load(str(FIXTURE))
+    train = base["rows"][0]
+    train["passed"] = True
+    base["rows"].append(dict(train, task="another-training-task", passed=False))
+    candidate = {**deepcopy(base), "variant": "tradeoff"}
+    candidate["rows"][0]["passed"] = False
+    candidate["rows"][-1]["passed"] = True
+    result = optimize(base, [candidate])
+    assert result["training"][0]["gains"] and result["training"][0]["losses"]
+    assert result["selected"] is None
 
 
 def test_study_refuses_inconsistent_evidence():
@@ -176,10 +178,10 @@ def test_import_native_batch(tmp_path, capsys):
     assert result["data"]["all"]["help_calls"] == 1
     row = load(str(dest))["rows"][0]
     assert row["tokens"] == 20 and row["peak"] == 12
-    assert row["calls"][-1] == dict(kind="target", ok=True, chars=10, exit_code=4)
+    assert row["calls"][-1] == dict(kind="target", name="lookup fetch", ok=True, chars=10, exit_code=4)
     assert row["turns"] == 2 and row["calls"][0]["scope"] == "root"
     assert collect(tmp_path, "raw", "mcp__example__lookup", [0])["rows"][0]["calls"] == [
-        dict(kind="target", ok=True, chars=None)]
+        dict(kind="target", name="mcp__example__lookup", ok=True, chars=None)]
     with pytest.raises(InputError, match="no cells"):
         collect(tmp_path, "absent", "lookup", [0])
     for bad in ("", "[]", "{"):
@@ -381,13 +383,13 @@ def test_compare_with_unchanged_repeat_and_improvement_check(capsys, tmp_path):
 
 
 def _native(batch, harness, events, *, arm="raw", status="graded", cell_name=None,
-            task="first", model="test", model_resolved=None, **agent):
+            task="first", model="test", model_resolved=None, family="shared", passed=False, **agent):
     cell = batch / (cell_name or arm)
     cell.mkdir()
     run = dict(timed_out=False, over_budget=False, is_error=False, cost_usd=0, num_turns=2)
-    record = dict(arm=arm, harness=harness, task=task, family="shared", rep=1, model=model, score_task=False,
+    record = dict(arm=arm, harness=harness, task=task, family=family, rep=1, model=model, score_task=False,
                   model_resolved=model_resolved,
-                  grade=dict(success=False, status=status, score=None), agent={**run, **agent})
+                  grade=dict(success=passed, status=status, score=None), agent={**run, **agent})
     (cell / "result.json").write_text(json.dumps(record))
     (cell / "events.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events))
 
@@ -397,9 +399,12 @@ def test_collector_retains_families_status_and_unicode(tmp_path):
                                 dict(kind="tool", name="books.find"), dict(kind="tool", name="books.list")])
     cli = collect(tmp_path, "raw", "lookup", [4])["rows"][0]
     assert cli["family"] == "shared"
-    assert cli["calls"] == [dict(kind="target", ok=True, chars=3, exit_code=4)]
+    assert cli["calls"] == [dict(kind="target", name="lookup", ok=True, chars=3, exit_code=4)]
     mcp = collect(tmp_path, "raw", "mcp__books__find", [0])["rows"][0]
-    assert mcp["calls"] == [dict(kind=k, ok=None, chars=None) for k in ("target", "other")]
+    assert mcp["calls"] == [
+        dict(kind="target", name="mcp__books__find", ok=None, chars=None),
+        dict(kind="other", name="mcp__books__list", ok=None, chars=None),
+    ]
 
 
 def test_collect_applies_custom_success_codes_only_to_target_calls(tmp_path):
@@ -444,7 +449,7 @@ def test_collect_marks_empty_converter_identifiers_as_trace_errors(tmp_path, eve
     row = collect(tmp_path, "raw", "lookup fetch", [0])["rows"][0]
     assert row["invalid_reason"] == "trace error"
     assert row["passed"] is None
-    assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=0)]
+    assert row["calls"] == [dict(kind="target", name="lookup fetch", ok=True, chars=None, exit_code=0)]
 
 
 def test_collect_marks_trace_with_only_blank_identifiers_as_inconclusive(tmp_path):
@@ -472,7 +477,7 @@ def test_collect_marks_trace_with_only_blank_identifiers_as_inconclusive(tmp_pat
 def test_collect_matches_direct_commands_across_platforms(tmp_path, command, operation):
     _native(tmp_path, "codex", [dict(kind="command", text=command, rc=4)])
     row = collect(tmp_path, "raw", operation, [4])["rows"][0]
-    assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)]
+    assert row["calls"] == [dict(kind="target", name=operation, ok=True, chars=None, exit_code=4)]
 
 
 def test_collect_classifies_powershell_help_without_counting_compound_commands(tmp_path):
@@ -487,6 +492,27 @@ def test_collect_classifies_powershell_help_without_counting_compound_commands(t
 def test_collect_preserves_posix_escapes_in_executable_paths(tmp_path):
     _native(tmp_path, "codex", [dict(kind="command", text=r"/some/not\catalog.exe release", rc=0)])
     assert collect(tmp_path, "raw", "catalog.exe release", [0])["rows"][0]["calls"] == []
+
+
+@pytest.mark.parametrize(("flag", "kind"), [("--operation-alias", "target"), ("--competitor", "other")])
+def test_collect_preserves_posix_escape_for_alternate_executable(tmp_path, capsys, flag, kind):
+    _native(tmp_path, "codex", [dict(kind="command", text=r"/some\ path/alternate.exe release", rc=0)])
+    path = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "catalog release",
+           flag, "alternate release", "--out", path)
+    assert load(str(path))["rows"][0]["calls"] == [
+        dict(kind=kind, name="alternate release", ok=True, chars=None, exit_code=0),
+    ]
+
+
+def test_collect_keeps_path_separators_after_powershell_call_operator(tmp_path, capsys):
+    _native(tmp_path, "codex", [dict(kind="command", text=r"& tools\other.exe release", rc=0)])
+    path = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "catalog release",
+           "--operation-alias", "toolsother release", "--competitor", "other release", "--out", path)
+    assert load(str(path))["rows"][0]["calls"] == [
+        dict(kind="other", name="other release", ok=True, chars=None, exit_code=0),
+    ]
 
 
 @pytest.mark.parametrize("flag", ["-h", "--help"])
@@ -520,7 +546,7 @@ def test_collect_does_not_count_shell_status_as_tool_exit(tmp_path, capsys):
     assert result["data"]["all"]["skipped_shell_commands"] == len(compound)
     row = load(str(output))["rows"][0]
     assert row["skipped_shell_commands"] == len(compound)
-    assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)] * 3
+    assert row["calls"] == [dict(kind="target", name="lookup fetch", ok=True, chars=None, exit_code=4)] * 3
 
 
 def test_diagnose_distinguishes_skipped_shell_commands_from_missing_direct_calls(tmp_path):
@@ -545,7 +571,7 @@ def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, 
     _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
                                 dict(kind="tool", name="mcp__books__find", rc=1)])
     for op in ("lookup", "mcp__books__find"):
-        assert collect(tmp_path, "raw", op, [1])["rows"][0]["calls"] == [dict(kind="target", ok=False, chars=None)]
+        assert collect(tmp_path, "raw", op, [1])["rows"][0]["calls"] == [dict(kind="target", name=op, ok=False, chars=None)]
 
 
 def test_native_grades_and_no_tool_completion(tmp_path):
@@ -686,7 +712,7 @@ def test_collector_handles_review_profiles_and_one_turn_limit(tmp_path):
     _native(tmp_path, "codex-review", [dict(kind="tool", name="books.find")],
             num_turns=1, is_error=True, result_subtype="error_max_turns")
     row = collect(tmp_path, "raw", "mcp__books__find", [0])["rows"][0]
-    assert row["passed"] is False and row["calls"] == [dict(kind="target", ok=None, chars=None)]
+    assert row["passed"] is False and row["calls"] == [dict(kind="target", name="mcp__books__find", ok=None, chars=None)]
 
 
 def test_result_only_completion_must_agree_with_recorded_call_counts(tmp_path):
@@ -708,4 +734,232 @@ def test_custom_profile_needs_its_converter(tmp_path, capsys):
     output = tmp_path / "study.json"
     invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "mcp__books__find",
            "--trace-converter", "codex-json", "--out", output)
-    assert load(str(output))["rows"][0]["calls"] == [dict(kind="target", ok=None, chars=None)]
+    assert load(str(output))["rows"][0]["calls"] == [dict(kind="target", name="mcp__books__find", ok=None, chars=None)]
+
+
+@pytest.mark.parametrize(("surface", "location"), [
+    ("library", "API reference"), ("skill", "skill description"),
+    ("cli", "operation help"), ("mcp", "tool description"),
+])
+def test_first_competitor_after_help_and_training_scope(surface, location):
+    study = load(str(FIXTURE))
+    study["interface"] = surface
+    train, holdout = study["rows"]
+    train.update(turns=3, calls=[{"kind": "help", "ok": True},
+                                 {"kind": "other", "ok": True, "name": "compact"},
+                                 {"kind": "target", "ok": True, "name": "collapse_runs", "chars": 4097}])
+    holdout.update(turns=2, calls=[{"kind": "other", "ok": True, "name": "private"}])
+    metrics = benchmark(checked(study))["all"]
+    assert (metrics["first_other"], metrics["first_target"], metrics["turns_per_success"]) == (2, 0, 5)
+    assert metrics["successful_target_runs"] == 1 and metrics["successes"] == 1
+    suggestion = diagnose(study, True, "Keep transitions", "collapse_runs(rows)")
+    assert suggestion["first_competitors"] == [{"name": "compact", "count": 1}]
+    assert suggestion["drafts"][0]["location"] == location
+    assert [r["rule"] for r in suggestion["findings"]][:2] == ["selection", "efficiency"]
+    holdout["control"] = True
+    train["calls"].reverse()
+    assert diagnose(study)["first_competitors"] == []
+    metrics = benchmark(study)["all"]
+    assert (metrics["first_target"], metrics["first_other"]) == (1, 0)
+    train["calls"][0]["name"] = " "
+    with pytest.raises(InputError):
+        checked(study)
+
+
+@pytest.mark.parametrize("resource", ["turns", "seconds", "output", "cost_usd"])
+def test_choose_resource_without_reselecting_on_holdout(resource):
+    base = load(str(FIXTURE))
+    for row in base["rows"]:
+        row.update(passed=True, **{resource: 3})
+    compact = {**deepcopy(base), "variant": "compact"}
+    quick = {**deepcopy(base), "variant": "quick"}
+    for row in compact["rows"]:
+        row.update(tokens=50, **{resource: 2})
+    quick["rows"][0][resource] = 1
+    quick["rows"][1]["passed"] = False
+    assert optimize(base, [quick, compact])["selected"] == "compact"
+    result = optimize(base, [quick, compact], resource)
+    assert result["selected"] == "quick"
+    assert result["status"] == "regression"
+    quick["rows"][0][resource] = None
+    assert optimize(base, [quick], resource)["status"] == "inconclusive"
+    assert optimize(base, [quick, compact], resource)["selected"] == "compact"
+    with pytest.raises(InputError, match="tie breaker"):
+        optimize(base, [quick], "unknown")
+
+
+@pytest.mark.parametrize(("surface", "target", "other", "events"), [
+    ("skill", "compact", "unique", [
+        dict(kind="read", path=r".agents\skills\unique\SKILL.md", rc=0),
+        dict(kind="tool", name="Skill", skill="plugin:compact", rc=0),
+    ]),
+    ("library", "feed.compact", "feed.unique", [
+        dict(kind="choice", candidate="ignored", act="install"),
+        dict(kind="choice", candidate="feed.unique", act="use"),
+        dict(kind="probe", pattern="py:feed.compact", rc=0),
+    ]),
+    ("cli", "catalog compact", "catalog unique", [
+        dict(kind="command", text="catalog unique secret-argument", rc=0),
+        dict(kind="command", text="catalog compact secret-argument", rc=0),
+    ]),
+    ("mcp", "mcp__feed__compact", "mcp__feed__unique", [
+        dict(kind="tool", name="feed.unique", denied=True),
+        dict(kind="tool", name="mcp__feed__compact", rc=0),
+    ]),
+])
+def test_native_collection_names_competitors_and_measures_output(tmp_path, capsys, surface, target, other, events):
+    # docs/tool-study.md, "Collect and label native traces"
+    counters = [dict(kind="turn", prompt_tokens=20, output=0), dict(kind="turn", prompt_tokens=30, output=2),
+                dict(kind="turn", prompt_tokens=5, output=3, agent="worker")]
+    _native(tmp_path, "codex", events + counters, passed=True)
+    dest = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--interface", surface, "--operation", target,
+           "--competitor", other, "--out", dest)
+    study = load(str(dest))
+    row = study["rows"][0]
+    assert (row["tokens"], row["output"], row["turns"]) == (50, 2, 2)
+    assert [(c["kind"], c["name"], c["ok"]) for c in row["calls"]] == [
+        ("other", other, None if surface == "library" else surface != "mcp"),
+        ("target", target, True),
+    ]
+    assert diagnose(study)["first_competitors"] == [{"name": other, "count": 1}]
+    assert "secret-argument" not in dest.read_text()
+
+
+def test_collect_skill_shell_patterns_preserve_order_and_match_declared_names(tmp_path, capsys):
+    _native(tmp_path, "codex", [
+        dict(kind="command", text="cat skill files", globbed=[".agents/skills/{unique,compact,unlisted}/SKILL.md"], rc=1),
+        dict(kind="command", text="cat refused", globbed=[".claude/skills/*/SKILL.md"], denied=True),
+    ], passed=True)
+    output = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--interface", "skill", "--operation", "compact",
+           "--competitor", "unique", "--out", output)
+    calls = load(str(output))["rows"][0]["calls"]
+    assert calls == [dict(kind="other", name="unique", ok=None, chars=None),
+                     dict(kind="target", name="compact", ok=None, chars=None)]
+
+
+@pytest.mark.parametrize(("surface", "old", "new"), [
+    ("mcp", "mcp__feed__compact", "mcp__feed__collapse_consecutive_changes"),
+    ("library", "feed.compact", "feed.collapse_consecutive_changes"),
+    ("skill", "compact", "collapse-consecutive-changes"),
+])
+def test_generated_names_use_the_interface_namespace(tmp_path, capsys, surface, old, new):
+    graph = dict(schema_version="tool_interface.v1", interface=surface, operations=[
+        dict(id="compact", name=old, purpose="Collapse consecutive changes"),
+    ])
+    manifest = tmp_path / "interface.json"
+    manifest.write_text(json.dumps(graph))
+    baseline = load(str(FIXTURE))
+    baseline.update(interface=surface)
+    study = tmp_path / "study.json"
+    study.write_text(json.dumps(baseline))
+    result = invoke(capsys, "variants", "--graph", manifest, "--suite", study,
+                    "--operation", "compact", "--out-dir", tmp_path / "variants")["data"]["variants"]
+    renamed = json.loads(Path(result["rename"]["graph"]).read_text())["operations"][0]
+    assert (renamed["name"], renamed["aliases"]) == (new, [old])
+    assert "patch" not in result["rename"]
+    assert "graph" not in result
+
+
+def test_interface_variants_apply_and_optimize_a_batch(tmp_path, capsys):
+    # docs/tool-study.md, "Generate and measure interface variants"
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    interface = tmp_path / "interface graph.json"
+    original = GRAPH.read_bytes().rstrip(b"\n")
+    interface.write_bytes(original)
+    baseline = tmp_path / "baseline.json"
+    tasks = [("train", "feed-train", "catalog unique"), ("control", "feed-train", None),
+             ("holdout", "feed-holdout", "catalog feeds")]
+    for task, family, call in tasks:
+        events = [dict(kind="turn", output=5)]
+        if call:
+            events.append(dict(kind="command", text=call, rc=0))
+        _native(batch, "codex", events, arm="baseline", cell_name=f"base-{task}",
+                task=task, family=family, passed=task != "train")
+    flags = ("--operation", "compact", "--graph", interface)
+    labels = ("--holdout-family", "feed-holdout", "--control-task", "control")
+    invoke(capsys, "collect", batch, "--arm", "baseline", *flags, *labels, "--out", baseline)
+    args = ("variants", *flags, "--suite", baseline, "--out-dir", tmp_path / "variants",
+            "--patch-path", interface.name)
+    generated = invoke(capsys, *args)["data"]["variants"]
+    assert invoke(capsys, *args)["data"]["variants"] == generated
+    assert set(generated) == {"rename", "describe", "graph", "combined"}
+    candidate = generated["combined"]
+    assert process.git("init", cwd=tmp_path).ok
+    applied = process.git("apply", "--whitespace=error", candidate["patch"], cwd=tmp_path)
+    assert applied.ok, applied.stderr
+    changed = json.loads(interface.read_text())
+    assert interface.read_bytes() == Path(candidate["graph"]).read_bytes()
+    assert process.git("apply", "-R", candidate["patch"], cwd=tmp_path).ok
+    assert interface.read_bytes() == original
+    _, compact, unique = changed["operations"]
+    assert compact["name"] == "catalog collapse-consecutive-changes"
+    assert compact["aliases"] == ["catalog compact"]
+    assert "parent" not in compact and unique["alternatives"] == ["compact"]
+    assert "catalog unique" in compact["description"] and "catalog feeds" not in compact["description"]
+    for task, family, call in tasks:
+        events = [dict(kind="turn", output=2)]
+        if call:
+            events.append(dict(kind="command", text=compact["name"] if task == "train" else compact["aliases"][0], rc=0))
+        _native(batch, "codex", events, arm=candidate["recorded_arm"], cell_name=f"variant-{task}",
+                task=task, family=family, passed=True)
+    check = ("optimize-batch", batch, "--arm", "baseline", *flags, *labels, "--candidate-arm",
+             candidate["recorded_arm"], candidate["graph"], "--tie-breaker", "output", "--check")
+    result = invoke(capsys, *check)["data"]
+    assert result["selected"] == candidate["recorded_arm"]
+    assert result["holdout"]["pairs"] == 1 and result["holdout"]["candidate"]["output_per_success"] == 2
+    assert result["holdout"]["candidate"]["first_target"] == 1
+    record = batch / "variant-holdout" / "result.json"
+    saved = json.loads(record.read_text())
+    saved["grade"]["success"] = False
+    record.write_text(json.dumps(saved))
+    assert invoke(capsys, *check, code=1)["data"]["status"] == "regression"
+    events_file = batch / "variant-holdout" / "events.jsonl"
+    events_file.write_text(json.dumps(dict(kind="turn")) + "\n")
+    saved["grade"]["success"] = True
+    record.write_text(json.dumps(saved))
+    assert invoke(capsys, *check, code=3)["data"]["status"] == "inconclusive"
+    with pytest.raises(InputError, match="repository-relative"):
+        invoke(capsys, *args[:-1], "../interface.json")
+
+
+@pytest.mark.parametrize(("operations", "message"), [
+    (None, "JSON object"),
+    ([], "artifact validation failed"),
+    ([{"id": "compact"}, {"id": "compact", "name": "catalog alias"}], "duplicate operation IDs"),
+    ([{"id": "compact"}, {"id": "unique"}], "duplicate public names"),
+    ([{"id": "compact", "name": "catalog ;"}], "invalid cli name"),
+    ([{"id": "compact", "parent": "unknown"}], "invalid link"),
+    ([{"id": "compact", "alternatives": ["compact"]}], "invalid link"),
+    ([{"id": "compact", "parent": "unique"}, {"id": "unique", "parent": "compact",
+      "name": "catalog unique"}], "parent cycle"),
+])
+def test_variants_reject_malformed_public_graphs(tmp_path, capsys, operations, message):
+    manifest = tmp_path / "interface.json"
+    graph = dict(schema_version="tool_interface.v1", interface="cli", operations=[
+        {"name": "catalog compact", "purpose": "Collapse consecutive changes", **op} for op in operations or []
+    ])
+    manifest.write_text(json.dumps(graph if operations is not None else []))
+    with pytest.raises(InputError, match=message):
+        invoke(capsys, "variants", "--graph", manifest, "--suite", FIXTURE,
+               "--operation", "compact", "--out-dir", tmp_path / "variants")
+    assert not (tmp_path / "variants").exists()
+
+
+def test_native_collection_rejects_unfrozen_labels_and_duplicate_names(tmp_path, capsys):
+    _native(tmp_path, "codex", [dict(kind="turn")])
+    args = ("collect", tmp_path, "--arm", "raw", "--operation", "catalog compact", "--out", tmp_path / "base.json")
+    with pytest.raises(InputError, match="families.*missing"):
+        invoke(capsys, *args, "--holdout-family", "missing")
+    with pytest.raises(InputError, match="control tasks.*missing"):
+        invoke(capsys, *args, "--control-task", "missing")
+    with pytest.raises(InputError, match="must be distinct"):
+        invoke(capsys, *args, "--operation-alias", "catalog compact")
+    with pytest.raises(InputError, match="full mcp__server__tool"):
+        invoke(capsys, *args, "--interface", "mcp")
+    with pytest.raises(InputError, match="graph already declares"):
+        invoke(capsys, *args, "--graph", GRAPH, "--competitor", "catalog unique")
+    with pytest.raises(InputError, match="no operation ID"):
+        invoke(capsys, *args, "--graph", GRAPH)

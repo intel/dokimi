@@ -20,6 +20,21 @@ _TESTS = Path(__file__).parent
 # other flag of a source it does not read.
 _FROM_REPLAY: dict[str, list[str] | None] = {"--from": ["replay"], "--threads": None}
 _SOURCE_HERE: dict[str, list[str] | None] = {"source": ["."]}
+PATH_PREFIXES = {("tools optimize-batch", "--candidate-arm"): ("candidate",)}
+
+
+def _tool_batch() -> dict[str, str]:
+    files = {}
+    for arm in ("baseline", "candidate"):
+        for family in ("training", "holdout"):
+            cell = f"{arm}-{family}"
+            files[f"{cell}/result.json"] = json.dumps({
+                "arm": arm, "harness": "codex", "task": family, "family": family, "rep": 1, "model": "m",
+                "score_task": False, "grade": {"success": True, "status": "graded", "score": None},
+                "agent": {"timed_out": False, "over_budget": False, "is_error": False, "cost_usd": 0, "num_turns": 1},
+            })
+            files[f"{cell}/events.jsonl"] = '{"kind":"command","text":"catalog compact","rc":0}\n'
+    return files
 
 # The model reply of a command whose answer to the good file shows only after a usable reply (`{}` otherwise).
 RESPONSES: dict[str, str] = {
@@ -78,13 +93,21 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
            git_dirs: set, roles: dict) -> None:
     """Add the entries to the tables of ``tests/cli_faults.py``."""
     study = _artifact("tool_study.v1.json")
+    graph = _artifact("tool_interface.v1.json")
     candidate = study.replace('"stock"', '"candidate"')
     good_content.update({
         ("tools inspect", "--mcp"): '{"tools":[]}',
         ("tools optimize", "--baseline"): study,
+        ("tools replay-names", "--baseline"): graph,
+        ("tools replay-names", "--candidate"): graph,
         ("tools optimize", "--candidate"): candidate,
         ("tools compare", "--baseline"): study,
         ("tools compare", "--candidate"): candidate,
+        ("tools collect", "--graph"): graph,
+        ("tools variants", "--suite"): study,
+        ("tools variants", "--graph"): graph,
+        ("tools optimize-batch", "--graph"): graph,
+        ("tools optimize-batch", "--candidate-arm"): graph,
         ("eval tasks generate", "--threads"): '[{"number": 1, "reviewThreads": []}]',
         ("eval tasks generate", "--prs"): '[{"number": 1, "mergeCommit": null}]',
         ("scorecard import-sandbox", "scan"):
@@ -108,6 +131,13 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
         # A persona, so the topics are asked about: with none, any topics file gives no question.
         ("eval questions generate", "--personas"): '{"personas":[{"id":"p","name":"P","skill_level":"beginner"}]}',
     })
+    batch = _tool_batch()
+    for command in ("tools collect", "tools optimize-batch"):
+        good_tree[(command, "directory")] = batch
+        fillers[(command, "--arm")] = ["baseline"]
+    for command in ("tools collect", "tools variants", "tools optimize-batch"):
+        fillers[(command, "--operation")] = ["compact"]
+    fillers[("tools optimize-batch", "--holdout-family")] = ["holdout"]
     cell = {"task": "t", "arm": "x", "model": "m", "rep": 1, "score_task": False,
             "grade": {"status": "graded", "pass": True, "success": True, "score": None, "reasons": []},
             "agent": {"cost_usd": 0.1, "num_turns": 1, "timed_out": False, "is_error": False, "rc": None,
