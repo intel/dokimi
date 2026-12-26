@@ -7,3 +7,25 @@
 # Harness rows: the harness has no docker, so the good value of repo run also exits 5 at the docker image check, and its message differs from the variant's by the image tag, so the case counts as reached:
 repo run | --manifest | drop source | harness row: exit 5 at the docker image check, as the good value does
 repo run | --manifest | drop entry_points | harness row: exit 5 at the docker image check, as the good value does
+# Reached once #2192 gave the three question files of `skill propose` a good value:
+skill propose | --train-questions | null library | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --train-questions | str->int library | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --train-questions | drop questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --train-questions | null questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --train-questions | list->dict questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --train-questions | null schema_version | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --train-questions | str->int schema_version | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | null library | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | str->int library | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | drop questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | null questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | list->dict questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | null schema_version | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --validation-questions | str->int schema_version | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | null library | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | str->int library | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | drop questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | null questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | list->dict questions | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | null schema_version | exit 5 with a traceback: the question file's validation error is not caught
+skill propose | --holdout-questions | str->int schema_version | exit 5 with a traceback: the question file's validation error is not caught

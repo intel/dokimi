@@ -32,7 +32,7 @@ from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
 from dokimi.records import retrieval_of
 from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
-from dokimi.commands.lost_calls import exit_if_lost
+from dokimi.commands.lost_calls import exit_if_lost, panel_lost_exit
 from dokimi.commands.score_rundir import PathOf, ScoreRun, add_run_flags, refuse_run_flags, score_into, task_of
 
 
@@ -149,6 +149,7 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     _print_panel_summary(results)
 
     print(f"\n✅ Saved to {output_path}")
+    panel_lost_exit(panel.judges, panel.judged, output_path)
 
 
 def cmd_eval_score(args: argparse.Namespace) -> None:

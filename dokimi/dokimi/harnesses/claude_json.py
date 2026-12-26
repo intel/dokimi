@@ -152,14 +152,14 @@ def _last_json_object(text: str) -> Optional[dict]:
         if line.startswith("{") and line.endswith("}"):
             try:
                 return json.loads(line)
-            except json.JSONDecodeError:
+            except ValueError:  # not JSON, or a number past the digit limit
                 continue
     # Fall back to the last {...} span anywhere in the output.
     block = _outer_block(text, "{", "}")
     if block is not None:
         try:
             return json.loads(block)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or a number past the digit limit
             return None
     return None
 
@@ -180,7 +180,7 @@ def result_event(stdout: str) -> Optional[dict]:
             continue
         try:
             obj = json.loads(line)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or a number past the digit limit
             continue
         if not isinstance(obj, dict):
             continue

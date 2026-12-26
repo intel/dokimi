@@ -16,7 +16,7 @@ from .finding_lines import body_view, link_line, path_needles, text_line, view_l
 from .findings import Finding
 from .link_files import _file_ref
 from .paths import _exists, _in_checkout, _inside, _resolved
-from .skill_markdown import labelled_paragraphs, link_pieces, outside_fences
+from .skill_markdown import labelled_paragraphs, link_pieces
 
 
 def _link_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) -> Optional[Finding]:
@@ -62,15 +62,16 @@ def bundle_findings(skill: Skill, source_root: Path) -> list[Finding]:
 
     A target is classed by its written name, then by where it resolves, before any file is read:
     one outside the skill directory is ``link-escapes-skill`` whether or not it exists, and one
-    outside the catalog checkout (through a symlink too) is never stat-ed.
+    outside the catalog checkout (through a symlink too) is never stat-ed. The body is read once, from the file, so
+    a finding and its line come from the same view (:func:`body_view`).
     """
     skill_dir = skill.path.parent
     real_dir = skill_dir.resolve()
-    targets, spans = link_pieces(outside_fences(skill.body))
+    text = skill.path.read_text(encoding="utf-8")
+    targets, spans = link_pieces([line for _, line in body_view(text)])
     found = [_link_finding(raw, skill_dir, source_root, real_dir) for raw in targets]
     found += [_span_finding(raw, skill_dir, source_root, real_dir) for raw in spans]
     linked = frozenset(text.removeprefix("./") for text in (_file_ref(raw, link=True) for raw in targets) if text)
-    text = skill.path.read_text(encoding="utf-8")
     # The line is the first line of SKILL.md that holds the written link or span (its quoted form for a path).
     lines = [link_line(text, raw) for raw in targets] + [text_line(text, f"`{raw}`", raw) for raw in spans]
     located = [replace(f, line=line) for f, line in zip(found, lines, strict=True) if f is not None]

@@ -7,9 +7,9 @@ Makes two model calls through the novelty client: one lists the skill's requirem
 eval set's checks that would detect a violation of each. It prints a Markdown table; ``--out`` writes a
 ``skill_coverage.v1`` artifact. The result is a list of candidate checks, not a score: the command exits 0
 whenever the map was made, and no flag turns it into a gate. Exits 2 on an unreadable input or an ``--out``
-that would overwrite one, 3 when ``--max-usd`` refuses the run before its first call, 1 when the model gives
-no usable reply or the cap is reached mid-run. ``--dry-run`` prints a list-price estimate of the two calls
-and exits 0 without calling a model.
+that would overwrite one, 3 when ``--max-usd`` or ``--max-calls`` refuses the run before its first call, 1 when
+the model gives no usable reply, a provider error is permanent or outlasts the retries, or a cap is reached
+mid-run. ``--dry-run`` prints a list-price estimate of the two calls and exits 0 without calling a model.
 """
 
 from __future__ import annotations
@@ -158,13 +158,16 @@ def _save_report(report: dict, out: str) -> dict:
 
 
 def _failed_stop(exc: Exception) -> str:
-    """The message of a failed coverage run: the skill's own error, or a permanent provider error (nothing was
-    written). Any other exception is re-raised."""
+    """The message of a failed coverage run: the skill's own error, or a provider error that is permanent or
+    outlasted the retries (nothing was written). Any other exception is re-raised."""
+    from dokimi.llm import is_retryable
     from dokimi.novelty.routing_stop import is_run_wide, permanent_stop
     from dokimi.skill_coverage import SkillCoverageError
 
     if isinstance(exc, SkillCoverageError):
         return str(exc)
+    if is_retryable(exc):  # it reaches here only once dokimi.llm has no attempt left
+        return f"a transient error ran out of retries: {str(exc)[:200] or type(exc).__name__}; nothing was written"
     if not is_run_wide(exc):
         raise exc
     return f"{permanent_stop(exc)}; nothing was written"

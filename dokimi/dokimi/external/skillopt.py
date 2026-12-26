@@ -193,7 +193,7 @@ def _worker(python: Path, request: dict[str, Any]) -> dict[str, Any]:
         raise InputError("SkillOpt worker failed; check the documented interpreter and revision")
     try:
         payload = json.loads(result.stdout)
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise InputError("SkillOpt worker returned an invalid response") from exc
     if isinstance(payload, dict):
         if isinstance(payload.get("error"), str):

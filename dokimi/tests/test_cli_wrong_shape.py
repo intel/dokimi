@@ -39,7 +39,7 @@ from tests import cli_faults as faults
 from tests.cli_faults import Case, Param, Result
 
 BASELINE = Path(__file__).parent / "data" / "cli_wrong_shape_baseline.txt"
-BASELINE_ROWS = 2
+BASELINE_ROWS = 23
 MIN_KEYED_PARAMS = 69  # parameters whose good value is a JSON object with keys to vary
 MIN_REACHED_PARAMS = 67  # of those, parameters where a variant was read (68 with the ragas extra installed)
 SWEEP_ENV = "DOKIMI_WRONG_SHAPE_SWEEP"
