@@ -122,6 +122,92 @@ def test_a_repeated_row_the_command_would_not_judge_is_not_refused(provider_call
     assert _cli(monkeypatch, *argv, "--answers", _answers(("q1", BOTH), extra)) == 0
 
 
+def _scored(*rows: tuple, name: str = "scored.json") -> str:
+    """An arms file whose ``evaluations`` are ``(question_id, arms)`` rows; each score differs from every other."""
+    return _write(name, {"answers": [{"question_id": "a1", "question_text": "How?",
+                                      "arms": {a: {"answer": a} for a in BOTH}}],
+                         "evaluations": [{"question_id": qid, "scores": {a: {"aggregate": 10 + i} for a in arms}}
+                                         for i, (qid, arms) in enumerate(rows)]})
+
+
+def _coverage(*rows: tuple, name: str = "checklist.json") -> str:
+    """An ``eval score checklist`` report of ``(question_id, arms)`` questions."""
+    return _write(name, {"questions": [{"question_id": qid, "arms": {a: {"coverage": i / 10} for a in arms}}
+                                       for i, (qid, arms) in enumerate(rows)]})
+
+
+AGREEMENT = ["eval", "judge", "agreement", "--out", "out.json"]
+
+
+@pytest.mark.parametrize("plan", PLANS, ids=["run", "dry run", "capped"])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_two_stored_scores_for_one_id_and_arm_are_refused(provider_calls, monkeypatch, capsys, shape, plan):
+    """docs/benchmarking-and-comparison.md: stored scores refuse two rows of one id and arm, naming `--no-stored`."""
+    rows, named, at = SHAPES[shape]
+    answers = _scored(*rows)
+    argv = [*AGREEMENT, "--answers", answers, "--judge", "openai/gpt-4o-mini", *plan]
+    assert _cli(monkeypatch, *argv) == 2
+    assert (f"Error: --answers {answers} evaluations: question id {named} is repeated for arm 'baseline' in rows {at}; "
+            "only one would be kept. Pass --no-stored to compare without these scores.") in capsys.readouterr().err
+    assert provider_calls.calls == []
+    assert not Path("out.json").exists()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_two_checklist_questions_for_one_id_and_arm_are_refused(provider_calls, monkeypatch, capsys, shape):
+    """docs/benchmarking-and-comparison.md: `--checklist` refuses two questions of one id, in any of its files."""
+    rows, named, at = SHAPES[shape]
+    first = _coverage(("q1", BOTH), name="first.json")
+    second = _coverage(*rows, name="second.json")
+    assert _cli(monkeypatch, *AGREEMENT, "--answers", _answers(("q1", BOTH)), "--judge", "openai/gpt-4o-mini",
+                "--checklist", first, "--checklist", second) == 2
+    assert (f"Error: --checklist {second}: question id {named} is repeated for arm 'baseline' in rows {at}; "
+            "only one would be kept") in capsys.readouterr().err
+    assert provider_calls.calls == []
+
+
+def test_a_whole_float_checklist_id_is_its_integer(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: a whole-number float is compared as its integer."""
+    path = _coverage((1, BOTH), (1.0, BOTH))
+    assert _cli(monkeypatch, *AGREEMENT, "--answers", _answers(("q1", BOTH)), "--checklist", path) == 2
+    assert "question id '1' is repeated for arm 'baseline' in rows 0, 1" in capsys.readouterr().err
+
+
+def test_a_float_stored_id_is_refused_as_a_float(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: a reader of arm scores rejects a float id before the repeat rule."""
+    assert _cli(monkeypatch, *AGREEMENT, "--answers", _scored((1, BOTH), (1.0, BOTH))) == 2
+    assert "question_id must be a string or an integer, got 1.0" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("rows", [*READ.values(), [("q1", ("baseline",)), ("q1", ("skill",))]],
+                         ids=[*READ, "one id, different arms"])
+@pytest.mark.parametrize("measure", ["stored", "checklist"])
+def test_scores_that_hide_nothing_are_compared(monkeypatch, measure, rows):
+    """docs/benchmarking-and-comparison.md: distinct ids, and one id over different arms, lose nothing."""
+    argv = (["--answers", _scored(*rows)] if measure == "stored"
+            else ["--answers", _answers(("q1", BOTH)), "--checklist", _coverage(*rows)])
+    assert _cli(monkeypatch, *AGREEMENT, *argv) == 0
+    assert Path("out.json").exists()
+
+
+def test_a_row_with_no_stored_score_hides_nothing(monkeypatch):
+    """docs/benchmarking-and-comparison.md: a null aggregate replaces no score, so the second row of the id is read."""
+    path = _scored(("q1", BOTH), ("q1", BOTH))
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    doc["evaluations"][1]["scores"] = {arm: {"aggregate": None} for arm in BOTH}
+    assert _cli(monkeypatch, *AGREEMENT, "--answers", _write(path, doc)) == 0
+
+
+def test_an_older_file_of_fallback_ids_is_compared_with_no_stored(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: ``unknown_q`` rows are refused as stored scores, read with `--no-stored`."""
+    older = _scored(("unknown_q", BOTH), ("unknown_q", BOTH))
+    argv = [*AGREEMENT, "--answers", older, "--checklist", _coverage(("q1", BOTH))]
+    assert _cli(monkeypatch, *argv) == 2
+    assert "'unknown_q' is repeated for arm 'baseline' in rows 0, 1; only one would be kept. Pass --no-stored" in (
+        capsys.readouterr().err)
+    assert _cli(monkeypatch, *argv, "--no-stored") == 0
+
+
 def test_repeated_ask_rows_hide_nothing_from_judge_agreement(provider_calls, monkeypatch):
     """docs/benchmarking-and-comparison.md: an ask row is not judged by `eval judge agreement`."""
     Path("answers.json").write_text(json.dumps({"answers": [

@@ -745,6 +745,8 @@ different arms are read.
 A command that keys rows by question id would keep one of two rows with one id and drop the other without a word, so it refuses them with exit 2, naming the flag, the file, the id and the rows: `<flag> <path>: question id '<id>' is repeated in rows <index>, <index>; only one would be kept`. Ids are compared as strings, and a whole-number float as its integer, so `1`, `"1"` and `1.0` are one id and `"1.0"` is another. A reader of arm answers or scores rejects a float id before this rule applies.
 
 - `eval score pairwise` and `eval judge agreement --judge` refuse two answers for one id and arm before any call, `--dry-run` and `--max-usd` included. Two rows of one id that answer different arms are read, as are rows the command would not judge (no baseline answer under `eval score pairwise`, an ask row under `eval judge agreement`).
+- `eval judge agreement` refuses two stored scores for one id and arm (`--answers <path> evaluations: ...`), before any call, and names `--no-stored`, which compares without them: an older file whose rows all hold the `unknown_q` fallback id is such a file. The reproducibility gate still reads it.
+- `eval judge agreement --checklist` refuses two questions of one id that hold one arm, in any of its files, before any call. A `verdicts` object of an `eval score pairwise` report that repeats a JSON key is not checked: the JSON reader keeps the last one.
 
 ## Multi-model comparison
 

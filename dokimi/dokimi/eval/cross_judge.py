@@ -275,19 +275,24 @@ def _unverified_withheld_arms(rows: Sequence[Record]) -> List[str]:
     })
 
 
-def stored_measure(data: Dict[str, Any], name: Optional[str] = None) -> Optional[Measure]:
+def stored_measure(data: Dict[str, Any], name: Optional[str] = None, *, source: str = "<input>") -> Optional[Measure]:
     """The aggregate the arms run itself recorded in its ``evaluations``, if it was judged.
 
     Only ``evaluations[].scores``: a legacy inline ``arms[name].evaluation`` and a
-    binary file's condition scores are not this measure.
+    binary file's condition scores are not this measure. Two scores for one id and
+    arm are an :class:`InputError` naming *source* (older files' ``unknown_q`` rows).
     """
     m = Measure(name=name or stored_label(data), kind="aggregate")
     sources = set()
-    rows = [r for r in _unjoined(data, "evaluations") if r.expected_outcome != ASK]
+    numbered = [(i, r) for i, r in enumerate(_unjoined(data, "evaluations")) if r.expected_outcome != ASK]
+    rows = [r for _, r in numbered]
     withheld = isinstance(data, dict) and data.get("judge_context") == PROTOCOL_WITHHELD
+    no_stored = "Pass --no-stored to compare without these scores."
     if withheld and (unverified := _unverified_withheld_arms(rows)):
         raise InputError(f"withheld judge_context has no proof of empty material for {', '.join(unverified)}. "
-                         "Pass --no-stored to compare without these scores.")
+                         f"{no_stored}")
+    refuse_repeats(((i, r.question_id, [f"arm {arm!r}" for arm, s in arm_scores(r).items() if s.aggregate is not None])
+                    for i, r in numbered), where=f"--answers {source} evaluations", hint=f". {no_stored}")
     for r in rows:
         for arm, s in arm_scores(r).items():
             if s.aggregate is not None:
@@ -310,13 +315,15 @@ def _number(x: Any) -> float:
     return value
 
 
-def coverage_measure(checklist: Dict[str, Any], name: str) -> Measure:
+def coverage_measure(checklist: Dict[str, Any], name: str, *, source: str = "<input>") -> Measure:
     """An `eval score checklist` report as a measure: each arm scores its coverage.
 
     Raises ValueError naming the first question that is not ``{question_id, arms: {arm:
-    {coverage}}}`` with a finite number or null as the coverage.
+    {coverage}}}`` with a finite number or null as the coverage, and :class:`InputError`
+    naming *source* for two questions of one id that hold the same arm.
     """
     m = Measure(name=name, kind="coverage")
+    held: List[Tuple[int, Any, List[str]]] = []
     for i, q in enumerate(checklist.get("questions") or []):
         try:
             qid, arms = q["question_id"], q["arms"]
@@ -325,9 +332,11 @@ def coverage_measure(checklist: Dict[str, Any], name: str) -> Measure:
             for arm, v in arms.items():
                 coverage = v.get("coverage")
                 m.scores[(qid, arm)] = None if coverage is None else _number(coverage)
+            held.append((i, qid, [f"arm {arm!r}" for arm in arms]))
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             raise ValueError(f"questions[{i}] is not a checklist question: a question_id and an arms "
                              "object of {arm: {coverage: a finite number or null}}") from None
+    refuse_repeats(held, where=f"--checklist {source}")
     return m
 
 

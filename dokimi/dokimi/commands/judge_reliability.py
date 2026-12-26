@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -66,6 +67,8 @@ def _result_measure(path: str, key: str, kind: type, build):
     doc = _load_json_object(path, key, kind)
     try:
         return build(doc, _judge_name(doc, path))
+    except InputError:  # a refusal that already names the flag and the file
+        raise
     except ValueError as exc:
         raise InputError(f"{path}: {exc}") from exc
 
@@ -483,7 +486,8 @@ def _load_pairs(args: argparse.Namespace, baseline: str) -> list[Measure]:
 
     from_files = [_result_measure(p, "verdicts", dict, lambda doc, name: pairwise_measure(doc, name, baseline))
                   for p in args.pairwise or []]
-    from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
+    from_files += [_result_measure(p, "questions", list, partial(coverage_measure, source=p))
+                   for p in args.checklist or []]
     return from_files
 
 
@@ -605,7 +609,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     materials: Optional[JudgeContextStore] = (
         JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
     )
-    stored = None if args.no_stored or not isinstance(data, dict) else stored_measure(data)
+    stored = None if args.no_stored or not isinstance(data, dict) else stored_measure(data, source=args.answers)
     if (m := stored):
         # The comparison is refused, not mixed, when the stored judge's input differs from the re-scored one.
         problems = _cross_judge_problems(args, data, baseline, materials)
