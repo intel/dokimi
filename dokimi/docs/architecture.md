@@ -361,6 +361,8 @@ next release.
   following links, and turns it into the framework's verdict and gate. For
   `dokimi:hidden_tests` (`dokimi/repos/graders/hidden_tests.py`) it first copies
   the hidden files into the workspace and runs the manifest's `test` entry point.
+- `dokimi/repos/batch_hold.py` — `batch_lock`, the lock of a batch directory: one `repo run` or
+  judging `repo hits` at a time.
 - `dokimi/repos/runner.py` + `dokimi/repos/report.py` —
   `repo run` (one agent per task × arm × model × rep cell, then `grade`, one
   `result.json` per cell) and `repo report` (gated success with a Wilson

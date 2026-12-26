@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +18,9 @@ import pytest
 import yaml
 
 from cli_inprocess import run_main
+from dokimi.commands.repo_run_cleanup import hold_batch
 from dokimi.files import InputError
+from dokimi.repos import batch_hold
 from dokimi.repos.container import ContainerResult, DockerError
 from repo_eval_fixture import PROFILE, FakeRunner, cli_parser, fake_harness, git, make_repo, write
 
@@ -242,6 +245,70 @@ def test_a_busy_batch_loses_nothing_to_the_run_that_never_held_its_lock(s, monke
         assert _run(s)[0] == 1
     assert "in use by another" in capsys.readouterr().err
     assert _names(s.batch) == ["_eval", "_eval/lock"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="an open lock file cannot be unlinked there")
+@pytest.mark.parametrize("remade", [False, True], ids=["removed", "removed and made again"])
+def test_a_run_that_opened_the_lock_before_a_refusal_removed_it_still_excludes_a_third(tmp_path, monkeypatch, remade):
+    batch = tmp_path / "runs" / "b1"
+    refused = contextlib.ExitStack()
+    hold_batch(refused, batch_hold.batch_lock(batch), batch, "claude")
+    real = batch_hold._lock_file
+
+    def after_the_refusal(f):  # the second run has opened the lock file and not yet locked it
+        monkeypatch.setattr(batch_hold, "_lock_file", real)
+        with pytest.raises(ValueError, match="refused"), refused:
+            raise ValueError("refused")
+        assert not batch.exists()
+        if remade:
+            write(batch, "_eval/lock", "")
+        real(f)
+
+    monkeypatch.setattr(batch_hold, "_lock_file", after_the_refusal)
+    with batch_hold.batch_lock(batch), pytest.raises(batch_hold.BatchBusy), batch_hold.batch_lock(batch):
+        pass
+
+
+@pytest.mark.parametrize("call", ["mkdir", "open"])
+def test_the_lock_is_taken_when_its_directory_is_removed_while_it_is_opened(tmp_path, monkeypatch, call):
+    real_mkdir, hit = Path.mkdir, []
+
+    def mkdir(self, *a, **k):
+        if call == "mkdir" and self.name == "_eval" and not hit:
+            hit.append(self)
+            raise FileExistsError(17, "there, then removed", str(self))  # what a removal inside `mkdir` raises
+        real_mkdir(self, *a, **k)
+
+    def opened(path, *a, **k):
+        if call == "open" and not hit:
+            hit.append(path)
+            path.parent.rmdir()
+        return open(path, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    monkeypatch.setattr(batch_hold, "open", opened, raising=False)
+    with batch_hold.batch_lock(tmp_path):
+        assert (tmp_path / "_eval" / "lock").is_file()
+    assert hit
+
+
+def test_a_lock_path_that_cannot_be_made_raises_its_own_error(tmp_path):
+    write(tmp_path, "_eval", "a file\n")
+    with pytest.raises(FileExistsError), batch_hold.batch_lock(tmp_path):
+        pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="an open lock file cannot be unlinked there")
+def test_a_lock_that_is_removed_every_time_is_reported_busy(tmp_path, monkeypatch):
+    real = batch_hold._lock_file
+
+    def removed(f):
+        real(f)
+        (tmp_path / "_eval" / "lock").unlink()
+
+    monkeypatch.setattr(batch_hold, "_lock_file", removed)
+    with pytest.raises(batch_hold.BatchBusy, match="in use by another"), batch_hold.batch_lock(tmp_path):
+        pass
 
 
 @pytest.mark.parametrize("stuck", ["lock", "batch.json"])  # an open lock file cannot be unlinked on Windows
