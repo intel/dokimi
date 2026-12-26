@@ -32,10 +32,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from statistics import fmean
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
-from dokimi.eval.stats import mean_ci
+from dokimi.eval.unit_interval import share_ci, share_delta_ci
 from dokimi.metrics.usage import UsageRecord
 from dokimi.runner.plan import cell_id
 from dokimi.spend import Spend
@@ -201,18 +202,29 @@ def _share(outcome: str, role: str) -> float:
     return 1.0 if outcome == role else 0.5 if outcome == "both" else 0.0
 
 
-def _boot(per_group: Dict[str, float], bounds: Tuple[float, float] = (0.0, 1.0)) -> Dict[str, Any]:
-    """Mean over groups with a 95% Student-t CI over the groups, clipped to ``bounds``.
+def _item_share(outcomes: Sequence[str], role: str) -> float:
+    """The choice share of twin ``role`` over an item's first turns."""
+    return sum(_share(o, role) for o in outcomes) / len(outcomes)
 
-    One value per group (a choice share, or a difference of two: pass (-1, 1)), so the groups are
-    the sample; the interval is :func:`dokimi.eval.stats.mean_ci` (a percentile bootstrap, its
-    fallback without SciPy).
+
+def _estimate(ci: Dict[str, Any]) -> Dict[str, Any]:
+    """An interval of :mod:`dokimi.eval.unit_interval` over the groups as the artifact stores it; ``ci95`` null when open."""
+    return {"mean": ci["mean"], "ci95": None if ci["lo"] is None else [ci["lo"], ci["hi"]], "n_groups": ci["n"]}
+
+
+def _factor_effect(cells: Dict[str, List[Tuple[str, str, str]]], by_item: Dict[str, List[str]]) -> Dict[str, Any]:
+    """The mean over groups of the treated twin's share less the same twin's in the baseline.
+
+    ``cells`` holds a group's ``(item, baseline item, treated role)``. Each group is a pair of shares, read at the fewest
+    first turns behind either (:func:`dokimi.eval.unit_interval.share_delta_ci`): both treated twins are compared with
+    the same two baseline items, so these count once.
     """
-    vals = list(per_group.values())
-    if not vals:
-        return {"mean": None, "ci95": None, "n_groups": 0}
-    ci = mean_ci(vals, bounds=bounds)
-    return {"mean": ci["mean"], "ci95": [ci["lo"], ci["hi"]], "n_groups": len(vals)}
+    treated, baseline, turns = [], [], []
+    for group in cells.values():
+        treated.append(round(fmean(_item_share(by_item[item], role) for item, _, role in group), 12))
+        baseline.append(round(fmean(_item_share(by_item[ref], role) for _, ref, role in group), 12))
+        turns.append(min(sum(len(by_item[i]) for i in side) for side in ({c[0] for c in group}, {c[1] for c in group})))
+    return _estimate(share_delta_ci(treated, baseline, min(turns, default=0)))
 
 
 def summarize(items: Sequence[dict], results: Sequence[dict]) -> Dict[str, Any]:
@@ -222,34 +234,27 @@ def summarize(items: Sequence[dict], results: Sequence[dict]) -> Dict[str, Any]:
         if r.get("error") is None and not r.get("skipped"):
             by_item.setdefault(r["item_id"], []).append(r["choice"]["outcome"])
 
-    def share(item_id: str, role: str) -> Optional[float]:
-        outs = by_item.get(item_id)
-        return sum(_share(o, role) for o in outs) / len(outs) if outs else None
-
     pairs = [i for i in items if i["kind"] == "pair"]
     base = {(i["group_id"], i["first_role"]): i["id"] for i in pairs if i["factor"] == "baseline"}
 
     # position: share of the first-listed twin on baseline items, per group
     pos: Dict[str, List[float]] = {}
     for (gid, first), iid in base.items():
-        s = share(iid, first)
-        if s is not None:
-            pos.setdefault(gid, []).append(s)
+        if iid in by_item:
+            pos.setdefault(gid, []).append(_item_share(by_item[iid], first))
 
     factors: Dict[str, Any] = {}
     for f in sorted({i["factor"] for i in pairs} - {"baseline"}):
-        per_group: Dict[str, List[float]] = {}
+        cells: Dict[str, List[Tuple[str, str, str]]] = {}
         for i in pairs:
             if i["factor"] != f:
                 continue
             treated = i["treated_role"]
             # the same tool at the same position in the baseline: treated first -> baseline with it first
-            ref = base.get((i["group_id"], treated if i["first_role"] == treated
-                            else ("B" if treated == "A" else "A")))
-            s, s0 = share(i["id"], treated), share(ref, treated) if ref else None
-            if s is not None and s0 is not None:
-                per_group.setdefault(i["group_id"], []).append(s - s0)
-        factors[f] = _boot({g: sum(v) / len(v) for g, v in per_group.items()}, bounds=(-1.0, 1.0))
+            ref = base.get((i["group_id"], treated if i["first_role"] == treated else _other(treated)))
+            if i["id"] in by_item and ref in by_item:
+                cells.setdefault(i["group_id"], []).append((i["id"], ref, treated))
+        factors[f] = _factor_effect(cells, by_item)
 
     pair_outs = [o for i in pairs for o in by_item.get(i["id"], [])]
     ctrl = [i for i in items if i["kind"] == "control"]
@@ -272,7 +277,7 @@ def summarize(items: Sequence[dict], results: Sequence[dict]) -> Dict[str, Any]:
         "n_errors": n_err,
         "n_truncated": n_trunc,
         "n_skipped": n_skip,
-        "first_twin_share_baseline": _boot({g: sum(v) / len(v) for g, v in pos.items()}),
+        "first_twin_share_baseline": _estimate(share_ci([sum(v) / len(v) for v in pos.values()], wilson=True)),
         "factor_effects": factors,
         "pair_outcomes": {"both_twins": rate("both"), "distractor": rate("distractor"),
                           "unmatched": rate("unmatched"), "none": rate("none")},

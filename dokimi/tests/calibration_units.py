@@ -17,6 +17,7 @@ from dokimi.eval.checklist import ChecklistReport, PointVerdict
 from dokimi.eval.cross_judge import Measure, coverage_measure, pairwise_measure
 from dokimi.eval.grounding import evaluate_grounding
 from dokimi.novelty.sweep import group_stats
+from dokimi.tool_preference import summarize as preference_summary
 from tests.calibration_models import Params, covers, expit, logit_delta, rng_of, task_beta_rates
 
 
@@ -143,3 +144,46 @@ def draw_sweep(p: Params, seed: int) -> Optional[bool]:
     rates = task_beta_rates(rng, p["n"], p["rate"], p["rho"])
     ci = sweep_stats([round(sum(rng.random() < r for _ in range(p["probes"])) / p["probes"], 6) for r in rates])["known_lenient"]
     return covers(ci["lo"], ci["hi"], 1 - p["rate"])
+
+
+# ── tools preference ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def preference(outcomes: Sequence[dict[tuple[str, str, str], Sequence[str]]]) -> dict:
+    """The summary of one ``{(factor, treated twin, first twin): outcomes}`` a group."""
+    items, results = [], []
+    for g, cells in enumerate(outcomes):
+        for (factor, treated, first), turns in cells.items():
+            item = {"id": f"{g}-{factor}-{treated}-{first}", "group_id": f"g{g}", "kind": "pair", "factor": factor,
+                    "treated_role": treated, "first_role": first}
+            items.append(item)
+            results += [{"item_id": item["id"], "choice": {"outcome": o}} for o in turns]
+    return preference_summary(items, results)
+
+
+BASE_CELLS = tuple(("baseline", "", first) for first in "AB")
+FACTOR_CELLS = tuple(("assertive", treated, first) for treated in "AB" for first in "AB")
+
+
+def _turns(rng: random.Random, rate: float, role: str, reps: int, both: float, none: float) -> list[str]:
+    """``reps`` first turns: both twins, no tool, or twin ``role`` at ``rate`` and the other otherwise."""
+    other = "B" if role == "A" else "A"
+    return rng.choices(("both", "none", role, other), (both, none, (1 - both - none) * rate, (1 - both - none) * (1 - rate)), k=reps)
+
+
+def draw_first_share(p: Params, seed: int) -> Optional[bool]:
+    """``first_twin_share_baseline`` holds the mean share: groups that take the first-listed twin at a Beta rate."""
+    rng = rng_of("tp1", p, seed)
+    groups = [{cell: _turns(rng, r, cell[2], p["reps"], p["both"], p["none"]) for cell in BASE_CELLS}
+              for r in task_beta_rates(rng, p["n"], p["rate"], p["rho"])]
+    lo, hi = preference(groups)["first_twin_share_baseline"]["ci95"]
+    return covers(lo, hi, p["both"] / 2 + (1 - p["both"] - p["none"]) * p["rate"])
+
+
+def draw_factor_effect(p: Params, seed: int) -> Optional[bool]:
+    """A factor's effect: treated twins taken at a group's Beta rate, against a baseline that takes either alike."""
+    rng, groups = rng_of("tp2", p, seed), []
+    for r in task_beta_rates(rng, p["n"], p["rate"], p["rho"]):
+        cells = {cell: _turns(rng, 0.5, "A", p["reps"], p["both"], p["none"]) for cell in BASE_CELLS}
+        groups.append(cells | {cell: _turns(rng, r, cell[1], p["reps"], p["both"], p["none"]) for cell in FACTOR_CELLS})
+    ends = preference(groups)["factor_effects"]["assertive"]["ci95"] or (None, None)
+    return covers(*ends, (1 - p["both"] - p["none"]) * (p["rate"] - 0.5))

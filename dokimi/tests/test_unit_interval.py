@@ -14,11 +14,12 @@ from pathlib import Path
 import pytest
 
 from dokimi.commands.evaluate import cmd_eval_grounding
+from dokimi.commands.tools import _print_summary
 from dokimi.eval import cross_judge as cj
 from dokimi.eval import stats
 from dokimi.eval.unit_interval import share_ci, share_delta_ci
 from dokimi.novelty.sweep import summarize, summary_lines
-from tests.calibration_units import checklist_report, pairwise_scores
+from tests.calibration_units import BASE_CELLS, FACTOR_CELLS, checklist_report, pairwise_scores, preference
 
 
 # ── the two intervals ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -218,3 +219,36 @@ def test_a_sweep_row_outside_the_unit_range_prints_open_ends() -> None:
     """#2312: the JSONL reader accepts any finite share; the summary of such a file still prints, with no interval."""
     lines = _sweep_lines(1.5, 0.5)
     assert lines[1] == "already known by the model: 0.00 [open] (new to it: 1.00 [open]; 95% CI, n=2)"
+
+
+# ── tools preference ───────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("groups", "first", "effect"), [
+    (5, "+1.00 [+0.57, +1.00] (groups=5)", "+0.00 [open] (groups=5)"), (1, "+1.00 [+0.03, +1.00] (groups=1)", "+0.00 [open] (groups=1)")])
+def test_tools_preference_prints_groups_that_all_chose_alike(
+        capsys: pytest.CaptureFixture[str], groups: int, first: str, effect: str) -> None:
+    """#2312: groups that always take the first-listed twin printed [+1.00, +1.00], and an effect of 0 [+0.00, +0.00]."""
+    group = {(factor, treated, order): [order] * 2 for factor, treated, order in (*BASE_CELLS, *FACTOR_CELLS)}
+    _print_summary(preference([group] * groups))
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1:3] == [f"first-listed twin share (baseline): {first}", f"  assertive     {effect}"]
+
+
+def test_a_factor_effect_reads_the_fewest_first_turns_and_counts_a_baseline_item_once() -> None:
+    """#2312: both treated twins are compared with the same two baseline items, so 4 treated cells rest on 2 of them."""
+    base = {cell: ["A", "B", "B"] for cell in BASE_CELLS}
+    up = {("assertive", role, first): [role, role, "none"] for _, role, first in FACTOR_CELLS}
+    flat = {("assertive", role, first): ["A", "B", "none"] for _, role, first in FACTOR_CELLS}
+    groups = [base | up] * 3 + [base | flat] * 3
+    treat, control = [2 / 3] * 3 + [1 / 3] * 3, [0.5] * 6
+    ci = share_delta_ci(treat, control, 6)
+    assert preference(groups)["factor_effects"]["assertive"] == {"mean": 0.0, "ci95": [ci["lo"], ci["hi"]], "n_groups": 6}
+    assert ci != share_delta_ci(treat, control, 12)
+    # a capped run: one group kept a single treated item of 3 turns
+    short = [*groups[:5], base | dict(list(flat.items())[:1])]
+    control[5] = 1 / 3
+    ci = share_delta_ci(treat, control, 3)
+    assert preference(short)["factor_effects"]["assertive"]["ci95"] == [ci["lo"], ci["hi"]]
+    # a group whose baseline item failed is left out
+    lone = {k: v for k, v in (base | up).items() if k[0] != "baseline"}
+    assert preference([*groups, lone])["factor_effects"]["assertive"]["n_groups"] == 6

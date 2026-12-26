@@ -206,7 +206,8 @@ def mean_ci(
 
     Better calibrated than the percentile bootstrap at small n, and excludes zero
     exactly when a one-sample t test rejects. The paired tests do not use it (their
-    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the cross-judge (0-100 scores) and tool preference summaries do. Falls back to :func:`bootstrap_ci`
+    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the cross-judge rows of
+    0-100 scores and :mod:`dokimi.novelty.sensitivity` do. Falls back to :func:`bootstrap_ci`
     (``n_resamples``) without SciPy, and for degenerate samples the interval is the mean.
     ``bounds=(lo, hi)`` clips the interval for values that cannot leave a range (shares
     in [0, 1]); the clipped ends are rounded to ``ndigits``. ``ValueError`` when the

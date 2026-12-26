@@ -3,7 +3,7 @@
 
 """One eval-side bootstrap and one paired delta (eval/stats.py).
 
-The tool-preference group CI is ``eval.stats.mean_ci`` over one value per group (a Student-t interval; the percentile
+The tool-preference group CIs are ``eval.unit_interval``'s over one share, or one pair of shares, per group (the percentile
 bootstrap covered 69-92% at 3-12 groups); these tests pin the wiring, the bounds and the golden values. Novelty's atom-clustered
 ``clustered_ci`` is ``eval.proportion_ci.clopper_pearson`` at an effective sample size, so with one probe per atom it is the
 Clopper-Pearson interval over the atoms. The resampler inventory matches functions by name ("bootstrap" or
@@ -20,31 +20,31 @@ import pytest
 import dokimi
 from dokimi.eval import arm_runner, proportion_ci
 from dokimi.eval import stats
+from dokimi.eval.unit_interval import share_ci, share_delta_ci
 from dokimi.novelty.controls import clustered_ci
 from dokimi.records import BASELINE, CONTEXT
-from dokimi.tool_preference import _boot as group_boot
+from dokimi.tool_preference import _estimate as group_estimate
 
 PKG = Path(dokimi.__file__).parent
 
 
-def test_group_boot_is_the_shared_student_t_interval_over_the_groups():
-    groups = {f"g{i}": (i * 0.37) % 1 for i in range(30)}
-    shared = stats.mean_ci(list(groups.values()), bounds=(0.0, 1.0))
-    out = group_boot(groups)
+def test_the_group_estimate_is_the_shared_interval_over_the_groups():
+    groups = [(i * 0.37) % 1 for i in range(30)]
+    shared = share_ci(groups, wilson=True)
+    out = group_estimate(shared)
     assert out == {"mean": shared["mean"], "ci95": [shared["lo"], shared["hi"]], "n_groups": 30}
-    assert shared["method"] == "student_t"
-    assert out["ci95"] == [0.3872, 0.6095]
+    assert shared["method"] == "wilson"
+    assert out["ci95"] == [0.3301, 0.667]
 
 
-def test_group_boot_of_three_groups_is_wider_than_their_range_and_inside_the_bounds():
+def test_the_interval_of_three_groups_is_wider_than_their_range_and_inside_the_bounds():
     # The percentile bootstrap of these three shares was [0.2, 0.9], the sample's own min and max, printed as 95%.
-    groups = {"a": 0.2, "b": 0.5, "c": 0.9}
-    shares = group_boot(groups)
-    assert shares == {"mean": 0.5333, "ci95": [0.0, 1.0], "n_groups": 3}
+    groups = [0.2, 0.5, 0.9]
+    assert group_estimate(share_ci(groups, wilson=True)) == {"mean": 0.5333, "ci95": [0.0478, 0.9693], "n_groups": 3}
     # A difference of two shares runs over [-1, 1]: the lower end is not clipped at 0.
-    effects = group_boot(groups, bounds=(-1.0, 1.0))
-    assert effects["ci95"] == [-0.3391, 1.0]
-    assert effects["ci95"][0] < 0.2 < effects["mean"] < 0.9 <= effects["ci95"][1]
+    effects = group_estimate(share_delta_ci(groups, [0.0] * 3, 2))
+    assert effects["ci95"] == [-0.1607, 0.8783]
+    assert effects["ci95"][0] < 0.0 < effects["mean"] < effects["ci95"][1] and effects["ci95"][1] - effects["ci95"][0] > 0.9 - 0.2
 
 
 def test_novelty_clustered_ci_is_the_shared_clopper_pearson_when_each_atom_has_one_probe():
@@ -54,9 +54,10 @@ def test_novelty_clustered_ci_is_the_shared_clopper_pearson_when_each_atom_has_o
     assert clustered_ci({f"a{i}": [v] for i, v in enumerate(values)}) == [round(shared[0], 4), round(shared[1], 4)]
 
 
-def test_group_boot_of_nothing_and_of_one_group():
-    assert group_boot({}) == {"mean": None, "ci95": None, "n_groups": 0}
-    assert group_boot({"a": 0.5}) == {"mean": 0.5, "ci95": [0.5, 0.5], "n_groups": 1}
+def test_the_group_estimate_of_nothing_of_one_group_and_of_no_change():
+    assert group_estimate(share_ci([])) == {"mean": None, "ci95": None, "n_groups": 0}
+    assert group_estimate(share_ci([0.5], wilson=True)) == {"mean": 0.5, "ci95": [0.0004, 0.9996], "n_groups": 1}
+    assert group_estimate(share_delta_ci([0.5] * 3, [0.5] * 3, 2)) == {"mean": 0.0, "ci95": None, "n_groups": 3}
 
 
 def test_paired_delta_is_the_rounded_mean_of_the_complete_pairs_only():
@@ -118,7 +119,6 @@ def test_no_second_resampler_named_bootstrap_or_boot():
     assert _bootstrap_definitions() == {
         ("eval/stats.py", "bootstrap_ci"),
         ("eval/stats.py", "bootstrap_statistics"),
-        ("tool_preference.py", "_boot"),
     }
 
 

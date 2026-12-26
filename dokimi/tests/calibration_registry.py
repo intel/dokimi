@@ -187,7 +187,7 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("5 tasks x 3 runs, rate 0.5, rho 0.5", tasks=5, reps=3, mu=0.5, rho=0.5),
            _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
     Entry("mean_ci.interval", "eval/stats.py mean_ci",
-          "tools preference: ci95",
+          "called by eval judge agreement on 0-100 scores and by skill sensitivity, each with an entry of its own",
           "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
           "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
           tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
@@ -234,6 +234,22 @@ ENTRIES: tuple[Entry, ...] = (
           "0.3; the truth is 1 - mu, the known share", "coverage", u.draw_sweep,
           tuple(_scores(f"{n} skills x {k} probes, rate {r}", n=n, probes=k, rate=r, rho=0.3)
                 for k in (1, 5) for r in (0.5, 0.95) for n in (5, 12, 30))),
+    Entry("tool_preference.share_interval", "eval/unit_interval.py share_ci (stats.wilson)",
+          "tools preference: summary.first_twin_share_baseline.ci95",
+          "groups of 2 baseline items, each first turn taking the first-listed twin at the group's Beta rate of mean mu and "
+          "intraclass correlation 0.3, both twins 10% and no tool 5% of the time in the mixed cells; the truth is the mean "
+          "share", "coverage", u.draw_first_share,
+          (*(_scores(f"{n} groups x {k} reps, rate {r}", n=n, reps=k, rate=r, rho=0.3, both=0.0, none=0.0)
+             for k in (1, 3) for r in (0.5, 0.95) for n in (5, 12)),
+           _scores("8 groups x 1 reps, rate 0.9, mixed", n=8, reps=1, rate=0.9, rho=0.3, both=0.1, none=0.05))),
+    Entry("tool_preference.effect_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.score_counts)",
+          "tools preference: summary.factor_effects.<factor>.ci95",
+          "groups of 4 treated items, the treated twin taken at the group's Beta rate of mean mu, and 2 baseline items that "
+          "take either twin alike; the truth is mu - 0.5, times the share of turns that take one twin", "coverage",
+          u.draw_factor_effect,
+          (*(_scores(f"{n} groups x {k} reps, rate {r}", n=n, reps=k, rate=r, rho=0.3, both=0.0, none=0.0)
+             for k in (1, 3) for r in (0.5, 0.95) for n in (5, 12)),
+           _scores("12 groups x 3 reps, rate 0.05, mixed", n=12, reps=3, rate=0.05, rho=0.3, both=0.1, none=0.05))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -406,7 +422,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     f"{_MC}.ci_lo": ("mcnemar.interval",), f"{_MC}.ci_hi": ("mcnemar.interval",),
     f"{_MC}.p_exact": ("mcnemar.level",), f"{_MC}.significant": ("mcnemar.level",),
     f"{_MC}.p_adjusted": ("mcnemar.family",), f"{_MC}.significant_adjusted": ("mcnemar.family",),
-    "tool_preference.v1.json:$estimate.ci95": ("mean_ci.interval",),
+    "tool_preference.v1.json:$estimate.ci95": ("tool_preference.share_interval", "tool_preference.effect_interval"),
 }
 
 _LEGACY = "written only by the arms of a version before the sign-flip test; the report still reads an old arms.json"
@@ -569,6 +585,17 @@ def _sweep(shares: list[float]) -> dict[str, tuple[Any, Any]]:
     return {k: (stats_[k]["lo"], stats_[k]["hi"]) for k in ("new_lenient", "known_lenient", "new_strict")}
 
 
+def _first_share(n: int, turn: str) -> dict:
+    groups = [{cell: [cell[2] if turn == "first" else turn] for cell in u.BASE_CELLS}] * n
+    return u.preference(groups)["first_twin_share_baseline"]
+
+
+def _effect(n: int, base: str, turn: str) -> dict:
+    group = {**{cell: [base] for cell in u.BASE_CELLS},
+             **{cell: [cell[1] if turn == "treated" else turn] for cell in u.FACTOR_CELLS}}
+    return u.preference([group] * n)["factor_effects"]["assertive"]
+
+
 _EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
 
 DEGENERATE: tuple[Degenerate, ...] = (
@@ -652,6 +679,20 @@ DEGENERATE: tuple[Degenerate, ...] = (
                {"new_lenient": (0.0944, 0.9056), "known_lenient": (0.0944, 0.9056), "new_strict": (0.0944, 0.9056)}),
     Degenerate("novelty_sweep.interval", "one skill", lambda: _sweep([1.0]),
                {"new_lenient": (0.025, 1.0), "known_lenient": (0.0, 0.975), "new_strict": (0.025, 1.0)}),
+    Degenerate("tool_preference.share_interval", "5 groups, the first-listed twin every time", lambda: _first_share(5, "first"),
+               {"mean": 1.0, "ci95": [0.5655, 1.0], "n_groups": 5}),
+    Degenerate("tool_preference.share_interval", "5 groups, never the first-listed twin", lambda: _first_share(5, "none"),
+               {"mean": 0.0, "ci95": [0.0, 0.4345], "n_groups": 5}),
+    Degenerate("tool_preference.share_interval", "5 groups, both twins every time", lambda: _first_share(5, "both"),
+               {"mean": 0.5, "ci95": [0.1704, 0.8296], "n_groups": 5}),
+    Degenerate("tool_preference.share_interval", "one group", lambda: _first_share(1, "first"),
+               {"mean": 1.0, "ci95": [0.025, 1.0], "n_groups": 1}),
+    Degenerate("tool_preference.effect_interval", "5 groups, both twins in every item", lambda: _effect(5, "both", "both"),
+               {"mean": 0.0, "ci95": None, "n_groups": 5}),
+    Degenerate("tool_preference.effect_interval", "5 groups, no tool until the factor", lambda: _effect(5, "none", "treated"),
+               {"mean": 1.0, "ci95": [0.0237, 1.0], "n_groups": 5}),
+    Degenerate("tool_preference.effect_interval", "one group", lambda: _effect(1, "none", "treated"),
+               {"mean": 1.0, "ci95": None, "n_groups": 1}),
     Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),
