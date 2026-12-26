@@ -228,7 +228,8 @@ class Scan:
         if dep:
             why = f"{why}; {note_of(dep, kind)}"
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or [], every or []))
+        # mutation-ok[drop-clause]: Claim.to_dict reads an `every` of None as the empty list
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or [], every or [], self.missing_fragment(status, why)))
 
     def resolved_to(self, status: str, text: str, match: str | None = None, template: bool = False) -> dict[str, Any]:
         """The ``match`` and ``matches`` of a path claim ``text`` with ``status``, after :meth:`resolve_path`: the one path it resolved to
@@ -240,10 +241,18 @@ class Scan:
         every = glob_anywhere(self, self.glob_rel) if files else []
         return {"match": self.matched if match is None else match, "matches": files, "every": every}
 
+    def missing_fragment(self, status: str, why: str) -> bool:
+        """Whether the reason ``why`` is that of a missing changelog fragment (:func:`.fragments.settle`), or of a brace whose combined verdict names one."""
+        seen = self.cached("missing_fragments", set)
+        # mutation-ok[drop-clause]: only the reason of an `unresolved` verdict is ever added to `missing_fragments`
+        return status == "unresolved" and (why in seen or why.partition(": ")[2] in seen)
+
     def explanation(self, status: str, why: str) -> frozenset[str]:
-        """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
+        """What explains an ``unresolved`` reason: ``dependency``, ``fragment``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
         if recorded(self.cached("dependencied", dict), status, why):
             return frozenset({"dependency"})
+        if self.missing_fragment(status, why):
+            return frozenset({"fragment"})
         if status != "unresolved":
             return frozenset()
         return frozenset(k for k, seen, m in (("gitignore", "gitignored", IGNORES_IT), ("generated", "generated", GENERATES_IT)) if rule_of(self.cached(seen, dict), why, m))
@@ -352,8 +361,9 @@ class Scan:
         A name whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
         directory) is a path. An ``ok_suffix`` the line calls a branch (``called``) is ``unresolved`` when none names it, so ``--baseline``
         fails it once its pattern is dropped (#2208). An ``unresolved`` reason also names each file the branch reading skipped, once.
+        A missing changelog fragment keeps its reading: like a ``fail``, it found the path's directory.
         """
-        if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]):
+        if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]) or self.missing_fragment(*verdict):
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
         if branch or called:
@@ -405,18 +415,22 @@ class Scan:
         return [pre + p for p in dict.fromkeys(paths) if rx.match(p)]
 
     def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail",
-                 prefix_ok: dict[str, bool] | None = None, bare: str = "", built: list[str] | None = None) -> tuple[str, str]:
+                 prefix_ok: dict[str, bool] | None = None, bare: str = "", built: list[str] | None = None,
+                 written: list[str] | None = None) -> tuple[str, str]:
         """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it or a build file declares it (``bare``: a name alone).
 
         ``paths`` are the files a glob names, or the path at each base it is tried from; any being ignored is enough.
         An unanchored rule counts only above a directory the tree has (see :meth:`_explains`). A build file is asked
-        about ``built`` when given, else ``paths``.
+        about ``built`` when given, else ``paths``. A ``fail`` none of them lifts is ``unresolved`` when the path, or the glob as
+        ``written``, names a changelog fragment (:func:`.fragments.settle`, #2225).
         """
+        from . import fragments
         from .adapters import _build_names  # adapters imports core: a lazy import, as the others here
 
         rule = next(filter(None, (self._ignored_by(p, is_dir, prefix_ok is not None and prefix_ok[p]) for p in paths)), None)
-        return generated.settle(self, _build_names, paths if built is None else built, bare, why, status,
-                                f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "", is_dir)
+        verdict = generated.settle(self, _build_names, paths if built is None else built, bare, why, status,
+                                   f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "", is_dir)
+        return verdict if is_dir else fragments.settle(self, paths if written is None else written, verdict)
 
     def _ignored_by(self, path: str, is_dir: bool, prefix_ok: bool) -> Rule | None:
         """The rule that ignores ``path`` and explains its miss (:meth:`.GitIgnore.explained_by`, :meth:`_explains`)."""
@@ -484,6 +498,7 @@ class Scan:
                 hint = "" if found else reference_hint(labels, target.strip("<>"))
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
+    # mutation-ok[flip-bool]: `check_file`, the one caller, passes `strong` and `branch`
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False, branch: bool = False) -> None:
         from . import adapters, command_claims, strong_names
         if strong:  # a bold name at the head of a list item: a path, never a command or an identifier

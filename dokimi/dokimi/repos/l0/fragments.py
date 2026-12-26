@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The changelog fragment directories a root config declares (#2112), which a release empties.
+"""The changelog fragment directories a root config declares (#2112), which a release empties, and a missing file of one (#2225).
 
 ``[tool.towncrier]`` ``directory`` of the root ``pyproject.toml`` or ``towncrier.toml``, and ``[tool.scriv]``
 ``fragment_directory`` of the root ``pyproject.toml``. No tool's default is guessed: a table with no such key, a value
@@ -13,18 +13,24 @@ config names (towncrier ``template``, scriv ``new_fragment_template`` when it is
 from __future__ import annotations
 
 import posixpath
+import re
 import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..source import SourceError
 from .dependencies import PYPROJECT
+from .glob_claims import glob_regex
+
+if TYPE_CHECKING:  # mutation-ok[negate-condition]: annotations only, never evaluated, so this import at run time changes nothing
+    from .core import Scan
 
 TOWNCRIER = "towncrier.toml"
 # (file, tool, the directory key, the template key)
 _KEYS = ((PYPROJECT, "towncrier", "directory", "template"), (TOWNCRIER, "towncrier", "directory", "template"),
          (PYPROJECT, "scriv", "fragment_directory", "new_fragment_template"))
+_SAMPLES = ("1.fixed.md", "1.fixed.rst", "1.fixed.txt")  # names a fragment may have: a glob that matches one is not about the template alone
 
 
 @dataclass(frozen=True)
@@ -39,6 +45,20 @@ class FragmentDir:
         readme = name.lower() == "readme" or name.lower().startswith("readme.")
         return parent == self.directory and bool(name) and not readme and path not in self.templates
 
+    def names(self, written: str) -> bool:
+        """Whether ``written``, a path or a glob, names a fragment of this directory: :meth:`holds` for a path.
+
+        A glob directly in the directory does, unless its text before the first wildcard is a README's name (``README*``) or it
+        can only name the template: it matches the template and no name such as ``1.fixed.md`` (``template*``, ``*.jinja``)."""
+        parent, _, name = written.rpartition("/")
+        head = re.split(r"[*?]", name)[0]
+        if head == name or parent != self.directory:
+            return self.holds(written)
+        rx = glob_regex(name)
+        templates = [t for t in self.templates if posixpath.dirname(t) == parent and rx.match(posixpath.basename(t))]
+        readme = head.lower() == "readme" or head.lower().startswith("readme.")
+        return not readme and (not templates or any(map(rx.match, _SAMPLES)))
+
     def note(self) -> str:
         return f"a changelog fragment of {self.directory}/ ({self.source}), which a release deletes"
 
@@ -50,6 +70,24 @@ def is_fragment(path: str, dirs: Iterable[FragmentDir]) -> bool:
 def fragment_note(dirs: tuple[FragmentDir, ...]) -> Callable[[str], str | None]:
     """The note of a path that is a fragment of one of ``dirs``, None for any other path."""
     return lambda path: next((d.note() for d in dirs if d.holds(path)), None)
+
+
+def of_scan(scan: Scan) -> tuple[FragmentDir, ...]:
+    """:func:`fragment_dirs` of the tree ``scan`` reads, read once."""
+    return scan.cached("fragment_dirs", lambda: fragment_dirs(scan.tree))
+
+
+def settle(scan: Scan, written: Iterable[str], verdict: tuple[str, str]) -> tuple[str, str]:
+    """``verdict``, or ``unresolved`` with the fragment note when it is the ``fail`` of a path or glob that names a fragment (#2225).
+
+    ``written`` is that path or glob at each place it was looked up. A release deletes the file, so its miss is no stale claim.
+    The scan keeps the reason, for :meth:`.Scan.missing_fragment`."""
+    note = next((d.note() for d in of_scan(scan) if any(map(d.names, written))), None) if verdict[0] == "fail" else None
+    if note is None:
+        return verdict
+    why = f"{verdict[1]}; {note}"
+    scan.cached("missing_fragments", set).add(why)
+    return "unresolved", why
 
 
 def _data(text: str) -> dict[str, Any]:

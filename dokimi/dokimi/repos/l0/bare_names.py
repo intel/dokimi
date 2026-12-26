@@ -47,14 +47,14 @@ def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] |
 
 def _glob_verdict(scan: Scan, under: str, pat: str, path: str) -> tuple[str, str]:
     """``ok`` naming a match of the glob ``path`` (``pat`` in ``under``, or in the directory a link ``under`` names), else ``fail``
-    unless a ``.gitignore`` or build rule explains the miss. ``scan.matched`` stays empty and ``scan.glob_files`` holds the matches: any of them satisfies it."""
+    unless a ``.gitignore`` or build rule explains the miss or it names a changelog fragment. ``scan.matched`` stays empty and ``scan.glob_files`` holds the matches: any of them satisfies it."""
     real = scan._dir_of(under) or under  # mutation-ok[drop-clause]: `under` is a directory list_dirs found with `_is_dir`, so `_dir_of` gives no None
     if hits := scan._glob_hits(pat, real):
         scan.glob_files = [posixpath.join(under, posixpath.relpath(h, real)) for h in hits]
         return "ok", f"glob {path} -> e.g. {scan.glob_files[0]}"
     why = f"{under}/ exists but nothing in it matches {pat}; a bare glob in a list item under one that names {under}/ is read there"
     probes = [posixpath.normpath(posixpath.join(d, n)) for d in (under, real) for n in scan._probes(pat)]  # only the name is filled
-    return scan._missing(list(dict.fromkeys(probes)), False, why, "fail")
+    return scan._missing(list(dict.fromkeys(probes)), False, why, "fail", written=[path, posixpath.join(real, pat)])
 
 
 def _suffix(scan: Scan, name: str) -> bool:

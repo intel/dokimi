@@ -111,7 +111,7 @@ def _nowhere(scan: Scan, bases: list[str], pat: str, is_dir: bool) -> tuple[str,
 
 
 def _in_parent(scan: Scan, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
-    """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.
+    """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one (``unresolved`` for a changelog fragment, :meth:`.Scan._missing`).
 
     Through a link (``owner -> src/pkg``) the glob is matched in the directory it names first, as a
     checkout lists it, and is ``ok`` with the match named below the link (``owner/x``).
@@ -130,7 +130,7 @@ def _in_parent(scan: Scan, bases: list[str], pat: str, is_dir: bool) -> tuple[st
                 scan.glob_hit = scan.glob_files[0]
                 return "ok", f"glob {full} -> e.g. {scan.glob_hit}"
         probes = [posixpath.normpath(posixpath.join(p, n)) for p in (d, real) for n in scan._probes(name)]  # only the name is filled
-        failed = failed or scan._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}")
+        failed = failed or scan._missing(probes, is_dir, f"{d}/ exists but nothing in it matches {name}", written=[full, posixpath.join(real, name)])
     return failed
 
 
