@@ -87,7 +87,9 @@ def _answers_file(tmp_path, monkeypatch):
     _stub_generate(monkeypatch, tmp_path, questions=QUESTIONS)
     monkeypatch.setattr(dokimi.eval.arm_runner, "llm_call_with_usage", lambda **kw: _llm(**kw))
     out = tmp_path / "answers.json"
-    answers.cmd_answers_generate(_args(output=str(out)))
+    with pytest.raises(SystemExit) as stop:  # q2's calls fail: the file is saved, then the leaf exits 1
+        answers.cmd_answers_generate(_args(output=str(out)))
+    assert stop.value.code == 1
     return json.loads(out.read_text(encoding="utf-8"))
 
 

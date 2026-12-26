@@ -197,6 +197,15 @@ def ok(run: dict[str, Any], what: str) -> dict[str, Any]:
     return run
 
 
+def scored(run: dict[str, Any], what: str, sc: Scenario) -> dict[str, Any]:
+    """A scenario with an empty answer has lost that call: the leaf exits 1 once its files are written."""
+    if not sc.empty:
+        return ok(run, what)
+    assert run["code"] == 1, f"{what} exited {run['code']}: {run['err'][-600:]}"
+    assert "1 of 51 model call(s) failed; the result is in " in run["err"], run["err"][-600:]
+    return run
+
+
 # ── The writers: the context mean, the baseline mean and the delta each one prints ────────────────────────
 
 
@@ -359,10 +368,10 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
     docs, questions = write_inputs(root, sc.planted)
     pipeline_dir, runs = root / "pipeline", root / "runs"
     runs.mkdir()
-    ev = ok(run_cli(["evaluate", "--product", PRODUCT, "--description", "A fictional accelerator SDK",
+    ev = scored(run_cli(["evaluate", "--product", PRODUCT, "--description", "A fictional accelerator SDK",
                      "--questions", str(questions), "--doc-source", f"local:{docs}", "--out-dir", str(pipeline_dir),
                      "--name", "ev", "--model", "openai/answer-m", "--judge", "openai/judge-m"],
-                    KnownAnswerModel(sc.empty)), "evaluate")
+                    KnownAnswerModel(sc.empty)), "evaluate", sc)
     eval_file, questions_file = artifact(runs / "ev", "eval"), artifact(runs / "ev", "questions")
     writers, report_eval_md = eval_writers(eval_file, questions_file, pipeline_dir, root / "w")
     writers["pipeline"] = printed_by_pipeline(ev["out"])
