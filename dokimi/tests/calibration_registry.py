@@ -33,6 +33,7 @@ from dokimi.novelty.sensitivity import paired_delta
 from dokimi.repos import security
 from dokimi.repos.compare import sign_flip_summary
 from tests import calibration_models as m
+from tests import calibration_units as u
 
 Claim = Literal["coverage", "level"]
 NOMINAL: Mapping[Claim, float] = {"coverage": 0.95, "level": 0.05}
@@ -183,11 +184,25 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("5 tasks x 3 runs, rate 0.5, rho 0.5", tasks=5, reps=3, mu=0.5, rho=0.5),
            _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
     Entry("mean_ci.interval", "eval/stats.py mean_ci",
-          "tools preference: ci95; eval score checklist: coverage and delta; eval score grounding: grounding_score; "
+          "tools preference: ci95; eval score grounding: grounding_score; "
           "eval judge agreement: delta; catalog novelty: the new-rate interval",
           "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
           "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
           tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
+    Entry("checklist.coverage_interval", "eval/unit_interval.py share_ci (proportion_ci.clopper_pearson)",
+          "eval score checklist: arms.<arm>.coverage lo and hi (the 95% CI column)",
+          "questions of a Beta rate of mean mu and intraclass correlation rho, points of 0 or 1 at it, or 0.5 with a "
+          "chance of 0.1 (the two polarities disagree); the truth is the mean point", "coverage", u.draw_checklist_coverage,
+          (*(_scores(f"{n} questions x {k} points, rate {r}", n=n, points=k, rate=r, rho=0.3, half=0.0)
+             for k in (1, 4) for r in (0.5, 0.9, 0.95) for n in (5, 12)),
+           _scores("12 questions x 1 points, rate 0.05, half points", n=12, points=1, rate=0.05, rho=0.3, half=0.1))),
+    Entry("checklist.delta_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.score_counts)",
+          "eval score checklist: arms.<arm>.vs_baseline.delta lo and hi",
+          "the tasks of paired_test.pass_fail_interval as questions, each share over its points; the truth is the "
+          "population delta", "coverage", u.draw_checklist_delta,
+          (*(_scores(f"{n} questions x {k} points, base {b}", n=n, points=k, base=b, effect=1.0, half=0.0)
+             for k in (1, 4) for b in (0.5, 0.9) for n in (5, 12)),
+           _scores("12 questions x 1 points, base 0.5, half points", n=12, points=1, base=0.5, effect=1.0, half=0.1))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -397,6 +412,7 @@ class Degenerate:
     expected: Any = field(default=None)
 
 
+SPAN = ("mean", "lo", "hi", "method")
 SHOWN = ("ci_lo", "ci_hi", "p", "significant", "ci_method")
 OPEN = {"ci_lo": None, "ci_hi": None, "p": None, "significant": None, "ci_method": "sign_flip_inversion"}
 
@@ -483,6 +499,16 @@ def _security(base_hits: bool, treat_hits: bool) -> list[str]:
     return next(a["failed"] for a in security.compare_arms(scans, "base")["arms"] if a["arm"] == "treat")
 
 
+def _coverage(scores: list[list[float]]) -> tuple[Any, ...]:
+    ci = u.checklist_report([{"base": s} for s in scores]).summary()["arms"].get("base", {}).get("coverage")
+    return tuple(ci[k] for k in SPAN)
+
+
+def _checklist_delta(treat: list[list[float]], base: list[list[float]]) -> tuple[Any, ...]:
+    report = u.checklist_report([{"base": b, "arm": t} for t, b in zip(treat, base, strict=True)])
+    return tuple(report.summary()["arms"]["arm"]["vs_baseline"]["delta"][k] for k in SPAN)
+
+
 _EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
 
 DEGENERATE: tuple[Degenerate, ...] = (
@@ -529,6 +555,18 @@ DEGENERATE: tuple[Degenerate, ...] = (
     # one value: the percentile-bootstrap fallback gives a zero-width interval and no method
     Degenerate("mean_ci.interval", "one value", lambda: stats.mean_ci([0.4], bounds=(0.0, 1.0)),
                {"mean": 0.4, "lo": 0.4, "hi": 0.4, "n": 1}),
+    Degenerate("checklist.coverage_interval", "8 questions, every point covered", lambda: _coverage([[1.0, 1.0]] * 8),
+               (1.0, 0.6306, 1.0, "clopper_pearson")),
+    Degenerate("checklist.coverage_interval", "8 questions, no point covered", lambda: _coverage([[0.0, 0.0]] * 8),
+               (0.0, 0.0, 0.3694, "clopper_pearson")),
+    Degenerate("checklist.coverage_interval", "8 questions, half of each covered", lambda: _coverage([[1.0, 0.0]] * 8),
+               (0.5, 0.157, 0.843, "clopper_pearson")),
+    Degenerate("checklist.coverage_interval", "one question", lambda: _coverage([[1.0, 0.0]]), (0.5, 0.0004, 0.9996, "clopper_pearson")),
+    Degenerate("checklist.delta_interval", "8 questions, every point covered in both arms",
+               lambda: _checklist_delta([[1.0]] * 8, [[1.0]] * 8), (0.0, None, None, "none")),
+    Degenerate("checklist.delta_interval", "8 questions, every one from no point to both",
+               lambda: _checklist_delta([[1.0, 1.0]] * 8, [[0.0, 0.0]] * 8), (1.0, 0.2704, 1.0, "tango_score")),
+    Degenerate("checklist.delta_interval", "one question", lambda: _checklist_delta([[1.0]], [[0.0]]), (1.0, None, None, "none")),
     Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),

@@ -740,6 +740,15 @@ same id and arm is refused with exit 2 before any call, `--dry-run` included,
 rows with no expected points are skipped, and two rows of one id that answer
 different arms are read.
 
+In that report `summary.arms.<arm>.coverage` is the mean over the questions with a 95%
+Clopper-Pearson interval that counts each question as one trial (`lo`, `hi`; `method` is
+`wilson` without SciPy), and `vs_baseline.delta` is the mean difference with Tango's score
+interval (`method` `tango_score` or `tango_score_clustered`). They covered the true value in
+at least 94.5% and 96.1% of 2,000 simulated runs a cell, at 5 to 30 questions of 1 to 6
+points ([#2312](https://github.com/intel/dokimi/issues/2312)). Both ends of the delta are
+`null` when no question changed or only one was compared. A report written before this holds a
+Student-t interval in both places, of zero width when every question had the same value.
+
 ## Multi-model comparison
 
 Use `report model-compare` to compare judged treatment-arm JSON files from

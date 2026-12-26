@@ -34,8 +34,8 @@ paired_summary(evaluations)
     Called by the eval report, the report generator and the pipeline summary; the
     dashboard and the model-compare run summary average both arms over the same pairs.
 mean_ci(values, ...)
-    Student-t CI for the mean; bootstrap fallback. For the checklist and
-    cross-judge summaries, not the paired tests.
+    Student-t CI for the mean; bootstrap fallback. For the cross-judge summary, not the
+    paired tests; a mean of shares takes :mod:`dokimi.eval.unit_interval` instead (#2312).
 point_biserial(flags, totals)
     Item-analysis discrimination: correlation of one binary item against the
     respondents' total scores.
@@ -206,7 +206,7 @@ def mean_ci(
 
     Better calibrated than the percentile bootstrap at small n, and excludes zero
     exactly when a one-sample t test rejects. The paired tests do not use it (their
-    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the checklist, cross-judge, tool preference,
+    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the cross-judge, tool preference,
     novelty sweep and grounding summaries do. Falls back to :func:`bootstrap_ci`
     (``n_resamples``) without SciPy, and for degenerate samples the interval is the mean.
     ``bounds=(lo, hi)`` clips the interval for values that cannot leave a range (shares

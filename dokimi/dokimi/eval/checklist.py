@@ -43,7 +43,7 @@ from dokimi.judged import judged_reply
 from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, arm_answers, records as as_records
-from dokimi.eval.stats import mean_ci
+from dokimi.eval.unit_interval import share_ci, share_delta_ci
 from dokimi.records import question_id
 
 logger = logging.getLogger(__name__)
@@ -179,7 +179,16 @@ class ChecklistReport:
         v = self.verdicts.get(qid, {}).get(arm)
         return coverage(v) if v else None
 
+    def _fewest_points(self, arm: str) -> int:
+        """The fewest scored points behind a coverage of *arm* or the baseline, over the questions both covered."""
+        scored = [[sum(v.score is not None for v in by_arm.get(a, [])) for a in (arm, self.baseline_arm)]
+                  for by_arm in self.verdicts.values()]
+        return min((min(pair) for pair in scored if all(pair)), default=0)
+
     def summary(self) -> Dict[str, Any]:
+        """Per arm: its mean coverage over the questions with a 95% interval (:func:`~dokimi.eval.unit_interval.share_ci`),
+        and against the baseline the paired delta with its own (:func:`~dokimi.eval.unit_interval.share_delta_ci`),
+        beside the sign test. The delta's ends are ``None`` when no question changed."""
         arms: Dict[str, Any] = {}
         for arm in self.arms:
             covs = [c for q in self.verdicts if (c := self._cov(q, arm)) is not None]
@@ -187,7 +196,7 @@ class ChecklistReport:
             consistent = [v.consistent for v in items if v.consistent is not None]
             row: Dict[str, Any] = {
                 "n": len(covs),
-                "coverage": mean_ci(covs),
+                "coverage": share_ci(covs),
                 "full_coverage_rate": sum(1 for c in covs if c == 1.0) / len(covs) if covs else None,
                 "consistency": sum(consistent) / len(consistent) if consistent else None,
                 "unparsed": sum(1 for v in items if v.score is None),
@@ -201,7 +210,7 @@ class ChecklistReport:
                 losses = sum(1 for a, b in pairs if b - a > TIE_EPSILON)
                 row["vs_baseline"] = {
                     "n": len(pairs),
-                    "delta": mean_ci([a - b for a, b in pairs]),
+                    "delta": share_delta_ci([a for a, _ in pairs], [b for _, b in pairs], self._fewest_points(arm)),
                     "wins": wins,
                     "losses": losses,
                     "ties": len(pairs) - wins - losses,
