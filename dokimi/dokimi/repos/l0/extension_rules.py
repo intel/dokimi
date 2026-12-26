@@ -85,25 +85,40 @@ def _cmake_name(word: str) -> str | None:
 
 
 def _python_files(scan: Scan, rules: ExtensionRules) -> None:
-    computed = []
+    computed: list[str] = []
+    named: set[str] = set()
+    setup_packaged = False
     for f in scan.files:
-        if not f.endswith(".py") or not _PY_RULE.search(text := scan.text(f)):
+        if not f.endswith(".py"):
             continue
-        dotted, bare, literal = _python(text)
+        setup, text = posixpath.basename(f) == "setup.py", scan.text(f)
+        if not _PY_RULE.search(text) and not (setup and "ext_package" in text):
+            continue
+        dotted, bare, literal, packaged = _python(text)
         rules.dotted |= dotted
         rules.bare |= bare
-        if not literal and (posixpath.basename(f) == "setup.py" or _PY_BUILD.search(text)):
+        if packaged:
+            rules.bare |= _last_parts(dotted)
+        named |= dotted
+        setup_packaged = setup_packaged or (setup and packaged)
+        if not literal and (setup or _PY_BUILD.search(text)):
             computed.append(f)
+    if setup_packaged:  # its `Extension` objects may be built in a helper file
+        rules.bare |= _last_parts(named)
     if computed:  # a build helper that builds `Extension(name)` is called with the name from a setup.py
         rules.unread += dict.fromkeys(computed + [f for f in scan.files if posixpath.basename(f) == "setup.py"])
 
 
-def _python(text: str) -> tuple[set[str], set[str], bool]:
-    """``(dotted, bare, literal)`` of a Python file: the names its rules declare whole and by their last part, and whether each is a literal string; a file ``ast`` cannot read has none that is."""
+def _last_parts(names: set[str]) -> set[str]:
+    return {name.rpartition(".")[2] for name in names}
+
+
+def _python(text: str) -> tuple[set[str], set[str], bool, bool]:
+    """``(dotted, bare, literal, packaged)`` of a Python file: the names its rules declare whole and by their last part, whether each is a literal string (a file ``ast`` cannot read has none that is), and whether it passes ``ext_package``."""
     try:
         tree = ast.parse(text.removeprefix("\ufeff"))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return set(), set(), False
+        return set(), set(), False, False
     dotted, bare, literal = set(), set(), True
     for node in ast.walk(tree):
         callee = _callee(node)
@@ -116,9 +131,7 @@ def _python(text: str) -> tuple[set[str], set[str], bool]:
             bare.add(name.rpartition(".")[2])
         else:
             dotted.add(name)
-    if any(map(_passes_ext_package, ast.walk(tree))):  # `setup(ext_package="pkg")` puts each extension below that package
-        bare |= {name.rpartition(".")[2] for name in dotted}
-    return dotted, bare, literal
+    return dotted, bare, literal, any(map(_passes_ext_package, ast.walk(tree)))  # `setup(ext_package="pkg")` puts each extension below that package
 
 
 def _passes_ext_package(node: ast.AST) -> bool:

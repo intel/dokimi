@@ -70,6 +70,20 @@ def test_ext_package_given_as_an_option_key_makes_a_name_a_last_part(tmp_path, o
     assert rules == ExtensionRules(dotted={"sub._ext"}, bare={"_ext"})
 
 
+@pytest.mark.parametrize("setup", [
+    'from tools.build import EXTS\nsetup(ext_package="pkg", ext_modules=EXTS)\n',
+    'setup(ext_package="pkg", ext_modules=[Extension("two._two", [])])\n',
+], ids=["setup-without-a-rule", "setup-with-a-rule"])
+def test_ext_package_of_a_setup_py_covers_the_extensions_a_helper_builds(tmp_path, setup):
+    rules = _rules(tmp_path, {"tools/build.py": 'EXTS = [Extension("sub._ext", [])]\n', "setup.py": setup})
+    assert "_ext" in rules.bare
+
+
+def test_ext_package_of_a_file_that_is_no_setup_py_covers_its_own_extensions_alone(tmp_path):
+    files = {"a.py": 'Extension("one._one", [])\n', "b.py": 'setup(ext_package="pkg", ext_modules=[Extension("two._two", [])])\n'}
+    assert _rules(tmp_path, files) == ExtensionRules(dotted={"one._one", "two._two"}, bare={"_two"})
+
+
 @pytest.mark.parametrize("mention", [
     "# ext_package is not used\n",
     '"""ext_package is not used."""\n',
