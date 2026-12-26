@@ -225,6 +225,15 @@ def test_draft_line_number_is_the_line_of_the_file(workspace, capsys, text, numb
     assert _draft_numbers(workspace, capsys, text) == [number]
 
 
+@pytest.mark.parametrize("closing", ["    ---\n", "\t---\n", "    ---", "    ---\n\n\n"])
+def test_an_indented_closing_delimiter_is_not_read_as_guidance(workspace, capsys, closing):
+    root, _ = workspace
+    (root / SKILL).write_text("---\nname: widget-export\ndescription: Export widget IDs.\n" + closing, encoding="utf-8")
+    code, output = _run(root, capsys)
+    assert code == 1
+    assert "SKILL.md: write the product guidance in the skill body" in output.err
+
+
 @pytest.mark.parametrize("marker", [
     "<placeholder>",
     "Write the verified steps and the decisions an agent needs to make.",

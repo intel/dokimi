@@ -159,6 +159,8 @@ def _file_body(text: str, body: str) -> tuple[int, str]:
     ``parse_frontmatter_strict`` rejoins the ``str.splitlines`` pieces after front matter with ``\n``."""
     if body == text.lstrip("\ufeff"):  # no front matter was cut
         return 0, body
+    if not body:  # nothing follows the closing delimiter, which no slice by the body's pieces would leave out
+        return 0, ""
     pieces = text.splitlines(keepends=True)  # lines-ok: finds the parser's cut; the lines are counted by lines()
     head = "".join(pieces[:-len(body.split("\n"))])
     return len(lines(head)) - 1, text[len(head):]
