@@ -272,7 +272,7 @@ failed check.
 The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT_INVALID` and `EXIT_INFRA` in
 `dokimi/exit_codes.py`, and the commands exit with those names; that module and this table list the same codes.
 
-`repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir`, and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
+`repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir` (a run refused before any cell keeps no new batch directory, and its document then has no `batch_dir`; on Windows the open `_eval/lock` cannot be removed, so a run refused after taking it keeps that file and its directories, and the document names `batch_dir`), and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
 
 `trace inspect --summary --json` writes the full comparison under `data` and
 exits 1 when any trace is `invalid`, `partial` or `no_usage`. Conflicting flags

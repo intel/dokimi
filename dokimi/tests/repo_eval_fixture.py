@@ -229,6 +229,10 @@ def cli_parser() -> argparse.ArgumentParser:
 _PROBE_ANSWERS: dict[tuple[str, ...], tuple[str, str]] = {}
 
 
+# An open `_eval/lock` cannot be unlinked on Windows, so a refused `repo run` keeps it and its directories there.
+KEPT_LOCK = ["_eval", "_eval/lock"] if sys.platform == "win32" else []
+
+
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)

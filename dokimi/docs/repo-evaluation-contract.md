@@ -3046,6 +3046,12 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   started with: its revision, or for a working tree the digests of its `eval_dir`
   and of the image build context. A batch with a task that
   names a `dokimi:` grader (or a task directory that cannot be read) also stays on the built-in graders' sources.
+  A `repo run` refused or interrupted after it takes the batch's lock and before any cell starts keeps no new batch
+  directory: it removes what it added under `_eval/` (the pin, the exported content, its logs) and the directories it
+  made, not `--out-dir`. A batch that held something keeps every entry and its pin. Nothing is removed once a cell
+  started or the run changed `_eval/spend.json`; `_eval/sign-in/` stays when its trace may record a paid call (it
+  reports a cost, or reports none and the run did not end on "not signed in"). On Windows `_eval/lock` stays. So
+  `--json` names `artifacts.batch_dir` only when the directory is there.
 - The agent's container mounts the workspace, the per-run `home`, `config` and
   scratch directories (each `image.env` value under `{run_dir}/`), the caches,
   the harness executable (`--bin`, read-only at `/eval/harness`, with its
