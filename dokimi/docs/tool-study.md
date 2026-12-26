@@ -391,3 +391,64 @@ For exit 0 each comparison with the edit must support the same improvement
 in quality or in efficiency. The latter needs a predeclared `--margin-pp`.
 The effect applies to the whole study. Requiring a cohort checks its presence.
 Review each cohort separately before generalizing from the overall result.
+
+## Screen changes against baseline variation
+
+Label the study intervention with the location of the information, such as
+name, description, inline help, error or host prompt. Measure each location
+on the same assigned tasks. Keep tool order fixed unless order is the
+intervention. Use the independent task outcome to select among placements.
+
+```bash
+python cli.py tools optimize --baseline base.json --repeat-baseline repeat.json --candidate description.json --candidate error.json --tie-breaker cost_usd --check --json
+```
+
+The placements table reports assigned training rows, passes, observed exposure
+and unknown exposure. Never filter the selection to just the agents that
+requested help. The repeat must be an unchanged run under a distinct variant
+name. Give all variants matching task, model and repetition identifiers. Keep
+the same interface, protocol, labels and family splits. Include both training
+and holdout families. A missing pair or grade blocks eligibility. Duplicate
+variant names are invalid.
+
+With the repeat, a stable loss is a case both baselines passed and the edit
+failed. This blocks selection, as does a new control call or policy violation
+against either baseline. A loss against just one baseline is uncertain.
+Such a candidate can enter the holdout for investigation only if it also
+recovers a failure shared by both baselines and improves against each.
+Prefer clean candidates before ranking by passes and the chosen resource.
+An uncertain training loss prevents a passing check. Review the case IDs in
+uncertain_losses and repeat them. These labels describe agreement between two
+observations. They do not establish statistical significance.
+
+The selected edit must improve against both baselines on holdout. A measured
+holdout regression against either still fails the check. A missing improvement
+or incomplete evidence without a measured regression gives exit 3.
+Omit the repeat to retain the original strict selector.
+
+## Diagnose a failed operation
+
+The stages table counts each assigned row once. Harness defects and ungraded
+rows stay separate. Required-route failures are protocol failures. Other
+failed tasks use the last recorded target, competitor or invalid invocation.
+A competitor indicates selection. A parse error or invalid invocation indicates
+arguments. A failed target indicates execution, an unknown status stays
+unknown, and a successful target followed by a failed checker indicates
+verification. With no such invocation, the stage is discovery. To record an
+observed interaction failure, set the failed call's error to protocol.
+These are observable symptoms. Review the trace before assigning a cause.
+
+## Replay public names and caller outcomes
+
+```bash
+python cli.py tools replay-names --baseline old-graph.json --candidate new-graph.json --callers old-runs.json new-runs.json --check --json
+```
+
+The two graphs must describe the same interface. Replay resolves every old
+name and alias against the new graph and compares stable operation IDs.
+A missing or redirected name fails the check. Graphs alone cover name
+resolution only. To test behavior, execute the same old callers on both
+versions with independent checkers and supply the two graded study files
+in the same order as the graphs. A regression fails the check. Incomplete
+pairs and failures shared by both studies make the result inconclusive.
+The command reads saved evidence and never executes commands from a trace.

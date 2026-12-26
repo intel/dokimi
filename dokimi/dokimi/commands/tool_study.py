@@ -53,9 +53,28 @@ def _compare(args: argparse.Namespace) -> dict:
     return compare(base, candidate)
 
 
+def _optimize(args: argparse.Namespace) -> dict:
+    from dokimi.tool_study.compare import load
+    from dokimi.tool_study.repeated import optimize_studies
+
+    repeat = load(args.repeat_baseline) if args.repeat_baseline else None
+    return optimize_studies(load(args.baseline), [load(p) for p in args.candidate], args.tie_breaker, repeat)
+
+
+def _replay(args: argparse.Namespace) -> dict:
+    from dokimi.tool_study.interface_graph import read_graph
+    from dokimi.tool_study.compare import load
+    from dokimi.tool_study.replay import check_callers, replay
+
+    report = replay(read_graph(Path(args.baseline)), read_graph(Path(args.candidate)))
+    if args.callers:
+        return check_callers(report, load(args.callers[0]), load(args.callers[1]))
+    return report
+
+
 def _run(args: argparse.Namespace) -> dict:
     from dokimi.tool_study.collect import collect, text_input
-    from dokimi.tool_study.compare import benchmark, load, optimize
+    from dokimi.tool_study.compare import benchmark, load
     from dokimi.tool_study.rules import diagnose, inspect_help, inspect_mcp
 
     command = args.tools_command
@@ -72,7 +91,9 @@ def _run(args: argparse.Namespace) -> dict:
     if command == "compare":
         return _compare(args)
     if command == "optimize":
-        return optimize(load(args.baseline), [load(p) for p in args.candidate], args.tie_breaker)
+        return _optimize(args)
+    if command == "replay-names":
+        return _replay(args)
     if command in ("variants", "optimize-batch"):
         return _run_experiment(args)
     study = load(args.suite)
@@ -154,6 +175,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     variants.add_argument("--operation", required=True, help="Stable target operation ID")
     cli_flags.add(variants, "output", "--out-dir", required=True, help="Write variant graphs and patches here")
     variants.add_argument("--patch-path", help="Repository-relative path of the graph loaded by the interface")
+    replay = _leaf(sub, "replay-names", "Check old public names and aliases against the new operation IDs")
+    cli_flags.add(replay, "baseline", "--baseline", required=True, help="Original interface graph JSON")
+    replay.add_argument("--candidate", required=True, help="New interface graph JSON")
+    replay.add_argument("--callers", nargs=2, metavar=("BEFORE", "AFTER"),
+                        help="Two graded runs of the same legacy callers")
+    replay.add_argument("--check", action="store_true", help="Exit 1 on missing or redirected names")
     batch = _leaf(sub, "optimize-batch", "Collect measured repo run arms and check the selected interface variant")
     _collection_flags(batch, graph_required=True)
     batch.add_argument("--candidate-arm", action="append", nargs=2, metavar=("ARM", "GRAPH"), required=True,
@@ -186,4 +213,5 @@ def register(sub: argparse._SubParsersAction) -> None:
             parser.add_argument("--check", action="store_true", help="Exit 1 on loss, required action violation or new control call, 3 on incomplete evidence")
         else:
             _optimization_flags(parser)
+            parser.add_argument("--repeat-baseline", help="Screen candidates against an unchanged rerun")
             parser.add_argument("--candidate", required=True, action="append", help="Candidate tool_study.v1 JSON file, repeat for each variant")

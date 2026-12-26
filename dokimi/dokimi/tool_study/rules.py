@@ -156,8 +156,34 @@ def _competitors(rows: list[dict]) -> list[dict]:
     return [{"name": name, "count": count} for name, count in counts.most_common()]
 
 
+def failure_stage(row: dict) -> str:
+    """Classify the last observable failure, preserving explicit harness evidence."""
+    if row.get("invalid_reason"):
+        return "harness"
+    if row["passed"] is None:
+        return "ungraded"
+    if row["passed"]:
+        return "passed"
+    if route(row) not in (None, "satisfied"):
+        return "protocol"
+    if row["control"]:
+        return "control"
+    calls = [c for c in row["calls"] if c["kind"] in ("target", "other", "invalid")]
+    if not calls:
+        return "discovery"
+    call = calls[-1]
+    if call.get("error") == "protocol":
+        return "protocol"
+    if call.get("error") == "parse" or call["kind"] == "invalid":
+        return "arguments"
+    if call["kind"] == "other":
+        return "selection"
+    return {True: "verification", False: "execution", None: "unknown"}[call["ok"]]
+
+
 def diagnose(study: dict, suggest: bool = False, purpose: str | None = None, example: str | None = None) -> dict:
     rows = [graded(r) for r in study["rows"] if not suggest or r["split"] == "train"]
+    stages = Counter(failure_stage(r) for r in rows)
     rows = [r for r in rows if r["passed"] is not None]
     evidence = [(identity(row), code) for row in rows for code in _observations(row)]
     counts = Counter(code for _, code in evidence)
@@ -171,5 +197,5 @@ def diagnose(study: dict, suggest: bool = False, purpose: str | None = None, exa
             item.update(change=edit, verify=control, surface=surface)
         findings.append(item)
     return {"variant": study["variant"], "scope": "train" if suggest else "all",
-            "measured": len(rows), "skipped_shell_commands": sum(r.get("skipped_shell_commands", 0) for r in rows),
+            "stages": dict(stages), "measured": len(rows), "skipped_shell_commands": sum(r.get("skipped_shell_commands", 0) for r in rows),
             "first_competitors": _competitors(rows), "findings": findings, "drafts": _drafts(study["interface"], purpose, example)}
