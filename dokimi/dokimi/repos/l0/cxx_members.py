@@ -19,7 +19,7 @@ from .own_files import _word_pattern
 if TYPE_CHECKING:
     from .core import Scan
 
-_WORDS = r"\w+|::|->|[<>(){};:]"
+_WORDS = r"\w+|::|->|[<>(){};:*]"  # the `*` of `S::*p` keeps `p` from being read as `S::p`
 # A preprocessor directive with its `\` continuation lines is one token: what it holds ends no head and opens no body
 _DIRECTIVE = (r"^[ \t]*#[ \t]*(?P<directive>(?:define|undef|if|ifdef|ifndef|elif|elifdef|elifndef|else|endif|include|include_next|"
               r"import|line|error|warning|pragma)\b[^\n\\]*(?:\\(?:\r?\n|.)?[^\n\\]*)*)")

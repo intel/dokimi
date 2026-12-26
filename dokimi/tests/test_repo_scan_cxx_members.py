@@ -112,9 +112,13 @@ def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, cap
     "struct Widget {};\nstruct Widget (*make(void)) { draw(); }\n",
     "struct Widget {};\n#define BEGIN struct Widget {\nvoid draw();\n",
     "struct Widget {};\n#define IN_WIDGET Widget::\nint x = draw;\n",
+    "struct Widget {};\nvoid (Widget::*draw)() = nullptr;\n",
+    "template <class T> struct Widget {};\nint Widget<int>::* draw;\n",
+    "struct Widget {};\n#define PTR(T) void (Widget::*draw)(T)\n",
 ], ids=["enumerator-alone-on-its-line", "enum-with-an-underlying-type", "trailing-comment", "string", "block-comment", "function-that-returns-it",
         "function-that-takes-it", "template-parameter", "argument-of-its-constructor", "comparison", "unmatched-parenthesis",
-        "function-that-returns-it-in-parentheses", "type-body-only-in-a-macro", "scope-that-ends-a-macro"])
+        "function-that-returns-it-in-parentheses", "type-body-only-in-a-macro", "scope-that-ends-a-macro",
+        "pointer-to-member", "pointer-to-data-member", "pointer-to-member-in-a-macro"])
 def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body})[:2] == (1, "fail")
 
@@ -186,7 +190,9 @@ def test_a_word_only_a_comment_has_stays_ok_comment_and_one_no_file_has_fails_th
     ("struct Widget { int drop; };\n", 0, "ok", "`Widget::dr*` matches `drop` in w.hpp"),
     ("struct Widget : Base {};\n", 0, "unresolved", "`Widget::dr*` is in no body of the type `Widget`; its base clause in w.hpp may bring it in"),
     ("struct Widget { struct dr; };\n", 0, "ok", "`Widget::dr*` reads as a pointer to `dr` in w.hpp"),
-], ids=["none", "match", "base-clause", "pointer"])
+    ("struct Widget {};\nvoid (Widget::*draw)() = nullptr;\n", 1, "fail",
+     "`Widget::dr*` not found in tracked non-doc files of the type `Widget` (w.hpp); `draw` is in a_other.cpp, w.hpp, outside the type"),
+], ids=["none", "match", "base-clause", "pointer", "pointer-to-member"])
 def test_a_wildcard_member_is_matched_in_the_type(tmp_path, capsys, body, code, status, why):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body}, "Widget::dr*") == (code, status, why)
 
