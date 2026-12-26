@@ -1217,7 +1217,7 @@ for harness, counts in completion_counts(rows).items():
 For three passing tasks ending in `success`, `no_result` and an unreported
 reason, this yields `CompletionReplay(kept=1, lost=1, unknown=1)`.
 A failed task ending in `success` stays failed and contributes to none
-of these three counts. No files or verdicts change. This calculation
+of these three counts. The replay result is immutable. No files or verdicts change. This calculation
 holds the agent's actions fixed. To test a different verifier on saved
 files, use the separate regrading workflow.
 

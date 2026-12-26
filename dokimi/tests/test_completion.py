@@ -4,6 +4,7 @@
 """Coding harnesses guide, 'Solver endings and task verdicts'."""
 
 from copy import deepcopy
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -27,6 +28,9 @@ def test_replay_partitions_only_passes_per_harness_and_leaves_rows_intact():
     }
     accepted = {"completed", "success"}
     assert replay_completion(groups["docker-claude"], accepted=accepted) == CompletionReplay(1, 1, 1)
+    snapshot = replay_completion(groups["docker-claude"], accepted=accepted)
+    with pytest.raises(FrozenInstanceError):
+        snapshot.lost = 0
     assert replay_completion(groups["other"], accepted=accepted) == CompletionReplay(2, 0, 0)
     assert replay_completion(groups["other"], accepted=set()) == CompletionReplay(0, 2, 0)
     assert rows == saved
