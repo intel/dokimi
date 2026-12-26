@@ -62,12 +62,13 @@ def test_the_default_identifiers_setting_demotes_it_as_any_missing_name(tmp_path
     ({"w.hpp": "template <> struct Widget<Tag{}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "template <> struct Widget<int{1}, ns::Tag {2}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "template <> struct Widget<Tag{{1}, {}}> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "template <> struct Widget<decltype(x) {}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "struct Widget : Base<decltype(Tag{})> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "struct Widget { MEMBERS(int) };\n", "w.cpp": "void Widget<Tag{}>::draw() {}\n"}, "w.cpp"),
 ], ids=["body", "out-of-class", "out-of-class-template", "nested-template-arguments", "spelled-in-another-language", "nested-type",
         "same-name-nested", "second-declaration", "specialisation", "defined-by-its-outer-type", "c-struct-with-a-typedef", "union",
         "export-macro-final-and-base", "conditional-base", "enumerator", "first-word-of-the-body", "comparison-in-arguments",
-        "braces-in-parentheses", "braced-argument", "braced-arguments", "nested-braces", "braces-in-the-base-clause", "out-of-class-braced-argument"])
+        "braces-in-parentheses", "braced-argument", "braced-arguments", "nested-braces", "braces-after-parentheses", "braces-in-the-base-clause", "out-of-class-braced-argument"])
 def test_a_member_of_the_type_is_ok_and_names_its_file(tmp_path, capsys, files, where):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, **files}) == (0, "ok", f"`draw` in {where}")
 
@@ -209,10 +210,11 @@ def test_the_index_lists_the_files_whose_code_holds_a_word_in_the_order_read():
     lambda k: "}" * k,
     lambda k: "<a{" * k,
     lambda k: "<a{{}" * k,
+    lambda k: "<a(" * k,
     lambda k: "<" + " " * k + "a" * k + "{" + "," * k,
     lambda k: "struct a<(" * k,
 ], ids=["never-closed", "nested", "repeated", "base-clauses", "unclosed-base", "unclosed-angles", "unclosed-arguments", "closing-only",
-        "unclosed-braced-argument", "unclosed-nested-braces", "long-braced-argument", "unclosed-parentheses"])
+        "unclosed-braced-argument", "unclosed-nested-braces", "unclosed-call-before-braces", "long-braced-argument", "unclosed-parentheses"])
 def test_the_body_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, _ = growth(lambda k: partial(lambda text: _Reader(text).read(), shape(k)), 375)
     assert ratio < GROWTH_LIMIT
