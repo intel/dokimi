@@ -111,6 +111,11 @@ def _blank(chars: list[str], offsets: Iterable[int], fill: str = _BLANK) -> None
             chars[i] = fill[k % len(fill)]
 
 
+def _blank_lines(chars: list[str], span: list[int], lines: list[str], starts: list[int], fill: str = _BLANK) -> None:
+    for k in range(*span):
+        _blank(chars, range(starts[k], starts[k] + len(lines[k])), fill)
+
+
 def _no_spans(ranges: list[tuple[int, int]], content: str) -> list[tuple[int, int]]:
     """The recorded ``ranges`` of ``content`` that are no code span: only a span starts with a backtick."""
     return [(start, end) for start, end in ranges if content[start] != "`"]
@@ -138,25 +143,29 @@ def shown(text: str) -> str:
     return _parsed(text, hide=True)[0]
 
 
-def read(text: str) -> tuple[str, frozenset[int]]:
-    """:func:`masked` text, and the 0-based lines that markdown-it reads as paragraph or heading text: a ``` four columns in
-    after a paragraph line is one of them, and opens no fence."""
+def read(text: str) -> tuple[str, frozenset[int], frozenset[int], frozenset[int]]:
+    """:func:`masked` text, the 0-based lines that markdown-it reads as paragraph or heading text (a ``` four columns in
+    after a paragraph line is one of them, and opens no fence), those of them where a paragraph starts, and those where
+    no list item opens (a marker there is text)."""
     return _parsed(text, hide=False)
 
 
-def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozenset[int]]:
+def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozenset[int], frozenset[int], frozenset[int]]:
     block, inline = (" ", _NO_LINK) if spans else (_BLANK, _BLANK)
     lines = markdown_blocks.lines(text)
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
     chars = list(text)
     env: dict[str, Any] = {}
     prose: set[int] = set()
-    for tok in _PARSER.parse(text, env):
+    heads: set[int] = set()
+    tokens = _PARSER.parse(text, env)
+    for tok in tokens:
         if tok.map is None:
             continue  # mutation-ok[delete-statement]: every token blanked below has a map; this only keeps the type checker sure
         if tok.type in ("code_block", "html_block"):
-            for k in range(*tok.map):
-                _blank(chars, range(starts[k], starts[k] + len(lines[k])), block)
+            _blank_lines(chars, tok.map, lines, starts, block)
+        elif tok.type == "paragraph_open":
+            heads.add(tok.map[0])
         elif tok.type == "inline":
             prose.update(range(*tok.map))
             env["dokimi_blanks"], env["dokimi_hidden"] = [], []
@@ -167,6 +176,6 @@ def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozens
             for start, end in env["dokimi_hidden"] if hide else ():
                 _blank(chars, [i for i in at[start:end] if i is not None], " ")
     for ref in [*env.get("references", {}).values(), *env.get("duplicate_refs", ())] if hide else ():
-        for k in range(*ref["map"]):
-            _blank(chars, range(starts[k], starts[k] + len(lines[k])), " ")
-    return "".join(chars), frozenset(prose)
+        _blank_lines(chars, ref["map"], lines, starts, " ")
+    items = {tok.map[0] for tok in tokens if tok.map and tok.type == "list_item_open"}
+    return "".join(chars), frozenset(prose), frozenset(heads), frozenset(prose - items)
