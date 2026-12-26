@@ -113,8 +113,6 @@ class Measure:
     asked: int = 0
     unscored: int = 0
     first_error: Optional[str] = None
-    #: How many scored points a coverage score is a share of; no entry when the file does not say.
-    points: Dict[Tuple[Union[str, int], str], int] = field(default_factory=dict)
 
     def record(self, key: Tuple[Union[str, int], str], value: Optional[float], error: Optional[str]) -> None:
         """Keep one judged answer's score; an *error* instead counts it as unscored."""
@@ -128,31 +126,28 @@ class Measure:
         return (f"{name or self.name} ({self.kind}): {self.unscored} of {self.asked} answers unscored, "
                 f"first error: {self.first_error}")
 
-    def _interval(self, pairs: Sequence[Tuple[float, float]], runs: int) -> Dict[str, Any]:
+    def _interval(self, pairs: Sequence[Tuple[float, float]]) -> Dict[str, Any]:
         """The mean of ``score - baseline`` with its 95% interval, by what the scores are.
 
-        Pairwise verdicts (one of -1, 0, 1 against a baseline of 0) are pairs won and lost, whatever ``runs`` is, and
-        coverages are shares of ``runs`` points or more: both take :func:`~dokimi.eval.unit_interval.share_delta_ci`,
-        open when no question changed. A 0-100 score, or a file's value outside those ranges, takes :func:`~dokimi.eval.stats.mean_ci`.
+        Pairwise verdicts (one of -1, 0, 1 against a baseline of 0) are pairs won and lost, and coverages are shares: both
+        take :func:`~dokimi.eval.unit_interval.share_delta_ci`, open when no question changed. A 0-100 score, or a
+        file's value outside those ranges, takes :func:`~dokimi.eval.stats.mean_ci`.
         """
         deltas = [v - b for v, b in pairs]
         if self.kind == "pairwise" and all(d in (-1, 0, 1) for d in deltas):
-            return share_delta_ci([float(d > 0) for d in deltas], [float(d < 0) for d in deltas], runs)
+            return share_delta_ci([float(d > 0) for d in deltas], [float(d < 0) for d in deltas])
         if self.kind == "coverage" and all(0 <= x <= 1 for pair in pairs for x in pair):
-            return share_delta_ci([v for v, _ in pairs], [b for _, b in pairs], runs)
+            return share_delta_ci([v for v, _ in pairs], [b for _, b in pairs])
         return mean_ci(deltas)
 
     def versus(self, arm: str, baseline: str) -> Dict[str, Any]:
-        compared = [
-            # mutation-ok[bump-int]: share_delta_ci reads 0 and 1 runs alike, at 2
-            ((v, b), min(self.points.get((q, x), 0) for x in (arm, baseline))) for (q, a), v in self.scores.items()
+        pairs = [
+            (v, b) for (q, a), v in self.scores.items()
             if a == arm and v is not None and (b := self.scores.get((q, baseline))) is not None
         ]
-        pairs = [pair for pair, _ in compared]
         wins = sum(1 for v, b in pairs if v > b)
         losses = sum(1 for v, b in pairs if v < b)
-        # mutation-ok[bump-int]: share_delta_ci reads 0 and 1 runs alike, at 2
-        delta = self._interval(pairs, min((points for _, points in compared), default=0))
+        delta = self._interval(pairs)
         p = exact_binomial_two_sided(wins, wins + losses)
         return {
             "measure": self.name, "kind": self.kind, "gate": self.gate, "n": len(pairs), "delta": delta,
@@ -329,13 +324,6 @@ def _number(x: Any) -> float:
     return value
 
 
-def _scored_points(answer: Dict[str, Any]) -> int:
-    """How many points of a checklist answer hold a score; 0 when it lists none."""
-    points = answer.get("points")
-    # mutation-ok[bump-int]: share_delta_ci reads 0 and 1 runs alike, at 2
-    return sum(isinstance(p, dict) and p.get("score") is not None for p in points) if isinstance(points, list) else 0
-
-
 def coverage_measure(checklist: Dict[str, Any], name: str) -> Measure:
     """An `eval score checklist` report as a measure: each arm scores its coverage.
 
@@ -351,7 +339,6 @@ def coverage_measure(checklist: Dict[str, Any], name: str) -> Measure:
             for arm, v in arms.items():
                 coverage = v.get("coverage")
                 m.scores[(qid, arm)] = None if coverage is None else _number(coverage)
-                m.points[(qid, arm)] = _scored_points(v)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             raise ValueError(f"questions[{i}] is not a checklist question: a question_id and an arms "
                              "object of {arm: {coverage: a finite number or null}}") from None

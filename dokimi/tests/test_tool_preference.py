@@ -162,16 +162,16 @@ def test_a_negative_factor_effect_keeps_its_lower_end_below_zero(doc):
     # treated first: 0 - 1 = -1; treated last: 0 - 0 = 0. The effect is a difference of shares: not clipped at 0.
     effect = s["factor_effects"]["assertive"]
     assert effect["mean"] == -0.5
-    assert effect["ci95"] == [-0.9081, 0.353]
+    assert effect["ci95"] == [-0.9733, 0.6388]
 
 
 @pytest.mark.parametrize(("choice", "turns", "mean", "ci95"), [
-    ("A", (1, 99), 0.25, [-0.2523, 0.6449]), ("B", (1, 99), -0.25, [-0.6449, 0.2523]),
-    ("A", (10, 10), 0.25, [0.1105, 0.3804]),  # equal turns: their sum, 20 a group
+    ("A", (1, 99), 0.25, [-0.3975, 0.7363]), ("B", (1, 99), -0.25, [-0.7363, 0.3975]),
+    ("A", (10, 10), 0.25, [-0.3975, 0.7363]),  # the turns do not set the ends
 ])
 def test_one_first_turn_in_a_hundred_does_not_read_as_a_hundred_turns(doc, choice, turns, mean, ci95):
-    """#2312: the items of a share weigh alike, so an item of one turn decides half of it. Five groups that agree on that
-    one call do not give a factor effect whose interval excludes 0; ten turns an item do."""
+    """#2312: a group is one pair of shares, so five groups that agree on one call of one item do not give a factor effect
+    whose interval excludes 0."""
     items = [i for i in tp.build_items({**doc, "groups": [{**doc["groups"][0], "id": f"g{n}"} for n in range(5)]},
                                        ["assertive"]) if i["kind"] == "pair"]
 
@@ -184,17 +184,6 @@ def test_one_first_turn_in_a_hundred_does_not_read_as_a_hundred_turns(doc, choic
 
     results = [{"item_id": i["id"], "choice": {"outcome": o}} for i in items for o in outcomes(i)]
     assert tp.summarize(items, results)["factor_effects"]["assertive"] == {"mean": mean, "ci95": ci95, "n_groups": 5}
-
-
-@pytest.mark.parametrize(("items", "turns"), [
-    (["a", "b"], 6),             # equal turns: their sum
-    (["a", "a", "b", "b"], 6),   # a baseline item read by two treated ones counts once
-    (["a", "a", "b"], 4),        # weights 2/3 and 1/3: 3 turns at 2/3
-    (["a", "c"], 2),             # the short item of 2 sets both
-])
-def test_a_share_is_read_at_the_turns_its_weights_allow(items, turns):
-    """#2312: docs/tool-preference.md, the item with the fewest turns for its weight sets the number."""
-    assert tp._turns_behind(items, {"a": ["A"] * 3, "b": ["A"] * 3, "c": ["A"]}) == turns
 
 
 def test_both_twins_count_half_and_controls_measure_over_calling(doc):

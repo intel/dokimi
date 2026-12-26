@@ -6,8 +6,9 @@
 A Student-t interval of such a mean (:func:`dokimi.eval.stats.mean_ci`) is zero-width when every value is equal and
 too short near 0 and 1. A share in [0, 1] varies at most as much as a 0/1 value of its mean, so counting each unit as
 one trial of a fractional success bounds it: :func:`share_ci`. A difference of two shares takes Tango's interval on the
-counts of :func:`~dokimi.eval.pass_rate_interval.score_counts`: :func:`share_delta_ci`. Both keep each unit's equal
-weight, so the printed mean lies inside. The commits of #2312 hold the simulated coverage of each site that calls them.
+counts of :func:`~dokimi.eval.pass_rate_interval.share_counts`: :func:`share_delta_ci`. Both read a unit once, however
+many answers its share averages, since those can move together, and keep each unit's equal weight, so the printed mean
+lies inside.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any
 
 from dokimi.eval import proportion_ci, stats
 from dokimi.eval.paired_proportion import paired_delta_ends
-from dokimi.eval.pass_rate_interval import score_counts
+from dokimi.eval.pass_rate_interval import share_counts
 
 #: ``method`` of an interval with both ends open (``None``): nothing was measured that bounds the mean.
 OPEN = "none"
@@ -47,16 +48,15 @@ def share_ci(values: Sequence[float]) -> dict[str, Any]:
     return _row(values, proportion_ci.clopper_pearson(math.fsum(values), n), method)
 
 
-def share_delta_ci(treatment: Sequence[float], baseline: Sequence[float], runs: int) -> dict[str, Any]:
+def share_delta_ci(treatment: Sequence[float], baseline: Sequence[float]) -> dict[str, Any]:
     """The mean of ``treatment - baseline`` over units whose two values are shares in [0, 1], with Tango's interval.
 
-    ``runs`` is the fewest answers behind any value; the row is read at 2 or more, so a share of one answer that is
-    neither 0 nor 1 (a half) still takes the interval. ``method`` is ``tango_score`` when every value is 0 or 1, else
-    ``tango_score_clustered``. Under two units, or when no unit changed, both ends are ``None`` and ``method`` is
-    ``none``, as a paired row whose every pair ties is open (#2045).
+    Each unit is one pair (:func:`~dokimi.eval.pass_rate_interval.share_counts`). ``method`` is ``tango_score`` when
+    every value is 0 or 1, else ``tango_score_clustered``. Under two units, or when no unit changed, both ends are
+    ``None`` and ``method`` is ``none``, as a paired row whose every pair ties is open (#2045).
     """
     deltas = stats.paired_differences(treatment, baseline)
-    counts = score_counts(treatment, baseline, max(2, runs)) if len(deltas) >= 2 and any(deltas) else None
-    if counts is None:
+    if len(deltas) < 2 or not any(deltas):
         return _row(deltas, None, OPEN)
+    counts = share_counts(treatment, baseline)
     return _row(deltas, paired_delta_ends(*counts[:3]), counts[3])

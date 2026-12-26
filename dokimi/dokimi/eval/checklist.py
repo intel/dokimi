@@ -179,13 +179,6 @@ class ChecklistReport:
         v = self.verdicts.get(qid, {}).get(arm)
         return coverage(v) if v else None
 
-    def _fewest_points(self, arm: str) -> int:
-        """The fewest scored points behind a coverage of *arm* or the baseline, over the questions both covered."""
-        scored = [[sum(v.score is not None for v in by_arm.get(a, [])) for a in (arm, self.baseline_arm)]
-                  for by_arm in self.verdicts.values()]
-        # mutation-ok[bump-int]: with no such question there is no delta, and share_delta_ci reads 0 and 1 runs alike
-        return min((min(pair) for pair in scored if all(pair)), default=0)
-
     def summary(self) -> Dict[str, Any]:
         """Per arm: its mean coverage over the questions with a 95% interval (:func:`~dokimi.eval.unit_interval.share_ci`),
         and against the baseline the paired delta with its own (:func:`~dokimi.eval.unit_interval.share_delta_ci`),
@@ -211,7 +204,7 @@ class ChecklistReport:
                 losses = sum(1 for a, b in pairs if b - a > TIE_EPSILON)
                 row["vs_baseline"] = {
                     "n": len(pairs),
-                    "delta": share_delta_ci([a for a, _ in pairs], [b for _, b in pairs], self._fewest_points(arm)),
+                    "delta": share_delta_ci([a for a, _ in pairs], [b for _, b in pairs]),
                     "wins": wins,
                     "losses": losses,
                     "ties": len(pairs) - wins - losses,

@@ -113,12 +113,14 @@ ENTRIES: tuple[Entry, ...] = (
           "a task's pass logit is the base's plus N(0, 1.5), the treatment adds 1, one run a task and arm; the truth is "
           "the population delta E[expit(z + 1) - expit(z)]", "coverage", m.draw_pass_fail_interval,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=1) for b in (0.1, 0.5, 0.9) for n in (8, 12))),
-    Entry("paired_test.runs_in_thirds_interval", "eval/arms_reps.py _arm_comparison (pass_rate_interval.score_counts)",
+    Entry("paired_test.runs_in_thirds_interval", "eval/arms_reps.py _arm_comparison (pass_rate_interval.share_counts)",
           "arms run --reps: arms_reps.v1 comparisons.<arm>.test.ci_lo and ci_hi (the 95% CI column) of scores of 0 or 1, "
           "ci_method tango_score_clustered",
           "the tasks of paired_test.pass_fail_interval over 3 reps of 0/1 scores, each question mean a pass rate in thirds",
           "coverage", u.draw_runs_in_thirds,
-          tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=3) for b in (0.5, 0.9) for n in (8, 12))),
+          (*(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=3) for b in (0.5, 0.9) for n in (8, 12)),
+           *(_scores(f"{n} tasks x 10 reps move together, rate {r}", n=n, runs=10, rate=r, together=True)
+             for r in (0.5, 0.8) for n in (5, 12)))),
     Entry("arms_reps.graded_interval", "eval/arms_reps.py _arm_comparison (sign_flip.sign_flip_interval)",
           "arms run --reps: comparisons.<arm>.test.ci_lo and ci_hi of graded scores, ci_method sign_flip_inversion",
           "3 reps of one question set: question score N(60, 15), noise N(0, 10) per arm and rep, the arm 5 better", "coverage",
@@ -203,13 +205,15 @@ ENTRIES: tuple[Entry, ...] = (
           (*(_scores(f"{n} questions x {k} points, rate {r}", n=n, points=k, rate=r, rho=0.3, half=0.0)
              for k in (1, 4) for r in (0.5, 0.9, 0.95) for n in (5, 12)),
            _scores("12 questions x 1 points, rate 0.05, half points", n=12, points=1, rate=0.05, rho=0.3, half=0.1))),
-    Entry("checklist.delta_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.score_counts)",
+    Entry("checklist.delta_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.share_counts)",
           "eval score checklist: arms.<arm>.vs_baseline.delta lo and hi",
           "the tasks of paired_test.pass_fail_interval as questions, each share over its points; the truth is the "
           "population delta", "coverage", u.draw_checklist_delta,
           (*(_scores(f"{n} questions x {k} points, base {b}", n=n, points=k, base=b, effect=1.0, half=0.0)
              for k in (1, 4) for b in (0.5, 0.9) for n in (5, 12)),
-           _scores("12 questions x 1 points, base 0.5, half points", n=12, points=1, base=0.5, effect=1.0, half=0.1))),
+           _scores("12 questions x 1 points, base 0.5, half points", n=12, points=1, base=0.5, effect=1.0, half=0.1),
+           *(_scores(f"{n} questions x 20 points move together, rate {r}", n=n, points=20, rate=r, together=True)
+             for r in (0.5, 0.8) for n in (5, 12)))),
     Entry("cross_judge.pairwise_interval", "eval/cross_judge.py Measure._interval (unit_interval.share_delta_ci)",
           "eval judge agreement: rows[].delta lo and hi of a pairwise measure (the 95% CI column)",
           "independent questions won with chance w, lost with chance l and tied otherwise; the truth is w - l",
@@ -219,8 +223,10 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("cross_judge.coverage_interval", "eval/cross_judge.py Measure._interval (unit_interval.share_delta_ci)",
           "eval judge agreement --checklist: rows[].delta lo and hi of a coverage measure",
           "the questions of checklist.delta_interval, read from the written report", "coverage", u.draw_coverage_delta,
-          tuple(_scores(f"{n} questions x {k} points, base 0.9", n=n, points=k, base=0.9, effect=1.0, half=0.0)
-                for k in (1, 4) for n in (5, 12))),
+          (*(_scores(f"{n} questions x {k} points, base 0.9", n=n, points=k, base=0.9, effect=1.0, half=0.0)
+             for k in (1, 4) for n in (5, 12)),
+           *(_scores(f"{n} questions x 20 points move together, rate {r}", n=n, points=20, rate=r, together=True)
+             for r in (0.5, 0.8) for n in (5, 12)))),
     Entry("cross_judge.score_interval", "eval/cross_judge.py Measure._interval (stats.mean_ci)",
           "eval judge agreement: rows[].delta lo and hi of an absolute or grounded measure, method student_t",
           "0-100 scores: a question's level N(mean, sd), judge noise per arm, an arm 4 better, rounded to 1 or 5 and cut "
@@ -252,14 +258,16 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("8 groups x 1 reps, rate 0.9, mixed", n=8, reps=1, rate=0.9, rho=0.3, both=0.1, none=0.05),
            *(_scores(f"{n} groups x 1 reps, rate 0.98, every turn alike", n=n, reps=1, rate=0.98, rho=1.0, both=0.0, none=0.0)
              for n in (5, 12)))),
-    Entry("tool_preference.effect_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.score_counts)",
+    Entry("tool_preference.effect_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.share_counts)",
           "tools preference: summary.factor_effects.<factor>.ci95",
           "groups of 4 treated items, the treated twin taken at the group's Beta rate of mean mu, and 2 baseline items that "
           "take either twin alike; the truth is mu - 0.5, times the share of turns that take one twin", "coverage",
           u.draw_factor_effect,
           (*(_scores(f"{n} groups x {k} reps, rate {r}", n=n, reps=k, rate=r, rho=0.3, both=0.0, none=0.0)
              for k in (1, 3) for r in (0.5, 0.95) for n in (5, 12)),
-           _scores("12 groups x 3 reps, rate 0.05, mixed", n=12, reps=3, rate=0.05, rho=0.3, both=0.1, none=0.05))),
+           _scores("12 groups x 3 reps, rate 0.05, mixed", n=12, reps=3, rate=0.05, rho=0.3, both=0.1, none=0.05),
+           *(_scores(f"{n} groups x 10 reps move together, rate {r}", n=n, reps=10, rate=r, together=True)
+             for r in (0.5, 0.8) for n in (5, 12)))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -624,7 +632,7 @@ DEGENERATE: tuple[Degenerate, ...] = (
                lambda: _pooled([[0.0] * 3] * 8, [[0.0] * 3] * 8), OPEN),
     Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task from 1/3 to 2/3",
                lambda: _pooled([[1.0, 1.0, 0.0]] * 8, [[0.0, 0.0, 1.0]] * 8),
-               {"ci_lo": 0.0154, "ci_hi": 0.5888, "p": 0.0078, "significant": True, "ci_method": "tango_score_clustered"}),
+               {"ci_lo": -0.1785, "ci_hi": 0.7102, "p": 0.0078, "significant": True, "ci_method": "tango_score_clustered"}),
     Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every run gained",
                lambda: _pooled([[1.0] * 3] * 8, [[0.0] * 3] * 8),
                {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),

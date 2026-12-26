@@ -42,8 +42,8 @@ def test_the_interval_of_three_groups_is_wider_than_their_range_and_inside_the_b
     groups = [0.2, 0.5, 0.9]
     assert group_estimate(share_ci(groups)) == {"mean": 0.5333, "ci95": [0.0478, 0.9693], "n_groups": 3}
     # A difference of two shares runs over [-1, 1]: the lower end is not clipped at 0.
-    effects = group_estimate(share_delta_ci(groups, [0.0] * 3, 2))
-    assert effects["ci95"] == [-0.1607, 0.8783]
+    effects = group_estimate(share_delta_ci(groups, [0.0] * 3))
+    assert effects["ci95"] == [-0.4616, 0.949]
     assert effects["ci95"][0] < 0.0 < effects["mean"] < effects["ci95"][1] and effects["ci95"][1] - effects["ci95"][0] > 0.9 - 0.2
 
 
@@ -57,7 +57,7 @@ def test_novelty_clustered_ci_is_the_shared_clopper_pearson_when_each_atom_has_o
 def test_the_group_estimate_of_nothing_of_one_group_and_of_no_change():
     assert group_estimate(share_ci([])) == {"mean": None, "ci95": None, "n_groups": 0}
     assert group_estimate(share_ci([0.5])) == {"mean": 0.5, "ci95": [0.0004, 0.9996], "n_groups": 1}
-    assert group_estimate(share_delta_ci([0.5] * 3, [0.5] * 3, 2)) == {"mean": 0.0, "ci95": None, "n_groups": 3}
+    assert group_estimate(share_delta_ci([0.5] * 3, [0.5] * 3)) == {"mean": 0.0, "ci95": None, "n_groups": 3}
 
 
 def test_paired_delta_is_the_rounded_mean_of_the_complete_pairs_only():

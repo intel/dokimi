@@ -438,12 +438,16 @@ Tango's in at least 97% from 2 to 30 pairs
 ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p,
 so it can exclude 0 where p is 0.05 or more; p and the Holm correction still
 give the verdict. The pooled comparison of `arms run --reps` whose raw scores are
-all 0 or 1 has pass rates over the reps as its question means, and takes the
-interval of a `repo compare` gate row of several cells a task (`ci_method`
-`tango_score_clustered`, read at the fewest reps behind any question, 2 or more).
-In 2,000 simulated comparisons a cell (2, 3 and 5 reps, 5 to 30 questions, pass
-rates of 0.05 to 0.95) it covered the true delta in at least 95.8%, where the
-inversion covered as little as 88.5% ([#2313](https://github.com/intel/dokimi/issues/2313)). Scores of 0 and 100,
+all 0 or 1 has pass rates over the reps as its question means, and takes Tango's
+score interval on them with each question one pair, however many reps it has: the
+reps of one question can all pass or fail together. A question's difference `d`
+counts as `d` of a pair gained, or `-d` of a pair lost (`ci_method`
+`tango_score_clustered`, or `tango_score` when every question mean is 0 or 1). In
+2,000 simulated comparisons a cell (2, 3 and 5 reps, 5 to 30 questions, pass rates
+of 0.05 to 0.95) it covered the true delta in at least 99.6%, and in at least 95.7%
+where the reps of a question move together; the inversion covered as little as 88.5%
+([#2313](https://github.com/intel/dokimi/issues/2313)). The price is width, a mean
+of 0.71 against the inversion's 0.35 on those simulations. Scores of 0 and 100,
 in one run or over reps, are not read as pass/fail and keep the inversion, as do graded scores. `ci_method` is `sign_flip_inversion` otherwise; an
 `arms.json` written before this method holds `student_t`, `percentile_bootstrap`
 or `degenerate` there, and `p_ttest` (with `p_wilcoxon`, `n_wilcoxon`) instead of
@@ -715,7 +719,7 @@ measured on another model's answers.
 Each row's `delta` holds the mean difference over the questions and a 95% interval (`lo`,
 `hi`, `method`), which decides nothing: the label rests on the sign test. A pairwise measure
 and a checklist's coverage take Tango's score interval (`tango_score`,
-`tango_score_clustered`), and the report prints `[open]`, `null` in the file, where no
+`tango_score_clustered`) with each question one pair, and the report prints `[open]`, `null` in the file, where no
 question changed or only one was compared. On the 0-100 scores
 (absolute and `--grounded`) the interval is a Student-t one, which
 is short of 95% near the top of the scale: with a baseline that averages 95 and an arm 2
@@ -755,9 +759,11 @@ different arms are read.
 In that report `summary.arms.<arm>.coverage` is the mean over the questions with a 95%
 Clopper-Pearson interval that counts each question as one trial (`lo`, `hi`; `method` is
 `wilson` without SciPy), and `vs_baseline.delta` is the mean difference with Tango's score
-interval (`method` `tango_score` or `tango_score_clustered`). They covered the true value in
-at least 94.5% and 96.1% of 2,000 simulated runs a cell, at 5 to 30 questions of 1 to 6
-points ([#2312](https://github.com/intel/dokimi/issues/2312)). Both ends of the delta are
+interval (`method` `tango_score` or `tango_score_clustered`). Both count each question once,
+however many points it has, since the points of one answer can move together. They covered the
+true value in at least 94.5% and 96.9% of 2,000 simulated runs a cell, at 5 to 30 questions of
+1 to 6 points, and the delta in at least 95.7% where the points of a question move together
+([#2312](https://github.com/intel/dokimi/issues/2312)). Both ends of the delta are
 `null` when no question changed or only one was compared. A report written before this holds a
 Student-t interval in both places, of zero width when every question had the same value.
 

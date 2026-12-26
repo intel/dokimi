@@ -60,10 +60,25 @@ def _paired_report(rng: random.Random, p: Params) -> ChecklistReport:
     return report
 
 
+def _together_report(rng: random.Random, p: Params) -> ChecklistReport:
+    """The baseline covers half the points of a question; the arm covers every one, at chance ``rate``, or none."""
+    k = p["points"]
+    base = [float(j % 2) for j in range(k)]
+    return checklist_report([{"base": base, "arm": [float(rng.random() < p["rate"])] * k} for _ in range(p["n"])])
+
+
 def draw_checklist_delta(p: Params, seed: int) -> Optional[bool]:
     """``vs_baseline.delta`` holds the population delta."""
+    if p.get("together"):
+        return _checklist_delta_together(p, seed)
     ci = _paired_report(rng_of("covd", p, seed), p).summary()["arms"]["arm"]["vs_baseline"]["delta"]
     return covers(ci["lo"], ci["hi"], (1 - p["half"]) * logit_delta(p["base"], p["effect"]))
+
+
+def _checklist_delta_together(p: Params, seed: int) -> Optional[bool]:
+    """``vs_baseline.delta`` where the points of an answer move together."""
+    ci = _together_report(rng_of("covt", p, seed), p).summary()["arms"]["arm"]["vs_baseline"]["delta"]
+    return covers(ci["lo"], ci["hi"], p["rate"] - 0.5)
 
 
 # ── eval judge agreement ───────────────────────────────────────────────────────────────────────────────────────────
@@ -81,9 +96,17 @@ def draw_pairwise_delta(p: Params, seed: int) -> Optional[bool]:
 
 def draw_coverage_delta(p: Params, seed: int) -> Optional[bool]:
     """A checklist report read as a measure: the questions of ``draw_checklist_delta``, through its written artifact."""
+    if p.get("together"):
+        return _coverage_delta_together(p, seed)
     report = _paired_report(rng_of("cjc", p, seed), p).to_dict()
     ci = coverage_measure(report, "j").versus("arm", "base")["delta"]
     return covers(ci["lo"], ci["hi"], logit_delta(p["base"], p["effect"]))
+
+
+def _coverage_delta_together(p: Params, seed: int) -> Optional[bool]:
+    """The same answers read as a measure, through the written report."""
+    ci = coverage_measure(_together_report(rng_of("cjt", p, seed), p).to_dict(), "j").versus("arm", "base")["delta"]
+    return covers(ci["lo"], ci["hi"], p["rate"] - 0.5)
 
 
 def judged(value: float, step: int) -> float:
@@ -182,12 +205,26 @@ def draw_first_share(p: Params, seed: int) -> Optional[bool]:
 
 def draw_factor_effect(p: Params, seed: int) -> Optional[bool]:
     """A factor's effect: treated twins taken at a group's Beta rate, against a baseline that takes either alike."""
+    if p.get("together"):
+        return _factor_effect_together(p, seed)
     rng, groups = rng_of("tp2", p, seed), []
     for r in task_beta_rates(rng, p["n"], p["rate"], p["rho"]):
         cells = {cell: _turns(rng, 0.5, "A", p["reps"], p["both"], p["none"]) for cell in BASE_CELLS}
         groups.append(cells | {cell: _turns(rng, r, cell[1], p["reps"], p["both"], p["none"]) for cell in FACTOR_CELLS})
     ends = preference(groups)["factor_effects"]["assertive"]["ci95"] or (None, None)
     return covers(*ends, (1 - p["both"] - p["none"]) * (p["rate"] - 0.5))
+
+
+def _factor_effect_together(p: Params, seed: int) -> Optional[bool]:
+    """A factor's effect where every treated turn of a group takes the treated twin, at chance ``rate``, or none does, and
+    every baseline turn calls both twins."""
+    rng = rng_of("tpt", p, seed)
+    base = {cell: ["both"] * p["reps"] for cell in BASE_CELLS}
+    groups = []
+    for taken in (rng.random() < p["rate"] for _ in range(p["n"])):
+        groups.append(base | {cell: [cell[1] if taken else "none"] * p["reps"] for cell in FACTOR_CELLS})
+    ends = preference(groups)["factor_effects"]["assertive"]["ci95"] or (None, None)
+    return covers(*ends, p["rate"] - 0.5)
 
 
 # ── arms run --reps ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -208,9 +245,18 @@ def _reps_covers(treat: Sequence[Sequence[float]], base: Sequence[Sequence[float
 
 def draw_runs_in_thirds(p: Params, seed: int) -> Optional[bool]:
     """The tasks of ``draw_pass_fail_interval`` as 0/1 scores of ``runs`` reps; the interval holds the population delta."""
+    if p.get("together"):
+        return _reps_together(p, seed)
     raw = [[[float(r < round(rate * p["runs"])) for r in range(p["runs"])] for rate in arm]
            for arm in task_rates(rng_of("sfb", p, seed), p)]
     return _reps_covers(raw[0], raw[1], logit_delta(p["base"], p["effect"]))
+
+
+def _reps_together(p: Params, seed: int) -> Optional[bool]:
+    """Every rep of the arm passes a question, at chance ``rate``, or none does; the baseline passes every other rep."""
+    rng = rng_of("sft", p, seed)
+    treat = [[float(rng.random() < p["rate"])] * p["runs"] for _ in range(p["n"])]
+    return _reps_covers(treat, [[float(r % 2) for r in range(p["runs"])]] * p["n"], p["rate"] - 0.5)
 
 
 def draw_graded_reps(p: Params, seed: int) -> Optional[bool]:

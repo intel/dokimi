@@ -378,7 +378,8 @@ next release.
   that inverts it (`dokimi/eval/sign_flip.py`, shared with the arms track's
   `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it), or
   Tango's score interval on a row of 0/1 values (`dokimi/eval/paired_proportion.py`)
-  and on a gate row of several cells a task (and an `arms run --reps` comparison scored 0 or 1), scaled by its design effect
+  and on a gate row of several cells a task, scaled by its design effect
+  (an `arms run --reps` comparison scored 0 or 1 takes it with each question one pair)
   (`dokimi/eval/pass_rate_interval.py`), and Holm's correction.
   `dokimi/repos/compare_tasks.py` holds
   what its `--task` selection keeps; `dokimi/repos/compare_reach.py` how small
@@ -472,7 +473,7 @@ recordings. Guide: [memory.md](memory.md).
 
 - `dokimi/eval/unit_interval.py` — the 95% interval of a mean over questions, skills or groups whose
   values are shares in [0, 1] (Clopper-Pearson or Wilson, each unit one trial) or differences of two (Tango's
-  score interval); `eval score checklist`,
+  score interval, each unit one pair); `eval score checklist`,
   `eval score grounding`, `eval judge agreement`, `catalog novelty` and `tools preference` print them.
 - `dokimi/process.py` — the one place in the package that spawns a process
   (git, `gh`, doc snippets, harness profiles, the `command:`, Harbor, BenchFlow

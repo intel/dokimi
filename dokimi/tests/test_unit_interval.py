@@ -20,7 +20,7 @@ from dokimi.eval import stats
 from dokimi.eval.grounding import evaluate_grounding
 from dokimi.eval.unit_interval import share_ci, share_delta_ci
 from dokimi.novelty.sweep import summarize, summary_lines
-from tests.calibration_units import BASE_CELLS, FACTOR_CELLS, checklist_report, pairwise_scores, preference
+from tests.calibration_units import BASE_CELLS, FACTOR_CELLS, checklist_report, pairwise_scores, preference, reps_test
 
 
 # ── the two intervals ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -59,26 +59,39 @@ def test_one_miss_in_five_all_or_nothing_units_keeps_a_high_rate_inside() -> Non
 def test_a_share_delta_is_open_with_one_unit_or_no_change() -> None:
     """#2045, #2312: a paired row that measured no change has open ends, not a zero-width interval at 0."""
     tied = {"mean": 0.0, "lo": None, "hi": None, "n": 5, "method": "none"}
-    assert share_delta_ci([0.5] * 5, [0.5] * 5, 2) == tied
-    assert share_delta_ci([1.0], [0.0], 4) == {"mean": 1.0, "lo": None, "hi": None, "n": 1, "method": "none"}
+    assert share_delta_ci([0.5] * 5, [0.5] * 5) == tied
+    assert share_delta_ci([1.0], [0.0]) == {"mean": 1.0, "lo": None, "hi": None, "n": 1, "method": "none"}
     # gains and losses that cancel are a change
-    assert share_delta_ci([1.0, 0.0], [0.0, 1.0], 1)["method"] == "tango_score"
+    assert share_delta_ci([1.0, 0.0], [0.0, 1.0])["method"] == "tango_score"
 
 
-def test_a_share_delta_of_one_answer_a_unit_reads_a_half_at_two_runs() -> None:
-    """#2312: one checklist point scored 0.5 is neither 0 nor 1; the row still takes the score interval, at 2 runs."""
-    treat, base = [1.0, 1.0, 0.5, 1.0, 1.0], [0.0, 0.5, 0.5, 0.0, 1.0]
-    one = share_delta_ci(treat, base, 1)
-    assert one == share_delta_ci(treat, base, 2)
-    assert one["method"] == "tango_score_clustered" and one["lo"] < one["mean"] == 0.5 < one["hi"]
+def test_a_share_delta_of_units_that_score_a_half_takes_the_score_interval() -> None:
+    """#2312: one checklist point scored 0.5 is neither 0 nor 1; the row still takes the score interval."""
+    ci = share_delta_ci([1.0, 1.0, 0.5, 1.0, 1.0], [0.0, 0.5, 0.5, 0.0, 1.0])
+    assert ci == {"mean": 0.5, "lo": -0.2574, "hi": 0.8824, "n": 5, "method": "tango_score_clustered"}
 
 
 def test_a_share_delta_end_just_below_zero_is_stored_as_zero_and_not_as_minus_zero() -> None:
-    """#2312: an unrounded end of -0.00002 or -0.000003 rounds to -0.0, which JSON and the tables would show as "-0.0"."""
-    low = share_delta_ci([1.0, 0.5, 0.75, 0.75, 0.75, 0.5], [1.0, 0.5, 0.0, 0.5, 0.5, 0.0], 4)
-    assert json.dumps([low["lo"], low["hi"]]) == "[0.0, 0.5405]"
-    high = share_delta_ci([0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, 0, 0], [0, 1, 0.5, 1, 0.5, 0.5, 0.5, 0.5, 1, 0.5, 0.5], 2)
-    assert json.dumps([high["lo"], high["hi"]]) == "[-0.64, 0.0]"
+    """#2312: an unrounded end of -0.00004 rounds to -0.0, which JSON and the tables would show as "-0.0"."""
+    gained, lost = [1.0] * 9 + [0.0] * 2, [0.0] * 9 + [1.0] * 2
+    low, high = share_delta_ci(gained, lost), share_delta_ci(lost, gained)
+    assert json.dumps([low["lo"], low["hi"], high["lo"], high["hi"]]) == "[0.0, 0.9172, -0.9172, 0.0]"
+
+
+@pytest.mark.parametrize(("treat", "base", "answers", "truth"), [
+    (0.75, 0.5, 20, 0.0), (0.25, 0.5, 20, 0.0), (1.0, 0.5, 10, 0.3),
+], ids=["all five at 15 of 20", "all five at 5 of 20", "all five at 10 of 10"])
+def test_answers_that_move_together_keep_the_true_delta_inside(treat: float, base: float, answers: int, truth: float) -> None:
+    """#2312: the points of a question, and the reps of one, can all move together, so 5 questions are 5 pairs. Read at
+    the points, the first case printed [+0.11, +0.38] for a true delta of 0, and the last [+0.36, +0.64] for 0.3."""
+    scores = [[1.0] * round(share * answers) + [0.0] * (answers - round(share * answers)) for share in (treat, base)]
+    report = checklist_report([{"arm": scores[0], "base": scores[1]}] * 5)
+    own = report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
+    assert own == share_delta_ci([treat] * 5, [base] * 5) and own["lo"] < truth < own["hi"]
+    assert cj.coverage_measure(report.to_dict(), "j").versus("arm", "base")["delta"] == own
+    reps = [[list(map(float, row))] * 5 for row in scores]
+    pooled = reps_test(*reps)
+    assert (pooled["ci_method"], pooled["exact"]["ci_lo"] < truth < pooled["exact"]["ci_hi"]) == ("tango_score_clustered", True)
 
 
 # ── eval score checklist ───────────────────────────────────────────────────────────────────────────────────────────
@@ -94,24 +107,13 @@ def test_a_checklist_every_question_covered_prints_an_interval_with_a_width() ->
     assert "| `arm` | 1.000 | [0.478, 1.000] | 100% | +0.000 | 0/0/5 |" in report.format_markdown()
 
 
-def test_a_checklist_delta_reads_the_fewest_scored_points_of_either_arm() -> None:
-    """#2312: the delta's counts take the fewest scored points behind a coverage, an unanswered point not counted."""
-    half, third = [1.0] * 3 + [0.0] * 3, [1.0, 0.0, 0.0]
-    rows = [{"base": half, "arm": half}, {"base": third, "arm": [1.0, 1.0, 0.0]}, {"base": half, "arm": [1.0] * 4 + [0.0] * 2},
-            {"base": [1.0] + [0.0] * 5, "arm": half}, {"base": half, "arm": half}]
-    report = checklist_report(rows)
-    treat, base = [0.5, 2 / 3, 4 / 6, 0.5, 0.5], [0.5, 1 / 3, 0.5, 1 / 6, 0.5]
-
-    def delta() -> dict:
-        return report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
-
-    three = share_delta_ci(treat, base, 3)
-    assert delta() == three != share_delta_ci(treat, base, 6)
-    report.verdicts["q9"] = {"arm": report.verdicts["q1"]["arm"][:1]}  # not in the baseline: no pair, no count
-    assert delta() == three
-    report.verdicts["q1"]["base"][2].covered = None  # 2 of the 3 scored: 1 of 2 covered
-    base[1] = 0.5
-    assert delta() == share_delta_ci(treat, base, 2) != share_delta_ci(treat, base, 3)
+def test_a_checklist_delta_counts_each_question_once_however_many_points() -> None:
+    """#2312: the points of one answer are no independent trials, so 10 times the points give the same ends."""
+    rows = [{"base": [1.0, 0.0], "arm": [1.0, 1.0]}] * 3 + [{"base": [1.0, 0.0], "arm": [1.0, 0.0]}] * 2
+    few, many = (checklist_report([{arm: s * k for arm, s in row.items()} for row in rows]).summary() for k in (1, 10))
+    delta = few["arms"]["arm"]["vs_baseline"]["delta"]
+    assert delta == many["arms"]["arm"]["vs_baseline"]["delta"] == share_delta_ci([1.0] * 3 + [0.5] * 2, [0.5] * 5)
+    assert delta["method"] == "tango_score_clustered"
 
 
 def test_a_checklist_with_no_scored_point_prints_no_interval() -> None:
@@ -147,21 +149,19 @@ def test_a_measure_whose_questions_all_tie_prints_open_and_one_with_no_question_
     assert "| +0.000 | [open] | 0/0/5 |" in markdown and "| — |  | 0/0/0 |" in markdown
 
 
-def test_a_coverage_measure_reads_the_points_of_the_checklist_report() -> None:
-    """#2312: `eval judge agreement --checklist` gives the delta interval that the checklist report itself holds."""
+def test_a_coverage_measure_holds_the_delta_interval_of_the_checklist_report() -> None:
+    """#2312: `eval judge agreement --checklist` gives the delta interval that the checklist report itself holds, also
+    from a file that lists no points."""
     rows = [{"base": [1.0, 0.0, 0.0, 0.0], "arm": [1.0, 1.0, 0.0, 0.0]}] * 3 + [{"base": [0.0] * 5, "arm": [1.0] + [0.0] * 4}] * 3
     report = checklist_report(rows)
-    report.verdicts["q0"]["arm"][3].covered = None  # an unanswered point is no point
     own = report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
     data = report.to_dict()
-    measure = cj.coverage_measure(data, "j")
-    assert measure.versus("arm", "base")["delta"] == own and own["method"] == "tango_score_clustered"
-    assert measure.points[("q0", "arm")] == 3 and measure.points[("q3", "base")] == 5
-    for question in data["questions"]:  # a file that lists no points, or something else there, is read at 2
-        for arm, points in (("base", None), ("arm", "x")):
-            question["arms"][arm]["points"] = points
-    unknown = cj.coverage_measure(data, "j").versus("arm", "base")["delta"]
-    assert unknown["mean"] == own["mean"] and unknown["lo"] < own["lo"]
+    assert cj.coverage_measure(data, "j").versus("arm", "base")["delta"] == own
+    assert own == {"mean": 0.225, "lo": -0.3474, "hi": 0.6812, "n": 6, "method": "tango_score_clustered"}
+    for question in data["questions"]:
+        for arm in ("arm", "base"):
+            del question["arms"][arm]["points"]
+    assert cj.coverage_measure(data, "j").versus("arm", "base")["delta"] == own
 
 
 @pytest.mark.parametrize("measure", [
@@ -196,29 +196,6 @@ def test_one_value_just_outside_its_range_keeps_the_student_t_interval(kind: str
     (row,), _, _ = _agreement(measure)
     assert row["delta"] == stats.mean_ci([a - b for a, b in zip(arm, base, strict=True)])
     assert row["delta"]["method"] == "student_t"
-
-
-@pytest.mark.parametrize("member", ["covered", 7, None, ["score"]], ids=["string", "number", "null", "list"])
-def test_a_checklist_file_with_a_point_that_is_no_object_is_read_without_it(member: object) -> None:
-    """#2312: the points of a file are only counted, so a member of the wrong type is no point and refuses nothing."""
-    report = checklist_report([{"base": [1.0, 0.0, 0.0], "arm": [1.0, 1.0, 0.0]}] * 6)
-    data = report.to_dict()
-    for question in data["questions"]:
-        for arm in ("arm", "base"):
-            question["arms"][arm]["points"].append(member)
-    own = report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
-    assert cj.coverage_measure(data, "j").versus("arm", "base")["delta"] == own
-
-
-@pytest.mark.parametrize("points", [None, "covered", 7, {"score": 1.0}], ids=["null", "string", "number", "object"])
-def test_a_checklist_file_whose_points_are_no_list_is_read_at_two_points(points: object) -> None:
-    """#2312: such a file does not say how many points a coverage is a share of; it takes the widest interval."""
-    data = checklist_report([{"base": [1.0, 0.0, 0.0], "arm": [1.0, 1.0, 0.0]}] * 6).to_dict()
-    for question in data["questions"]:
-        question["arms"]["arm"]["points"] = points
-    treat, base = [2 / 3] * 6, [1 / 3] * 6
-    delta = cj.coverage_measure(data, "j").versus("arm", "base")["delta"]
-    assert delta == share_delta_ci(treat, base, 2) != share_delta_ci(treat, base, 3)
 
 
 @pytest.mark.parametrize(("better", "base"), [(91.0, 90.0), (1.0, 0.5)])
@@ -291,38 +268,35 @@ def test_tools_preference_prints_groups_that_all_chose_alike(
     assert lines[1:3] == [f"first-listed twin share (baseline): {first}", f"  assertive     {effect}"]
 
 
-def test_a_factor_effect_reads_the_fewest_first_turns_and_counts_a_baseline_item_once() -> None:
-    """#2312: both treated twins are compared with the same two baseline items, so 4 treated cells rest on 2 of them."""
+def test_a_factor_effect_reads_each_group_once() -> None:
+    """#2312: a group is one pair of shares, whatever turns it has; 10 times the turns give the same ends."""
+    def effect(k: int) -> dict:
+        base = {cell: ["A", "B", "B"] * k for cell in BASE_CELLS}
+        up = {("assertive", role, first): [role, role, "none"] * k for _, role, first in FACTOR_CELLS}
+        flat = {("assertive", role, first): ["A", "B", "none"] * k for _, role, first in FACTOR_CELLS}
+        return preference([base | up] * 3 + [base | flat] * 3)["factor_effects"]["assertive"]
+
+    ci = share_delta_ci([2 / 3] * 3 + [1 / 3] * 3, [0.5] * 6)
+    assert effect(1) == effect(10) == {"mean": 0.0, "ci95": [ci["lo"], ci["hi"]], "n_groups": 6}
+
+
+def test_a_group_with_no_answered_baseline_item_is_left_out_of_a_factor_effect() -> None:
+    """docs/tool-preference.md: a failed call is left out of the summary, and a group needs both shares."""
     base = {cell: ["A", "B", "B"] for cell in BASE_CELLS}
     up = {("assertive", role, first): [role, role, "none"] for _, role, first in FACTOR_CELLS}
-    flat = {("assertive", role, first): ["A", "B", "none"] for _, role, first in FACTOR_CELLS}
-    groups = [base | up] * 3 + [base | flat] * 3
-    treat, control = [2 / 3] * 3 + [1 / 3] * 3, [0.5] * 6
-    ci = share_delta_ci(treat, control, 6)
-    assert preference(groups)["factor_effects"]["assertive"] == {"mean": 0.0, "ci95": [ci["lo"], ci["hi"]], "n_groups": 6}
-    assert ci != share_delta_ci(treat, control, 12)
-    # a capped run: one group kept a single treated item of 3 turns
-    short = [*groups[:5], base | dict(list(flat.items())[:1])]
-    control[5] = 1 / 3
-    ci = share_delta_ci(treat, control, 3)
-    assert preference(short)["factor_effects"]["assertive"]["ci95"] == [ci["lo"], ci["hi"]]
-    # a group whose baseline item failed is left out
     lone = {k: v for k, v in (base | up).items() if k[0] != "baseline"}
-    assert preference([*groups, lone])["factor_effects"]["assertive"]["n_groups"] == 6
+    assert preference([base | up] * 3 + [lone])["factor_effects"]["assertive"]["n_groups"] == 3
 
 
 @pytest.mark.parametrize(("base", "treat", "mean", "ends"), [
-    (["A", "B", "B", "none"] * 2, ["A", "A", "B"], 0.4167, [0.1392, 0.6327]),
-    (["A", "B", "none", "none"], ["A", "A", "B", "none"] * 2, 0.25, [0.0195, 0.4559]),
+    (["A", "B", "B", "none"] * 2, ["A", "A", "B"], 0.4167, [-0.3041, 0.8389]),
+    (["A", "B", "none", "none"], ["A", "A", "B", "none"] * 2, 0.25, [-0.3975, 0.7363]),
 ], ids=["fewer treated turns", "fewer baseline turns"])
-def test_a_factor_effect_is_read_at_the_side_with_fewer_first_turns(
+def test_a_factor_effect_of_unequal_sides_reads_each_group_once(
         base: list[str], treat: list[str], mean: float, ends: list[float]) -> None:
-    """#2312: a capped run can leave either side with fewer turns; that side's count sets the interval."""
+    """#2312: a capped run can leave either side with fewer turns; neither count sets the interval."""
     group = {cell: base for cell in BASE_CELLS} | {("assertive", "A", first): treat for first in "AB"}
     assert preference([group] * 5)["factor_effects"]["assertive"] == {"mean": mean, "ci95": ends, "n_groups": 5}
-    share = [turns.count("A") / len(turns) for turns in (treat, base)]
-    ci, other = (share_delta_ci([share[0]] * 5, [share[1]] * 5, 2 * n) for n in sorted((len(treat), len(base))))
-    assert [ci["lo"], ci["hi"]] == ends != [other["lo"], other["hi"]]
 
 
 @pytest.mark.parametrize("treated", ["A", "B"])

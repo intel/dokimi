@@ -484,20 +484,21 @@ def test_reps_scored_0_or_1_take_the_clustered_score_interval_and_keep_their_ver
     pooled = pool_reps(outputs, baseline_arm="baseline")
     row = pooled["comparisons"]["docs"]
     test = row["test"]
-    assert (test["ci_method"], test["ci_lo"], test["ci_hi"]) == ("tango_score_clustered", 0.1784, 0.6276)
+    assert (test["ci_method"], test["ci_lo"], test["ci_hi"]) == ("tango_score_clustered", 0.0133, 0.714)
     assert (test["delta_mean"], test["p"], test["p_adjusted"], test["significant_adjusted"]) == (0.42, 0.0078, 0.0078, True)
     assert (row["noise_floor"], row["verdict"]) == (0.25, DIFFERS)
-    assert "| [+0.2, +0.6] | 0.0078 |" in render_arms_reps_report({**pooled, "library_name": "p"})
+    assert "| [+0.013, +0.7] | 0.0078 |" in render_arms_reps_report({**pooled, "library_name": "p"})
 
 
-def test_the_fewest_reps_behind_a_question_set_the_interval():
-    """#2313: a question that lost a rep widens the interval; one with a single rep leaves the row to the inversion."""
+def test_more_reps_of_a_question_do_not_narrow_the_interval():
+    """#2313: the reps of a question can move together, so a question is one pair: 10 times the reps give the same ends,
+    and a question with a single rep takes the score interval too."""
     docs, base = [[1.0, 1.0, 0.0]] * 8, [[1.0, 0.0, 0.0]] * 8
-    three = reps_test(docs, base)
-    two = reps_test([*docs[:7], [1.0, 0.0]], [*base[:7], [0.0, 0.0]])
+    three, thirty = reps_test(docs, base), reps_test([r * 10 for r in docs], [r * 10 for r in base])
     one = reps_test([*docs[:7], [1.0]], [*base[:7], [0.0]])
-    assert [t["ci_method"] for t in (three, two, one)] == ["tango_score_clustered"] * 2 + ["sign_flip_inversion"]
-    assert three["ci_lo"] == 0.0154 and two["ci_lo"] < 0
+    assert [t["ci_method"] for t in (three, thirty, one)] == ["tango_score_clustered"] * 3
+    assert (three["ci_lo"], three["ci_hi"]) == (thirty["ci_lo"], thirty["ci_hi"]) == (-0.1785, 0.7102)
+    assert (one["ci_lo"], one["ci_hi"]) == (-0.1225, 0.7705)
 
 
 @pytest.mark.parametrize(("docs", "base"), [
