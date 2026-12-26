@@ -99,11 +99,12 @@ def test_the_rows_add_up_to_the_totals_in_novelty_json(tmp_path, skill, mixed_mo
         {k: v for k, v in artifact["atoms"]["faithfulness"].items() if v})
     assert Counter(r["category"] for r in rows) == Counter(
         {k: v for k, v in artifact["categories"].items() if v})
-    # `bundle.by_source` counts the same lenient per-atom outcomes, file by file.
+    # `bundle.by_source` counts the same strict per-atom outcomes, file by file.
     by_source = Counter()
     for source in artifact["bundle"]["by_source"]:
         by_source.update({k: source.get(k, 0) for k in OUTCOMES})
-    assert Counter(r["outcome"]["lenient"] for r in rows) == +by_source
+    assert artifact["run_config"]["attribution_scoring"] == "strict"
+    assert Counter(r["outcome"]["strict"] for r in rows) == +by_source
     assert artifact["conflicts"] == sidecar["conflicts"] == []
 
 
@@ -223,7 +224,7 @@ def test_view_with_the_flag_colours_spans_as_analyze_did_and_without_it_does_not
     plain, plain_said = view("plain.md")
 
     analyzed = _span_labels(out_dir / "annotated.md")
-    assert {"added", "redundant"} <= {label for _, label in analyzed}
+    assert {"protected", "redundant"} <= {label for _, label in analyzed}
     assert _span_labels(with_flag) == analyzed
     assert not {"added", "redundant", "degraded", "harmful"} & {label for _, label in _span_labels(plain)}
     assert "NOTE outcome and category colours come from" in said

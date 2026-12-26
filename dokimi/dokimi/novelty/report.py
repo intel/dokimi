@@ -24,6 +24,7 @@ from dokimi.gate.novelty_gate import uncleared_conflicts
 
 from .attribute import LEGEND, SpanAttribution
 from .bundle import Coverage, named_exclusions
+from .claim_profiles import claim_profiles
 
 # The per-scoring control keys of ``paired_outcomes``; an analyze artifact keeps them too.
 CONTROL_KEYS = ("added_over_placebo", "noise_floor", "added_net_of_noise",
@@ -84,6 +85,12 @@ def build_novelty_artifact(
 ) -> dict:
     """Build the ``novelty.v1`` payload (stamped and validated by ``save_artifact``)."""
     paired = {scoring: measure_result.paired(scoring) for scoring in ("lenient", "strict")}
+    profiles = claim_profiles(measure_result.runs, with_arm=measure_result.with_arm)
+    for atom in atoms:
+        if atom.id in profiles["by_atom"]:
+            profiles["by_atom"][atom.id].update(
+                statement=atom.statement, span_ids=list(atom.span_ids),
+            )
     return {
         "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
         "artifact": {
@@ -101,6 +108,7 @@ def build_novelty_artifact(
             "sampling": sampling,
             "faithfulness": faithfulness or {},
         },
+        "claim_profiles": profiles,
         "paired": {
             scoring: {
                 "added": row["added"],
@@ -177,6 +185,8 @@ def build_probe_record(
     """
     return {
         "artifact": artifact_ref,
+        "run_id": measure_result.run_id,
+        "replayed": measure_result.replayed,
         "model": model,
         "judge_model": judge_model,
         "bundle": {} if probed_bundle is None else probed_bundle.summary(),
@@ -186,6 +196,7 @@ def build_probe_record(
         # The preamble is not in the saved runs, so the record names the framing it used.
         "context_framing": framing,
         "probes": probe_set.as_dict(),
+        "claim_profiles": claim_profiles(measure_result.runs, with_arm=measure_result.with_arm),
         "paired": {s: measure_result.paired(s) for s in ("lenient", "strict")},
         "arms": {s: measure_result.arm_means(s) for s in ("lenient", "strict")},
         "abstentions": measure_result.abstentions(),
@@ -210,6 +221,41 @@ def _order_independent(measure_result) -> bool | None:
     if "shuffled" not in means or measure_result.with_arm not in means:
         return None
     return means["shuffled"] >= means[measure_result.with_arm]
+
+
+def _render_claim_profiles(artifact: dict) -> list[str]:
+    profiles = artifact.get("claim_profiles")
+    if not profiles or not profiles["by_atom"]:
+        return []
+    regular = profiles["excluding_reversals"]
+    control = profiles["strict_added_by_placebo"]
+    lines = [
+        "## Claim review (strict)",
+        "",
+        f"{profiles['n_mixed']} of {profiles['n_multi']} claims with multiple paired questions "
+        f"have mixed outcomes. Excluding reversals, {regular['n_mixed']} of "
+        f"{regular['n_multi']} have mixed outcomes.",
+        "",
+        f"Across {sum(control.values())} added probes excluding reversals, the placebo answer "
+        f"was incorrect on {control['incorrect']}, correct on {control['correct']}, "
+        f"an abstention on {control['abstained']} and unavailable on {control['unavailable']}. "
+        "Abstention gives weaker evidence than an attempted answer.",
+        "",
+    ]
+    if (substantive := profiles.get("strict_placebo_substantive")) is not None:
+        lines.extend([
+            f"Both controls gave a nonblank, non-abstaining answer on "
+            f"{substantive['n_both_controls_answered']} of {substantive['n_scored_triples']} "
+            f"graded triples excluding reversals. In that subset, {substantive['n_added']} probes had two "
+            "incorrect controls and a complete full-context answer.",
+            "",
+        ])
+    lines.extend([
+        "These probes measure recall. Check the agent's actions on a task that exercises "
+        "the rule before removing it. See `claim_profiles.by_atom` for each question and next check.",
+        "",
+    ])
+    return lines
 
 
 def _render_items(artifact: dict) -> list[str]:
@@ -452,7 +498,7 @@ def _render_knowledge_kinds(artifact: dict) -> list[str]:
     lines.append(
         "Tag slices overlap and must not be summed. In the study public material was "
         "known about twice as often as this-stack contracts and the artifact's "
-        "contribution ran the other way, so conceptual prose is the first thing to cut "
+        "contribution ran the other way. Check proposed edits on representative tasks "
         "and the exact flag, threshold or ordering is the last. Two caveats: the judge is "
         "least reliable on `motif` and `edge` atoms (κ 0.558 / 0.605 against 0.714 on "
         "`proposition`), which shrinks differences rather than inventing them; and the "
@@ -564,6 +610,7 @@ def render_novelty_markdown(artifact: dict) -> str:
         )
     lines.append("")
 
+    lines.extend(_render_claim_profiles(artifact))
     lines.extend(_render_knowledge_kinds(artifact))
     lines.extend(_render_bundle(artifact))
     lines.extend(_render_items(artifact))

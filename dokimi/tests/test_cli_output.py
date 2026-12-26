@@ -692,7 +692,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
-    ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
+    ("repo", "skill-reach"), ("tasks", "ablate"), ("tasks", "run"), ("tasks", "regrade"),
     # The next visibility stage depends on which artifacts the user wants to evaluate.
     *(("visibility", name) for name in ("generate", "import-queries", "repair-controls", "review", "run", "usage", "qualify", "report")),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
@@ -702,7 +702,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     # F2 (#94): the local report leaves; a success prints no `next`, an input error prints the help step
     ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
     ("report", "summary"),
-    ("content", "novelty", "atoms"), ("content", "novelty", "probe"), ("content", "shorten"),
+    ("content", "novelty", "atoms"), ("content", "novelty", "audit"), ("content", "novelty", "probe"),
+    ("content", "shorten"),
     # Z2 (#94 F2): the paid reach probe; a success prints no `next`, an input error prints the help step
     ("repo", "reach"),
     ("repo", "security"),  # what follows a report depends on its findings: `report summary` or a fix of the skill

@@ -47,6 +47,7 @@ repo reach
 repo skill-reach
 skill propose
 subjects run
+tasks ablate
 tasks run
 visibility generate
 visibility repair-controls

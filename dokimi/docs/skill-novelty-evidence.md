@@ -1428,13 +1428,11 @@ figures exclude the withdrawn model generations (n=1967 of 2143 dual-graded rows
 | items (of 573 complete/no_skill/strict) passed by **no** model | **331** |
 | items passed by **all** models | **4** |
 
-**1. Quote no `added` difference below 0.15.** The two graders differ by +7.7pp under strict and
-−11.6pp under lenient — not a constant offset but a *threshold-dependent* bias in opposite directions,
-which is the shape that survives paired differencing. Measured delta-of-deltas across graders is 0.149,
-95% CI [0.106, 0.194], on the 25 probes that have both arms dual-graded. For one model the entire
-between-artifact `added` spread was 0.20, barely outside that band. This is stricter than the earlier
-advice and is adopted as the documented quoting band, not a gate floor. The binding limit is **n=25**: a paired judge band cannot
-be measured better without more dual grading, not more probes.
+**1. Judge choice affected the reported `added` rates.** The two graders' pass rates differed by
++7.7 percentage points under strict grading and −11.6 under lenient grading. On the 25 probes
+scored by both graders in both arms, the difference between the two graders' estimated changes
+was 0.149 (95% CI [0.106, 0.194]). The spread in `added` across artifacts for one model was 0.20.
+The magnitude of the judge effect applies to this sample and pair of graders.
 
 **2. Do not build a stratified probe sampler.** Difficulty stratification buys +0.0074 hit rate
 [0.0058, 0.0089]; discrimination stratification +0.0048; both are *worse* than random sampling at 35% of

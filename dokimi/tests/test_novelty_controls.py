@@ -334,6 +334,9 @@ class _Stub:
     """Empty stand-ins for the measure result and the probe set that the record reads."""
 
     runs: list = []
+    run_id = "probe-run"
+    replayed = False
+    with_arm = "full"
 
     def paired(self, scoring):
         return {}

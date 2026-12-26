@@ -99,6 +99,103 @@
       "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
       "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
     },
+    "claim_ablation": {
+      "type": "object",
+      "required": ["claim_id", "category", "source", "source_sha256", "target_lines",
+                   "control_lines", "target_bytes", "control_bytes", "arms"],
+      "properties": {
+        "claim_id": {"type": "string", "minLength": 1},
+        "category": {"enum": ["added", "redundant", "degraded", "still_missing", "mixed", "unmeasured"]},
+        "source": {"type": "string"},
+        "source_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "order_seed": {"type": "integer"},
+        "target_lines": {"type": "string"},
+        "control_lines": {"type": "string"},
+        "target_bytes": {"type": "integer", "minimum": 1},
+        "control_bytes": {"type": "integer", "minimum": 1},
+        "arms": {
+          "type": "object",
+          "required": ["no_skill", "full", "minus_claim", "minus_control"],
+          "additionalProperties": {"type": "string"}
+        },
+        "probe_evidence": {
+          "description": "Frozen claim_probe_evidence.v1 input, its byte digest, and computed strict-label agreement.",
+          "type": "object",
+          "required": ["artifact", "sha256", "category", "agreement"],
+          "properties": {
+            "artifact": {"type": "object"},
+            "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "category": {"enum": ["added", "redundant", "degraded", "still_missing", "mixed", "unmeasured"]},
+            "agreement": {
+              "type": "object",
+              "required": ["probes", "repeats", "judges"],
+              "additionalProperties": {
+                "type": "object",
+                "required": ["same", "scored", "planned"],
+                "properties": {
+                  "same": {"type": "integer", "minimum": 0},
+                  "scored": {"type": "integer", "minimum": 0},
+                  "planned": {"type": "integer", "minimum": 0}
+                }
+              }
+            }
+          }
+        },
+        "manifest": {
+          "description": "Path-independent plan with the content digests, limits and intended cell order recorded before launch.",
+          "type": "object",
+          "required": ["target_sha256", "control_sha256", "variants", "tasks", "model", "dry_run", "order_seed", "network", "max_budget_usd"],
+          "properties": {
+            "target_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "control_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "model": {"type": ["string", "null"]},
+            "dry_run": {"type": "boolean"},
+            "order_seed": {"type": ["integer", "null"]},
+            "network": {"type": "array", "items": {"type": "string"}},
+            "max_budget_usd": {"type": ["number", "null"], "exclusiveMinimum": 0},
+            "variants": {
+              "type": "object",
+              "required": ["full", "minus_claim", "minus_control"],
+              "additionalProperties": {
+                "type": "object",
+                "required": ["directory", "tree_sha256", "source_sha256"],
+                "properties": {
+                  "directory": {"type": "string"},
+                  "tree_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                  "source_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                }
+              }
+            },
+            "tasks": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "required": ["task_sha256", "verifier_sha256", "docker_image", "solve_timeout_sec", "verify_timeout_sec", "build_timeout_sec", "order"],
+                "properties": {
+                  "task_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+                  "verifier_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+                  "docker_image": {"type": ["string", "null"]},
+                  "solve_timeout_sec": {"type": "number", "minimum": 0},
+                  "verify_timeout_sec": {"type": "number", "minimum": 0},
+                  "build_timeout_sec": {"type": "number", "minimum": 0},
+                  "order": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["arm", "repeat"],
+                      "properties": {
+                        "arm": {"enum": ["no_skill", "full", "minus_claim", "minus_control"]},
+                        "repeat": {"type": "integer", "minimum": 1}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "generated_at": {
       "type": "string"
     },
@@ -249,6 +346,16 @@
               },
               "dry_run": {
                 "type": "boolean"
+              },
+              "ablation_receipt": {
+                "type": "object",
+                "description": "Observed Claude Code result and exact-path Read receipt, saved for an offline ablation report.",
+                "properties": {
+                  "claude_code_version": {"type": "string"},
+                  "result_subtype": {"type": "string"},
+                  "source_read": {"type": "boolean"},
+                  "source_read_before_edit": {"type": "boolean"}
+                }
               },
               "timeout_sec": {
                 "type": [

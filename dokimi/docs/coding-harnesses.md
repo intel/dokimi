@@ -1144,6 +1144,89 @@ python cli.py tasks run --tasks-root <content-checkout>/evaluation/harbor/tasks 
   treatment whose plugin is missing from the session's `init` event fails the
   cell (`solver_error`), in this arm too.
 
+### Test one claim deletion
+
+Use `python cli.py tasks ablate` when an author wants to know whether a
+specific rule changes a verifier outcome. Pick tasks whose verifier checks the
+action required by that rule. For instance, to test a rule about publishing
+speedups, inspect the release artifact for an unsupported speedup. Verify that
+the untouched task fails and its oracle passes. Avoid repeating the rule in
+the task prompt.
+
+Choose a non-overlapping passage in the same file, similar in length and
+structure but unrelated to the tested action, as a deletion control. Count
+lines from 1, including frontmatter. Both ends of each range are inclusive.
+For a reference file, pass its relative Markdown path via `--source`.
+
+```bash
+python cli.py tasks ablate --tasks-root <checkout>/evaluation/harbor/tasks \
+  --tasks <rule-specific-task> --skill <checkout>/skills/<skill-name> \
+  --claim-id rule-17 --category mixed --target-lines 24:25 --control-lines 40:41 \
+  --model <claude-model> --reps 3 --out-dir results/claim-17-preview --dry-run
+```
+
+Use `--category` to record a predeclared strict probe category for that model.
+Use `redundant` for already known and `mixed` for disagreement. To link the
+underlying evidence, pass `--probe-evidence <frozen-claim.json>` with a
+`claim_probe_evidence.v1` JSON file. It identifies the claim and `--model`, the
+skill-relative source path, and the SHA-256 digests of the original source and
+exact deleted bytes, including line endings. A mismatch stops the run before
+creating variants. Use `probe_model` if the provider spells the answerer's
+route differently from `--model`.
+
+The file lists the planned `judges` and `repeats`. In `probes`, map each probe
+ID to `repeat ID → judge ID → strict label`. A repeat identifies the same
+response set for every listed judge who scored it. Use `added`, `redundant`,
+`degraded`, or `still_missing` for scored labels. A missing or null entry marks
+an unavailable grade. The evidence category is `mixed` if any observed labels
+disagree, a single category if all planned labels are present and agree, or
+`unmeasured` otherwise. If `--category` is omitted, use the category derived
+from the linked evidence when available and `unmeasured` otherwise. If you set
+it explicitly before a subsequent round of probing, both categories remain
+visible in the report. The artifact embeds the input labels and their file
+digest so the report can be rendered offline.
+
+Review the three copies under `variants/` for residual duplicates, broken
+Markdown and unintended changes.
+Omit `--dry-run` and use a fresh output directory for a paid run. Three repeats
+cost twelve agent runs per task. The same Claude Code sandbox runs with no
+skill, the full skill, the target removed and the control removed.
+Pass `--max-usd-per-cell` to set Claude Code's per-attempt spending limit. Its
+reported charge can exceed that limit. Budget stops and timeouts appear as
+separate counts in the report.
+
+By default, each harness runs all its repeats together. With `--order-seed 56`
+the runner shuffles the four arms per task and rotates their positions across
+successive repeats. Use four repeats for a complete cycle with each arm in
+each position once. The artifact records the seed and lists results in
+execution order. Check that the agent read any edited reference file in
+the full condition. Loading the skill alone cannot establish that.
+
+The `claim_ablation` block in the regular task artifact records the claim,
+category, original file digest, deleted ranges and sizes, and harness IDs.
+Its `manifest` contains the hashes of the removed text, variant trees,
+task and verifier inputs, along with model, limits and planned order. The
+variant paths are relative to the run directory. An unavailable task or
+verifier digest is null. The recorded Docker image is the task's requested
+image. The execution rows carry the image resolved by the harness when available.
+The report compares only complete four-arm blocks paired by task and repeat.
+It averages repeats within a task before weighting each represented task
+equally. It shows the control-deletion pass rate minus the target-deletion
+pass rate. When frozen probe evidence is present, the same row displays the
+design and evidence categories, completeness of the paired blocks, and
+agreement across probes, judges, and repeats. Each agreement counts pairs
+with the other two dimensions fixed and shows matching labels / scored pairs
+(planned pairs). Treat already-known claims as candidates for task testing.
+The execution section shows budget stops, timeouts, costs from
+available receipts and the observed Claude Code versions by arm, including
+rows that had no verifier verdict. Its source-read column requires a successful
+Claude `Read` of the exact installed path. Reads through Bash and content
+loaded through `Skill` are outside that count. Read-before-edit measures
+whether a confirmation arrived before the first explicit edit-tool request.
+Those observations are saved in the artifact and can be reported again without
+the raw solver streams. Small differences on a few tasks cannot establish that an edit
+is safe. Repetitions of one task do not cover additional behaviors.
+
 ### Report and raw data
 
 `tasks run` writes a Markdown report next to `--out` (override with

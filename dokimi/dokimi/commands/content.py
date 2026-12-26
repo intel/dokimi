@@ -21,6 +21,7 @@ def register(sub, positive_int) -> None:
     from dokimi.commands.novelty import (
         cmd_novelty_analyze,
         cmd_novelty_atoms,
+        cmd_novelty_audit,
         cmd_novelty_items,
         cmd_novelty_probe,
         cmd_novelty_shorten,
@@ -117,6 +118,16 @@ def register(sub, positive_int) -> None:
                        "goes to stderr")
     probe_p.set_defaults(func=stops_at_cap(cmd_novelty_probe), emits_cli_output=True,
                          cli_kind="content novelty probe")
+
+    audit_p = novelty_sub.add_parser("audit", help="Blind review of saved answers and keys")
+    audit_p.add_argument("--atoms", required=True, help="Atoms file with source spans")
+    audit_p.add_argument("--probes", required=True, help="Probe file with answers and grades")
+    cli_flags.add(audit_p, "sampling", "--seed", type=int, default=0, help="Shuffle seed for the review sheet")
+    review = audit_p.add_mutually_exclusive_group(required=True)
+    cli_flags.add(review, "output", "--out", help="Export a blinded CSV")
+    review.add_argument("--reviews", nargs=2, help="Read two independently completed CSVs")
+    cli_flags.add(audit_p, "output", "--json", action="store_true", help="Print the result in cli_output.v1")
+    audit_p.set_defaults(func=cmd_novelty_audit, emits_cli_output=True, cli_kind="content novelty audit")
 
     ground_p = novelty_sub.add_parser(
         "ground", help="Add identifier vetoes from a tool's --help or a C API to an atoms file"

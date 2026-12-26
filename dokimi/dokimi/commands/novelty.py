@@ -23,8 +23,9 @@ from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          judge2_client, panel_clients, save_panel_verdicts, stamp,
                                          usable_cache_dir)
+from dokimi.digest import json_hex
 from dokimi.exit_codes import EXIT_USAGE
-from dokimi.files import InputError
+from dokimi.files import InputError, read_json_input
 from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
 
 
@@ -441,6 +442,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
         probe_set=probe_set, measure_result=result,
         sampling=sampling_record(args, atoms, saved), framing=args.context_framing,
     )
+    payload["answer_key_sha256"] = json_hex(saved["atoms"])
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
     judge2_stop = stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
     state["payload"] = payload
@@ -471,6 +473,31 @@ def _write_item_analysis(payload: dict, out: Path) -> None:
     out.write_text(text, encoding="utf-8", errors="replace")
 
 
+def cmd_novelty_audit(args: argparse.Namespace) -> None:
+    """Export blinded review sheets or compare independently completed copies."""
+    from dokimi.novelty.audit import anchor_flags, calibration, review_items, worksheet
+
+    try:
+        atoms = read_json_input(args.atoms)
+        probes = read_json_input(args.probes)
+        if not isinstance(atoms, dict) or not isinstance(probes, dict):
+            raise ValueError("expected an atoms object and a probe object")
+        items = review_items(atoms, probes)
+        if args.out:
+            worksheet(items, Path(args.out), args.seed)
+            result = {"exported": len(items), "seed": args.seed, "unmatched_anchors": anchor_flags(items)}
+        else:
+            result = calibration(items, [Path(p) for p in args.reviews])
+    except (OSError, KeyError, ValueError) as exc:
+        raise InputError(f"novelty audit: {exc}") from exc
+    if args.json:
+        from dokimi import cli_output
+
+        cli_output.emit_leaf(args.cli_kind, result, artifacts={"out": args.out} if args.out else None)
+    else:
+        print(json.dumps(result, indent=None if args.out else 2))
+
+
 def cmd_novelty_items(args: argparse.Namespace) -> None:
     """Item analysis across saved probe runs: which atoms separate the models."""
     from dokimi.novelty.items import ProbeFileError, item_analysis, load_probe_cells
@@ -487,8 +514,20 @@ def cmd_novelty_items(args: argparse.Namespace) -> None:
         _write_item_analysis(payload, Path(args.out))
         print(f"OK Saved item analysis: {args.out}")
 
+    _print_item_discrimination(payload["discrimination"])
+    _print_item_stability(payload.get("repeat_stability", {}))
+    for source, agreement in payload["kind_agreement"].items():
+        label = f"{agreement['model']} ({Path(source).name})"
+        if agreement["agreement"] is None:
+            print(f"{label}: kind agreement not measurable (one probe kind per atom)")
+        else:
+            print(f"{label}: kind agreement {agreement['agreement']:.3f} over "
+                  f"{agreement['n_atoms_multi_kind']} atoms asked by several kinds")
+
+
+def _print_item_discrimination(discrimination: dict) -> None:
     for scoring in ("lenient", "strict"):
-        row = payload["discrimination"][scoring]
+        row = discrimination[scoring]
         if not row["measured"]:
             print(f"{scoring:8s} discrimination not measured: {row['reason']}")
             continue
@@ -509,13 +548,16 @@ def cmd_novelty_items(args: argparse.Namespace) -> None:
             for item in shown[:5]:
                 print(f"         {item['atom_id']}  r={item['r']:+.3f}  "
                       f"passed by {item['n_pass']}/{item['n']}")
-    for source, agreement in payload["kind_agreement"].items():
-        label = f"{agreement['model']} ({Path(source).name})"
-        if agreement["agreement"] is None:
-            print(f"{label}: kind agreement not measurable (one probe kind per atom)")
-        else:
-            print(f"{label}: kind agreement {agreement['agreement']:.3f} over "
-                  f"{agreement['n_atoms_multi_kind']} atoms asked by several kinds")
+
+
+def _print_item_stability(stability: dict) -> None:
+    for group in stability.get("groups", []):
+        print(f"{group['model']} ({group['judge_model']}) across {group['n_runs']} runs: "
+              f"strict transitions changed for {group['n_changed']} of {group['n_compared']} "
+              f"comparable questions, {group['n_incomplete']} with incomplete coverage")
+    if stability.get("excluded"):
+        print(f"Repeat stability excluded {len(stability['excluded'])} input(s) "
+              "(see repeat_stability.excluded for reasons)")
 
 
 def cmd_novelty_shorten(args: argparse.Namespace) -> None:

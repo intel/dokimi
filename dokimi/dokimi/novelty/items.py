@@ -3,7 +3,7 @@
 
 """Item analysis over the probes: which of them measure anything.
 
-The novelty pipeline treats every probe as equally informative. Two LLM-free checks say
+The novelty pipeline treats every probe as equally informative. Three LLM-free checks say
 whether that holds, and they answer different questions:
 
 * **Kind agreement**, inside one run. An atom asked twice — its own question and a
@@ -18,7 +18,10 @@ whether that holds, and they answer different questions:
   This needs several models' probe runs over the *same* atom set — one run cannot produce
   it, and the module says so rather than computing a number from one respondent.
 
-Neither check is a correctness judgement on the atom. A non-discriminating atom can be
+* **Repeat stability**, across independent calls with a fixed model and judge.
+  Compare the same questions and retain changes in their paired strict outcomes.
+
+None of these checks is a correctness judgement on the atom. A non-discriminating atom can be
 perfectly true and simply universal; the output is a list of atoms whose *measurement* is
 uninformative, which is where an author's next probe budget should not go.
 """
@@ -26,13 +29,16 @@ uninformative, which is where an author's next probe budget should not go.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest import json_hex
 from dokimi.eval.stats import point_biserial
 
 from .atoms_refusal import has_visible_text
-from .measure import ProbeRun
+from .claim_profiles import claim_profiles
+from .measure import BASELINE_ARM, ProbeRun
 
 #: Below this, an atom's pass/fail tracks the models' overall standing weakly enough that
 #: the atom is reported as non-discriminating. 0.2 is the conventional item-analysis floor
@@ -96,6 +102,96 @@ def kind_agreement(
         "n_agree": n_agree,
         "agreement": round(n_agree / len(multi), 4) if multi else None,
         "disagreeing": disagreeing,
+    }
+
+
+def _repeat_protocol(cell: dict) -> str:
+    panel = cell.get("judge_panel")
+    provenance = cell.get("provenance")
+    return json_hex({
+        "answer_key_sha256": cell.get("answer_key_sha256"),
+        "context_framing": cell.get("context_framing", "reference"),
+        "judge_panel": [panel.get("judges"), panel.get("rule")] if isinstance(panel, dict) else None,
+        "prompts_sha256": provenance.get("prompts_sha256") if isinstance(provenance, dict) else None,
+    })
+
+
+def repeat_stability(cells: list[dict]) -> dict:
+    """Compare strict transitions under repeated baseline/full measurements.
+
+    Only pool runs of the same model, judge, measured text and answer-key revision.
+    Count every unordered pair of runs, so changing input order cannot affect flips.
+    """
+    groups: dict[tuple, list] = {}
+    excluded: list[dict] = []
+    seen: set = set()
+    for cell in cells:
+        group = (cell.get("model"), cell.get("judge_model"), cell.get("ref_digest"),
+                 cell.get("atoms_ref_digest"), _repeat_protocol(cell))
+        # Historical records lack IDs. Collapse identical records conservatively
+        # even though independent runs could have produced the same answers.
+        identity = cell.get("run_id") or (group, frozenset(
+            (r.atom_id, r.probe_kind, r.question, r.arm, r.response, r.verdict)
+            for r in cell["runs"] if r.arm in (BASELINE_ARM, "full")
+        ))
+        if not all(group[:3]):
+            reason = "missing_provenance"
+        elif cell.get("replayed"):
+            reason = "cached_measurement"
+        elif identity in seen:
+            reason = "duplicate"
+        else:
+            seen.add(identity)
+            groups.setdefault(group, []).append(cell)
+            continue
+        excluded.append({"source": cell["source"], "reason": reason})
+
+    results = []
+    for (model, judge, digest, key_digest, _), group_cells in groups.items():
+        if len(group_cells) == 1:
+            excluded.append({"source": group_cells[0]["source"], "reason": "no_matching_run"})
+            continue
+        results.append({
+            "model": model, "judge_model": judge, "ref_digest": digest,
+            "atoms_ref_digest": key_digest, "n_runs": len(group_cells),
+            "answer_key_sha256": group_cells[0].get("answer_key_sha256"),
+            "sources": [c["source"] for c in group_cells],
+            **_repeat_counts(group_cells),
+        })
+    return {"measured": any(r["n_compared"] for r in results),
+            "groups": results, "excluded": excluded}
+
+
+def _repeat_counts(cells: list[dict]) -> dict:
+    counts: dict[tuple[str, str, str], Counter[str]] = {}
+    for cell in cells:
+        profiles = claim_profiles(cell["runs"])["by_atom"]
+        for atom, profile in profiles.items():
+            for row in profile["probes"]:
+                key = (atom, row["kind"], row["question"])
+                labels = counts.setdefault(key, Counter())
+                if row["question"] and "strict" in row:
+                    labels[row["strict"]] += 1
+
+    per_atom: dict[str, list] = {}
+    compared = changed = incomplete = 0
+    for (atom, kind, question), labels in sorted(counts.items()):
+        n = sum(labels.values())
+        pairs = n * (n - 1) // 2
+        flips = pairs - sum(v * (v - 1) // 2 for v in labels.values())
+        compared += n >= 2
+        changed += flips > 0
+        incomplete += n < len(cells)
+        per_atom.setdefault(atom, []).append({
+            "kind": kind, "question": question, "strict_counts": dict(labels),
+            "n_missing": len(cells) - n, "n_pairs": pairs, "n_flips": flips,
+            "flip_rate": round(flips / pairs, 4) if pairs else None,
+        })
+    return {
+        "n_questions": len(counts), "n_compared": compared, "n_changed": changed,
+        "n_incomplete": incomplete, "by_atom": per_atom,
+        "n_atoms_compared": sum(any(p["n_pairs"] for p in rows) for rows in per_atom.values()),
+        "n_atoms_changed": sum(any(p["n_flips"] for p in rows) for rows in per_atom.values()),
     }
 
 
@@ -239,7 +335,8 @@ def _read_probe_file(raw: str):
 
 def _check_probe_strings(raw: str, data: dict) -> None:
     """Refuse a probe file whose model, artifact, ref_digest or framing is not a string."""
-    for key in ("model", "artifact", "ref_digest", "context_framing"):
+    for key in ("model", "artifact", "ref_digest", "context_framing", "judge_model", "run_id",
+                "atoms_ref_digest", "answer_key_sha256"):
         value = data.get(key)
         if value is None and key != "model":  # older output records no artifact or digest
             continue
@@ -346,6 +443,10 @@ def load_probe_cells(paths: list[str]) -> tuple[list[dict], list[str]]:
         # A file from before `--context-framing` was probed with the reference preamble.
         cells.append({"model": data.get("model", raw), "runs": runs, "source": raw,
                       "artifact": data.get("artifact"), "ref_digest": data.get("ref_digest"),
+                      "judge_model": data.get("judge_model"), "run_id": data.get("run_id"),
+                      "replayed": data.get("replayed"), "atoms_ref_digest": data.get("atoms_ref_digest"),
+                      "judge_panel": data.get("judge_panel"), "provenance": data.get("provenance"),
+                      "answer_key_sha256": data.get("answer_key_sha256"),
                       "context_framing": data.get("context_framing", "reference")})
 
     for name, what, fix in _POOLED_AS_ONE:
@@ -373,6 +474,7 @@ def item_analysis(cells: list[dict], *, arm: str = "full") -> dict[str, Any]:
     return {
         "cells": [{"model": cell["model"], "source": cell["source"],
                    "n_runs": len(cell["runs"])} for cell in cells],
+        "repeat_stability": repeat_stability(cells),
         "discrimination": {
             scoring: discrimination(cells, scoring=scoring, arm=arm)
             for scoring in ("lenient", "strict")

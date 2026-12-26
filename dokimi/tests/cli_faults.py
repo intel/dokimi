@@ -83,6 +83,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
 # checkout, and an installed package refuses every row the same way before the parameter under test is reached.
 ALWAYS_GIVEN: set[tuple[str, str]] = {
     ("explore run", "--tasks-root"),
+    ("tasks ablate", "--tasks-root"),
     ("benchmark run", "--registry"),
     ("benchmark preflight", "--registry"),
     ("benchmark batch", "--registry"),
@@ -107,6 +108,8 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("content novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
+    ("tasks ablate", "--tasks"),
+    ("tasks ablate", "--source"),
     ("trace consistency", "--arm"),
     ("answers generate", "--name"),
     ("arms run", "--name"),

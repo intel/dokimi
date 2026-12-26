@@ -393,10 +393,92 @@ def _cell_detail_section(c: _RunContext, tasks: list[str], cell: dict) -> list[s
     return lines
 
 
+def _ablation_section(data: dict[str, Any]) -> list[str]:
+    from dokimi.harnesses.claim_ablation import paired_effects
+
+    lines: list[str] = []
+    study = data["claim_ablation"]
+    effect = paired_effects(data)
+    lines.extend([
+        "## Claim ablation", "",
+        f"Claim `{study['claim_id']}` ({study['category']}) in `{study['source']}`. "
+        f"Target lines {study['target_lines']} ({study['target_bytes']} bytes), "
+        f"control lines {study['control_lines']} ({study['control_bytes']} bytes).", "",
+    ])
+    rates = effect["rates"]
+    delta = rates["minus_control"] - rates["minus_claim"] if rates else None
+    if "probe_evidence" in study:
+        lines.extend(_ablation_probe_row(study, effect, delta))
+    else:
+        lines.extend([f"{effect['complete']}/{effect['planned']} complete four-arm blocks across "
+                      f"{effect['tasks']} scored tasks. Each task has equal weight.", ""])
+    if not rates:
+        lines.append("No complete scored blocks. No behavioral effect can be estimated.")
+    else:
+        lines.extend(["| Arm | Pass rate | Full minus arm |", "| --- | ---: | ---: |"])
+        for role, rate in rates.items():
+            lines.append(f"| {role} | {rate:.1%} | {rates['full'] - rate:+.1%} |")
+        lines.append("")
+        if "probe_evidence" not in study and delta is not None:
+            lines.append(f"Control deletion minus target deletion: **{delta * 100:+.1f} percentage points**.")
+        lines.append("A small difference cannot establish equivalence.")
+    if study.get("manifest", {}).get("dry_run") is False:
+        lines.extend(_ablation_operations_table(data, effect["planned"]))
+    lines.append("")
+    return lines
+
+
+def _ablation_probe_row(study: dict, effect: dict, delta: float | None) -> list[str]:
+    evidence = study["probe_evidence"]
+    agreement = [_format_probe_agreement(evidence["agreement"][axis]) for axis in ("probes", "judges", "repeats")]
+    difference = "—" if delta is None else f"{delta * 100:+.1f} pp"
+    cells = [
+        fmt.code_cell(study["claim_id"]), study["category"], evidence["category"], *agreement,
+        f"{effect['complete']}/{effect['planned']}", str(effect["tasks"]), difference,
+    ]
+    return [
+        "| Claim | Design category | Evidence category | Probe agreement | Judge agreement | Repeat agreement | "
+        "Complete blocks | Scored tasks | Control − target |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| " + " | ".join(cells) + " |", "",
+        "Agreement shows matching labels / scored pairs (planned pairs), with the other axes held fixed. "
+        "Each scored task has equal weight. `redundant` means already known in probes and is a candidate for task testing.", "",
+    ]
+
+
+def _format_probe_agreement(counts: dict[str, int]) -> str:
+    return f"{counts['same']}/{counts['scored']} ({counts['planned']})" if counts["planned"] else "—"
+
+
+def _ablation_operations_table(data: dict[str, Any], planned: int) -> list[str]:
+    from dokimi.harnesses.ablation_evidence import ablation_operations
+
+    lines = [
+        "", "### Execution and exposure", "",
+        "| Arm | Rows / planned | Errors | Solver successes | Timeouts | Budget stops | "
+        "Source reads | Reads before edit request | Known cost (priced rows) | Claude Code |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for role, row in ablation_operations(data).items():
+        versions = ", ".join(row["versions"]) or "—"
+        lines.append(
+            f"| {role} | {row['rows']}/{planned} | {row['errored']} | {row['successful_results']} | "
+            f"{row['timeouts']} | {row['budget_stops']} | {row['source_reads']} | "
+            f"{row['source_reads_before_edit']} | {fmt.usd(row['cost_usd'])} ({row['priced']}) | {_md_cell(versions)} |"
+        )
+    return [*lines, "", "Source-read counts use successful `Read` receipts for the exact delivered path. "
+            "They exclude `Skill` loads and shell commands. The timing column covers rows with an explicit edit-tool request."]
+
+
 def render_task_runs_report(data: dict[str, Any]) -> str:
     """Render a ``task_runs.v1`` artifact as Markdown."""
     c = _run_context(data)
     lines = _header_lines(c)
+    if "claim_ablation" in data:
+        lines += _ablation_section(data)
+        if any(row.get("metrics", {}).get("dry_run") for row in c.rows):
+            lines.append("Dry run. No agent behavior was measured.")
+            return "\n".join(lines)
     lines += _headline_section(c)
     tasks, cell = _aggregate_cells(c.rows)
     lines += _difficulty_section(c, tasks, cell)

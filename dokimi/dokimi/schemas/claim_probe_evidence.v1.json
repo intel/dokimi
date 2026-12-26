@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/claim_probe_evidence.v1.json",
+  "title": "Frozen strict probe outcomes for a claim ablation",
+  "type": "object",
+  "required": ["schema_version", "claim_id", "source", "source_sha256", "target_sha256", "model", "judges", "repeats", "probes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "claim_probe_evidence.v1"},
+    "claim_id": {"$ref": "#/$defs/identifier"},
+    "source": {"$ref": "#/$defs/identifier"},
+    "source_sha256": {"$ref": "#/$defs/digest"},
+    "target_sha256": {"$ref": "#/$defs/digest"},
+    "model": {"$ref": "#/$defs/identifier", "description": "Exact ablation harness model identifier."},
+    "probe_model": {"$ref": "#/$defs/identifier", "description": "Probe answerer model route, if the harness spells it differently."},
+    "judges": {"type": "array", "$ref": "#/$defs/identifier_list"},
+    "repeats": {"type": "array", "$ref": "#/$defs/identifier_list", "description": "Each repeat identifies a shared set of responses graded by the judges."},
+    "probes": {
+      "type": "object", "minProperties": 1, "propertyNames": {"$ref": "#/$defs/identifier"},
+      "additionalProperties": {
+        "type": "object", "propertyNames": {"$ref": "#/$defs/identifier"},
+        "additionalProperties": {
+          "type": "object", "propertyNames": {"$ref": "#/$defs/identifier"},
+          "additionalProperties": {"enum": ["added", "redundant", "degraded", "still_missing", null]}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "\\S"},
+    "identifier_list": {"items": {"$ref": "#/$defs/identifier"}, "minItems": 1, "uniqueItems": true},
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])"}
+  }
+}
