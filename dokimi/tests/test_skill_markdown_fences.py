@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 from dokimi.external.finding_lines import link_line
-from dokimi.external.skill_markdown import fenced_view, link_pieces, outside_fences
+from dokimi.external.skill_markdown import fenced_view, link_pieces, link_view, outside_fences
 from tests import markdown_reference as ref
 
 FENCED_VIEW = "external.skill_markdown.fenced_view"
@@ -28,10 +28,10 @@ def _agrees(text: str, fence_lines: set[int]) -> None:
 
 def test_a_fence_line_inside_an_html_block_is_a_line_of_the_block() -> None:
     """#2211: CommonMark reads the four lines as one HTML block, which ends at a blank line: no fence, so no line is
-    dropped and the link checks read the destination."""
+    dropped. The link checks read none of them, since the text of the block is no link (#2290)."""
     text = "<div>\n```\n[a](b.md)\n</div>\n"
     assert outside_fences(text) == ["<div>", "```", "[a](b.md)", "</div>"]
-    assert link_pieces(outside_fences(text))[0] == ["b.md"]
+    assert link_pieces([line for _, line in link_view(text)])[0] == []
 
 
 # CommonMark 4.6: an HTML block of each start condition, a fence line inside it, and a fence after its end (the line

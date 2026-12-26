@@ -8,6 +8,7 @@ markdown-it-py reads the file: the lines of an indented code block, and a code s
 an autolink, inline raw HTML (a tag with its attributes, a comment) and the lines of an HTML block (#2246). A code span
 of one backtick stays, for ``split`` to read as a span. Every line end stays where it is, so ``split`` reads the same lines.
 :func:`shown` also blanks what a reader never sees of a link, for the words of a dependency (#2089).
+:func:`without_code_and_html` is for a reader with link and code-span patterns of its own (#2323).
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ _PARSER = MarkdownIt("commonmark", {"maxNesting": markdown_blocks.NESTING}).disa
 _LINE_END = re.compile(r"\r\n|\r|\n")
 # A blanked piece reads "(<(<...": a bare link target stops at "(<(", an angle-bracket one at "<", and no span holds it.
 _BLANK = "(<"
+# For a reader whose link pattern takes spaces around a destination: with "<" first, `[a]<b>` does not become `[a](`.
+_NO_LINK = "<("
 _KEEP = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")  # every line end `str.splitlines` cuts at stays
 
 Rule = Callable[[StateInline, bool], bool]
@@ -108,6 +111,17 @@ def _blank(chars: list[str], offsets: Iterable[int], fill: str = _BLANK) -> None
             chars[i] = fill[k % len(fill)]
 
 
+def _no_spans(ranges: list[tuple[int, int]], content: str) -> list[tuple[int, int]]:
+    """The recorded ``ranges`` of ``content`` that are no code span: only a span starts with a backtick."""
+    return [(start, end) for start, end in ranges if content[start] != "`"]
+
+
+def without_code_and_html(text: str) -> str:
+    """``text`` with the lines of an indented code block and of an HTML block as spaces, so that the paragraph above ends
+    there, and each autolink and inline raw HTML blanked so that no link is read in or through it. Code spans stay."""
+    return _parsed(text, hide=False, spans=True)[0]
+
+
 def masked(text: str) -> str:
     """``text`` with the code ``split`` must not read blanked, of the same length and with the same line ends."""
     return read(text)[0]
@@ -130,7 +144,8 @@ def read(text: str) -> tuple[str, frozenset[int]]:
     return _parsed(text, hide=False)
 
 
-def _parsed(text: str, *, hide: bool) -> tuple[str, frozenset[int]]:
+def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozenset[int]]:
+    block, inline = (" ", _NO_LINK) if spans else (_BLANK, _BLANK)
     lines = markdown_blocks.lines(text)
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
     chars = list(text)
@@ -141,14 +156,14 @@ def _parsed(text: str, *, hide: bool) -> tuple[str, frozenset[int]]:
             continue  # mutation-ok[delete-statement]: every token blanked below has a map; this only keeps the type checker sure
         if tok.type in ("code_block", "html_block"):
             for k in range(*tok.map):
-                _blank(chars, range(starts[k], starts[k] + len(lines[k])))
+                _blank(chars, range(starts[k], starts[k] + len(lines[k])), block)
         elif tok.type == "inline":
             prose.update(range(*tok.map))
             env["dokimi_blanks"], env["dokimi_hidden"] = [], []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
             at = _offsets(tok.content, tok.map[0], lines, starts)
-            for start, end in env["dokimi_blanks"]:
-                _blank(chars, [i for i in at[start:end] if i is not None])
+            for start, end in _no_spans(env["dokimi_blanks"], tok.content) if spans else env["dokimi_blanks"]:
+                _blank(chars, [i for i in at[start:end] if i is not None], inline)
             for start, end in env["dokimi_hidden"] if hide else ():
                 _blank(chars, [i for i in at[start:end] if i is not None], " ")
     for ref in [*env.get("references", {}).values(), *env.get("duplicate_refs", ())] if hide else ():
