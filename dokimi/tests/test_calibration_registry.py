@@ -28,6 +28,8 @@ BASELINE_ROWS = frozenset({
     "mcnemar.level | 12 tasks x 5 runs, tau 1.5", "wilson.interval | 5 trials, rate 0.02",
     "wilson.interval | 5 trials, rate 0.1", "wilson.interval | 8 trials, rate 0.02", "wilson.interval | 8 trials, rate 0.5",
     "retest.floor | 5 items", "mean_ci.interval | 8 values, rubric",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 1", "cross_judge.score_interval | 8 questions, near 100, steps of 1",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 5", "cross_judge.score_interval | 8 questions, near 100, steps of 5",
 })
 CASES = list(reg.baseline_cases())
 ON_A_PR = [(e, c) for e, c in CASES if not c.weekly]

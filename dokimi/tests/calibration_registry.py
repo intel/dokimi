@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from dokimi.eval import binary_stats, stats
 from dokimi.eval.arms_reps import pool_reps
-from dokimi.eval.cross_judge import Measure
+from dokimi.eval.cross_judge import Measure, coverage_measure
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.judge_sequential import sprt
 from dokimi.harnesses.runner import _correct_across_harnesses
@@ -87,6 +87,9 @@ def short(entry: Entry, value: float, datasets: int) -> bool:
 def _scores(label: str, **params: Any) -> Cell:
     return Cell(label, params)
 
+
+_MID = {"mean": 60.0, "sd": 15.0, "noise": 10.0, "step": 1, "effect": 4.0}
+_TOP = {"mean": 97.0, "sd": 6.0, "noise": 4.0, "effect": 4.0}
 
 ENTRIES: tuple[Entry, ...] = (
     Entry("paired_test.level", "eval/stats.py describe_deltas (sign_flip.sign_flip_p)",
@@ -185,7 +188,7 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
     Entry("mean_ci.interval", "eval/stats.py mean_ci",
           "tools preference: ci95; eval score grounding: grounding_score; "
-          "eval judge agreement: delta; catalog novelty: the new-rate interval",
+          "catalog novelty: the new-rate interval",
           "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
           "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
           tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
@@ -203,6 +206,23 @@ ENTRIES: tuple[Entry, ...] = (
           (*(_scores(f"{n} questions x {k} points, base {b}", n=n, points=k, base=b, effect=1.0, half=0.0)
              for k in (1, 4) for b in (0.5, 0.9) for n in (5, 12)),
            _scores("12 questions x 1 points, base 0.5, half points", n=12, points=1, base=0.5, effect=1.0, half=0.1))),
+    Entry("cross_judge.pairwise_interval", "eval/cross_judge.py Measure._interval (unit_interval.share_delta_ci)",
+          "eval judge agreement: rows[].delta lo and hi of a pairwise measure (the 95% CI column)",
+          "independent questions won with chance w, lost with chance l and tied otherwise; the truth is w - l",
+          "coverage", u.draw_pairwise_delta,
+          tuple(_scores(f"{n} questions, win {w}, loss {x}", n=n, win=w, loss=x)
+                for w, x in ((0.95, 0.0), (0.5, 0.2), (0.45, 0.45)) for n in (5, 12, 30))),
+    Entry("cross_judge.coverage_interval", "eval/cross_judge.py Measure._interval (unit_interval.share_delta_ci)",
+          "eval judge agreement --checklist: rows[].delta lo and hi of a coverage measure",
+          "the questions of checklist.delta_interval, read from the written report", "coverage", u.draw_coverage_delta,
+          tuple(_scores(f"{n} questions x {k} points, base 0.9", n=n, points=k, base=0.9, effect=1.0, half=0.0)
+                for k in (1, 4) for n in (5, 12))),
+    Entry("cross_judge.score_interval", "eval/cross_judge.py Measure._interval (stats.mean_ci)",
+          "eval judge agreement: rows[].delta lo and hi of an absolute or grounded measure, method student_t",
+          "0-100 scores: a question's level N(mean, sd), judge noise per arm, an arm 4 better, rounded to 1 or 5 and cut "
+          "at 100; the truth is the difference after the cut (2.2 near 100)", "coverage", u.draw_score_delta,
+          (*(Cell(f"{n} questions, mean 60", {**_MID, "n": n}, 2000) for n in (5, 12)),
+           *(Cell(f"{n} questions, near 100, steps of {s}", {**_TOP, "n": n, "step": s}, 2000) for s in (1, 5) for n in (5, 8, 30)))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -258,6 +278,9 @@ _REPEATS = ("documented: McNemar over (task, repeat) cells when the effect diffe
             "``p_exact`` is anti-conservative\" (dokimi/eval/binary_stats.py), and the report says \"Repeats of one "
             "task\" (dokimi/report/task_runs_report.py) under its table; significant_adjusted carries no mark of it")
 
+_NEAR_100 = ("documented: 0-100 scores cut at 100 leave skewed deltas; the Student-t interval \"is short of 95% near the top of "
+             "the scale\" (docs/benchmarking-and-comparison.md), and no interval tried holds every cell (#2312)")
+
 #: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
 #: when its cell passes.
 BASELINE: dict[str, str] = {
@@ -277,6 +300,10 @@ BASELINE: dict[str, str] = {
     "retest.floor | 5 items": "smallest size: 5 items, the floor's estimated sd lets 8.45% of equal items beyond it "
                               "at 2,000 datasets; the code calls fewer than 10 items \"a rough guide, not a bound\" "
                               "(dokimi/novelty/retest.py)",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 1": _NEAR_100 + " (93.45% at 2,000 datasets, seeds 1000..2999)",
+    "cross_judge.score_interval | 8 questions, near 100, steps of 1": _NEAR_100 + " (92.9% at 2,000 datasets, seeds 1000..2999)",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 5": _NEAR_100 + " (92.25% at 2,000 datasets, seeds 1000..2999)",
+    "cross_judge.score_interval | 8 questions, near 100, steps of 5": _NEAR_100 + " (92.8% at 2,000 datasets, seeds 1000..2999)",
     "mean_ci.interval | 8 values, rubric": "smallest size: a Student-t interval on 8 shares of 4 rubric points covers "
                                            "93.75% at 2,000 datasets (93.85% at 5 values)",
 }
@@ -509,6 +536,19 @@ def _checklist_delta(treat: list[list[float]], base: list[list[float]]) -> tuple
     return tuple(report.summary()["arms"]["arm"]["vs_baseline"]["delta"][k] for k in SPAN)
 
 
+def _agreement(measure: Measure) -> tuple[Any, ...]:
+    return tuple(measure.versus("arm", "base")["delta"][k] for k in SPAN)
+
+
+def _agreement_scores(treat: float, n: int) -> tuple[Any, ...]:
+    return _agreement(Measure("j", "aggregate", {(i, a): s for i in range(n) for a, s in (("arm", treat), ("base", 90.0))}))
+
+
+def _agreement_coverage(treat: list[list[float]], base: list[list[float]]) -> tuple[Any, ...]:
+    report = u.checklist_report([{"base": b, "arm": t} for t, b in zip(treat, base, strict=True)])
+    return _agreement(coverage_measure(report.to_dict(), "j"))
+
+
 _EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
 
 DEGENERATE: tuple[Degenerate, ...] = (
@@ -567,6 +607,19 @@ DEGENERATE: tuple[Degenerate, ...] = (
     Degenerate("checklist.delta_interval", "8 questions, every one from no point to both",
                lambda: _checklist_delta([[1.0, 1.0]] * 8, [[0.0, 0.0]] * 8), (1.0, 0.2704, 1.0, "tango_score")),
     Degenerate("checklist.delta_interval", "one question", lambda: _checklist_delta([[1.0]], [[0.0]]), (1.0, None, None, "none")),
+    Degenerate("cross_judge.pairwise_interval", "8 questions, every one tied", lambda: _agreement(u.pairwise_scores([0] * 8)),
+               (0.0, None, None, "none")),
+    Degenerate("cross_judge.pairwise_interval", "5 questions, every one won", lambda: _agreement(u.pairwise_scores([1] * 5)),
+               (1.0, 0.0237, 1.0, "tango_score")),
+    Degenerate("cross_judge.pairwise_interval", "one question", lambda: _agreement(u.pairwise_scores([1])), (1.0, None, None, "none")),
+    Degenerate("cross_judge.coverage_interval", "8 questions, every point covered in both arms",
+               lambda: _agreement_coverage([[1.0]] * 8, [[1.0]] * 8), (0.0, None, None, "none")),
+    Degenerate("cross_judge.coverage_interval", "8 questions, every one from no point to both",
+               lambda: _agreement_coverage([[1.0, 1.0]] * 8, [[0.0, 0.0]] * 8), (1.0, 0.2704, 1.0, "tango_score")),
+    # no candidate held the 0-100 scores, so mean_ci stays with its zero width at equal moves
+    Degenerate("cross_judge.score_interval", "8 questions, every one 5 better", lambda: _agreement_scores(95.0, 8), (5.0, 5.0, 5.0, "degenerate")),
+    Degenerate("cross_judge.score_interval", "8 questions, every one at the same score", lambda: _agreement_scores(90.0, 8),
+               (0.0, 0.0, 0.0, "degenerate")),
     Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),

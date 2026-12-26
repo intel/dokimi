@@ -713,6 +713,19 @@ pairwise measure counts as its cheap judge's. Gate a judge on answers from the
 same answer model it will judge: `eval judge agreement` warns when the validity report was
 measured on another model's answers.
 
+Each row's `delta` holds the mean difference over the questions and a 95% interval (`lo`,
+`hi`, `method`), which decides nothing: the label rests on the sign test. A pairwise measure
+and a checklist's coverage take Tango's score interval (`tango_score`,
+`tango_score_clustered`), and the report prints `[open]`, `null` in the file, where no
+question changed or only one was compared. On the 0-100 scores
+(absolute and `--grounded`) the interval is a Student-t one, which
+is short of 95% near the top of the scale: with a baseline that averages 95 and an arm 2
+points better, it covered the true difference in 92.3% to 94.0% of 2,000 simulated runs at 5
+to 12 questions, and in 94.6% or more at 20 and 30. The sign-flip test's interval was short there too,
+so the Student-t one stays
+([#2312](https://github.com/intel/dokimi/issues/2312)). It has no width when every question moved by
+the same amount.
+
 ```bash
 python cli.py eval judge agreement --answers run.json --questions golden.json --grounded --both \
   --judge amazon-bedrock/us.anthropic.claude-haiku-5-5 --judge amazon-bedrock/openai.gpt-oss-120b-1:0 \

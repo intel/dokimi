@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import pytest
 
+from dokimi.eval import cross_judge as cj
 from dokimi.eval import stats
 from dokimi.eval.unit_interval import share_ci, share_delta_ci
-from tests.calibration_units import checklist_report
+from tests.calibration_units import checklist_report, pairwise_scores
 
 
 # ── the two intervals ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -92,3 +93,77 @@ def test_a_checklist_with_no_scored_point_prints_no_interval() -> None:
     report.verdicts["q0"]["base"][0].absent = None
     assert report.summary()["arms"]["base"]["coverage"] == {"mean": None, "lo": None, "hi": None, "n": 0, "method": "none"}
     assert "| `base` | - | [-, -] |" in report.format_markdown()
+
+
+# ── eval judge agreement ───────────────────────────────────────────────────────────────────────────────────────────
+
+def _agreement(*measures: cj.Measure) -> tuple[list[dict], str, str]:
+    report = cj.CrossJudgeReport(baseline_arm="base", measures=list(measures))
+    arm = report.summary()["arms"]["arm"]
+    return arm["rows"], arm["label"], report.format_markdown()
+
+
+def test_a_pairwise_measure_every_question_won_prints_an_interval_with_a_width() -> None:
+    """#2312: five questions all won stored and printed [+1.000, +1.000]."""
+    rows, _, markdown = _agreement(pairwise_scores([1] * 5))
+    assert rows[0]["delta"] == {"mean": 1.0, "lo": 0.0237, "hi": 1.0, "n": 5, "method": "tango_score"}
+    assert "| +1.000 | [+0.024, +1.000] | 5/0/0 |" in markdown
+
+
+def test_a_measure_whose_questions_all_tie_prints_open_and_one_with_no_question_prints_nothing() -> None:
+    """#2312: the two missing intervals read apart: [open] where nothing changed, blank where nothing was compared."""
+    tied = pairwise_scores([0] * 5)
+    apart = cj.Measure("k", "pairwise", {("q", "arm"): 1.0, ("other", "base"): 0.0})
+    rows, label, markdown = _agreement(tied, apart)
+    assert [(r["n"], r["delta"]["lo"], r["delta"]["hi"]) for r in rows] == [(5, None, None), (0, None, None)]
+    assert label == "NO DETECTABLE EFFECT"
+    assert "| +0.000 | [open] | 0/0/5 |" in markdown and "| — |  | 0/0/0 |" in markdown
+
+
+def test_a_coverage_measure_reads_the_points_of_the_checklist_report() -> None:
+    """#2312: `eval judge agreement --checklist` gives the delta interval that the checklist report itself holds."""
+    rows = [{"base": [1.0, 0.0, 0.0, 0.0], "arm": [1.0, 1.0, 0.0, 0.0]}] * 3 + [{"base": [0.0] * 5, "arm": [1.0] + [0.0] * 4}] * 3
+    report = checklist_report(rows)
+    report.verdicts["q0"]["arm"][3].covered = None  # an unanswered point is no point
+    own = report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
+    data = report.to_dict()
+    measure = cj.coverage_measure(data, "j")
+    assert measure.versus("arm", "base")["delta"] == own and own["method"] == "tango_score_clustered"
+    assert measure.points[("q0", "arm")] == 3 and measure.points[("q3", "base")] == 5
+    for question in data["questions"]:  # a file that lists no points, or something else there, is read at 2
+        for arm, points in (("base", None), ("arm", "x")):
+            question["arms"][arm]["points"] = points
+    unknown = cj.coverage_measure(data, "j").versus("arm", "base")["delta"]
+    assert unknown["mean"] == own["mean"] and unknown["lo"] < own["lo"]
+
+
+@pytest.mark.parametrize("measure", [
+    cj.Measure("j", "aggregate", {(i, a): s for i in range(5) for a, s in (("arm", 95.0), ("base", 90.0))}),
+    cj.Measure("j", "coverage", {(i, a): s for i in range(5) for a, s in (("arm", 6.0), ("base", 1.0))}),
+    cj.Measure("j", "pairwise", {(i, a): s for i in range(5) for a, s in (("arm", 5.0), ("base", 0.0))}),
+], ids=["0-100 scores", "coverage outside 0..1", "pairwise outside -1..1"])
+def test_a_score_that_is_no_share_and_no_verdict_keeps_the_student_t_interval(measure: cj.Measure) -> None:
+    """#2312: no candidate held the 0-100 scores, so they keep `mean_ci`; a foreign file's value outside its range does too."""
+    (row,), _, markdown = _agreement(measure)
+    assert row["delta"] == {"mean": 5.0, "lo": 5.0, "hi": 5.0, "n": 5, "method": "degenerate"}
+    assert "[+5.0" in markdown
+
+
+@pytest.mark.parametrize(("better", "base"), [(91.0, 90.0), (1.0, 0.5)])
+def test_a_judge_score_is_no_share_whatever_its_size(better: float, base: float) -> None:
+    """#2312: the kind decides, not the values: a judge one point better on 0-100, or scoring in 0..1, keeps `mean_ci`."""
+    scores = {(i, a): s for i in range(6) for a, s in (("arm", better if i < 5 else base), ("base", base))}
+    (row,), _, _ = _agreement(cj.Measure("j", "aggregate", scores))
+    assert row["delta"] == stats.mean_ci([better - base] * 5 + [0.0]) and row["delta"]["method"] == "student_t"
+
+
+def test_the_interval_of_a_measure_moves_no_verdict() -> None:
+    """#2312: p, its Holm adjustment, significant, sign, the counts and the label are what they were with the t interval."""
+    won, mixed = pairwise_scores([1] * 8), pairwise_scores([1, 1, 1, -1, 0, 0, 0, 0])
+    covered = cj.coverage_measure(checklist_report([{"base": [0.0, 0.0], "arm": [1.0, 0.0]}] * 7).to_dict(), "k")
+    rows, label, _ = _agreement(won, mixed, covered)
+    keys = ("n", "wins", "losses", "ties", "p_sign", "p_holm", "significant", "sign")
+    assert [tuple(r[k] for k in keys) for r in rows] == [
+        (8, 8, 0, 0, 0.0078125, 0.0234, True, 1), (8, 3, 1, 4, 0.625, 0.625, False, 1), (7, 7, 0, 0, 0.015625, 0.0312, True, 1)]
+    assert label == "CONSISTENT +"
+    assert [r["delta"]["mean"] for r in rows] == [1.0, 0.25, 0.5]

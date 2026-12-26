@@ -10,9 +10,11 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Optional
 
 from dokimi.eval.checklist import ChecklistReport, PointVerdict
+from dokimi.eval.cross_judge import Measure, coverage_measure, pairwise_measure
 from tests.calibration_models import Params, covers, expit, logit_delta, rng_of, task_beta_rates
 
 
@@ -43,13 +45,66 @@ def draw_checklist_coverage(p: Params, seed: int) -> Optional[bool]:
     return covers(ci["lo"], ci["hi"], 0.5 * p["half"] + (1 - p["half"]) * p["rate"])
 
 
-def draw_checklist_delta(p: Params, seed: int) -> Optional[bool]:
-    """``vs_baseline.delta`` holds the population delta of question logits N(logit(base), 1.5) shifted by ``effect``."""
-    rng, lb = rng_of("covd", p, seed), math.log(p["base"] / (1 - p["base"]))
+def _paired_report(rng: random.Random, p: Params) -> ChecklistReport:
+    """Question logits N(logit(base), 1.5), the arm's shifted by ``effect``."""
+    lb = math.log(p["base"] / (1 - p["base"]))
     report = ChecklistReport("j", "base")
     for i in range(p["n"]):
         z = lb + rng.gauss(0, 1.5)
         report.verdicts[f"q{i}"] = {"base": _points(rng, expit(z), p["points"], p["half"]),
                                     "arm": _points(rng, expit(z + p["effect"]), p["points"], p["half"])}
-    ci = report.summary()["arms"]["arm"]["vs_baseline"]["delta"]
+    return report
+
+
+def draw_checklist_delta(p: Params, seed: int) -> Optional[bool]:
+    """``vs_baseline.delta`` holds the population delta."""
+    ci = _paired_report(rng_of("covd", p, seed), p).summary()["arms"]["arm"]["vs_baseline"]["delta"]
     return covers(ci["lo"], ci["hi"], (1 - p["half"]) * logit_delta(p["base"], p["effect"]))
+
+
+# ── eval judge agreement ───────────────────────────────────────────────────────────────────────────────────────────
+
+def pairwise_scores(scores: Sequence[int]) -> Measure:
+    return pairwise_measure({"verdicts": {"arm": {f"q{i}": {"score": s} for i, s in enumerate(scores)}}}, "j", "base")
+
+
+def draw_pairwise_delta(p: Params, seed: int) -> Optional[bool]:
+    """A pairwise measure: each question is won with chance ``win``, lost with ``loss``; the truth is the difference."""
+    rng = rng_of("cjp", p, seed)
+    ci = pairwise_scores(rng.choices((1, -1, 0), (p["win"], p["loss"], 1 - p["win"] - p["loss"]), k=p["n"])).versus("arm", "base")["delta"]
+    return covers(ci["lo"], ci["hi"], p["win"] - p["loss"])
+
+
+def draw_coverage_delta(p: Params, seed: int) -> Optional[bool]:
+    """A checklist report read as a measure: the questions of ``draw_checklist_delta``, through its written artifact."""
+    report = _paired_report(rng_of("cjc", p, seed), p).to_dict()
+    ci = coverage_measure(report, "j").versus("arm", "base")["delta"]
+    return covers(ci["lo"], ci["hi"], logit_delta(p["base"], p["effect"]))
+
+
+def judged(value: float, step: int) -> float:
+    """A judge's score: rounded to ``step`` and kept in 0..100."""
+    return min(100.0, max(0.0, math.floor(value / step + 0.5) * float(step)))
+
+
+@lru_cache(maxsize=None)
+def judged_delta(mean: float, sd: float, noise: float, step: int, effect: float) -> float:
+    """The population difference of two judged scores, over the question's and the judge's normal spread together."""
+    spread = math.hypot(sd, noise)
+
+    def expected(centre: float) -> float:
+        cuts = [step * k for k in range(1, 100 // step + 1)]
+        return step * sum(0.5 * math.erfc((c - step / 2 - centre) / spread / math.sqrt(2)) for c in cuts)
+
+    return expected(mean + effect) - expected(mean)
+
+
+def draw_score_delta(p: Params, seed: int) -> Optional[bool]:
+    """A 0-100 measure: question score N(mean, sd), judge noise N(0, noise) per arm, the arm ``effect`` better."""
+    rng, measure = rng_of("cja", p, seed), Measure(name="j", kind="aggregate")
+    for i in range(p["n"]):
+        q = rng.gauss(p["mean"], p["sd"])
+        for arm, shift in (("base", 0.0), ("arm", p["effect"])):
+            measure.scores[(f"q{i}", arm)] = judged(q + shift + rng.gauss(0, p["noise"]), p["step"])
+    ci = measure.versus("arm", "base")["delta"]
+    return covers(ci["lo"], ci["hi"], judged_delta(p["mean"], p["sd"], p["noise"], p["step"], p["effect"]))
