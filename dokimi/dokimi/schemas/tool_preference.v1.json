@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/tool_preference.v1.json",
   "title": "Tool-preference probe v1",
-  "description": "What moves one model's first-turn choice between two equal tools (docs/tool-preference.md). `results` holds one record per item and rep; `choice.outcome` is A, B, both (both twins called in one turn), distractor, unmatched (only names the item did not offer), or none. Factor effects are the treated twin's choice share minus the same tool's share at the same position in the baseline, averaged per group, with a 95% Student-t CI over groups (clipped to [-1, 1]; a percentile bootstrap of the groups when SciPy is not installed).",
+  "description": "What moves one model's first-turn choice between two equal tools (docs/tool-preference.md). `results` holds one record per item and rep; `choice.outcome` is A, B, both (both twins called in one turn), distractor, unmatched (only names the item did not offer), or none. Factor effects are the treated twin's choice share minus the same tool's share at the same position in the baseline, averaged per group, with a 95% interval over groups, Tango's score interval; the first-listed twin's share has Wilson's, or Clopper-Pearson's under five groups. `ci95` is null when no group's share changed or only one group was compared. A file written before that holds Student-t intervals.",
   "type": "object",
   "required": ["schema_version", "model", "provider", "reps", "factors", "max_tokens", "system", "cues", "groups_sha256", "items", "results", "summary"],
   "properties": {

@@ -306,7 +306,7 @@ def _grounded(value: float, threshold: float | None) -> Outcome:
     row = {"question_id": "q", "with_docs": {"answer": "parallel tasks", "retrieved_docs": [{"snippet": "parallel tasks"}]}}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(grounding, "grounding_score", lambda answer, contexts: value)
-        patch.setattr(grounding, "mean_ci", lambda scores, bounds: None)  # the aggregate is not the gate
+        patch.setattr(grounding, "share_ci", lambda scores, wilson: None)  # the aggregate is not the gate
         return of_flag(grounding.evaluate_grounding([row], threshold=threshold)["per_question"][0]["grounded"])
 
 

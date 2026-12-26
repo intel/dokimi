@@ -34,8 +34,8 @@ paired_summary(evaluations)
     Called by the eval report, the report generator and the pipeline summary; the
     dashboard and the model-compare run summary average both arms over the same pairs.
 mean_ci(values, ...)
-    Student-t CI for the mean; bootstrap fallback. For the checklist and
-    cross-judge summaries, not the paired tests.
+    Student-t CI for the mean; bootstrap fallback. For 0-100 scores of the cross-judge
+    summary, not the paired tests; a mean of shares takes :mod:`dokimi.eval.unit_interval` instead (#2312).
 point_biserial(flags, totals)
     Item-analysis discrimination: correlation of one binary item against the
     respondents' total scores.
@@ -206,8 +206,8 @@ def mean_ci(
 
     Better calibrated than the percentile bootstrap at small n, and excludes zero
     exactly when a one-sample t test rejects. The paired tests do not use it (their
-    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the checklist, cross-judge, tool preference,
-    novelty sweep and grounding summaries do. Falls back to :func:`bootstrap_ci`
+    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the cross-judge rows of
+    0-100 scores and :mod:`dokimi.novelty.sensitivity` do. Falls back to :func:`bootstrap_ci`
     (``n_resamples``) without SciPy, and for degenerate samples the interval is the mean.
     ``bounds=(lo, hi)`` clips the interval for values that cannot leave a range (shares
     in [0, 1]); the clipped ends are rounded to ``ndigits``. ``ValueError`` when the
@@ -626,7 +626,7 @@ def describe_deltas(
     ``ci_lo``/``ci_hi`` are every shift the same test does not reject at :data:`ALPHA`, uncorrected (``ci_method``
     ``sign_flip_inversion``), placed on 0 by that same ``p``: they exclude 0 exactly when ``p < ALPHA``. With
     ``counts`` (:func:`~dokimi.eval.pass_rate_interval.score_counts` of 0/1 values, a pair changed) they are Tango's interval
-    instead (``tango_score``, :func:`~dokimi.eval.sign_flip.sign_flip_row`), which does not invert ``p``; pass rates over reps keep the inversion (#2118). An end is
+    instead (``tango_score``, :func:`~dokimi.eval.sign_flip.sign_flip_row`), which does not invert ``p``, or its clustered form on pass rates over runs (``tango_score_clustered``, #2313). An end is
     ``None`` where it is open, as both are at 5 or fewer pairs and when every pair ties. ``exact`` holds the unrounded
     ends; the displayed ones are rounded to 4 places (2 significant digits where that would be 0), never onto or across
     0, and ``delta_mean`` (:func:`round_mean`: 2 places, or 2 significant digits under 0.005) is held inside them.
@@ -691,7 +691,7 @@ def paired_test(
     *,
     confidence: float = 0.95,
     seed: int = 0,
-    rounded: bool = True,
+    rounded: bool = True, runs: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Paired comparison of ``treatment`` against ``control``: :func:`describe_deltas` of their differences.
 
@@ -700,12 +700,12 @@ def paired_test(
     reported; ``significant`` is ``None`` where it has no p or the floor rule
     leaves no verdict. No multiplicity correction: ``p_adjusted`` and
     ``significant_adjusted`` stay ``None``. ``rounded=False`` leaves ``p``
-    unrounded for a caller that corrects it first, then :func:`finalize_result`.
+    unrounded for a caller that corrects it first, then :func:`finalize_result`. ``runs``: the fewest 0/1 runs behind a value (``score_counts``).
     """
     if len(treatment) != len(control) or len(treatment) < 2:
         return None
     deltas = paired_differences(treatment, control)
-    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control), counts=score_counts(treatment, control))
+    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control), counts=score_counts(treatment, control, runs))
     return finalize_result(result) if rounded else result
 
 

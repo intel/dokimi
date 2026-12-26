@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from dokimi.eval import binary_stats, stats
 from dokimi.eval.arms_reps import pool_reps
-from dokimi.eval.cross_judge import Measure
+from dokimi.eval.cross_judge import Measure, coverage_measure
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.judge_sequential import sprt
 from dokimi.harnesses.runner import _correct_across_harnesses
@@ -33,6 +33,7 @@ from dokimi.novelty.sensitivity import paired_delta
 from dokimi.repos import security
 from dokimi.repos.compare import sign_flip_summary
 from tests import calibration_models as m
+from tests import calibration_units as u
 
 Claim = Literal["coverage", "level"]
 NOMINAL: Mapping[Claim, float] = {"coverage": 0.95, "level": 0.05}
@@ -87,6 +88,9 @@ def _scores(label: str, **params: Any) -> Cell:
     return Cell(label, params)
 
 
+_MID = {"mean": 60.0, "sd": 15.0, "noise": 10.0, "step": 1, "effect": 4.0}
+_TOP = {"mean": 97.0, "sd": 6.0, "noise": 4.0, "effect": 4.0}
+
 ENTRIES: tuple[Entry, ...] = (
     Entry("paired_test.level", "eval/stats.py describe_deltas (sign_flip.sign_flip_p)",
           "arms run: summary.per_arm.<arm>.significance.p and significant; report eval; report model-compare; "
@@ -109,11 +113,16 @@ ENTRIES: tuple[Entry, ...] = (
           "a task's pass logit is the base's plus N(0, 1.5), the treatment adds 1, one run a task and arm; the truth is "
           "the population delta E[expit(z + 1) - expit(z)]", "coverage", m.draw_pass_fail_interval,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=1) for b in (0.1, 0.5, 0.9) for n in (8, 12))),
-    Entry("paired_test.runs_in_thirds_interval", "eval/sign_flip.py sign_flip_row (sign_flip_interval)",
-          "arms run: ci_lo and ci_hi of an arm whose values are pass rates over 3 reps, ci_method sign_flip_inversion",
-          "the tasks of paired_test.pass_fail_interval with 3 runs a task and arm, each value a pass rate in thirds",
-          "coverage", m.draw_pass_fail_interval,
+    Entry("paired_test.runs_in_thirds_interval", "eval/arms_reps.py _arm_comparison (pass_rate_interval.score_counts)",
+          "arms run --reps: arms_reps.v1 comparisons.<arm>.test.ci_lo and ci_hi (the 95% CI column) of scores of 0 or 1, "
+          "ci_method tango_score_clustered",
+          "the tasks of paired_test.pass_fail_interval over 3 reps of 0/1 scores, each question mean a pass rate in thirds",
+          "coverage", u.draw_runs_in_thirds,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=3) for b in (0.5, 0.9) for n in (8, 12))),
+    Entry("arms_reps.graded_interval", "eval/arms_reps.py _arm_comparison (sign_flip.sign_flip_interval)",
+          "arms run --reps: comparisons.<arm>.test.ci_lo and ci_hi of graded scores, ci_method sign_flip_inversion",
+          "3 reps of one question set: question score N(60, 15), noise N(0, 10) per arm and rep, the arm 5 better", "coverage",
+          u.draw_graded_reps, tuple(_scores(f"{n} questions x 3 reps, shift 5", n=n, reps=3, shift=5.0) for n in (8, 12))),
     Entry("compare.gate_runs_interval", "repos/compare.py sign_flip_summary (pass_rate_interval.score_counts)",
           "repo compare: a gate row of 2 or more runs a task, delta [95% CI] with delta.method tango_score_clustered",
           "the tasks of paired_test.runs_in_thirds_interval, each pair counting its runs as repo compare's do",
@@ -183,11 +192,69 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("5 tasks x 3 runs, rate 0.5, rho 0.5", tasks=5, reps=3, mu=0.5, rho=0.5),
            _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
     Entry("mean_ci.interval", "eval/stats.py mean_ci",
-          "tools preference: ci95; eval score checklist: coverage and delta; eval score grounding: grounding_score; "
-          "eval judge agreement: delta; catalog novelty: the new-rate interval",
+          "called by eval judge agreement on 0-100 scores and by skill sensitivity, each with an entry of its own",
           "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
           "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
           tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
+    Entry("checklist.coverage_interval", "eval/unit_interval.py share_ci (proportion_ci.clopper_pearson)",
+          "eval score checklist: arms.<arm>.coverage lo and hi (the 95% CI column)",
+          "questions of a Beta rate of mean mu and intraclass correlation rho, points of 0 or 1 at it, or 0.5 with a "
+          "chance of 0.1 (the two polarities disagree); the truth is the mean point", "coverage", u.draw_checklist_coverage,
+          (*(_scores(f"{n} questions x {k} points, rate {r}", n=n, points=k, rate=r, rho=0.3, half=0.0)
+             for k in (1, 4) for r in (0.5, 0.9, 0.95) for n in (5, 12)),
+           _scores("12 questions x 1 points, rate 0.05, half points", n=12, points=1, rate=0.05, rho=0.3, half=0.1))),
+    Entry("checklist.delta_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.score_counts)",
+          "eval score checklist: arms.<arm>.vs_baseline.delta lo and hi",
+          "the tasks of paired_test.pass_fail_interval as questions, each share over its points; the truth is the "
+          "population delta", "coverage", u.draw_checklist_delta,
+          (*(_scores(f"{n} questions x {k} points, base {b}", n=n, points=k, base=b, effect=1.0, half=0.0)
+             for k in (1, 4) for b in (0.5, 0.9) for n in (5, 12)),
+           _scores("12 questions x 1 points, base 0.5, half points", n=12, points=1, base=0.5, effect=1.0, half=0.1))),
+    Entry("cross_judge.pairwise_interval", "eval/cross_judge.py Measure._interval (unit_interval.share_delta_ci)",
+          "eval judge agreement: rows[].delta lo and hi of a pairwise measure (the 95% CI column)",
+          "independent questions won with chance w, lost with chance l and tied otherwise; the truth is w - l",
+          "coverage", u.draw_pairwise_delta,
+          tuple(_scores(f"{n} questions, win {w}, loss {x}", n=n, win=w, loss=x)
+                for w, x in ((0.95, 0.0), (0.5, 0.2), (0.45, 0.45)) for n in (5, 12, 30))),
+    Entry("cross_judge.coverage_interval", "eval/cross_judge.py Measure._interval (unit_interval.share_delta_ci)",
+          "eval judge agreement --checklist: rows[].delta lo and hi of a coverage measure",
+          "the questions of checklist.delta_interval, read from the written report", "coverage", u.draw_coverage_delta,
+          tuple(_scores(f"{n} questions x {k} points, base 0.9", n=n, points=k, base=0.9, effect=1.0, half=0.0)
+                for k in (1, 4) for n in (5, 12))),
+    Entry("cross_judge.score_interval", "eval/cross_judge.py Measure._interval (stats.mean_ci)",
+          "eval judge agreement: rows[].delta lo and hi of an absolute or grounded measure, method student_t",
+          "0-100 scores: a question's level N(mean, sd), judge noise per arm, an arm 4 better, rounded to 1 or 5 and cut "
+          "at 100; the truth is the difference after the cut (2.2 near 100)", "coverage", u.draw_score_delta,
+          (*(Cell(f"{n} questions, mean 60", {**_MID, "n": n}, 2000) for n in (5, 12)),
+           *(Cell(f"{n} questions, near 100, steps of {s}", {**_TOP, "n": n, "step": s}, 2000) for s in (1, 5) for n in (5, 8, 30)))),
+    Entry("grounding.interval", "eval/unit_interval.py share_ci (stats.wilson)",
+          "eval score grounding: summary.grounding_score lo and hi (\"95% CI\" on the console)",
+          "answers of 4, or 4 to 60, content tokens, each in the context at the answer's Beta rate of mean mu and "
+          "intraclass correlation 0.3; the truth is mu", "coverage", u.draw_grounding,
+          tuple(_scores(f"{n} answers x {k or '4 to 60'} tokens, rate {r}", n=n, tokens=k, rate=r, rho=0.3)
+                for k in (4, 0) for r in (0.5, 0.95) for n in (5, 12))),
+    Entry("novelty_sweep.interval", "eval/unit_interval.py share_ci (proportion_ci.clopper_pearson)",
+          "catalog novelty: new_lenient, known_lenient and new_strict lo and hi, overall and per stratum",
+          "skills of 1 or 5 probes, each new to the model at the skill's Beta rate of mean mu and intraclass correlation "
+          "0.3; the truth is 1 - mu, the known share", "coverage", u.draw_sweep,
+          tuple(_scores(f"{n} skills x {k} probes, rate {r}", n=n, probes=k, rate=r, rho=0.3)
+                for k in (1, 5) for r in (0.5, 0.95) for n in (5, 12, 30))),
+    Entry("tool_preference.share_interval", "eval/unit_interval.py share_ci (stats.wilson)",
+          "tools preference: summary.first_twin_share_baseline.ci95",
+          "groups of 2 baseline items, each first turn taking the first-listed twin at the group's Beta rate of mean mu and "
+          "intraclass correlation 0.3, both twins 10% and no tool 5% of the time in the mixed cells; the truth is the mean "
+          "share", "coverage", u.draw_first_share,
+          (*(_scores(f"{n} groups x {k} reps, rate {r}", n=n, reps=k, rate=r, rho=0.3, both=0.0, none=0.0)
+             for k in (1, 3) for r in (0.5, 0.95) for n in (5, 12)),
+           _scores("8 groups x 1 reps, rate 0.9, mixed", n=8, reps=1, rate=0.9, rho=0.3, both=0.1, none=0.05))),
+    Entry("tool_preference.effect_interval", "eval/unit_interval.py share_delta_ci (pass_rate_interval.score_counts)",
+          "tools preference: summary.factor_effects.<factor>.ci95",
+          "groups of 4 treated items, the treated twin taken at the group's Beta rate of mean mu, and 2 baseline items that "
+          "take either twin alike; the truth is mu - 0.5, times the share of turns that take one twin", "coverage",
+          u.draw_factor_effect,
+          (*(_scores(f"{n} groups x {k} reps, rate {r}", n=n, reps=k, rate=r, rho=0.3, both=0.0, none=0.0)
+             for k in (1, 3) for r in (0.5, 0.95) for n in (5, 12)),
+           _scores("12 groups x 3 reps, rate 0.05, mixed", n=12, reps=3, rate=0.05, rho=0.3, both=0.1, none=0.05))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -229,10 +296,6 @@ ENTRIES: tuple[Entry, ...] = (
 
 BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
 
-_BOX_2118 = ("#2046 box \"Calibrate pass/fail rows with multiple runs per task and disclose coverage where no candidate "
-             "meets the target\" (#2118): an arm's values in thirds keep the inversion, which \"is not a 95% interval "
-             "when few pairs change\" (docs/benchmarking-and-comparison.md); \"An arm does not record how many runs a "
-             "value pools\" (docs/benchmarking-and-comparison.md), so it cannot take compare.gate_runs_interval's")
 _BOX_2119 = ("#2046 box \"Test the 2-by-2 interaction contrast under tied or near-ceiling pass/fail outcomes\" (#2119): "
              "near a pass rate of 0 or 1 the contrasts are mostly ties and one-sided; no interval tried holds every cell, "
              "so \"the inversion stays\" (docs/benchmarking-and-comparison.md) and the reader is told to "
@@ -243,11 +306,12 @@ _REPEATS = ("documented: McNemar over (task, repeat) cells when the effect diffe
             "``p_exact`` is anti-conservative\" (dokimi/eval/binary_stats.py), and the report says \"Repeats of one "
             "task\" (dokimi/report/task_runs_report.py) under its table; significant_adjusted carries no mark of it")
 
+_NEAR_100 = ("documented: 0-100 scores cut at 100 leave skewed deltas; the Student-t interval \"is short of 95% near the top of "
+             "the scale\" (docs/benchmarking-and-comparison.md), and no interval tried holds every cell (#2312)")
+
 #: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
 #: when its cell passes.
 BASELINE: dict[str, str] = {
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5": _BOX_2118 + " (93.1% at 2,000 datasets, seeds 1000..2999)",
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9": _BOX_2118 + " (90.1% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% at 2,000 datasets, seeds 1000..2999)",
     "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% at 2,000 datasets, seeds 1000..2999)",
@@ -262,6 +326,10 @@ BASELINE: dict[str, str] = {
     "retest.floor | 5 items": "smallest size: 5 items, the floor's estimated sd lets 8.45% of equal items beyond it "
                               "at 2,000 datasets; the code calls fewer than 10 items \"a rough guide, not a bound\" "
                               "(dokimi/novelty/retest.py)",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 1": _NEAR_100 + " (93.45% at 2,000 datasets, seeds 1000..2999)",
+    "cross_judge.score_interval | 8 questions, near 100, steps of 1": _NEAR_100 + " (92.9% at 2,000 datasets, seeds 1000..2999)",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 5": _NEAR_100 + " (92.25% at 2,000 datasets, seeds 1000..2999)",
+    "cross_judge.score_interval | 8 questions, near 100, steps of 5": _NEAR_100 + " (92.8% at 2,000 datasets, seeds 1000..2999)",
     "mean_ci.interval | 8 values, rubric": "smallest size: a Student-t interval on 8 shares of 4 rubric points covers "
                                            "93.75% at 2,000 datasets (93.85% at 5 values)",
 }
@@ -322,7 +390,7 @@ _ARM = "arms.v1.json:summary.per_arm.significance"
 _IX = "arms.v1.json:summary.interactions[]"
 _MC = "task_runs.v1.json:summary.comparisons.mcnemar"
 _SEC = "security_report.v1.json:$"
-_SCORE_INTERVAL = ("paired_test.interval", "paired_test.pass_fail_interval", "paired_test.runs_in_thirds_interval")
+_SCORE_INTERVAL = ("paired_test.interval", "paired_test.pass_fail_interval")
 
 #: ``<schema file>:<path>`` -> the entries that simulate it.
 FIELDS: dict[str, tuple[str, ...]] = {
@@ -353,7 +421,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     f"{_MC}.ci_lo": ("mcnemar.interval",), f"{_MC}.ci_hi": ("mcnemar.interval",),
     f"{_MC}.p_exact": ("mcnemar.level",), f"{_MC}.significant": ("mcnemar.level",),
     f"{_MC}.p_adjusted": ("mcnemar.family",), f"{_MC}.significant_adjusted": ("mcnemar.family",),
-    "tool_preference.v1.json:$estimate.ci95": ("mean_ci.interval",),
+    "tool_preference.v1.json:$estimate.ci95": ("tool_preference.share_interval", "tool_preference.effect_interval"),
 }
 
 _LEGACY = "written only by the arms of a version before the sign-flip test; the report still reads an old arms.json"
@@ -397,12 +465,19 @@ class Degenerate:
     expected: Any = field(default=None)
 
 
+SPAN = ("mean", "lo", "hi", "method")
 SHOWN = ("ci_lo", "ci_hi", "p", "significant", "ci_method")
 OPEN = {"ci_lo": None, "ci_hi": None, "p": None, "significant": None, "ci_method": "sign_flip_inversion"}
 
 
 def _paired(t: list[float], c: list[float]) -> dict:
     r = stats.paired_test(t, c)
+    return {k: r[k] for k in SHOWN}
+
+
+def _pooled(t: list[list[float]], c: list[list[float]]) -> dict:
+    r = u.reps_test(t, c)
+    assert r is not None
     return {k: r[k] for k in SHOWN}
 
 
@@ -483,6 +558,49 @@ def _security(base_hits: bool, treat_hits: bool) -> list[str]:
     return next(a["failed"] for a in security.compare_arms(scans, "base")["arms"] if a["arm"] == "treat")
 
 
+def _coverage(scores: list[list[float]]) -> tuple[Any, ...]:
+    ci = u.checklist_report([{"base": s} for s in scores]).summary()["arms"].get("base", {}).get("coverage")
+    return tuple(ci[k] for k in SPAN)
+
+
+def _checklist_delta(treat: list[list[float]], base: list[list[float]]) -> tuple[Any, ...]:
+    report = u.checklist_report([{"base": b, "arm": t} for t, b in zip(treat, base, strict=True)])
+    return tuple(report.summary()["arms"]["arm"]["vs_baseline"]["delta"][k] for k in SPAN)
+
+
+def _agreement(measure: Measure) -> tuple[Any, ...]:
+    return tuple(measure.versus("arm", "base")["delta"][k] for k in SPAN)
+
+
+def _agreement_scores(treat: float, n: int) -> tuple[Any, ...]:
+    return _agreement(Measure("j", "aggregate", {(i, a): s for i in range(n) for a, s in (("arm", treat), ("base", 90.0))}))
+
+
+def _agreement_coverage(treat: list[list[float]], base: list[list[float]]) -> tuple[Any, ...]:
+    report = u.checklist_report([{"base": b, "arm": t} for t, b in zip(treat, base, strict=True)])
+    return _agreement(coverage_measure(report.to_dict(), "j"))
+
+
+def _grounding(tokens: list[tuple[int, int]]) -> tuple[Any, ...]:
+    return tuple(u.grounding_ci(tokens)[k] for k in SPAN)
+
+
+def _sweep(shares: list[float]) -> dict[str, tuple[Any, Any]]:
+    stats_ = u.sweep_stats(shares)
+    return {k: (stats_[k]["lo"], stats_[k]["hi"]) for k in ("new_lenient", "known_lenient", "new_strict")}
+
+
+def _first_share(n: int, turn: str) -> dict:
+    groups = [{cell: [cell[2] if turn == "first" else turn] for cell in u.BASE_CELLS}] * n
+    return u.preference(groups)["first_twin_share_baseline"]
+
+
+def _effect(n: int, base: str, turn: str) -> dict:
+    group = {**{cell: [base] for cell in u.BASE_CELLS},
+             **{cell: [cell[1] if turn == "treated" else turn] for cell in u.FACTOR_CELLS}}
+    return u.preference([group] * n)["factor_effects"]["assertive"]
+
+
 _EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
 
 DEGENERATE: tuple[Degenerate, ...] = (
@@ -496,7 +614,19 @@ DEGENERATE: tuple[Degenerate, ...] = (
                lambda: _paired([1.0] * 8, [0.0] * 8),
                {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),
     Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task at 2/3 in both arms",
-               lambda: _paired([2 / 3] * 8, [2 / 3] * 8), OPEN),
+               lambda: _pooled([[1.0, 1.0, 0.0]] * 8, [[1.0, 0.0, 1.0]] * 8), OPEN),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, no success in either arm",
+               lambda: _pooled([[0.0] * 3] * 8, [[0.0] * 3] * 8), OPEN),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task from 1/3 to 2/3",
+               lambda: _pooled([[1.0, 1.0, 0.0]] * 8, [[0.0, 0.0, 1.0]] * 8),
+               {"ci_lo": 0.0154, "ci_hi": 0.5888, "p": 0.0078, "significant": True, "ci_method": "tango_score_clustered"}),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every run gained",
+               lambda: _pooled([[1.0] * 3] * 8, [[0.0] * 3] * 8),
+               {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),
+    Degenerate("arms_reps.graded_interval", "8 questions, every score 50", lambda: _pooled([[50.0] * 3] * 8, [[50.0] * 3] * 8), OPEN),
+    Degenerate("arms_reps.graded_interval", "8 questions, every one +10 in every rep",
+               lambda: _pooled([[60.0] * 3] * 8, [[50.0] * 3] * 8),
+               {"ci_lo": 10.0, "ci_hi": 10.0, "p": 0.0078, "significant": True, "ci_method": "sign_flip_inversion"}),
     # compare.gate_runs_interval: every task tied keeps the inversion's open ends; a constant shift is no spread, so
     # the design effect is 1 and the interval is the run pairs' (#2118)
     Degenerate("compare.gate_runs_interval", "8 tasks, every task at 2/3 in both arms", lambda: _gate([2 / 3] * 8, [2 / 3] * 8),
@@ -529,6 +659,57 @@ DEGENERATE: tuple[Degenerate, ...] = (
     # one value: the percentile-bootstrap fallback gives a zero-width interval and no method
     Degenerate("mean_ci.interval", "one value", lambda: stats.mean_ci([0.4], bounds=(0.0, 1.0)),
                {"mean": 0.4, "lo": 0.4, "hi": 0.4, "n": 1}),
+    Degenerate("checklist.coverage_interval", "8 questions, every point covered", lambda: _coverage([[1.0, 1.0]] * 8),
+               (1.0, 0.6306, 1.0, "clopper_pearson")),
+    Degenerate("checklist.coverage_interval", "8 questions, no point covered", lambda: _coverage([[0.0, 0.0]] * 8),
+               (0.0, 0.0, 0.3694, "clopper_pearson")),
+    Degenerate("checklist.coverage_interval", "8 questions, half of each covered", lambda: _coverage([[1.0, 0.0]] * 8),
+               (0.5, 0.157, 0.843, "clopper_pearson")),
+    Degenerate("checklist.coverage_interval", "one question", lambda: _coverage([[1.0, 0.0]]), (0.5, 0.0004, 0.9996, "clopper_pearson")),
+    Degenerate("checklist.delta_interval", "8 questions, every point covered in both arms",
+               lambda: _checklist_delta([[1.0]] * 8, [[1.0]] * 8), (0.0, None, None, "none")),
+    Degenerate("checklist.delta_interval", "8 questions, every one from no point to both",
+               lambda: _checklist_delta([[1.0, 1.0]] * 8, [[0.0, 0.0]] * 8), (1.0, 0.2704, 1.0, "tango_score")),
+    Degenerate("checklist.delta_interval", "one question", lambda: _checklist_delta([[1.0]], [[0.0]]), (1.0, None, None, "none")),
+    Degenerate("cross_judge.pairwise_interval", "8 questions, every one tied", lambda: _agreement(u.pairwise_scores([0] * 8)),
+               (0.0, None, None, "none")),
+    Degenerate("cross_judge.pairwise_interval", "5 questions, every one won", lambda: _agreement(u.pairwise_scores([1] * 5)),
+               (1.0, 0.0237, 1.0, "tango_score")),
+    Degenerate("cross_judge.pairwise_interval", "one question", lambda: _agreement(u.pairwise_scores([1])), (1.0, None, None, "none")),
+    Degenerate("cross_judge.coverage_interval", "8 questions, every point covered in both arms",
+               lambda: _agreement_coverage([[1.0]] * 8, [[1.0]] * 8), (0.0, None, None, "none")),
+    Degenerate("cross_judge.coverage_interval", "8 questions, every one from no point to both",
+               lambda: _agreement_coverage([[1.0, 1.0]] * 8, [[0.0, 0.0]] * 8), (1.0, 0.2704, 1.0, "tango_score")),
+    # no candidate held the 0-100 scores, so mean_ci stays with its zero width at equal moves
+    Degenerate("cross_judge.score_interval", "8 questions, every one 5 better", lambda: _agreement_scores(95.0, 8), (5.0, 5.0, 5.0, "degenerate")),
+    Degenerate("cross_judge.score_interval", "8 questions, every one at the same score", lambda: _agreement_scores(90.0, 8),
+               (0.0, 0.0, 0.0, "degenerate")),
+    Degenerate("grounding.interval", "5 answers, every token in the context", lambda: _grounding([(4, 4)] * 5), (1.0, 0.5655, 1.0, "wilson")),
+    Degenerate("grounding.interval", "5 answers, no token in the context", lambda: _grounding([(0, 4)] * 5), (0.0, 0.0, 0.4345, "wilson")),
+    Degenerate("grounding.interval", "5 answers, every score 0.5", lambda: _grounding([(2, 4)] * 5), (0.5, 0.1704, 0.8296, "wilson")),
+    Degenerate("grounding.interval", "one answer", lambda: _grounding([(4, 4)]), (1.0, 0.025, 1.0, "clopper_pearson")),
+    Degenerate("novelty_sweep.interval", "5 skills, every probe new", lambda: _sweep([1.0] * 5),
+               {"new_lenient": (0.4782, 1.0), "known_lenient": (0.0, 0.5218), "new_strict": (0.4782, 1.0)}),
+    Degenerate("novelty_sweep.interval", "5 skills, no probe new", lambda: _sweep([0.0] * 5),
+               {"new_lenient": (0.0, 0.5218), "known_lenient": (0.4782, 1.0), "new_strict": (0.0, 0.5218)}),
+    Degenerate("novelty_sweep.interval", "5 skills, every share 0.5", lambda: _sweep([0.5] * 5),
+               {"new_lenient": (0.0944, 0.9056), "known_lenient": (0.0944, 0.9056), "new_strict": (0.0944, 0.9056)}),
+    Degenerate("novelty_sweep.interval", "one skill", lambda: _sweep([1.0]),
+               {"new_lenient": (0.025, 1.0), "known_lenient": (0.0, 0.975), "new_strict": (0.025, 1.0)}),
+    Degenerate("tool_preference.share_interval", "5 groups, the first-listed twin every time", lambda: _first_share(5, "first"),
+               {"mean": 1.0, "ci95": [0.5655, 1.0], "n_groups": 5}),
+    Degenerate("tool_preference.share_interval", "5 groups, never the first-listed twin", lambda: _first_share(5, "none"),
+               {"mean": 0.0, "ci95": [0.0, 0.4345], "n_groups": 5}),
+    Degenerate("tool_preference.share_interval", "5 groups, both twins every time", lambda: _first_share(5, "both"),
+               {"mean": 0.5, "ci95": [0.1704, 0.8296], "n_groups": 5}),
+    Degenerate("tool_preference.share_interval", "one group", lambda: _first_share(1, "first"),
+               {"mean": 1.0, "ci95": [0.025, 1.0], "n_groups": 1}),
+    Degenerate("tool_preference.effect_interval", "5 groups, both twins in every item", lambda: _effect(5, "both", "both"),
+               {"mean": 0.0, "ci95": None, "n_groups": 5}),
+    Degenerate("tool_preference.effect_interval", "5 groups, no tool until the factor", lambda: _effect(5, "none", "treated"),
+               {"mean": 1.0, "ci95": [0.0237, 1.0], "n_groups": 5}),
+    Degenerate("tool_preference.effect_interval", "one group", lambda: _effect(1, "none", "treated"),
+               {"mean": 1.0, "ci95": None, "n_groups": 1}),
     Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),

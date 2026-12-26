@@ -5,7 +5,7 @@
 
 A row whose every value is 0 or 1 takes Tango's score interval on its gained and lost pairs
 (:func:`~dokimi.eval.paired_proportion.pass_fail_counts`, ``tango_score``, #2045). A ``repo compare`` gate row of
-several runs a task holds pass rates (``k / r``: 0, 1/3, 2/3 or 1 over 3 runs), and the sign-flip inversion falls
+several runs a task, and an ``arms run --reps`` comparison scored 0 or 1 in every rep (#2313), hold pass rates (``k / r``: 0, 1/3, 2/3 or 1 over 3 runs), and the sign-flip inversion falls
 short on it when few tasks change: 90.1% at 12 tasks near a pass rate of 0.9 over 3 runs, 92.0% over 5 (#2118).
 :func:`score_counts` gives it Tango's interval too (``tango_score_clustered``), on the run pairs a task's rates imply
 with the runs independent given them: ``gained = r * sum(t * (1 - b))`` and ``lost = r * sum(b * (1 - t))`` over
@@ -13,14 +13,14 @@ with the runs independent given them: ``gained = r * sum(t * (1 - b))`` and ``lo
 variance of the run pairs' mean delta, floored at 1. The variance the interval uses is so the larger of the
 two: the tasks' own spread, or the run pairs' where the tasks agree more than independent runs would.
 
-``r`` is the caller's: the fewest runs behind any value of the row (:func:`fewest_runs`). A task of more runs is read at ``r``, which
+``r`` is the caller's: the fewest runs behind any value of the row (:func:`fewest_runs`; the fewest reps of a question, for arms). A task of more runs is read at ``r``, which
 only widens the interval where the design effect is 1 and changes nothing above it; so one task of fewer runs sets ``r`` for every task (twelve tasks at 0.4 to 0.8 over 5 runs
 and one at 0.5 to 1.0: [0.229, 0.562], and [0.100, 0.645] when that last task has 2 runs). On 2,000 datasets a cell
 (seeds 1000..2999; 8, 12, 20 and 30 tasks, a pass rate of 0.1, 0.5 and 0.9, 2, 3 and 5 runs a task and arm, the
 treatment +1 on the logit and no effect) it covers the true delta in at least 96.0% of every cell, where the
 inversion covers 90.1% at its worst and falls short of 94.03% in 10 of the 36 cells with an effect; its mean width
-is from 2% narrower to 36% wider than the inversion's (#2118). A row of values that are no pass rates (a score, a cost) or whose runs
-are not known (an arms row, whose values are judge aggregates) keeps the inversion.
+is from 2% narrower to 36% wider than the inversion's (#2118). A row of values that are no pass rates (a score, a cost, reps
+scored 0 or 100) or whose runs are not known (one arms run, whose values are judge aggregates) keeps the inversion.
 
 This module imports :mod:`dokimi.eval.paired_proportion` only, so :mod:`dokimi.eval.sign_flip` can take it.
 Standard library only.
@@ -35,8 +35,8 @@ from typing import Any
 from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
 from dokimi.eval.paired_proportion import pass_fail_counts
 
-#: ``delta.method`` of a ``repo compare`` gate row of pass rates over runs whose interval is Tango's on
-#: :func:`score_counts`.
+#: The method of a row of pass rates over runs whose interval is Tango's on :func:`score_counts`: ``delta.method`` of a
+#: ``repo compare`` gate row, ``ci_method`` of an ``arms run --reps`` comparison.
 METHOD = "tango_score_clustered"
 
 #: The methods whose interval is Tango's score interval, not the sign-flip test's inversion: ``p`` and the verdict
