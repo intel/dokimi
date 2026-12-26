@@ -2980,6 +2980,17 @@
           "subcommand_required": null,
           "subcommands": {}
         },
+        "handoffs": {
+          "allow_abbrev": true,
+          "params": [
+            {"key": "--help/-h", "action": "_HelpAction", "choices": null, "const": null, "default": "==SUPPRESS==", "group_key": null, "group_required": null, "hidden": false, "is_flag": true, "kind": "option", "nargs": 0, "position": null, "required": false, "type": null},
+            {"key": "--json", "action": "_StoreTrueAction", "choices": null, "const": true, "default": false, "group_key": null, "group_required": null, "hidden": false, "is_flag": true, "kind": "option", "nargs": 0, "position": null, "required": false, "type": null},
+            {"key": "--trace", "action": "_StoreAction", "choices": null, "const": null, "default": null, "group_key": null, "group_required": null, "hidden": false, "is_flag": false, "kind": "option", "nargs": null, "position": null, "required": true, "type": null}
+          ],
+          "path": "dokimi tools handoffs",
+          "subcommand_required": null,
+          "subcommands": {}
+        },
         "inspect": {
           "allow_abbrev": true,
           "params": [

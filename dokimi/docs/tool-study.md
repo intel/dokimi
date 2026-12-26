@@ -527,3 +527,40 @@ and lists unpaired cases, changes in chosen IDs or one-based positions, and
 gains, losses and unknown pairs for each grade. Inspect losses on neighboring
 entries even when totals tie. This descriptive report has no release verdict.
 Malformed studies and incompatible comparisons exit with code 2.
+
+## Claude Code handoffs
+
+Read one raw Claude Code stream JSONL file locally. Use a separate invocation
+per root session. Keep the original private. The command reports anonymous
+integer slots for calls and tasks, with parent links within this report.
+It omits tool inputs, output text, paths, public and private agent names,
+and raw identifiers. The report contains no task grades or billing totals.
+
+```bash
+python cli.py tools handoffs --trace session.jsonl --json
+```
+
+Check data.root and data.nested separately. Each Agent or Task request counts
+once per parent and tool call ID, even if events repeat or arrive out of order.
+In data.calls, parent is the call slot that launched the child, or null for a
+root request. Task slots use their own numbering. Follow these rules when
+annotating a [routing study](#routing-decisions).
+
+| Evidence | Interpretation |
+|---|---|
+| A request alone, even if the parent answers successfully | Child outcome unknown |
+| A matching tool result with async_launched, isAsync true and agentId | Background launch observed |
+| A system task_started and completed task_notification with the same tool_use_id, task_id and parent | Completion confirmed, even without agentType |
+| A completed tool result with agentType | Named completion confirmed, with name_matches when the request named a specialist |
+| A failed tool result or matching failure notification | Failed handoff |
+| Conflicting task IDs, names for the same request or contradictory terminal states | Unknown outcome with conflict set |
+
+A completion counts once across both evidence sources. async_completed
+requires the launch acknowledgment and matching start and completion evidence.
+Inspect name_matches separately from completion. Record a verified task result
+only when the independent checker ran. An aggregate tool result covering
+multiple tool_result blocks cannot establish an individual completion.
+Missing call IDs cannot be joined and increment missing_ids. A start or
+notification without a task ID provides no confirmation. Empty streams,
+malformed JSON, invalid parent IDs and multiple root session IDs are input
+errors. An empty call list in a partial stream cannot establish abstention.
