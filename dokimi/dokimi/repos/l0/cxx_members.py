@@ -36,6 +36,7 @@ _KEYWORDS = frozenset({"class", "struct", "union", "enum"})
 _INCLUDE_OR_CALL = r"^[ \t]*#[ \t]*(?:include|include_next|import)\b|\b(_*[A-Z][A-Z0-9_]+)\s*\("
 _MAY_DECLARE = re.compile(rf"{_INCLUDE_OR_CALL}|^[ \t]*_*[A-Z][A-Z0-9_]+[ \t]*(?:;[ \t]*)?$", re.MULTILINE)
 _ENUM_MAY_DECLARE = re.compile(_INCLUDE_OR_CALL, re.MULTILINE)  # a last enumerator alone on its line is no macro
+_ENUM_WORD = re.compile(r"\benum\b")
 
 
 @dataclass
@@ -205,12 +206,26 @@ class _Type:
     doubt: str = ""
 
 
+def _enum_lists(body: str) -> list[str]:
+    """What each ``{`` an ``enum`` opens in ``body`` holds, up to the first ``}``."""
+    parts = body.split("{")
+    heads = [head[head.rfind(";") + 1:] for head in parts[:-1]]
+    # mutation-ok[flip-bool]: heads has one item per part after the first, so strict=True never differs
+    return [after.split("}")[0] for head, after in zip(heads, parts[1:], strict=True) if "(" not in head and _ENUM_WORD.search(head)]
+
+
+def _may_declare(name: str, body: str, enum: bool) -> bool:
+    """Whether an include or a macro of ``body`` may declare a member. ``RGB(int)`` in ``struct RGB`` is its constructor, not in an enum."""
+    if enum:
+        return _ENUM_MAY_DECLARE.search(body) is not None
+    return any(m[1] != name for m in _MAY_DECLARE.finditer(body)) or any(map(_ENUM_MAY_DECLARE.search, _enum_lists(body)))
+
+
 def _doubt(name: str, path: str, file: _File) -> str:
     """Why the bodies of ``name`` in ``path`` may not show every member; empty when they do."""
     if name in file.based:
         return f"its base clause in {path} may bring it in"
-    if any(m[1] != name for a, b, enum in file.bodies[name]  # `RGB(int)` in `struct RGB` is its constructor
-           for m in (_ENUM_MAY_DECLARE if enum else _MAY_DECLARE).finditer(file.text[a:b])):
+    if any(_may_declare(name, file.text[a:b], enum) for a, b, enum in file.bodies[name]):
         return f"its body in {path} holds an #include or a macro that may declare it"
     return f"the braces of {path} do not balance, so its body may be longer" if file.unbalanced else ""
 

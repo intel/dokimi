@@ -108,6 +108,32 @@ def test_each_directive_that_pulls_a_file_into_a_body_leaves_the_member_unresolv
 
 
 @pytest.mark.parametrize("body", [
+    "enum class RGB { RGB() };\n",
+    "struct RGB { enum E { RGB() }; };\n",
+    "struct RGB { RGB(); enum class E : int { move, RGB() }; };\n",
+    "struct RGB { int a;\n  typedef enum { RGB() } e; };\n",
+    "struct RGB { int a;enum{ RGB() } e; };\n",
+], ids=["enum", "nested-enum", "after-a-constructor", "anonymous-enum", "enum-right-after-a-semicolon"])
+@pytest.mark.parametrize("name", ["RGB::draw", "RGB::dr*"])
+def test_a_macro_named_as_its_type_may_declare_an_enumerator(tmp_path, capsys, body, name):
+    code, status, why = _one(tmp_path, capsys, {"w.hpp": "#define RGB() draw\n" + body}, name)
+    assert (code, status) == (0, "unresolved")
+    assert why.endswith("its body in w.hpp holds an #include or a macro that may declare it")
+
+
+@pytest.mark.parametrize("body", [
+    "struct RGB { enum E { move }; RGB(int r); };\n",
+    "struct RGB { enum E f() { return RGB(0).e; } };\n",
+    "struct RGB { int a; enum E e; RGB() { a = 0; } };\n",
+    "struct RGB { struct Builder { operator RGB() const; }; };\n",
+    "struct RGB { enum E e; struct Builder { operator RGB() const; }; };\n",
+], ids=["after-a-nested-enum", "after-a-function-returning-an-enum", "after-an-enum-variable", "in-a-nested-type",
+        "in-a-nested-type-after-an-enum-variable"])
+def test_a_constructor_beside_an_enum_is_no_macro(tmp_path, capsys, body):
+    assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body}, "RGB::draw")[:2] == (1, "fail")
+
+
+@pytest.mark.parametrize("body", [
     "enum class Widget {\n  A1,\n  LAST_ONE\n};\n",
     "enum class Widget : int { move };\n",
     "struct Widget { void f(); // draw\n};\n",
@@ -308,7 +334,9 @@ def test_the_body_read_is_linear(shape: Callable[[int], str]) -> None:
     lambda k: "struct Widget { void f(); };\n" * k,
     lambda k: "struct Widget {\nAB" + " " * k + "x; };\n",
     lambda k: "struct Widget { " + "AB" * k + " };\n",
-], ids=["never-closed", "repeated", "blanks-after-a-capital", "long-capitals"])
+    lambda k: "struct Widget { " + "enum " * k + "{" * k,
+    lambda k: "struct Widget { " + "enum E { a }; " * k + "};\n",
+], ids=["never-closed", "repeated", "blanks-after-a-capital", "long-capitals", "unclosed-enums", "nested-enums"])
 def test_the_verdict_on_a_type_is_linear(body: Callable[[int], str]) -> None:
     ratio, _ = growth(lambda k: partial(_build, "Widget", [("w.hpp", _Reader(body(k)).read())]), 375)
     assert ratio < GROWTH_LIMIT
