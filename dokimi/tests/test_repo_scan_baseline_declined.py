@@ -229,6 +229,17 @@ def test_a_pyargs_module_of_an_adapter_that_is_off_stays_gone_when_something_pro
     assert code == 0 and _counts(data) == (0, 0, 0) and data["claims"] == [] and data["baseline"]["n_gone"] == 1
 
 
+@pytest.mark.parametrize(("rule", "failed"), [("/pkg/gen.py\n", 1), ("/sub/pkg/gen.py\n", 0)], ids=["another-directory", "below-the-cd"])
+def test_a_pyargs_module_after_a_cd_is_explained_only_by_a_rule_below_it(tmp_path, capsys, rule, failed):
+    root = _tree(tmp_path, "```bash\ncd sub\npytest --pyargs pkg.gen\n```\n", "conftest.py", "sub/pkg/__init__.py", "sub/pkg/gen.py")
+    base = _base(capsys, root)
+    _delete(root, "sub/pkg/gen.py", "conftest.py")
+    _write(root, {".gitignore": rule})
+    code, data = _gate(capsys, root, base)
+    assert code == failed and _counts(data) == (failed, 0, 0)
+    assert [c.get("match") for c in data["claims"]] == ["sub/pkg/gen.py"] * failed
+
+
 @pytest.mark.parametrize("guidance", ["Run `cmake -S sub`.\n", "```bash\ncd sub\ncmake -S .\n```\n", "Run `cmake -S ..`, then `cmake -S sub`.\n"],
                          ids=["from-the-root", "after-cd", "after-a-source-outside-the-tree"])
 def test_a_cmake_source_nothing_explains_still_fails(tmp_path, capsys, guidance):

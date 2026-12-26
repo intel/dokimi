@@ -82,10 +82,12 @@ def cmake_miss(scan: Scan, bases: list[str], dirs: list[str], src: str, status: 
 
 
 def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, str]) -> tuple[str, str]:
-    """``verdict`` of the module ``--pyargs name``, looked up from ``bases`` and their ``src/``. A miss noted for an adapter that is off is explained."""
+    """``verdict`` of the module ``--pyargs name``. A miss noted for an adapter that is off is explained from where a literal ``cd`` moved, else ``bases``, and their ``src/``."""
     # mutation-ok[drop-clause]: `lost_claims._lost` leaves out an `ok` note and an explained one alike
     if "pytest" in scan.adapters or verdict[0] == "ok":
         return verdict
+    if (cd := scan.cd_dirs) is not None:
+        bases = cd  # as for `python -m`: a rule for another directory's file explains nothing
     roots, rel = [r for b in bases for r in (b, posixpath.join(b, "src"))], name.replace(".", "/")
     paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__init__.py")]
     return _explained(scan, roots, paths, rel, verdict[1])
