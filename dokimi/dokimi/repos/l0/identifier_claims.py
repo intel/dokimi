@@ -63,20 +63,6 @@ def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
     return "fail", why
 
 
-def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
-    """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``.
-
-    A call ``name(...)`` is the claim of ``name`` (``call_head``). A name with ``*`` wildcards (``time_*``) is a claim on the
-    pattern, ``ok`` when a word of those files matches it. A name with a ``{a,b}`` brace is one claim (:func:`_brace_verdict`)."""
-    span = call_head(span)
-    if is_identifier(span) and span not in CONVENTION_WORDS:
-        scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
-    elif _is_wildcard_name(span):
-        scan.add(file, line, "identifier", span, *_wildcard_verdict(scan, span), ctx)
-    elif got := _brace_verdict(scan, span):
-        scan.add(file, line, "identifier", span, *got, ctx)
-
-
 def _brace_verdict(scan: Scan, span: str) -> tuple[str, str] | None:
     """(status, why) of a name with a comma brace (``run_{fast, slow}``), each alternative judged as a name alone (:func:`.braces.judge`).
 
@@ -93,6 +79,21 @@ def _brace_verdict(scan: Scan, span: str) -> tuple[str, str] | None:
         return got if got[0].startswith("ok") or settle is None else settle(name) or got
 
     return braces.judge(alts, verdict, scan.explanation)
+
+
+def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
+    """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``.
+
+    A call ``name(...)`` is the claim of ``name`` (``call_head``). A name with ``*`` wildcards (``time_*``) is a claim on the
+    pattern, ``ok`` when a word of those files matches it. A name with a ``{a,b}`` brace is one claim (:func:`_brace_verdict`)."""
+    span = call_head(span)
+    if got := _brace_verdict(scan, span):
+        scan.add(file, line, "identifier", span, *got, ctx)
+        return
+    if is_identifier(span) and span not in CONVENTION_WORDS:
+        scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
+    elif _is_wildcard_name(span):
+        scan.add(file, line, "identifier", span, *_wildcard_verdict(scan, span), ctx)
 
 
 def _is_word_char(ch: str) -> bool:
