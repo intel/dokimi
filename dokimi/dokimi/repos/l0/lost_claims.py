@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterator
+from functools import partial
 from typing import Any
 
 Key = tuple[str, str, str]
@@ -42,7 +43,7 @@ def _paths(files: Any) -> list[str] | None:
 
 
 def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Counter, declined: list[dict[str, Any]],
-                     key: Callable[[dict[str, Any]], Key], meant: Callable[[dict[str, Any]], str | None], gone: Callable[[str], bool],
+                     key: Callable[[dict[str, Any]], Key], meant: Callable[[dict[str, Any]], str | None], gone: Callable[[dict[str, Any], str], bool],
                      ignored: Callable[[dict[str, Any], dict[str, Any], str, str], bool],
                      count: Callable[[dict[str, Any], dict[str, Any], str], None]) -> None:
     """Put back in the report, as ``fail_regressed``, each claim the head's scan ``declined`` (:mod:`.declined`) that resolved at the baseline to a file the tree no longer holds.
@@ -51,7 +52,7 @@ def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Co
     known when the baseline holds it as ``fail_regressed`` (``left`` gives that failure up), else new, and ``unresolved_ignored`` when an
     ``[[ignore]]`` entry matches it (``ignored``). One that a ``.gitignore`` rule, a build rule or a declared dependency
     explains, or that a check of the head resolves, does not come back; one with a baseline claim at its place stays as ``OMITTED``,
-    which the caller drops once the claims are paired. ``meant`` is the file a baseline claim keeps, ``gone`` whether the tree lacks a path,
+    which the caller drops once the claims are paired. ``meant`` is the file a baseline claim keeps, ``gone`` whether the tree lacks a path as a claim names it,
     ``count`` moves a claim to ``fail`` in the counts."""
     if not declined:
         return
@@ -60,7 +61,8 @@ def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Co
         if "before" not in claim:
             claims.append(claim)
             continue
-        reached = _lost(claim, old, meant(old), gone) if old else None
+        # mutation-ok[take-branch]: with no baseline claim `_lost` finds no file, and returns None too
+        reached = _lost(claim, old, meant(old), partial(gone, claim)) if old else None
         back = {name: value for name, value in claim.items() if name not in ("before", "paths")}
         if reached is None:
             if old:

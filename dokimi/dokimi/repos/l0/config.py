@@ -545,6 +545,17 @@ def _held(match: str, files: set[str], dirs: set[str], is_link: Callable[[str], 
     return prefixes[-1] in files or prefixes[-1] in dirs or any(p in files and is_link(p) for p in prefixes[:-1])
 
 
+def _as_directory(claim: dict[str, Any], dirs: set[str], is_dir: Callable[[str], bool] | None) -> Callable[[str], bool] | None:
+    """What alone holds the file of a ``claim`` written as a directory (a trailing ``/``): ``is_dir``, else a directory of ``dirs``. ``None`` for any other claim."""
+    return is_dir or dirs.__contains__ if str(claim.get("claim")).endswith("/") else None
+
+
+def _gone_from(claim: dict[str, Any], match: str, files: set[str], dirs: set[str], is_link: Callable[[str], bool],
+               is_dir: Callable[[str], bool] | None) -> bool:
+    """Whether the tree no longer holds ``match`` as ``claim`` names it (:func:`_held`, :func:`_as_directory`)."""
+    return not _held(match, files, dirs, is_link, _as_directory(claim, dirs, is_dir))
+
+
 def _ignore_regression(payload: dict[str, Any], claim: dict[str, Any], old: str, now: str) -> bool:
     """Make ``claim``, a resolving claim whose file at the baseline is gone, ``unresolved_ignored`` when an ``[[ignore]]``
     entry of the report's ``scan_config`` matches it, as :func:`apply_config` does for a claim that is not ``ok``; whether it did.
@@ -608,8 +619,7 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
             continue
         entries = olds.get(key, [])
         before = entries[seen[key] - 1] if seen[key] <= len(entries) else {}
-        directory = is_dir or dirs.__contains__ if str(claim.get("claim")).endswith("/") else None
-        gone = _gone(claim, before, partial(_held, files=tracked, dirs=dirs, is_link=is_link, is_dir=directory), fragment)
+        gone = _gone(claim, before, partial(_held, files=tracked, dirs=dirs, is_link=is_link, is_dir=_as_directory(claim, dirs, is_dir)), fragment)
         if gone is None or _ignore_regression(payload, claim, *gone[1:]):
             continue
         target, old, now = gone
@@ -645,8 +655,8 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
             left[_key(claim)] -= 1
     if files is not None:  # first: the claims that come back take their places among those of their key
         dirs = {str(p) for f in files for p in PurePosixPath(f).parents} | held_dirs
-        tree = files
-        restore_declined(payload, baseline, left, list(declined), _key, _meant, lambda m: not _held(m, tree, dirs, is_link), _ignore_regression, _count_as_fail)
+        gone = partial(_gone_from, files=files, dirs=dirs, is_link=is_link, is_dir=is_dir)
+        restore_declined(payload, baseline, left, list(declined), _key, _meant, gone, _ignore_regression, _count_as_fail)
     _keep_target(payload, baseline)
     _regress(payload, baseline, left, fragment)
     if files is not None:
