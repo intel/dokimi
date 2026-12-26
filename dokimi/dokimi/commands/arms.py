@@ -208,9 +208,9 @@ def _make_cells_dir(cells_dir: Path) -> None:
 
 def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells: str,
                out_dir: Path, out_json: Path | None = None, out_md: Path | None = None,
-               plugin_deltas: bool = True, on_ready: Callable[[], None] | None = None) -> None:
-    """``arms matrix-run`` from a config: run every cell of *matrix_cells* and write the cells,
-    the plugin deltas and the rollup.
+               plugin_deltas: bool = True, on_ready: Callable[[], None] | None = None) -> list[dict]:
+    """``arms matrix-run`` from a config: run every cell of *matrix_cells*, write the cells,
+    the plugin deltas and the rollup, and return each cell's output.
 
     *out_json* defaults to ``matrix-rollup.json`` in *out_dir*, *out_md* to *out_json* with a
     ``.md`` suffix. *on_ready* is called once every cell is set up, before *out_dir* gets a file.
@@ -278,6 +278,7 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
     _write_report(out_md, render_matrix_rollup_report(persisted))
     print(f"OK Saved matrix rollup:   {out_json}")
     print(f"OK Saved matrix report:   {out_md}")
+    return [output for _, _, output in cell_artifacts]
 
 
 def _check_delta_fields(flag: str, path: object, artifact: dict) -> None:

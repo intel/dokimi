@@ -430,6 +430,7 @@ def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: 
                          "--max-output-tokens", str(args.max_output_tokens), "--out-dir", str(answer_dir)])
     judge = args.parse_command(["eval", "score", "reference", "--answers", str(answers), "--questions", str(snapshot),
                         "--judge", args.judge, "--out", str(scored)])
+    answer.exit_on_lost_calls = judge.exit_on_lost_calls = False  # the pilot reports lost cells itself
     with cli_output.quiet_stdout() if args.json else nullcontext():
         plan, data = _plan(args, answer, judge, questions, context)
     truncated = len(skill.body.strip()) > SKILL_CONTEXT_MAX_CHARS or len(context) > MAX_CONTEXT_CHARS

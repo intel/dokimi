@@ -52,6 +52,12 @@ def isolate(monkeypatch, tmp: Path) -> None:
     monkeypatch.setattr(llm, "time", SimpleNamespace(time=time.time, sleep=lambda _seconds: None))
 
 
+def _raw(reply: str, usage: UsageRecord) -> SimpleNamespace:
+    """The provider's own response object, which the agent loop of an agentic arm reads."""
+    message = SimpleNamespace(content=reply, tool_calls=None, role="assistant")
+    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=usage)
+
+
 def drive(monkeypatch, capsys, argv: list[str], lost: Lost = lambda _request: False,
           text: Callable[[llm.Request], str] = reply_text) -> tuple[int, str, str]:
     """``cli.main`` with a model that raises for the requests ``lost`` picks: (exit code, stdout, stderr)."""
@@ -60,7 +66,8 @@ def drive(monkeypatch, capsys, argv: list[str], lost: Lost = lambda _request: Fa
             raise RuntimeError("boom")
         usage = UsageRecord(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost_usd=0.0,
                             model=request.model, provider=request.provider)
-        return llm.Reply(text=text(request), usage=usage, finish_reason="stop")
+        reply = text(request)
+        return llm.Reply(text=reply, usage=usage, finish_reason="stop", response=_raw(reply, usage))
 
     monkeypatch.setattr("sys.argv", ["dokimi", *argv])
     capsys.readouterr()
@@ -138,8 +145,42 @@ def benchmark_batch(tmp: Path, names: tuple[str, ...] = ("lib",)) -> list[str]:
             "--out-dir", str(tmp / "work")]
 
 
+def _arm_specs(tmp: Path) -> str:
+    return "baseline,profile:" + _write(tmp / "terse.md", "Be terse.\n")
+
+
+def arms_run(tmp: Path) -> list[str]:
+    return ["arms", "run", "--product", "lib", "--questions", _questions(tmp), "--arm", _arm_specs(tmp),
+            "--model", MODEL, "--concurrency", "1", "--out-dir", str(tmp / "run")]
+
+
+def judged(argv: list[str]) -> list[str]:
+    return [*argv, "--judge", "--judge-model", "judge-m", "--judge-provider", "openai"]
+
+
+def arms_matrix_run(tmp: Path, cells: tuple[str, ...] = ("c1",)) -> list[str]:
+    matrix = {"cells": [{"name": name, "model": "answerer-m", "provider": "openai", "harness": "arms-runner"}
+                        for name in cells]}
+    return ["arms", "matrix-run", "--product", "lib", "--questions", _questions(tmp), "--arm", _arm_specs(tmp),
+            "--model", MODEL, "--matrix-cells", _write(tmp / "cells.json", matrix), "--concurrency", "1",
+            "--out-dir", str(tmp / "run")]
+
+
+def subjects_run(tmp: Path) -> list[str]:
+    docs = _docs(tmp).removeprefix("local:")
+    subject = (f'[subject]\nid = "docs-subject"\nkind = "doc-source"\nref = {json.dumps("local:" + docs)}\n'
+               f'[suite]\nproducts = ["lib"]\nquestions = [{json.dumps(_questions(tmp))}]\n'
+               '[[matrix.cells]]\nid = "cell-a"\nmodel = "answerer-m"\nprovider = "openai"\n'
+               'harness = "arms-runner"\nplugins = []\n')
+    return ["subjects", "run", _write(tmp / "subject.toml", subject), "--concurrency", "1",
+            "--out-dir", str(tmp / "run")]
+
+
 #: Each command by its leaf in the parser tree.
 COMMANDS: dict[str, Callable[[Path], list[str]]] = {
+    "arms run": arms_run,
+    "arms matrix-run": arms_matrix_run,
+    "subjects run": subjects_run,
     "answers generate": answers_generate,
     "evaluate": evaluate,
     "benchmark run": benchmark_run,

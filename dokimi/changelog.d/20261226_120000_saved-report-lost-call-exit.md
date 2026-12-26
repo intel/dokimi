@@ -1,3 +1,4 @@
 ### Fixed
 
 - **`answers generate`, `evaluate`, `benchmark run` and `benchmark batch` exit 1, not 0, when a model call was lost and the run went on.** They printed their success line and exited 0 even when every answer or judge call had failed. They save the same files as before, then exit 1 with the count of lost calls and the report's path on stderr. `benchmark batch` lists a library that lost calls apart from one that raised, and exits 1 for either.
+- **`arms run`, `arms matrix-run` and `subjects run` exit 1, not 0, when an answer or judge call was lost and the run went on.** They exited 0 with every cell errored. They save the same files as before, then exit 1 with the count of lost calls and the report's path on stderr; `--reps` counts over every repetition. A run-wide stop keeps its own message.

@@ -128,7 +128,7 @@ class PipelineArms:
               f"(concurrency={concurrency})", flush=True)
         evaluations = self.runner.judge(judge, self.product, self.records, baseline_arm=BASELINE_ARM,
                                         concurrency=concurrency, on_score=progress.report)
-        self.judged = judge_calls(self.records, evaluations)
+        self.judged = judge_calls(evaluations)
         output = self._output(self.records, evaluations=evaluations, judge=judge)
         _, evaluation = to_binary(output, source="the pipeline's arms run")
         assert evaluation is not None  # a judged run has an evaluations list

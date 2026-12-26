@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dokimi.commands.lost_calls import exit_if_calls_lost
+from dokimi.eval.call_counts import Calls, run_calls
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError, read_json_input
 from dokimi.runs.arms_plan import NO_VERDICT
@@ -176,7 +178,7 @@ def run_arms(args: argparse.Namespace, prepared: PreparedArms, config: ArmsRunCo
     try:
         with _open(args) as run:  # run_home checked it before any paid call
             try:
-                output, kept = _answer(run, prepared, config, (questions, args.questions), specs, reps, io)
+                output, kept, calls = _answer(run, prepared, config, (questions, args.questions), specs, reps, io)
             finally:
                 for path in sorted(run.path.glob("arms.v1*.json")):  # each rep's file and a stopped one's partial file
                     run.add_artifact("arms", path)
@@ -189,18 +191,19 @@ def run_arms(args: argparse.Namespace, prepared: PreparedArms, config: ArmsRunCo
     _copy(primary, out_json)
     _copy(primary.with_suffix(".md"), out_md)
     print(f"OK Run directory:         {run.path}")
-    if reps > 1:
-        return
-    io._print_summary(output, args.baseline_arm)
-    io._print_ask_block(output)
-    io._exit_if_terminated(output, kept)
+    if reps == 1:
+        io._print_summary(output, args.baseline_arm)
+        io._print_ask_block(output)
+        io._exit_if_terminated(output, kept)  # a run-wide stop keeps its own message
+    if getattr(args, "exit_on_lost_calls", True):  # `skill pilot` runs this as a step and goes on to score
+        exit_if_calls_lost(calls, primary)
 
 
 def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, questions: tuple[list[dict], str],
-            specs: list[str], reps: int, io: Any) -> tuple[dict, str]:
+            specs: list[str], reps: int, io: Any) -> tuple[dict, str, Calls]:
     """The plan, the answers and their cells' statuses; returns the single run's ``arms.v1`` output
-    (an empty dict for ``--reps``, whose pool is saved and printed by :func:`run_reps`) and the note naming
-    the partial file a provider stop keeps for ``--resume-from``. *questions* is the
+    (an empty dict for ``--reps``, whose pool is saved and printed by :func:`run_reps`), the note naming
+    the partial file a provider stop keeps for ``--resume-from``, and the model calls lost and kept. *questions* is the
     loaded set and its file. A failure while it answers is a ``ValueError`` (exit 1) naming what it kept,
     as :func:`run_reps` raises one; a bad question record (``EmptyQuestionError``) passes through."""
     from dokimi.commands.arms_reps import rep_path, run_reps
@@ -222,9 +225,10 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
     arms_json = run.artifact_path("arms")
     if reps > 1:
         pooled = run.artifact_path("arms_reps")
-        run_reps(reps, prepared, config, questions[0], pooled, pooled.with_suffix(".md"), io, rep_json=arms_json,
-                 on_rep=lambda k, out: record_arms(run, out, str(rep_path(arms_json, k)), cells(k)))
-        return {}, ""
+        outputs = run_reps(reps, prepared, config, questions[0], pooled, pooled.with_suffix(".md"), io,
+                           rep_json=arms_json,
+                           on_rep=lambda k, out: record_arms(run, out, str(rep_path(arms_json, k)), cells(k)))
+        return {}, "", run_calls(outputs)
     partial = io._Partial(arms_json)
     partial.name()  # a partial file that cannot be named is refused before any answer is paid for
     try:
@@ -239,7 +243,7 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
     finally:  # once its arms.v1 file is saved, also when its report then cannot be written
         if arms_json.is_file():
             record_arms(run, output, str(arms_json), cells(1))
-    return output, partial.note()
+    return output, partial.note(), run_calls([output])
 
 
 def run_matrix(args: argparse.Namespace, config: ArmsRunConfig, io: Any) -> None:
@@ -262,15 +266,16 @@ def run_matrix(args: argparse.Namespace, config: ArmsRunConfig, io: Any) -> None
             run.write_plan(_matrix_plan(config, cells, specs, arms, args.questions))
 
         try:
-            io.run_matrix(config, arms=args.arms, questions=args.questions, matrix_cells=args.matrix_cells,
-                          out_dir=home, out_json=rollup, out_md=rollup.with_suffix(".md"),
-                          plugin_deltas=args.plugin_deltas, on_ready=open_run)
+            outputs = io.run_matrix(config, arms=args.arms, questions=args.questions, matrix_cells=args.matrix_cells,
+                                    out_dir=home, out_json=rollup, out_md=rollup.with_suffix(".md"),
+                                    plugin_deltas=args.plugin_deltas, on_ready=open_run)
         finally:  # a stop in a later cell keeps the cells saved before it measured and listed
             for run, cells, arms in opened:
                 record_matrix_dir(run, config.product, cells, arms, home, rollup)
     _copy(rollup, out_json)
     _copy(rollup.with_suffix(".md"), out_md)
     print(f"OK Run directory:         {home}")
+    exit_if_calls_lost(run_calls(outputs), rollup)
 
 
 def arm_names(specs: list[str], *, top_k: int, rerank_threshold: float) -> list[str]:

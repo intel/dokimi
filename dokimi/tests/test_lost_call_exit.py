@@ -229,6 +229,182 @@ def test_the_reps_of_benchmark_run_count_together(tmp_path, monkeypatch, capsys)
     assert _status(tmp_path) == "complete"
 
 
+#: Of each command that writes ``arms.v1`` files: the file holding its cells, the report its line names, and the
+#: answer calls of one run of it (three questions, two arms).
+ARMS = {
+    "arms run": ("run/arms.v1.json", "arms.v1.json", 6),
+    "arms matrix-run": ("run/cells/c1.json", "matrix-rollup.json", 6),
+    "subjects run": ("run/lib/cells/cell-a.json", "subject_scorecard.v2.json", 6),
+}
+
+
+def _cell_errors(arms: Path) -> list[str]:
+    return [cell["error"] for row in _read(arms)["answers"] for cell in row["arms"].values() if cell.get("error")]
+
+
+def _first(wanted) -> "object":
+    """A selector that picks the first request ``wanted`` does, and its retries (by object: a later run's
+    request is equal)."""
+    picked: list[llm.Request] = []
+
+    def lost(request: llm.Request) -> bool:
+        if not picked and wanted(request):
+            picked.append(request)
+        return any(request is seen for seen in picked)
+
+    return lost
+
+
+def _judge_call(request: llm.Request) -> bool:
+    return "actionability" in llm.prompt_text(request)
+
+
+@pytest.mark.parametrize("name", ARMS)
+def test_one_lost_answer_call_of_an_arms_run_exits_1_after_the_run_is_saved(name, tmp_path, monkeypatch, capsys):
+    code, _out, err = drive(monkeypatch, capsys, commands.COMMANDS[name](tmp_path), lost=_first(one_answer))
+
+    cells, report, calls = ARMS[name]
+    assert code == 1, err
+    assert _line(err).startswith(f"1 of {calls} model call(s) failed; the result is in "), err
+    assert _line(err).endswith(f"{report}, so this exits 1"), err
+    assert _cell_errors(tmp_path / cells) == ["generation_failed: boom"]
+
+
+@pytest.mark.parametrize("name", ARMS)
+def test_every_answer_call_of_an_arms_run_lost_exits_1(name, tmp_path, monkeypatch, capsys):
+    code, _out, err = drive(monkeypatch, capsys, commands.COMMANDS[name](tmp_path), lost=every_call)
+
+    cells, _report, calls = ARMS[name]
+    assert code == 1, err
+    assert _line(err).startswith(f"all {calls} model call(s) failed; the result is in "), err
+    assert len(_cell_errors(tmp_path / cells)) == calls
+
+
+@pytest.mark.parametrize("name", ARMS)
+def test_an_arms_run_that_lost_no_call_exits_0_with_no_line(name, tmp_path, monkeypatch, capsys):
+    seen: list[str] = []
+
+    def once(request: llm.Request) -> bool:  # a rate limit the retry absorbs
+        prompt = llm.prompt_text(request)
+        first = not seen
+        seen.append(prompt)
+        if first:
+            raise type("RateLimitError", (Exception,), {})("429")
+        return False
+
+    code, _out, err = drive(monkeypatch, capsys, commands.COMMANDS[name](tmp_path), lost=once)
+
+    assert code == 0, err
+    assert "model call(s) failed" not in err and len(seen) == ARMS[name][2] + 1, err  # the one retry
+    assert _cell_errors(tmp_path / ARMS[name][0]) == []
+
+
+@pytest.mark.parametrize("name", ARMS)
+def test_the_saved_arms_are_those_of_a_run_that_did_not_exit(name, tmp_path, monkeypatch, capsys):
+    def saved_by(root: Path) -> tuple[int, str]:
+        root.mkdir()
+        commands.isolate(monkeypatch, root)
+        code = drive(monkeypatch, capsys, commands.COMMANDS[name](root), lost=_first(one_answer))[0]
+        return code, _VOLATILE.sub("", (root / ARMS[name][0]).read_text(encoding="utf-8")).replace(str(root), "")
+
+    code, saved = saved_by(tmp_path / "a")
+    monkeypatch.setattr(lost_calls, "exit_if_lost", lambda *args: None)
+
+    assert code == 1 and saved_by(tmp_path / "b") == (0, saved)
+
+
+@pytest.mark.parametrize("name", ["arms run", "arms matrix-run"])
+def test_a_judge_call_of_an_arms_run_lost_exits_1(name, tmp_path, monkeypatch, capsys):
+    argv = commands.judged(commands.COMMANDS[name](tmp_path))
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=_first(_judge_call))
+
+    assert code == 1 and _line(err).startswith("1 of 12 model call(s) failed"), err
+    rows = _read(tmp_path / ARMS[name][0])["evaluations"]
+    assert [s.get("aggregate") for row in rows for s in row["scores"].values()].count(None) == 1
+
+
+@pytest.mark.parametrize("name", ["arms run", "arms matrix-run"])
+def test_a_lost_answer_of_a_judged_arms_run_is_not_counted_again_as_a_judge_call(name, tmp_path, monkeypatch, capsys):
+    argv = commands.judged(commands.COMMANDS[name](tmp_path))
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=_first(one_answer))
+
+    assert code == 1 and _line(err).startswith("1 of 11 model call(s) failed"), err
+
+
+def test_the_cells_of_matrix_run_count_together(tmp_path, monkeypatch, capsys):
+    argv = commands.arms_matrix_run(tmp_path, ("c1", "c2"))
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=_first(one_answer))
+
+    assert code == 1 and _line(err).startswith("1 of 12 model call(s) failed"), err
+
+
+def test_a_lost_judge_call_of_subjects_run_exits_1(tmp_path, monkeypatch, capsys):
+    argv = commands.judged(commands.subjects_run(tmp_path))
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=_first(_judge_call))
+
+    assert code == 1 and _line(err).startswith("1 of 12 model call(s) failed"), err
+
+
+def test_the_reps_of_arms_run_count_together(tmp_path, monkeypatch, capsys):
+    argv = [*commands.judged(commands.arms_run(tmp_path)), "--reps", "2"]
+
+    code, out, err = drive(monkeypatch, capsys, argv, lost=_first(one_answer))
+
+    assert code == 1 and "OK Saved pooled comparison" in out, err
+    assert _line(err).startswith("1 of 23 model call(s) failed"), err
+    assert _line(err).endswith(f"{tmp_path / 'run' / 'arms_reps.v1.json'}, so this exits 1"), err
+    assert len(_cell_errors(tmp_path / "run" / "arms.v1.rep1.json")) == 1
+    assert _cell_errors(tmp_path / "run" / "arms.v1.rep2.json") == []
+
+
+def test_resuming_a_stopped_run_that_lost_a_call_answers_again_and_exits_0(tmp_path, monkeypatch, capsys):
+    """A run-wide stop keeps its own message and a partial file; a run that only lost calls drops that file."""
+    argv = commands.arms_run(tmp_path)
+
+    def signed_out(request: llm.Request) -> bool:
+        if "split loop 2 " in llm.prompt_text(request):
+            raise type("SignedOut", (Exception,), {"run_wide": True})("not signed in")
+        return False
+
+    code, _out, err = drive(monkeypatch, capsys, argv, lost=signed_out)
+    assert code == 1 and _line(err).startswith("Error running arms: stopped after 2 of 3 questions"), err
+    assert "model call(s) failed" not in err, err
+    partial = tmp_path / "run" / "arms.v1.partial.json"
+    asked: list[str] = []
+
+    def record(request: llm.Request) -> bool:
+        asked.append(llm.prompt_text(request))
+        return False
+
+    resumed = [*argv[:-1], str(tmp_path / "again"), "--resume-from", str(partial)]
+    code, _out, err = drive(monkeypatch, capsys, resumed, lost=record)
+
+    assert code == 0, err
+    assert any("split loop 2 " in prompt for prompt in asked), asked
+    assert not any("split loop 1 " in prompt for prompt in asked), asked
+    assert _cell_errors(tmp_path / "again" / "arms.v1.json") == []
+
+
+def test_a_lost_call_of_an_agentic_arm_is_counted(tmp_path, monkeypatch, capsys):
+    skill = tmp_path / "loops"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("---\nname: loops\ndescription: split loops\n---\nUse parallel_for.\n",
+                                    encoding="utf-8")
+    argv = commands.arms_run(tmp_path)
+    argv[argv.index("--arm") + 1] = f"baseline,skill-agent:{skill}"
+
+    code, _out, err = drive(monkeypatch, capsys, argv,
+                            lost=lambda request: bool(request.tools) and "split loop 1 " in llm.prompt_text(request))
+
+    assert code == 1 and _line(err).startswith("1 of 6 model call(s) failed"), err
+    (error,) = _cell_errors(tmp_path / "run" / "arms.v1.json")
+    assert error.startswith("agent_failed: "), error
+
+
 def test_a_batch_lists_a_library_that_lost_calls_apart_from_one_that_raised(tmp_path, monkeypatch, capsys):
     argv = commands.benchmark_batch(tmp_path, ("lib", "other", "third"))
     (tmp_path / "golden" / "third_golden.json").write_text("[]", encoding="utf-8")  # this library raises

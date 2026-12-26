@@ -159,7 +159,7 @@ def _run_issue_script(tmp_path, monkeypatch, capsys, docs_empty=None):
             cli.main()
         except SystemExit as exc:
             code = exc.code
-    assert code in (0, None)
+    assert code == 1  # the empty reply is a lost call: the files are saved, then the run exits 1
     return capsys.readouterr().out, (tmp_path / "arms.md").read_text(encoding="utf-8")
 
 

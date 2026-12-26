@@ -202,7 +202,7 @@ def scored(run: dict[str, Any], what: str, sc: Scenario) -> dict[str, Any]:
     if not sc.empty:
         return ok(run, what)
     assert run["code"] == 1, f"{what} exited {run['code']}: {run['err'][-600:]}"
-    assert "1 of 51 model call(s) failed; the result is in " in run["err"], run["err"][-600:]
+    assert re.search(r"^1 of \d+ model call\(s\) failed; the result is in ", run["err"], re.M), run["err"][-600:]
     return run
 
 
@@ -384,10 +384,10 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
                                                                   root / "pointwise.json", model)}
     baselines, swapped_baselines = printed_by_baseline(eval_file, "b"), printed_by_baseline(swapped, "s")
 
-    run = ok(run_cli(["arms", "run", "--product", PRODUCT, "--questions", str(questions), "--arm",
+    run = scored(run_cli(["arms", "run", "--product", PRODUCT, "--questions", str(questions), "--arm",
                       f"baseline,docs:local:{docs}", "--model", "openai/answer-m", "--judge", "--judge-model",
                       "judge-m", "--judge-provider", "openai", "--concurrency", "2", "--out-dir",
-                      str(root / "arms"), "--out-md", str(root / "arms.md")], KnownAnswerModel(sc.empty)), "arms run")
+                      str(root / "arms"), "--out-md", str(root / "arms.md")], KnownAnswerModel(sc.empty)), "arms run", sc)
     arms_file = artifact(root / "arms", "arms")
     arms_md = (root / "arms.md").read_text(encoding="utf-8")
     (root / "mc").mkdir()
