@@ -134,3 +134,37 @@ def test_non_block_messages_and_nested_session():
                {"type": "system", "session_id": "first"},
                {"type": "system", "session_id": "second", "parent_tool_use_id": "outer"}]
     assert handoffs(records)["calls"] == []
+
+
+def test_partial_nested_stream_uses_parent_slot_and_ignores_non_requests():
+    request = dict(_request(), parent_tool_use_id="outer")
+    request["message"]["content"].extend([None, {"type": "text", "name": "Task", "id": "faux"}])
+    result = handoffs([request, _request(" "), {"type": "system", "subtype": "init"}])
+    assert result["missing_ids"] == 1
+    assert result["nested"]["requested"] == 1
+    assert result["calls"][0]["parent"] == 0
+    assert result["calls"][0]["call"] == 1
+
+
+def test_incomplete_and_ambiguous_specialist_identity():
+    assert handoffs([_request(), _result(agentType="private-agent")])["root"]["unknown"] == 1
+    for requests in ([_request(agent=None)], [_request(), _request(agent="other")]):
+        assert handoffs([*requests, NAMED])["calls"][0]["name_matches"] is None
+    other = dict(DONE, type="result")
+    assert handoffs([_request(), START, other])["root"]["unknown"] == 1
+
+
+def test_named_completion_without_notification_does_not_confirm_background_completion():
+    result = handoffs([_request(), ACK, NAMED])
+    assert result["root"]["completed"] == result["root"]["async_launched"] == 1
+    assert result["root"]["async_completed"] == 0
+
+
+def test_damaged_tail_reports_location_without_payload(tmp_path):
+    path = tmp_path / "trace"
+    path.write_text(json.dumps(_request()) + "\nprivate", encoding="utf-8")
+    with pytest.raises(InputError, match="line 2") as exc:
+        read_handoffs(path)
+    assert "private" not in str(exc.value)
+    with pytest.raises(InputError, match="event 1"):
+        handoffs([{}])
