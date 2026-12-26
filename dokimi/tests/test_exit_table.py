@@ -1,14 +1,15 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A decision table of exit codes: every budget-capable model command against every fault of the model (#2036).
+"""A decision table of exit codes: the paid commands against the faults of their model (#2036, #2387).
 
 The "Exit codes" section of docs/quickstart.md decides one outcome (0, 1, 3, 5) for a run whose model stops on a
 budget, an unpriced call or a provider error. Each command implements that decision on its own, and each fix so
 far changed one command. Here one fault-injecting model (``tests/exit_table_model.py``) drives each command
 through one scenario, and the exit code of ``dokimi.cli.main`` is compared with the code the doc gives for that
 cell. A cell the doc does not decide, and a cell that fails a decided one, are rows of ``tests/exit_table_undecided.txt``: the
-count is pinned, and a row leaves the file when the doc decides the cell or the defect is fixed. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
+count is pinned, and a row leaves the file when the doc decides the cell or the defect is fixed. Every paid leaf of
+the parser tree has a row or a reason; a command that takes no ``--max-usd`` runs no cap scenario. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
 them in the doc's "Exit codes" section, so a doc edit fails the table until its rows are updated.
 """
 
@@ -22,15 +23,17 @@ from typing import Any
 import pytest
 
 from dokimi import caching, cli, cli_routes, llm
+from tests import lost_call_commands
 from tests.exit_table_model import SCENARIOS, FaultModel, Scenario
 from tests.exit_table_rows import COMMANDS as BASE_ROWS
+from tests.exit_table_rows import KIND_SCENARIOS, Command, Quote
 from tests.exit_table_rows import LEAF_OF as BASE_LEAVES
-from tests.exit_table_rows import Command, Quote
 from tests.exit_table_rows_judges import JUDGES, LEAF_OF_JUDGES
 from tests.exit_table_rows_more import LEAF_OF_MORE, MORE
+from tests.exit_table_rows_uncapped import LEAF_OF_UNCAPPED, NO_ROW_UNCAPPED, UNCAPPED
 
-COMMANDS = [*BASE_ROWS, *MORE, *JUDGES]
-LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE, **LEAF_OF_JUDGES}
+COMMANDS = [*BASE_ROWS, *MORE, *JUDGES, *UNCAPPED]
+LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE, **LEAF_OF_JUDGES, **LEAF_OF_UNCAPPED}
 BY_NAME = {c.name: c for c in COMMANDS}
 
 BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
@@ -74,6 +77,8 @@ def run_cell(command: Command, scenario: Scenario, tmp: Path, monkeypatch, capsy
     if command.pricing_in_response:
         # litellm prices a reply from its response object, which the adapter does not build: price it off ``_cost``
         monkeypatch.setattr(llm, "_safe_completion_cost", lambda resp, *a, **k: getattr(resp, "_cost", None))
+    if command.group == "uncapped":
+        lost_call_commands.isolate(monkeypatch, tmp)
     cap = command.caps.get(scenario.id, scenario.cap if scenario.cap is not None else command.s6[1])
     target = command.s6[0] if scenario.id == "S6" else command.target
     argv = command.argv(tmp, cap)
@@ -167,21 +172,26 @@ def test_a_fragment_the_doc_lost_and_a_cell_with_no_fragment_are_found():
     assert "more" not in section, "the section ends at the next heading"
 
 
-def capped_paid_leaves() -> set[str]:
-    """The paid leaves of the parser tree that take ``--max-usd``, as ``a b c``."""
-    found: set[str] = set()
+def paid_leaves() -> dict[str, bool]:
+    """The paid leaves of the parser tree, as ``a b c``, each with whether it takes ``--max-usd``."""
+    found: dict[str, bool] = {}
 
     def walk(parser, path: tuple[str, ...]) -> None:
         subs = [a for a in parser._actions if type(a).__name__ == "_SubParsersAction"]
-        if not subs and "--max-usd" in {o for a in parser._actions for o in a.option_strings}:
-            if cli_routes.cost_of(path) == cli_routes.PAID:
-                found.add(" ".join(path))
+        if not subs and cli_routes.cost_of(path) == cli_routes.PAID:
+            found[" ".join(path)] = "--max-usd" in {o for a in parser._actions for o in a.option_strings}
         for action in subs:
             for name, child in action.choices.items():
                 walk(child, (*path, name))
 
     walk(cli.build_parser(), ())
     return found
+
+
+def capped_rows_of_uncapped_leaves(commands: list[Any], leaves: dict[str, str], capped: set[str]) -> list[str]:
+    """The rows of a leaf with no ``--max-usd`` that run a cap scenario."""
+    return sorted(c.name for c in commands if leaves[c.name] not in capped
+                  and (c.only is None or not set(c.only) <= set(KIND_SCENARIOS)))
 
 
 def leaves_without_a_row(capped: set[str], rows: set[str], exceptions: dict[str, str]) -> list[str]:
@@ -194,12 +204,24 @@ def stale_exceptions(capped: set[str], rows: set[str], exceptions: dict[str, str
     return sorted(leaf for leaf in exceptions if leaf in rows or leaf not in capped)
 
 
-def test_every_capped_paid_leaf_has_a_row_or_an_exception_with_its_reason():
+def test_every_paid_leaf_has_a_row_or_an_exception_with_its_reason():
     rows = {LEAF_OF[c.name] for c in COMMANDS}
-    capped = capped_paid_leaves()
+    paid = paid_leaves()
+    capped = {leaf for leaf, takes_cap in paid.items() if takes_cap}
+    uncapped = set(paid) - capped
     assert leaves_without_a_row(capped, rows, NO_ROW) == [], "a capped command needs a row in exit_table_rows.py"
     assert stale_exceptions(capped, rows, NO_ROW) == [], "an exception names a leaf with a row, or an uncapped one"
-    assert sorted(rows - capped) == [], "a row drives a leaf that is not a capped paid leaf"
+    assert leaves_without_a_row(uncapped, rows, NO_ROW_UNCAPPED) == [], "a command needs a row or its reason"
+    assert stale_exceptions(uncapped, rows, NO_ROW_UNCAPPED) == [], "an exception names a leaf with a row, or a capped one"
+    assert sorted(rows - set(paid)) == [], "a row drives a leaf that is not a paid leaf"
+    assert capped_rows_of_uncapped_leaves(COMMANDS, LEAF_OF, capped) == [], "a row of an uncapped leaf runs no cap scenario"
+
+
+def test_a_row_of_an_uncapped_leaf_that_runs_a_cap_scenario_is_found():
+    commands = [SimpleNamespace(name=n, only=only) for n, only in
+                (("all", None), ("cap", ("S0", "S1")), ("kind", KIND_SCENARIOS), ("capped", None))]
+    leaves = {"all": "a", "cap": "b", "kind": "c", "capped": "d"}
+    assert capped_rows_of_uncapped_leaves(commands, leaves, {"d"}) == ["all", "cap"]
 
 
 def test_a_leaf_with_no_row_and_no_exception_is_found_and_so_is_a_stale_exception():
