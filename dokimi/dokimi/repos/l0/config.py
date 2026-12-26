@@ -168,6 +168,20 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs
     return False
 
 
+def name_settler(files: list[str]) -> Callable[[str], tuple[str, str] | None]:
+    """``(status, why)`` of a missing bare name that :func:`_settle_name` settles, else ``None``: for the alternatives of
+    a brace, which :func:`apply_config` sees as one claim. ``files`` are read on the first lookup, once."""
+    facts: list[tuple[dict[str, str], dict[str, str], CHeaders]] = []
+
+    def settle(name: str) -> tuple[str, str] | None:
+        if not facts:
+            facts.append((file_stems(files), dir_names(files), CHeaders()))
+        claim = {"kind": "identifier", "claim": name, "status": "fail"}
+        return (claim["status"], claim["why"]) if _settle_name(claim, "fail", *facts[0]) else None
+
+    return settle
+
+
 def _settler(claim: dict[str, Any], framework: bool, status: str, on: Iterable[str]) -> tuple[str, str] | None:
     """The setting of ``on`` that settles ``claim`` and the rule it names, by the order ``gitignored``, ``generated``,
     ``dependencies``; None when none does. Only an ``unresolved`` claim of the scan itself is settled."""

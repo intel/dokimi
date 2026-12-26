@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
                               "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
 _ALLCAPS = re.compile(r"^_*[A-Z][A-Z0-9_]{3,}$")
+SETTLER = "name_settler"  # the scan fact that settles a missing name by a file, a directory or a builtin (config.name_settler)
 
 
 def call_head(span: str) -> str:
@@ -66,12 +67,32 @@ def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> N
     """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``.
 
     A call ``name(...)`` is the claim of ``name`` (``call_head``). A name with ``*`` wildcards (``time_*``) is a claim on the
-    pattern, ``ok`` when a word of those files matches it."""
+    pattern, ``ok`` when a word of those files matches it. A name with a ``{a,b}`` brace is one claim (:func:`_brace_verdict`)."""
     span = call_head(span)
     if is_identifier(span) and span not in CONVENTION_WORDS:
         scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
     elif _is_wildcard_name(span):
         scan.add(file, line, "identifier", span, *_wildcard_verdict(scan, span), ctx)
+    elif got := _brace_verdict(scan, span):
+        scan.add(file, line, "identifier", span, *got, ctx)
+
+
+def _brace_verdict(scan: Scan, span: str) -> tuple[str, str] | None:
+    """(status, why) of a name with a comma brace (``run_{fast, slow}``), each alternative judged as a name alone (:func:`.braces.judge`).
+
+    ``None`` when an alternative is no identifier or a word of :data:`CONVENTION_WORDS`, for a brace that is the whole
+    span (``{foo_bar, baz_qux}``: a set or a destructuring in code) and past the cap of alternatives."""
+    text = braces.without_blanks(span)
+    alts = braces.expand(text)
+    if not alts or braces.starred(text) == "*" or not all(is_identifier(a) and a not in CONVENTION_WORDS for a in alts):
+        return None
+
+    def verdict(name: str) -> tuple[str, str]:
+        got = identifier_verdict(scan, name, name.split("::")[-1])
+        settle = scan.cached(SETTLER)
+        return got if got[0].startswith("ok") or settle is None else settle(name) or got
+
+    return braces.judge(alts, verdict, scan.explanation)
 
 
 def _is_word_char(ch: str) -> bool:

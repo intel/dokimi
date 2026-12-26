@@ -145,6 +145,9 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     because the repository knows its own rules better. ``typecheck`` adds the
     ``python_fence`` claims (§8.2); None leaves the Python fences unchecked.
     """
+    from .config import name_settler
+    from .identifier_claims import SETTLER
+
     head, dirty = head_of(tree)  # read before the scan, §8
     files = guidance_files(tree, manifest, also)
     fragments = fragment_dirs(tree)
@@ -154,6 +157,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
                 guidance_globs=manifest.guidance_globs,
                 manifest_paths=manifest_files)
     scan.cached(RESOLVED_BEFORE, lambda: resolved_before)
+    scan.cached(SETTLER, lambda: name_settler(scan.files))
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
