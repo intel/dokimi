@@ -14,6 +14,7 @@ from typing import Any
 
 from dokimi.repos.container import ContainerError
 
+# mutation-ok[bump-int]: a bound no real sequence of refused runs reaches, so 101 behaves as 100
 _ATTEMPTS = 100  # each further one needs another run to remove the lock or its directory again
 
 
@@ -54,7 +55,7 @@ def _still_at(f: Any, path: Path) -> bool:
     try:
         return os.path.samestat(os.fstat(f.fileno()), os.stat(path))
     except FileNotFoundError:
-        return False
+        return False  # mutation-ok[return-none]: the one caller tests its truth
 
 
 def _lock_file(f: Any) -> None:
