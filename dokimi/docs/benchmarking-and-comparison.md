@@ -740,6 +740,12 @@ same id and arm is refused with exit 2 before any call, `--dry-run` included,
 rows with no expected points are skipped, and two rows of one id that answer
 different arms are read.
 
+### Two rows with one question id
+
+A command that keys rows by question id would keep one of two rows with one id and drop the other without a word, so it refuses them with exit 2, naming the flag, the file, the id and the rows: `<flag> <path>: question id '<id>' is repeated in rows <index>, <index>; only one would be kept`. Ids are compared as strings, and a whole-number float as its integer, so `1`, `"1"` and `1.0` are one id and `"1.0"` is another. A reader of arm answers or scores rejects a float id before this rule applies.
+
+- `eval score pairwise` and `eval judge agreement --judge` refuse two answers for one id and arm before any call, `--dry-run` and `--max-usd` included. Two rows of one id that answer different arms are read, as are rows the command would not judge (no baseline answer under `eval score pairwise`, an ask row under `eval judge agreement`).
+
 ## Multi-model comparison
 
 Use `report model-compare` to compare judged treatment-arm JSON files from

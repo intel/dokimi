@@ -56,6 +56,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+from dokimi.question_ids import refuse_repeats
 from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_context import (
@@ -351,21 +352,23 @@ def pairwise_measure(pairwise: Dict[str, Any], name: str, baseline_arm: str) -> 
 
 
 def scored_answers(
-    records: Sequence[RecordLike], arms: Optional[Sequence[str]] = None,
+    records: Sequence[RecordLike], arms: Optional[Sequence[str]] = None, *, source: str = "<input>",
 ) -> List[Tuple[Record, str, Answer, str]]:
     """The (record, arm, answer, question) answers :func:`score_measure` sends to a judge.
 
     Ask rows are outside this comparison. Pure: no judge call. Raises :class:`EmptyQuestionError` for a record with an
     answer to score and no question text; a record with only empty answers is
-    skipped, not refused.
+    skipped, not refused. Two answers for one id and arm are an :class:`InputError` naming *source*.
     """
-    return [
-        (r, arm, a, require_question_text(r.raw, i))
+    scored = [
+        (i, r, arm, a)
         for i, r in enumerate(as_records(records, source="answers", kind="answers"))
         if r.expected_outcome != ASK
         for arm, a in arm_answers(r).items()
         if a.text and (arms is None or arm in arms)
     ]
+    refuse_repeats(((i, r.question_id, (f"arm {arm!r}",)) for i, r, arm, _ in scored), where=f"--answers {source}")
+    return [(r, arm, a, require_question_text(r.raw, i)) for i, r, arm, a in scored]
 
 
 def score_measure(

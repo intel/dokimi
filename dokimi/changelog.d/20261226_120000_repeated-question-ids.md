@@ -1,0 +1,2 @@
+### Fixed
+- **`eval score pairwise` and `eval judge agreement --judge` refuse two answers for one question id and arm** — exit 2 before any judge call, `--dry-run` included, naming the answers file, the id, the arm and the rows, where both answers were judged and paid for and only one verdict was kept. Ids are compared as strings, so `1` and `"1"` are one id; an answers file with such a pair, which passed before, is now refused ([#2404](https://github.com/intel/dokimi/issues/2404)).

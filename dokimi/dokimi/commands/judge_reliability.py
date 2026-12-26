@@ -192,7 +192,7 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
-    jobs = pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
+    jobs = pairwise_jobs(records, baseline_arm=baseline, arms=arms, source=args.answers)  # refusals before the probe call
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
         raise InputError(f"no question has both a `{baseline}` answer and another arm's")
@@ -503,7 +503,7 @@ def _agreement_judge_specs(args: argparse.Namespace, records, *, probe: bool = T
     if not specs:
         return []
     _require_arms(args.answers, records, "eval judge agreement --judge")
-    jobs = scored_answers(records)  # refuse a blank question before the probe call
+    jobs = scored_answers(records, source=args.answers)  # refusals before the probe call
     ask_count = sum(row.expected_outcome == ASK for row in records)
     if ask_count and notes:
         noun = "question" if ask_count == 1 else "questions"
