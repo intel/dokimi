@@ -188,6 +188,12 @@ def test_a_line_that_names_no_workflow(tmp_path, capsys, text, expected):
     "- **`Agent guidance`:** required",
     "- __`Agent guidance`.__ Required.",
     "The **`Agent guidance`** job of `ci.yml` is required.",
+    "The _**`Agent guidance`**_ job is required.",  # bold inside emphasis
+    "The *__`Agent guidance`__* job is required.",
+    r"The \***`Agent guidance`** job is required.",  # a literal `*`, then bold
+    r"The \\**`Agent guidance`** job is required.",  # a literal backslash, then bold
+    "> The **`Agent guidance`**\n> job is required.",
+    "`a` `b`\n**`Agent guidance`** is required.",
 ])
 def test_a_bold_name_is_no_job_claim_before_or_after_a_rename(tmp_path, capsys, line):
     """The contract: "A bold name ... gives no `job` claim, on any line and with `--baseline` too"."""
@@ -212,9 +218,24 @@ def test_a_name_put_in_bold_is_not_kept_from_the_baseline(tmp_path, capsys):
     "See **`Agent guidance`**now.",  # nor closes one before a letter
     "*`Agent guidance`* is required.",
     "The **`not a job`** label and `Agent guidance`.",
+    r"The \**`Agent guidance`** job is required.",  # an escaped `*` leaves single emphasis
+    r"The \__`Agent guidance`__ job is required.",
+    r"The **`Agent guidance`\** job is required.",
+    "The **_`Agent guidance`_** job is required.",
+    "**`Agent guidance` job** is required.",
 ])
 def test_a_span_that_is_not_alone_in_bold_stays_a_claim(tmp_path, capsys, line):
     assert _one(capsys, tmp_path, line + "\n") == [("Agent guidance", "ok", f"job name in {CI}:5")]
+
+
+def test_an_escaped_bold_mark_keeps_a_renamed_job_failing_the_baseline(tmp_path, capsys):
+    """The contract: a name that resolved at the baseline and matches no job now "is `unresolved` and so `fail_regressed`"."""
+    root = write_tree(tmp_path / "r", {"AGENTS.md": "The `Agent guidance` job is required.\n", CI: GUIDANCE})
+    base = str(tmp_path / "base.json")
+    assert len(_jobs(capsys, root, "--out", base)[1]) == 1
+    write_tree(root, {"AGENTS.md": "The \\**`Agent guidance`** job is required.\n", CI: RENAMED})
+    code, claims = _jobs(capsys, root, "--baseline", base)
+    assert (code, [s for _, s, _ in claims]) == (1, ["fail_regressed"])
 
 
 def test_a_workflow_in_a_subdirectory_declares_no_job(tmp_path, capsys):

@@ -7,7 +7,7 @@
 hooks``, ``hooks `X`, `Y` and `Z` ``. Only blanks stand between, a line end inside one paragraph too: ``every job sets
 `timeout-minutes` `` and ``the hook in `x-y` `` name neither. A word inside a code span is no such word.
 
-A code span alone in bold (``**`X`**``, ``__`X`__``, also with a ``:`` or ``.`` before the closing mark) is a bold name."""
+A code span alone in bold, as CommonMark reads it (:func:`~.markdown_masks.bold_code`), is a bold name."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from dokimi.quote_marks import strip_quote_marks
 
 from .markdown import _SPAN_RE as CODE_SPAN
+from .markdown_masks import bold_code
 
 if TYPE_CHECKING:  # mutation-ok[negate-condition]: annotations only, never evaluated, so this import at run time changes nothing
     from .markdown import Pieces
@@ -26,8 +27,6 @@ _MARK = "\0"  # stands for a code span: a file with a NUL is binary to the scan,
 _JOIN = r"\s*(?:,(?:\s*(?:and|or|&))?|/|&|and|or)\s*"
 _WORDS = {word: re.compile(rf"(?P<before>(?<![\w-]){word}s?:?\s+)?(?P<run>{_MARK}(?:{_JOIN}{_MARK})*)(?=(?P<after>\s+{word}s?(?![\w-]))?)", re.I)
           for word in ("job", "hook")}
-# every mark, one match each; group 1 is the bold that holds a mark alone
-_EACH_MARK = re.compile(rf"(?<![\w*])(\*\*\*?|___?){_MARK}[:.]?\1(?![\w*])|{_MARK}")
 
 
 class Placed(NamedTuple):
@@ -45,16 +44,19 @@ def placed(pieces: Pieces) -> list[Placed]:
     out: list[Placed] = []
     for _, lines in groupby(pieces.prose, key=lambda p: p[1]):
         spans: list[tuple[int, str, str]] = []
-        rows: list[str] = []
+        bodies: list[str] = []
         for n, _, seen, line in lines:
             body, _ = strip_quote_marks(seen)
             spans += [(n, s.strip(), line) for s in CODE_SPAN.findall(body)]
-            rows.append(CODE_SPAN.sub(_MARK, body))
+            bodies.append(body)
+        rows = [CODE_SPAN.sub(_MARK, body) for body in bodies]
         # a line end is a blank in a paragraph, and a cell border in a table, whose rows may have no outer `|`
         text = ("|" if any(_delimiter(r) for r in rows) else "\n").join(rows)
         near = {word: _near(rx, text) for word, rx in _WORDS.items()}
-        bold = {i for i, m in enumerate(_EACH_MARK.finditer(text)) if m[1]}
-        out += [Placed(n, s, line, frozenset(w for w, at in near.items() if i in at), i in bold) for i, (n, s, line) in enumerate(spans) if s]
+        paragraph = "\n".join(bodies)
+        bold = bold_code(paragraph)
+        out += [Placed(n, s, line, frozenset(w for w, at in near.items() if i in at), m.start() in bold)
+                for i, ((n, s, line), m) in enumerate(zip(spans, CODE_SPAN.finditer(paragraph), strict=True)) if s]
     return out
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 from typing import Any
 
 from markdown_it import MarkdownIt
@@ -50,6 +51,8 @@ def _recorded(rule: Rule, blanks: Blanks) -> Rule:
     def run(state: StateInline, silent: bool) -> bool:
         start, count = state.pos, len(state.tokens)
         found = rule(state, silent)
+        for token in state.tokens[count:]:
+            token.meta["at"] = start
         if blanks(state.tokens[count:], state.src[start:state.pos]):
             state.env["dokimi_blanks"].append((start, state.pos))
         return found
@@ -127,6 +130,20 @@ def blanked(shown: str) -> bool:
 def shown(text: str) -> str:
     """:func:`masked` text with link titles, the labels of reference links and link reference definitions as spaces."""
     return _parsed(text, hide=True)[0]
+
+
+def bold_code(text: str) -> frozenset[int]:
+    """The offsets in ``text``, one paragraph's, of each code span that is alone in strong emphasis as CommonMark reads it,
+    or with only a ``:`` or ``.`` after it there."""
+    env: dict[str, Any] = {"dokimi_blanks": [], "dokimi_hidden": []}
+    tokens = _PARSER.inline.parse(text, _PARSER, env, [])
+    out: set[int] = set()
+    for i, (before, code) in enumerate(pairwise(tokens), 1):
+        if before.type == "strong_open" and code.type == "code_inline":
+            end = i + 1 + (tokens[i + 1].content in (":", "."))
+            if tokens[end].type == "strong_close":
+                out.add(code.meta["at"])
+    return frozenset(out)
 
 
 def read(text: str) -> tuple[str, dict[int, int], frozenset[int], frozenset[int]]:
