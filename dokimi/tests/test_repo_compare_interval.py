@@ -105,11 +105,15 @@ def test_p_at_zero_is_the_sign_flip_p_exact_and_monte_carlo():
 
 
 def test_the_row_p_places_zero_where_large_deltas_round_p_at_zero_apart():
-    # at 1e9 patterns tying the observed sum round apart: p(0) can read 0.047 against the printed 0.0625, which adds
-    # the deltas as integers (exact on every Python): 0 follows it
+    # #2352: a small shift can round away before the sign patterns are summed (sign_flip.ShiftTest).
     a, b, c = 1e9 + 1 / 3, 1e9 + 0.1, 2e9 + 0.2
-    row = sign_flip_summary(_pairs([a, b, c, a, -b, a, b]))
-    assert row["p"] == 0.0625 and row["delta"]["lo"] == 0.0 and row["interval_p_disagree"] is False
+    deltas = [a, b, c, a, -b, a, b]
+    for i in range(len(deltas)):
+        rotated = deltas[i:] + deltas[:i]
+        for values, end in ((rotated, "lo"), ([-x for x in rotated], "hi")):
+            row = sign_flip_summary(_pairs(values))
+            assert row["p"] == 0.0625 and row["delta"][end] == 0.0 and row["interval_p_disagree"] is False
+            assert ShiftTest(values).p(-5e-8 if end == "lo" else 5e-8) < 0.05
 
 
 def test_the_interval_excludes_zero_exactly_when_p_is_below_005():
