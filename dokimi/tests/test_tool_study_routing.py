@@ -150,6 +150,7 @@ def test_rejected_unresolved_and_wrong_requests(tmp_path, study):
     ]
     result = report(_write(tmp_path, study), None)["all"]
     assert result["dispatch"]["incorrect"] == 2
+    assert result["no_dispatch"] == 0
     models = report(_write(tmp_path, study), None)["models"]
     assert models["second"]["acceptance"]["rate"] == 0
     assert models["test"]["acceptance"]["rate"] == 1
