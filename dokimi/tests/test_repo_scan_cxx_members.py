@@ -286,6 +286,21 @@ def test_a_wildcard_member_is_matched_in_the_type(tmp_path, capsys, body, code, 
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body}, "Widget::dr*") == (code, status, why)
 
 
+@pytest.mark.parametrize(("body", "code", "status", "why"), [
+    ("struct Widget {};\n" + OTHER, 1, "fail",
+     "`Widget::dr*` not found in tracked non-doc files of the type `Widget` (w.hpp); `draw` is in w.hpp, outside the type"),
+    ("struct Widget : Base {};\n" + OTHER, 0, "unresolved",
+     "`Widget::dr*` is in no body of the type `Widget`; its base clause in w.hpp may bring it in"),
+    ("struct Widget {};\n", 1, "fail", "`Widget::dr*` not found in tracked non-doc files of the type `Widget` (w.hpp) (no word matches it)"),
+    ("struct Widget {};\n// draw\n", 0, "ok", "`Widget::dr*` matches `draw` in a comment, w.hpp:2"),
+    ("namespace Widget {}\n", 0, "ok_stem", "`Widget::dr*` matches draw_helper.py (no extension)"),
+], ids=["member-elsewhere", "base-clause", "no-word", "only-a-comment", "namespace"])
+def test_the_name_of_a_file_settles_no_member_pattern_judged_in_its_type(tmp_path, capsys, body, code, status, why):
+    """#2092's stem rule stays for a namespace; a word only a comment has stays ``ok``, as the type is not asked about it."""
+    got = _one(tmp_path, capsys, {"w.hpp": body, "draw_helper.py": "x = 1\n"}, "Widget::dr*")
+    assert got == (code, status, why)
+
+
 def test_a_member_that_moves_to_a_base_class_fails_the_baseline_and_one_inherited_all_along_does_not(tmp_path, capsys):
     before = {"AGENTS.md": AGENTS, "w.hpp": "struct Base {};\nstruct Widget : Base { void draw(); };\n"}
     moved = {**before, "w.hpp": "struct Base { void draw(); };\nstruct Widget : Base {};\n"}

@@ -37,6 +37,7 @@ _INCLUDE_OR_CALL = r"^[ \t]*#[ \t]*(?:include|include_next|import)\b|\b(_*[A-Z][
 _MAY_DECLARE = re.compile(rf"{_INCLUDE_OR_CALL}|^[ \t]*_*[A-Z][A-Z0-9_]+[ \t]*(?:;[ \t]*)?$", re.MULTILINE)
 _ENUM_MAY_DECLARE = re.compile(_INCLUDE_OR_CALL, re.MULTILINE)  # a last enumerator alone on its line is no macro
 _ENUM_WORD = re.compile(r"\benum\b")
+OF_TYPE = "of the type `"  # in each reason but `ok` of a member judged in its type; `config._settle_name` reads it
 
 
 @dataclass
@@ -258,7 +259,8 @@ def _build(name: str, files: list[tuple[str, _File]]) -> _Type | None:
 
 def verdict(scan: Scan, name: str, pick: Callable[[Collection[str]], str | None]) -> tuple[str, str] | None:
     """``(status, why)`` of ``a::b`` when the segment before the last is a type of the tree and ``pick`` finds a word of the
-    tree's code; ``None`` otherwise, and the caller's check of the whole tree stands.
+    tree's code, or no word at all (only a pattern: a plain name comes here when the tree has its word); ``None`` otherwise, and the
+    caller's check of the whole tree stands.
 
     ``ok`` when ``pick`` finds a word of a body of the type, or an ``S::m`` some code spells; else ``unresolved`` when the member
     may come from elsewhere (a base clause, a type never defined here, an include or a macro in the body), else ``fail``. A name
@@ -268,9 +270,14 @@ def verdict(scan: Scan, name: str, pick: Callable[[Collection[str]], str | None]
         return None
     holders = scan.corpus().holders
     word = pick(holders.keys())
-    owner = _type(scan, segs[-2]) if word else None
-    if word is None or owner is None:
+    if word is None and pick(scan.corpus().every):
+        return None  # only a comment has a match
+    owner = _type(scan, segs[-2])
+    if owner is None:
         return None
+    declared = ", ".join(owner.declared[:3])
+    if word is None:
+        return "fail", f"`{name}` not found in tracked non-doc files {OF_TYPE}{segs[-2]}` ({declared}) (no word matches it)"
     for held in (owner.body, owner.spelled):
         if found := pick(held.keys()):
             if "*" not in name:
@@ -279,6 +286,6 @@ def verdict(scan: Scan, name: str, pick: Callable[[Collection[str]], str | None]
             return "ok", f"`{name}` {reads} `{found}` in {held[found][0]}"
     shown, it = (f"`{name}`", f"`{word}`") if "*" in name else (f"`{word}`", "it")
     if owner.doubt:
-        return "unresolved", f"{shown} is in no body of the type `{segs[-2]}`; {owner.doubt}"
-    return "fail", (f"{shown} not found in tracked non-doc files of the type `{segs[-2]}` ({', '.join(owner.declared[:3])}); "
+        return "unresolved", f"{shown} is in no body {OF_TYPE}{segs[-2]}`; {owner.doubt}"
+    return "fail", (f"{shown} not found in tracked non-doc files {OF_TYPE}{segs[-2]}` ({declared}); "
                     f"{it} is in {', '.join(holders[word][:3])}, outside the type")
