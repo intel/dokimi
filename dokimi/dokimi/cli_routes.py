@@ -217,7 +217,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
     *(Leaf(("tools", name), FREE) for name in (
-        "inspect", "collect", "benchmark", "diagnose", "suggest", "compare", "optimize", "variants", "optimize-batch",
+        "inspect", "collect", "benchmark", "diagnose", "suggest", "compare", "optimize", "variants", "optimize-batch", "replay-names",
     )),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (

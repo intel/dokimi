@@ -98,6 +98,8 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
     good_content.update({
         ("tools inspect", "--mcp"): '{"tools":[]}',
         ("tools optimize", "--baseline"): study,
+        ("tools replay-names", "--baseline"): graph,
+        ("tools replay-names", "--candidate"): graph,
         ("tools optimize", "--candidate"): candidate,
         ("tools compare", "--baseline"): study,
         ("tools compare", "--candidate"): candidate,
