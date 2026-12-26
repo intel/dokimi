@@ -109,7 +109,7 @@ def _python_files(scan: Scan, rules: ExtensionRules) -> None:
         setup, text = posixpath.basename(f) == "setup.py", scan.text(f)
         build = setup or _PY_BUILD.search(text) is not None
         if not build and not _PY_RULE.search(text):  # a build file is parsed even with no rule spelled: one `ast` cannot read is unread
-            continue
+            continue  # mutation-ok[delete-statement]: a file that is no build file and spells no rule declares nothing; the skip saves its parse
         dotted, bare, literal, packaged = _python(text)
         rules.dotted |= dotted
         rules.bare |= bare
@@ -163,7 +163,7 @@ def _keys(node: ast.AST) -> list[Any]:
         return node.keys
     if isinstance(node, ast.Subscript):
         return [node.slice]
-    return node.args[:1] if isinstance(node, ast.Call) and _callee(node) == "setdefault" else []
+    return node.args[:1] if isinstance(node, ast.Call) and _callee(node) == "setdefault" else []  # mutation-ok[drop-clause]: `_callee` is "" for a node that is no call
 
 
 def _callee(node: ast.AST) -> str:

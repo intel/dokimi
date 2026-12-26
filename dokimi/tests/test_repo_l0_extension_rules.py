@@ -46,8 +46,9 @@ def test_a_rule_that_names_the_whole_module_declares_its_dotted_name(tmp_path, p
     ("CMakeLists.txt", 'set_target_properties(core PROPERTIES OUTPUT_NAME "\\_ext")\n'),
     ("CMakeLists.txt", "set_property(TARGET core other APPEND PROPERTY OUTPUT_NAME _ext)\n"),
     ("CMakeLists.txt", "set_target_properties(core PROPERTIES ${COMMON_PROPERTIES} OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME _ext extra)\n"),
 ], ids=["numpy-distutils", "meson-method", "meson-one-argument", "pybind11", "find-python", "cython-target", "module-library", "output-name", "output-name-property", "output-name-escaped",
-        "output-name-of-targets", "output-name-after-a-list-variable"])
+        "output-name-of-targets", "output-name-after-a-list-variable", "output-name-first-value"])
 def test_a_rule_that_names_the_last_part_declares_a_bare_name(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules(bare={"_ext"})
 
@@ -99,7 +100,9 @@ def test_ext_package_of_a_file_that_is_no_setup_py_covers_its_own_extensions_alo
     'KEYS = ["ext_package"]\n',
     'OPTIONS = {"name": "ext_package"}\n',
     'log.debug("ext_package")\n',
-], ids=["comment", "docstring", "message", "variable", "exact-docstring", "exact-message", "list-item", "dict-value", "method-argument"])
+    'OPTIONS.setdefault("name", "ext_package")\n',
+    "OPTIONS = {KEY: 1, **more}\n",
+], ids=["comment", "docstring", "message", "variable", "exact-docstring", "exact-message", "list-item", "dict-value", "method-argument", "setdefault-value", "keys-that-are-no-string"])
 def test_a_mention_of_ext_package_that_passes_none_leaves_a_name_whole(tmp_path, mention):
     assert _rules(tmp_path, {"setup.py": f'{mention}Extension("other._ext", [])\n'}) == ExtensionRules(dotted={"other._ext"})
 
@@ -163,6 +166,11 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("CMakeLists.txt", "set_property(TARGET core OUTPUT_NAME _ext)\n"),
     ("CMakeLists.txt", "set_target_properties(core PROPERTIES FOLDER OUTPUT_NAME _ext bar)\n"),
     ("CMakeLists.txt", "set_target_properties(core OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_source_files_properties(a.c PROPERTIES OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "define_property(TARGET PROPERTY OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_target_properties(${targets} PROPERTIES FOLDER OUTPUT_NAME _ext bar)\n"),
+    ("CMakeLists.txt", "set_target_properties(core PROPERTIES ${config}_POSTFIX OUTPUT_NAME _ext bar)\n"),
+    ("CMakeLists.txt", "set_target_properties(core PROPERTIES DEBUG_${suffix} OUTPUT_NAME _ext bar)\n"),
     ("pyproject.toml", "[tool.maturin\n"),
     ("pyproject.toml", "tool = 1\n"),
     ("pyproject.toml", '[tool]\nmaturin = "x"\n[tool.setuptools]\next-modules = 1\n'),
@@ -171,6 +179,7 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("pyproject.toml", "x = " + "1" * 5000 + "\n"),
 ], ids=["other-class", "class-definition", "python-comment", "doc", "unparsed-file-that-is-no-build-file", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
         "output-name-as-another-property-value", "output-name-of-a-source", "set-property-without-property", "output-name-as-a-value", "set-target-properties-without-properties",
+        "property-of-source-files", "define-property", "target-list-variable", "name-that-starts-with-a-variable", "name-that-ends-with-a-variable",
         "not-toml", "tool-no-table", "tables-of-another-shape", "values-of-another-shape", "deep", "digits"])
 def test_a_file_that_declares_no_extension_gives_no_rule(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules()
