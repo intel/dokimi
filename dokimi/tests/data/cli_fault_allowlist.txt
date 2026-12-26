@@ -31,8 +31,6 @@ eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at
 eval leak | --proposer | json-list | exit 3: an empty list gives the proposer no test item, an inconclusive check that writes the lock
 eval score reference | -o | directory | exit 5 with a traceback, after the answers were scored
 eval score reference | -o | unwritable-parent | exit 5 with a traceback, after the answers were scored
-eval tasks propose | --map | missing | exit 0, nothing on stderr: a map that is not there is read as no map
-eval tasks propose | --map | dangling-link | exit 0, nothing on stderr: a map that is not there is read as no map
 explore run | --repo-root | missing | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
 explore run | --repo-root | not-a-directory | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss
 explore run | --repo-root | unreadable | exit 0, nothing on stderr: a command arm that cannot start is scored as a miss

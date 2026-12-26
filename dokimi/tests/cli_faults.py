@@ -484,8 +484,8 @@ cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLER
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 32
-ALLOWLIST_DIGEST = "592b69c6970b"
+ALLOWLIST_ROWS = 30
+ALLOWLIST_DIGEST = "06a15cf75fac"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
