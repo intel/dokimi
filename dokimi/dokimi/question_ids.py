@@ -19,6 +19,11 @@ def id_text(qid: Any) -> str:
     return str(int(qid) if isinstance(qid, float) and qid.is_integer() else qid)
 
 
+def rows_of(ids: Iterable[Any], qid: str) -> str:
+    """The indexes of the *ids* that are *qid*, for a message: ``0, 2``."""
+    return ", ".join(str(index) for index, value in enumerate(ids) if id_text(value) == qid)
+
+
 class Repeat(NamedTuple):
     """An id that two or more rows hold in one slot."""
 

@@ -314,6 +314,124 @@ def test_the_matrix_rollup_warns_of_a_repeated_id_where_it_pairs_a_cell(tmp_path
     assert "baseline: question id 'q1' is repeated in rows 0, 1" in warnings[0]
 
 
+def _knowledge(qids: list, answered: list) -> str:
+    """A knowledge run: ``k/eval/x.json`` with rows of *qids*, and its answers file with rows of *answered*."""
+    for part in ("k/eval", "k/answers"):
+        Path(part).mkdir(parents=True, exist_ok=True)
+    _write("k/answers/x.json", {"run_intent": "knowledge", "answers": [
+        {"question_id": qid, "question_text": "How?", "with_docs": None, "without_docs": {"answer": f"answer {i}"}}
+        for i, qid in enumerate(answered)]})
+    return _write("k/eval/x.json", {"run_intent": "knowledge", "evaluations": [
+        {"question_id": qid, "question_text": "How?", "with_docs": None, "without_docs": {"aggregate": 60 + i}}
+        for i, qid in enumerate(qids)]})
+
+
+def _report_eval(monkeypatch, path: str) -> int:
+    return _cli(monkeypatch, "report", "eval", "--eval", path, "--product", "x", "--out", "r.md")
+
+
+def _qa_answers(condition: str = "without_docs") -> list:
+    rows = json.loads(Path("r.qa.json").read_text(encoding="utf-8"))["records"]
+    return [row[f"{condition}_answer"] for row in rows]
+
+
+@pytest.mark.parametrize("shape", ID_SHAPES)
+def test_report_eval_gives_no_answer_for_an_id_two_answers_rows_hold(monkeypatch, capsys, shape):
+    """docs/benchmarking-and-comparison.md: a warning names the id and rows, the sidecar holds no answer for it, exit 0."""
+    qids, named, at = ID_SHAPES[shape]
+    path = _knowledge([qids[0], "other"], [*qids, "other"])
+    assert _report_eval(monkeypatch, path) == 0
+    assert (f"⚠ {Path('k/answers/x.json')} answers: question id {named} is repeated in rows {at}; "
+            "no answer for it in the Q&A sidecar") in capsys.readouterr().err
+    assert _qa_answers() == [None, f"answer {len(qids)}"]
+
+
+def test_report_eval_reads_distinct_answer_ids_and_drops_a_float_row(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: ``"1.0"`` beside ``1`` is another id; an answers row with a float id is dropped."""
+    assert _report_eval(monkeypatch, _knowledge([1, "1.0"], [1, "1.0"])) == 0
+    assert _qa_answers() == ["answer 0", "answer 1"]
+    assert "repeated" not in capsys.readouterr().err
+    assert _report_eval(monkeypatch, _knowledge([1], [1, 1.0])) == 0
+    assert _qa_answers() == ["answer 0"]
+    assert "question_id must be a string or an integer, got 1.0" in capsys.readouterr().err
+
+
+def test_a_paired_report_eval_gives_no_answer_for_a_repeated_answers_id(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: the paired page's sidecar follows the same rule."""
+    _write("answers.json", {"answers": [{"question_id": "q1", "question_text": "How?", "with_docs": {"answer": text},
+                                         "without_docs": {"answer": text}} for text in ("first", "second")]})
+    Path("eval").mkdir()
+    Path("answers").mkdir()
+    Path("answers.json").rename("answers/x.json")
+    path = _eval("eval/x.json", "q1")
+    assert _report_eval(monkeypatch, path) == 0
+    assert _qa_answers("with_docs") == [None] == _qa_answers()
+    assert "question id 'q1' is repeated in rows 0, 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("shape", ID_SHAPES)
+@pytest.mark.parametrize("page", ["paired", "knowledge"])
+def test_report_eval_refuses_two_evaluation_rows_of_one_id(monkeypatch, capsys, page, shape):
+    """docs/benchmarking-and-comparison.md: both rows would be counted, so exit 2 before any page is written."""
+    qids, named, at = ID_SHAPES[shape]
+    path = _eval("x.json", *qids) if page == "paired" else _knowledge(qids, ["q9"])
+    assert _report_eval(monkeypatch, path) == 2
+    assert (f"Error: --eval {path} evaluations: question id {named} is repeated in rows {at}; "
+            "only one would be kept") in capsys.readouterr().err
+    assert not Path("r.md").exists()
+
+
+def test_the_paired_page_generator_refuses_two_evaluation_rows_on_its_own():
+    """docs/benchmarking-and-comparison.md: ``eval_report.generate_report``, called directly, follows the same rule."""
+    from dokimi.files import InputError
+    from dokimi.report.eval_report import generate_report
+
+    with pytest.raises(InputError, match="question id 'q1' is repeated in rows 0, 1"):
+        generate_report(_eval("x.json", "q1", "q1"), "r.md")
+
+
+def test_report_eval_counts_an_ask_row_beside_an_answer_row_of_one_id(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: ask rows have their own section; two of one id are refused like answer rows."""
+    assert _report_eval(monkeypatch, _eval("x.json", "q1", asks=1)) == 0
+    assert _report_eval(monkeypatch, _eval("y.json", "q1", asks=2)) == 2
+    assert "question id 'q1' is repeated in rows 1, 2" in capsys.readouterr().err
+
+
+def test_report_eval_refuses_a_float_evaluation_id_as_a_float(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: an eval reader rejects a float id before the repeat rule."""
+    assert _report_eval(monkeypatch, _eval("x.json", 1, 1.0)) == 2
+    assert "question_id must be a string or an integer, got 1.0" in capsys.readouterr().err
+
+
+def _questions(*ids: object) -> str:
+    return _write("q.json", {"questions": [{"id": qid, "question": f"Question {i}?"} for i, qid in enumerate(ids)]})
+
+
+def _report_generate(monkeypatch, questions: str) -> int:
+    return _cli(monkeypatch, "report", "generate", "--eval", _eval("e.json", 1), "--questions", questions,
+                "--product", "x", "--out", "g.md")
+
+
+@pytest.mark.parametrize("ids, named, at", [
+    *ID_SHAPES.values(),
+    ([1, 1.0], "'1'", "0, 1"),
+    ([2.0, "q", 2], "'2'", "0, 2"),
+], ids=[*ID_SHAPES, "an integer and its whole float", "a whole float first"])
+def test_report_generate_refuses_two_questions_of_one_id(monkeypatch, capsys, ids, named, at):
+    """docs/methodology.md: exit 2 naming the file, the id, the records and `--questions`."""
+    questions = _questions(*ids)
+    assert _report_generate(monkeypatch, questions) == 2
+    err = capsys.readouterr().err
+    assert f"Error: duplicate question ids in {questions}: {named}; {named} is the id of questions {at};" in err
+    assert "(the --questions file)" in err
+    assert not Path("g.md").exists()
+
+
+def test_report_generate_reads_a_float_like_string_beside_its_integer(monkeypatch):
+    """docs/methodology.md: the string ``"1.0"`` beside ``1`` is two ids."""
+    assert _report_generate(monkeypatch, _questions(1, "1.0")) == 0
+
+
 def test_repeated_ask_rows_hide_nothing_from_judge_agreement(provider_calls, monkeypatch):
     """docs/benchmarking-and-comparison.md: an ask row is not judged by `eval judge agreement`."""
     Path("answers.json").write_text(json.dumps({"answers": [

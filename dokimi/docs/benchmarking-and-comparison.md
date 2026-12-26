@@ -749,6 +749,8 @@ A command that keys rows by question id would keep one of two rows with one id a
 - `eval judge agreement --checklist` refuses two questions of one id that hold one arm, in any of its files, before any call. A `verdicts` object of an `eval score pairwise` report that repeats a JSON key is not checked: the JSON reader keeps the last one.
 - `baseline compare` refuses two answer evaluations of one id in the current eval (`--eval`) or the saved baseline (`--baseline`), with and without `--strict` or a regression gate. Ask rows are not compared, so they are not counted. `baseline save` still saves such a file.
 - `arms plugin-delta` refuses two answer evaluations of one id in either run (`cannot compute plugin delta: --baseline <path>: ...`); the rollup of `arms matrix-run` reports the same refusal as a warning. It pairs answer rows only, so an ask row and an answer row of one id hide nothing.
+- `report eval` counts every evaluation row and gives each the answers of its id, so it refuses two answer rows, or two ask rows, of one id (`--eval <path> evaluations: ...`). Two answers rows of one id (in the answers file, or an arms artifact's own) are not refused: a `⚠` line on stderr names the id and the rows, the Q&A JSON has no answer for that id, and the exit is 0.
+- `report generate` refuses a question set where two records share an id, as every reader of a question set does ([methodology](methodology.md)).
 
 ## Multi-model comparison
 
