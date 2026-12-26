@@ -184,6 +184,22 @@ def test_a_module_something_else_provides_stays_gone(tmp_path, capsys, module, a
     assert code == 0 and _counts(data) == (0, 0, 0) and data["baseline"]["n_gone"] == 1
 
 
+@pytest.mark.parametrize(("module", "files", "failed"), [
+    ("http.repo_tool", ("http/__init__.py", "http/repo_tool.py"), 1),
+    ("http", ("http/__init__.py", "http/__main__.py"), 1),
+    ("timeit.repo_tool", ("timeit/__init__.py", "timeit/repo_tool.py"), 1),
+    ("http.server", ("http/__init__.py", "http/server.py"), 0),
+    ("sqlite3", ("sqlite3/__init__.py", "sqlite3/__main__.py"), 0),
+], ids=["no-such-submodule", "package-with-no-main", "below-a-plain-module", "submodule", "package-with-a-main"])
+def test_the_standard_library_explains_only_a_module_it_can_run(tmp_path, capsys, module, files, failed):
+    root = _tree(tmp_path, f"Run `python -m {module}`.\n", *files)
+    base = _base(capsys, root)
+    _delete(root, module.partition(".")[0])
+    code, data = _gate(capsys, root, base)
+    assert code == failed and _counts(data) == (failed, 0, 0)
+    assert [c.get("match") for c in data["claims"]] == [files[-1]] * failed
+
+
 @pytest.mark.parametrize(("file", "module", "template"), [
     ("build/tool.py", "build.tool", "tool.py.in"), ("src/build/tool.py", "build.tool", "src/tool.py.in"),
 ], ids=["root", "src-root"])

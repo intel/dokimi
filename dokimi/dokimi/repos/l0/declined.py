@@ -9,10 +9,12 @@ still names it from guidance that dropped the claim. The notes are no part of th
 
 from __future__ import annotations
 
+import os
 import posixpath
 import sys
 from bisect import bisect_left
 from collections.abc import Callable
+from importlib.machinery import PathFinder
 from typing import TYPE_CHECKING, Any
 
 from .dependencies import noted
@@ -96,14 +98,30 @@ def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, s
 def module(scan: Scan, file: str, line: int, name: str, text: str, roots: list[str]) -> None:
     """``python -m name`` whose first part no import root of ``roots`` holds.
 
-    A module of the standard library runs without a file of the tree, so its note is ``ok`` and never comes back; it holds its place."""
+    A module the standard library runs needs no file of the tree, so its note is ``ok`` and never comes back; it holds its place."""
+    if scan.cached(KEY) is None:
+        return
     top, rel = name.split(".")[0], name.replace(".", "/")
     claim = (file, line, "script_path", name)
-    if top not in sys.stdlib_module_names:
+    if _stdlib_runs(name):
+        _divert(scan, lambda: scan.add(*claim, "ok", "a module of the standard library", text))
+    else:
         paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__main__.py")]
         _decline(scan, claim, roots, paths, rel, f"no import root holds {top} now", text)
-    elif scan.cached(KEY) is not None:
-        _divert(scan, lambda: scan.add(*claim, "ok", "a module of the standard library", text))
+
+
+def _stdlib_runs(name: str) -> bool:
+    """Whether ``python -m name`` finds a module, or a package with a ``__main__``, in the standard library of this Python. Nothing is imported."""
+    parts = name.split(".")
+    if parts[0] not in sys.stdlib_module_names:
+        return False
+    where = [os.path.dirname(os.__file__)]
+    for part in parts:
+        spec = PathFinder.find_spec(part, where)
+        if spec is None:
+            return False
+        where = list(spec.submodule_search_locations or ())
+    return not where or PathFinder.find_spec("__main__", where) is not None
 
 
 def action(scan: Scan, file: str, line: int, kind: str, word: str, text: str) -> None:
