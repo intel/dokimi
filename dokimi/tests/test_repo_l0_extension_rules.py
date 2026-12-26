@@ -43,7 +43,8 @@ def test_a_rule_that_names_the_whole_module_declares_its_dotted_name(tmp_path, p
     ("CMakeLists.txt", "add_library(_ext MODULE a.c)\n"),
     ("CMakeLists.txt", 'set_target_properties(core PROPERTIES PREFIX "" OUTPUT_NAME "_ext")\n'),
     ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME _ext)\n"),
-], ids=["numpy-distutils", "meson-method", "meson-one-argument", "pybind11", "find-python", "cython-target", "module-library", "output-name", "output-name-property"])
+    ("CMakeLists.txt", 'set_target_properties(core PROPERTIES OUTPUT_NAME "\\_ext")\n'),
+], ids=["numpy-distutils", "meson-method", "meson-one-argument", "pybind11", "find-python", "cython-target", "module-library", "output-name", "output-name-property", "output-name-escaped"])
 def test_a_rule_that_names_the_last_part_declares_a_bare_name(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules(bare={"_ext"})
 

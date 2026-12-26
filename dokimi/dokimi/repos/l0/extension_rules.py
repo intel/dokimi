@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 _CMAKE_RULES = frozenset({"python_add_library", "python2_add_library", "python3_add_library", "python_add_module", "pybind11_add_module",
                           "nanobind_add_module", "add_cython_target", "add_python_extension", "python_extension_module"})
+_CMAKE_ESCAPE = re.compile(r"\\([^A-Za-z0-9])")
 _PY_RULE = re.compile(r"Extension\b|\badd_extension\b|\bset_source\b")
 _PY_BUILD = re.compile(r"\b(?:setuptools(?:_\w+)?|distutils|Cython|cythonize|pythran|cpp_extension|setup_helpers|skbuild|cffi)\b")  # a `*Extension(name)` call of a file with none of these may be any class, such as a Jinja extension
 _CFG_SECTION = re.compile(r"^\[extension[ \t]*[:=][ \t]*([\w.]+)[ \t]*\]", re.MULTILINE)
@@ -80,8 +81,8 @@ def _cmake(text: str) -> Iterator[str | None]:
 
 
 def _cmake_name(word: str) -> str | None:
-    """``word``, or ``None`` when a variable or a ``configure_file`` template computes it."""
-    return None if "$" in word or "@" in word else word
+    """``word`` without the backslash of an escaped punctuation character (``\\_``), or ``None`` when a variable or a ``configure_file`` template computes it."""
+    return None if "$" in word or "@" in word else _CMAKE_ESCAPE.sub(r"\1", word)
 
 
 def _python_files(scan: Scan, rules: ExtensionRules) -> None:
