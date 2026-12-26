@@ -77,6 +77,7 @@ CONTENTS = {
     "delivery.v1": {"required": 2, "observations": 2},
     "task_journal.v1": {"data.tasks": 1, "data.harnesses": 2},
     "task_runs.v1": {"tasks": 6, "harnesses": 2, "results": 24},
+    "claim_probe_evidence.v1": {"judges": 2, "repeats": 2},
     "agent_run.v1": {"sessions": 1, "usage": 1},
     "visibility_scenarios.v1": {"aliases": 1, "evidence": 1, "edges": 0, "scenarios": 1},
     "visibility_discovery.v1": {"aliases": 1, "results": 1},

@@ -13,8 +13,8 @@
     "target_sha256": {"$ref": "#/$defs/digest"},
     "model": {"$ref": "#/$defs/identifier", "description": "Exact ablation harness model identifier."},
     "probe_model": {"$ref": "#/$defs/identifier", "description": "Probe answerer model route, if the harness spells it differently."},
-    "judges": {"$ref": "#/$defs/identifiers"},
-    "repeats": {"$ref": "#/$defs/identifiers", "description": "Each repeat identifies a shared set of responses graded by the judges."},
+    "judges": {"type": "array", "$ref": "#/$defs/identifier_list"},
+    "repeats": {"type": "array", "$ref": "#/$defs/identifier_list", "description": "Each repeat identifies a shared set of responses graded by the judges."},
     "probes": {
       "type": "object", "minProperties": 1, "propertyNames": {"$ref": "#/$defs/identifier"},
       "additionalProperties": {
@@ -28,7 +28,7 @@
   },
   "$defs": {
     "identifier": {"type": "string", "pattern": "\\S"},
-    "identifiers": {"type": "array", "items": {"$ref": "#/$defs/identifier"}, "minItems": 1, "uniqueItems": true},
+    "identifier_list": {"items": {"$ref": "#/$defs/identifier"}, "minItems": 1, "uniqueItems": true},
     "digest": {"type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])"}
   }
 }
