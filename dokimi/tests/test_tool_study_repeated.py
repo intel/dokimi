@@ -45,6 +45,8 @@ def test_uncertain_loss_requires_confirmation(tmp_path, capsys):
     )
     doc = invoke(capsys, *args, code=3)["data"]
     assert doc["selected"] == "change"
+    tied = arm("tie", [False, True, False, True])
+    assert optimize_studies(base, [tied], "tokens", repeat)["selected"] is None
     assert doc["unchanged_repeat"]["losses"] == [["0", "test", 1]]
     trial = doc["training"][0]
     assert trial["status"] == "repeat_required"
@@ -60,6 +62,8 @@ def test_uncertain_loss_requires_confirmation(tmp_path, capsys):
         "unknown_exposure": 1,
     }
     repeat["rows"][-1]["passed"] = True
+    edit["rows"][-1]["passed"] = False
+    (tmp_path / "change").write_text(json.dumps(edit))
     (tmp_path / "repeat").write_text(json.dumps(repeat))
     assert invoke(capsys, *args, code=1)["data"]["status"] == "regression"
 
@@ -109,6 +113,7 @@ def test_stages_include_unknown_and_excluded():
         study["rows"][7:], ["control", "invalid_reason", "passed", "passed", "policy"], strict=True
     ):
         r[key] = True
+    study["rows"][8]["invalid_reason"] = "broken fixture"
     study["rows"][9]["passed"] = None
     study["rows"][11]["policy"] = "forbidden"
     assert diagnose(study)["stages"] == dict.fromkeys(

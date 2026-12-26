@@ -29,7 +29,8 @@ def _screen(first: dict, second: dict, resource: str) -> dict:
     elif not all(_improves(r, resource) for r in reports):
         status = "inconclusive"
     elif evidence["uncertain_losses"]:
-        status = "repeat_required" if evidence["stable_gains"] else "inconclusive"
+        net_gain = all(len(r["gains"]) > len(r["losses"]) for r in reports)
+        status = "repeat_required" if evidence["stable_gains"] and net_gain else "inconclusive"
     else:
         status = "no_observed_regression"
     return {**evidence, "status": status}
