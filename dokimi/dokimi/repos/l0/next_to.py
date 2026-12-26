@@ -56,6 +56,7 @@ def placed(pieces: Pieces) -> list[Placed]:
         paragraph = "\n".join(bodies)
         bold = bold_code(paragraph)
         out += [Placed(n, s, line, frozenset(w for w, at in near.items() if i in at), m.start() in bold)
+                # mutation-ok[flip-bool]: CODE_SPAN stops at a line end, so the joined lines have each line's matches and no more
                 for i, ((n, s, line), m) in enumerate(zip(spans, CODE_SPAN.finditer(paragraph), strict=True)) if s]
     return out
 
