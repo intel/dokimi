@@ -495,7 +495,7 @@ the required literal reply. Check all four grades before editing a label.
 - Give each capability a stable unique ID and kind. An agent offered through
   a function stays an agent. Keep the name and optional description as shown.
   Resolve aliases to IDs before import. Optional parent IDs must form an acyclic
-  graph. Use public metadata and redacted run_id, revision and event_id references.
+  graph. Use public metadata and redacted source_run_id, revision and event_id references.
 - Record one first decision per task, model and repetition. Freeze family and
   eligible IDs by task, including any authority constraints. Multiple IDs may
   qualify. An empty set requires abstention. Set allow_abstain to true when

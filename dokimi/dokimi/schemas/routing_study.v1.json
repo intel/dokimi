@@ -9,7 +9,7 @@
     "schema_version": {"const": "routing_study.v1"},
     "protocol": {"$ref": "#/$defs/name"},
     "variant": {"$ref": "#/$defs/name"},
-    "run_id": {"$ref": "#/$defs/name"},
+    "source_run_id": {"$ref": "#/$defs/name"},
     "revision": {"$ref": "#/$defs/name"},
     "catalog": {"type": "array", "items": {"$ref": "#/$defs/entry"}},
     "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/row"}}
