@@ -105,6 +105,23 @@ def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body})[:2] == (1, "fail")
 
 
+def test_each_member_claim_of_one_type_is_judged_by_the_type(tmp_path, capsys):
+    files = {"AGENTS.md": "- `Widget::draw` and `Widget::size`.\n", "w.hpp": "struct Widget { void draw(); };\n", "o.cpp": "int size;\n"}
+    code, claims = scan_claims(tmp_path, capsys, files)
+    assert (code, [(c, s) for c, s, _ in claims]) == (1, [("Widget::draw", "ok"), ("Widget::size", "fail")])
+
+
+def test_a_word_with_a_leading_digit_after_the_type_is_no_member(tmp_path, capsys):
+    """Only an identifier is the ``m`` of ``S::m``."""
+    files = {"w.hpp": "struct Widget {};\n", "run.sh": "pytest Widget::3d_mode\n"}
+    assert _one(tmp_path, capsys, files, "Widget::*d_mode")[:2] == (1, "fail")
+
+
+def test_a_closing_brace_ends_the_body_though_a_declaration_before_it_never_ended(tmp_path, capsys):
+    files = {"w.hpp": "struct Widget { struct Tag : Base };\n" + OTHER}
+    assert _one(tmp_path, capsys, files)[:2] == (1, "fail")
+
+
 def test_a_reason_names_at_most_three_files(tmp_path, capsys):
     held = {f"{n}.h": "struct Widget { int draw; };\n" for n in "abcd"}
     assert _one(tmp_path / "ok", capsys, held)[2] == "`draw` in a.h, b.h, c.h"

@@ -136,6 +136,7 @@ class _Reader:
             head.based = True
         elif tok == "::":
             head.scoped = True
+        # mutation-ok[drop-clause]: a claim looks up identifiers only, so a name such as `(` is never read
         elif head.scoped and tok.isidentifier():
             head.name, head.scoped = tok, False
         else:
