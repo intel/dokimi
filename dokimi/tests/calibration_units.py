@@ -15,6 +15,7 @@ from typing import Optional
 
 from dokimi.eval.checklist import ChecklistReport, PointVerdict
 from dokimi.eval.cross_judge import Measure, coverage_measure, pairwise_measure
+from dokimi.eval.grounding import evaluate_grounding
 from tests.calibration_models import Params, covers, expit, logit_delta, rng_of, task_beta_rates
 
 
@@ -108,3 +109,21 @@ def draw_score_delta(p: Params, seed: int) -> Optional[bool]:
             measure.scores[(f"q{i}", arm)] = judged(q + shift + rng.gauss(0, p["noise"]), p["step"])
     ci = measure.versus("arm", "base")["delta"]
     return covers(ci["lo"], ci["hi"], judged_delta(p["mean"], p["sd"], p["noise"], p["step"], p["effect"]))
+
+
+# ── eval score grounding ───────────────────────────────────────────────────────────────────────────────────────────
+
+def grounding_ci(tokens: Sequence[tuple[int, int]]) -> dict:
+    """The aggregate of one answer per ``(found, total)`` content tokens, through the command's function."""
+    answers = [{"question_id": f"q{i}", "with_docs": {"answer": " ".join(f"w{j}" for j in range(total)), "retrieved_docs": [
+        {"snippet": "other " + " ".join(f"w{j}" for j in range(found))}]}} for i, (found, total) in enumerate(tokens)]
+    return evaluate_grounding(answers)["summary"]["grounding_score"]
+
+
+def draw_grounding(p: Params, seed: int) -> Optional[bool]:
+    """The mean score: answers of ``tokens`` content tokens (4 to 60 at 0), each found at the answer's Beta rate."""
+    rng = rng_of("gr", p, seed)
+    totals = [p["tokens"] or rng.randint(4, 60) for _ in range(p["n"])]
+    rates = task_beta_rates(rng, p["n"], p["rate"], p["rho"])
+    ci = grounding_ci([(sum(rng.random() < r for _ in range(k)), k) for k, r in zip(totals, rates, strict=True)])
+    return covers(ci["lo"], ci["hi"], p["rate"])

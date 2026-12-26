@@ -7,8 +7,13 @@ The simulated coverage is in tests/calibration_registry.py; here is what each co
 
 from __future__ import annotations
 
+import argparse
+import json
+from pathlib import Path
+
 import pytest
 
+from dokimi.commands.evaluate import cmd_eval_grounding
 from dokimi.eval import cross_judge as cj
 from dokimi.eval import stats
 from dokimi.eval.unit_interval import share_ci, share_delta_ci
@@ -35,6 +40,14 @@ def test_a_share_interval_names_wilson_without_scipy(monkeypatch: pytest.MonkeyP
     """#2312: Clopper-Pearson needs SciPy's beta quantiles; without it the fallback is named in ``method``."""
     monkeypatch.setattr(stats, "HAS_SCIPY", False)
     assert share_ci([1.0] * 5) == {"mean": 1.0, "lo": 0.5655, "hi": 1.0, "n": 5, "method": "wilson"}
+
+
+def test_wilson_is_read_from_five_units_on() -> None:
+    """#2312: Wilson's interval covers 95% of the averaged shares at 5 units or more; below that Clopper-Pearson stays."""
+    assert share_ci([0.9] * 5, wilson=True) == {"mean": 0.9, "lo": 0.4629, "hi": 0.9895, "n": 5, "method": "wilson"}
+    assert share_ci([0.9] * 4, wilson=True) == share_ci([0.9] * 4) and share_ci([0.9] * 4)["method"] == "clopper_pearson"
+    assert share_ci([0.9] * 5)["lo"] < 0.4629
+    assert share_ci([2.0] * 5, wilson=True)["method"] == "none"
 
 
 def test_a_share_delta_is_open_with_one_unit_or_no_change() -> None:
@@ -167,3 +180,17 @@ def test_the_interval_of_a_measure_moves_no_verdict() -> None:
         (8, 8, 0, 0, 0.0078125, 0.0234, True, 1), (8, 3, 1, 4, 0.625, 0.625, False, 1), (7, 7, 0, 0, 0.015625, 0.0312, True, 1)]
     assert label == "CONSISTENT +"
     assert [r["delta"]["mean"] for r in rows] == [1.0, 0.25, 0.5]
+
+
+# ── eval score grounding ───────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("n", "line"), [
+    (5, "  grounding_score : 1.000  (95% CI 0.566–1.000)"), (1, "  grounding_score : 1.000  (95% CI 0.025–1.000)")])
+def test_grounding_prints_an_interval_with_a_width_when_every_answer_is_grounded(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], n: int, line: str) -> None:
+    """#2312: fully grounded answers, and one answer, printed "95% CI 1.000–1.000"."""
+    rows = [{"question_id": f"q{i}", "with_docs": {"answer": "parallel tasks", "retrieved_docs": [{"snippet": "parallel tasks"}]}}
+            for i in range(n)]
+    (tmp_path / "a.json").write_text(json.dumps({"answers": rows}), encoding="utf-8")
+    cmd_eval_grounding(argparse.Namespace(answers=str(tmp_path / "a.json"), threshold=0.5, output=None))
+    assert line in capsys.readouterr().out.splitlines()

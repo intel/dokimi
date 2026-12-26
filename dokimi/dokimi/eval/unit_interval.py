@@ -22,6 +22,8 @@ from dokimi.eval.pass_rate_interval import score_counts
 
 #: ``method`` of an interval with both ends open (``None``): nothing was measured that bounds the mean.
 OPEN = "none"
+#: Wilson's interval of 1 unit covers a rate of 0.95 in 89% of samples, and of 3 units 0.05 in 93.75%: it is read from 5.
+MIN_WILSON_UNITS = 5
 
 
 def _row(values: Sequence[float], ends: tuple[float, float] | None, method: str) -> dict[str, Any]:
@@ -31,15 +33,19 @@ def _row(values: Sequence[float], ends: tuple[float, float] | None, method: str)
     return {"mean": mean, "lo": lo, "hi": hi, "n": len(values), "method": method}
 
 
-def share_ci(values: Sequence[float]) -> dict[str, Any]:
+def share_ci(values: Sequence[float], *, wilson: bool = False) -> dict[str, Any]:
     """The mean of one share in [0, 1] a unit, with its Clopper-Pearson interval over the units.
 
-    ``method`` is ``clopper_pearson``, or ``wilson`` without SciPy (:func:`~dokimi.eval.proportion_ci.clopper_pearson`).
+    ``wilson`` asks for Wilson's narrower interval from :data:`MIN_WILSON_UNITS` units on, for a site whose shares each
+    average several answers, where it covers 95% too; on one answer a unit it does not (90.8% at 5 questions, #2312).
+    ``method`` is ``clopper_pearson``, or ``wilson`` when that is asked for or without SciPy (:func:`~dokimi.eval.proportion_ci.clopper_pearson`).
     No value, or a value outside [0, 1] (no share): both ends are ``None`` and ``method`` is ``none``.
     """
     n = len(values)
     if not n or not all(0.0 <= v <= 1.0 for v in values):
         return _row(values, None, OPEN)
+    if wilson and n >= MIN_WILSON_UNITS:
+        return _row(values, stats.wilson(math.fsum(values) / n, n), "wilson")
     method = "wilson" if proportion_ci.student_t_ppf(0.975, 1) is None else "clopper_pearson"
     return _row(values, proportion_ci.clopper_pearson(math.fsum(values), n), method)
 

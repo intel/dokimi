@@ -187,8 +187,7 @@ ENTRIES: tuple[Entry, ...] = (
            _scores("5 tasks x 3 runs, rate 0.5, rho 0.5", tasks=5, reps=3, mu=0.5, rho=0.5),
            _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
     Entry("mean_ci.interval", "eval/stats.py mean_ci",
-          "tools preference: ci95; eval score grounding: grounding_score; "
-          "catalog novelty: the new-rate interval",
+          "tools preference: ci95; catalog novelty: the new-rate interval",
           "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
           "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
           tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
@@ -223,6 +222,12 @@ ENTRIES: tuple[Entry, ...] = (
           "at 100; the truth is the difference after the cut (2.2 near 100)", "coverage", u.draw_score_delta,
           (*(Cell(f"{n} questions, mean 60", {**_MID, "n": n}, 2000) for n in (5, 12)),
            *(Cell(f"{n} questions, near 100, steps of {s}", {**_TOP, "n": n, "step": s}, 2000) for s in (1, 5) for n in (5, 8, 30)))),
+    Entry("grounding.interval", "eval/unit_interval.py share_ci (stats.wilson)",
+          "eval score grounding: summary.grounding_score lo and hi (\"95% CI\" on the console)",
+          "answers of 4, or 4 to 60, content tokens, each in the context at the answer's Beta rate of mean mu and "
+          "intraclass correlation 0.3; the truth is mu", "coverage", u.draw_grounding,
+          tuple(_scores(f"{n} answers x {k or '4 to 60'} tokens, rate {r}", n=n, tokens=k, rate=r, rho=0.3)
+                for k in (4, 0) for r in (0.5, 0.95) for n in (5, 12))),
     Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
           "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
           "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
@@ -549,6 +554,10 @@ def _agreement_coverage(treat: list[list[float]], base: list[list[float]]) -> tu
     return _agreement(coverage_measure(report.to_dict(), "j"))
 
 
+def _grounding(tokens: list[tuple[int, int]]) -> tuple[Any, ...]:
+    return tuple(u.grounding_ci(tokens)[k] for k in SPAN)
+
+
 _EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
 
 DEGENERATE: tuple[Degenerate, ...] = (
@@ -620,6 +629,10 @@ DEGENERATE: tuple[Degenerate, ...] = (
     Degenerate("cross_judge.score_interval", "8 questions, every one 5 better", lambda: _agreement_scores(95.0, 8), (5.0, 5.0, 5.0, "degenerate")),
     Degenerate("cross_judge.score_interval", "8 questions, every one at the same score", lambda: _agreement_scores(90.0, 8),
                (0.0, 0.0, 0.0, "degenerate")),
+    Degenerate("grounding.interval", "5 answers, every token in the context", lambda: _grounding([(4, 4)] * 5), (1.0, 0.5655, 1.0, "wilson")),
+    Degenerate("grounding.interval", "5 answers, no token in the context", lambda: _grounding([(0, 4)] * 5), (0.0, 0.0, 0.4345, "wilson")),
+    Degenerate("grounding.interval", "5 answers, every score 0.5", lambda: _grounding([(2, 4)] * 5), (0.5, 0.1704, 0.8296, "wilson")),
+    Degenerate("grounding.interval", "one answer", lambda: _grounding([(4, 4)]), (1.0, 0.025, 1.0, "clopper_pearson")),
     Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
     Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
                lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),
