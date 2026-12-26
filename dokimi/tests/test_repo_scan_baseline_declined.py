@@ -268,6 +268,75 @@ def test_two_mentions_pair_by_place_and_only_the_one_whose_file_is_gone_fails(tm
     assert _places(data) == [(2, "tool", "fail_regressed" if first else "ok"), (4, "tool", "ok" if first else "fail_regressed")]
 
 
+def _three(first: str = "", name: str = "tool") -> str:
+    """Three fences that run ``name``: after ``first``, after ``cd sub`` and after ``cd other``."""
+    return "\n".join(f"```bash\n{pre}python -m {name}\n```\n" for pre in (first, "cd sub\n", "cd other\n"))
+
+
+def _three_files(name: str = "tool") -> tuple[str, ...]:
+    return f"{name}.py", f"sub/{name}.py", "sub/keep.txt", f"other/{name}.py"
+
+
+def test_a_note_that_stays_gone_keeps_its_place_so_the_claims_after_it_pair_as_before(tmp_path, capsys):
+    root = _tree(tmp_path, _three(), *_three_files())
+    base = _base(capsys, root)
+    _delete(root, "sub/tool.py")
+    _write(root, {"AGENTS.md": _three("cd $BUILD\n")})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    assert _places(data) == [(8, "tool", "fail_regressed"), (13, "tool", "ok")]
+    assert [(c["line"], c["claim"]) for c in data["baseline"]["gone"]] == [(2, "tool")]
+
+
+def test_a_standard_library_module_whose_file_is_gone_keeps_its_place(tmp_path, capsys):
+    root = _tree(tmp_path, _three(name="timeit"), *_three_files("timeit"))
+    base = _base(capsys, root)
+    _delete(root, "sub/timeit.py")
+    code, data = _gate(capsys, root, base)
+    assert code == 0 and _counts(data) == (0, 0, 0)
+    assert _places(data) == [(2, "timeit", "ok"), (12, "timeit", "ok")]
+    assert [(c["line"], c["claim"]) for c in data["baseline"]["gone"]] == [(7, "timeit")]
+
+
+@pytest.mark.parametrize("title", ["", "# Title\n\n"], ids=["lines-unchanged", "lines-moved"])
+@pytest.mark.parametrize(("deleted", "last"), [((), "ok"), (("other/tool.py",), "fail_regressed")], ids=["unchanged", "one-deleted"])
+def test_a_mention_omitted_in_both_scans_takes_no_place(tmp_path, capsys, deleted, last, title):
+    guidance = _three("cd $BUILD\n")
+    root = _tree(tmp_path, guidance, *_three_files(), "other/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, *deleted)
+    _write(root, {"AGENTS.md": title + guidance})
+    code, data = _gate(capsys, root, base)
+    assert code == len(deleted) and _counts(data) == (len(deleted), 0, 0)
+    assert [c["status"] for c in data["claims"]] == ["ok", last]
+    assert (data["baseline"]["n_added"], data["baseline"]["n_gone"]) == (0, 0)
+
+
+@pytest.mark.parametrize("title", ["", "# Title\n\n"], ids=["lines-unchanged", "lines-moved"])
+def test_a_deleted_module_still_fails_when_the_guidance_gained_a_mention_that_resolves(tmp_path, capsys, title):
+    root = _tree(tmp_path, "```bash\npython -m tool\n```\n", "tool.py", "sub/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, "tool.py")
+    _write(root, {"AGENTS.md": title + "```bash\npython -m tool\ncd sub\npython -m tool\n```\n", "sub/tool.py": ""})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    assert [c["status"] for c in data["claims"]] == ["fail_regressed", "ok"]
+
+
+@pytest.mark.parametrize(("before", "after", "deleted"), [
+    ("python -m tool\ncd sub\npython -m tool\n", "python -m tool\ncd sub\n# then\npython -m tool\n", "sub/tool.py"),
+    ("(cd sub && python -m tool) && python -m tool\n", "(cd sub && python -m tool)\npython -m tool\n", "tool.py"),
+], ids=["a-line-between", "one-line-split"])
+def test_a_deleted_module_still_fails_when_the_guidance_changed_between_two_mentions(tmp_path, capsys, before, after, deleted):
+    root = _tree(tmp_path, f"```bash\n{before}```\n", "tool.py", "sub/tool.py", "sub/keep.txt")
+    base = _base(capsys, root)
+    _delete(root, deleted)
+    _write(root, {"AGENTS.md": f"```bash\n{after}```\n"})
+    code, data = _gate(capsys, root, base)
+    assert code == 1 and _counts(data) == (1, 0, 0)
+    assert sorted(c["status"] for c in data["claims"]) == ["fail_regressed", "ok"]
+
+
 def test_two_mentions_on_one_line_keep_the_order_of_the_scan(tmp_path, capsys):
     root = _tree(tmp_path, "```bash\n(cd sub && python -m tool) && python -m tool\n```\n", "tool.py", "sub/tool.py", "sub/keep.txt")
     base = _base(capsys, root)

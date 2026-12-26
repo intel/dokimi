@@ -88,11 +88,16 @@ def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, s
 
 
 def module(scan: Scan, file: str, line: int, name: str, text: str, roots: list[str]) -> None:
-    """``python -m name`` whose first part no import root of ``roots`` holds. A module of the standard library runs without a file of the tree, so it is not noted."""
+    """``python -m name`` whose first part no import root of ``roots`` holds.
+
+    A module of the standard library runs without a file of the tree, so its note is ``ok`` and never comes back; it holds its place."""
     top, rel = name.split(".")[0], name.replace(".", "/")
+    claim = (file, line, "script_path", name)
     if top not in sys.stdlib_module_names:
         paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__main__.py")]
-        _decline(scan, (file, line, "script_path", name), roots, paths, rel, f"no import root holds {top} now", text)
+        _decline(scan, claim, roots, paths, rel, f"no import root holds {top} now", text)
+    elif scan.cached(KEY) is not None:
+        _divert(scan, lambda: scan.add(*claim, "ok", "a module of the standard library", text))
 
 
 def action(scan: Scan, file: str, line: int, kind: str, word: str, text: str) -> None:

@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 Key = tuple[str, str, str]
+OMITTED = "omitted"  # the status of a note that stays gone while the claims of its key are paired by place; never in a report
 
 
 def scanned_less(payload: dict[str, Any], baseline: dict[str, Any], left: Counter, key: Callable[[dict[str, Any]], Key],
@@ -46,22 +47,25 @@ def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Co
                      count: Callable[[dict[str, Any], dict[str, Any], str], None]) -> None:
     """Put back in the report, as ``fail_regressed``, each claim the head's scan ``declined`` (:mod:`.declined`) that resolved at the baseline to a file the tree no longer holds.
 
-    A declined claim is matched to the baseline's by its place among all the mentions of its key, claims and declined ones. It is
+    A declined claim is matched to the baseline's by its place among the mentions of its key, claims and declined ones (:func:`_placed`). It is
     known when the baseline holds it as ``fail_regressed`` (``left`` gives that failure up), else new, and ``unresolved_ignored`` when an
     ``[[ignore]]`` entry matches it (``ignored``). One that a ``.gitignore`` rule, a build rule or a declared dependency
-    explains, or that a check of the head resolves, does not come back. ``meant`` is the file a baseline claim keeps, ``gone`` whether
-    the tree lacks a path, ``count`` moves a claim to ``fail`` in the counts."""
+    explains, or that a check of the head resolves, does not come back; one with a baseline claim at its place stays as ``OMITTED``,
+    which the caller drops once the claims are paired. ``meant`` is the file a baseline claim keeps, ``gone`` whether the tree lacks a path,
+    ``count`` moves a claim to ``fail`` in the counts."""
     if not declined:
         return
     claims = []
-    for claim, old in _paired(_in_order(payload["claims"], declined), baseline, key):
+    for claim, old in _paired(_placed(_in_order(payload["claims"], declined), baseline, key), baseline, key):
         if "before" not in claim:
             claims.append(claim)
             continue
         reached = _lost(claim, old, meant(old), gone) if old else None
-        if reached is None:
-            continue
         back = {name: value for name, value in claim.items() if name != "before"}
+        if reached is None:
+            if old:
+                claims.append({**back, "status": OMITTED})
+            continue
         back["status"] = "unresolved"
         claims.append(back)
         _enter(payload, back)
@@ -75,6 +79,34 @@ def restore_declined(payload: dict[str, Any], baseline: dict[str, Any], left: Co
         if match := meant(old):
             back["match"] = match
     payload["claims"] = claims
+
+
+def _placed(rows: list[dict[str, Any]], baseline: dict[str, Any], key: Callable[[dict[str, Any]], Key]) -> list[dict[str, Any]]:
+    """``rows`` without the notes that take no place: a baseline lists no note, so a mention omitted in both scans has no claim there.
+
+    A key's notes are left out on lines with no baseline claim of it, after the shift of :func:`_shift`. With no such shift
+    the guidance changed between its mentions, so every note of the key stays and only the places pair them."""
+    old: dict[Key, Counter] = {}
+    here: dict[Key, Counter] = {}
+    for found, claims in ((old, baseline.get("claims") or []), (here, rows)):
+        for c in claims:
+            found.setdefault(key(c), Counter())[c.get("line") or 0] += 1
+    shifts = {k: _shift(old[k], here[k]) for k in {key(c) for c in rows if "before" in c} & old.keys()}
+
+    def takes_a_place(c: dict[str, Any]) -> bool:
+        shift = shifts.get(key(c))
+        return "before" not in c or shift is None or (c.get("line") or 0) - shift in old[key(c)]
+
+    return [c for c in rows if takes_a_place(c)]
+
+
+def _shift(old: Counter, here: Counter) -> int | None:
+    """The fewest lines all of ``old`` (claims per line) moved by so that ``here`` has a mention for each, or ``None``."""
+    first = min(old)
+    for shift in sorted((line - first for line in here), key=lambda s: (abs(s), s)):
+        if all(here[line + shift] >= n for line, n in old.items()):
+            return shift
+    return None
 
 
 def _paired(claims: list[dict[str, Any]], baseline: dict[str, Any], key: Callable[[dict[str, Any]], Key]) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:

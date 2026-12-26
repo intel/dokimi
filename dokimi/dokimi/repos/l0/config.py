@@ -45,7 +45,7 @@ from .config_settings import CONFIG_PATH, Ignore, ScanConfig
 from .config_settings import CONFIG_PATHS, STRAY_CONFIG_DIRS, STRAY_CONFIG_NAMES, STRAY_CONFIG_PATHS, Unscanned, load_config, parse_config  # noqa: F401 - re-exported: importers read the settings from here
 from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
-from .lost_claims import restore_declined, scanned_less
+from .lost_claims import OMITTED, restore_declined, scanned_less
 from .settings_drift import settings_drift
 
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
@@ -601,13 +601,15 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     _regress(payload, baseline, left, fragment)
     if files is not None:
         _moved(payload, baseline, files, left, is_link, held_dirs)
-    failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
+    placed = payload["claims"]  # with each omitted note at its place, for the pairing below
+    failing = [c for c in placed if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
              **settings_drift(payload, baseline, left, _key, Ignore, _settler, SETTINGS),
              **scanned_less(payload, baseline, left, _key, files),
-             **claim_drift(payload["claims"], baseline.get("claims") or [])}
+             **claim_drift(placed, baseline.get("claims") or [])}
     block["fixed"] -= block.get("no_longer_scanned", 0)
+    payload["claims"] = [c for c in placed if c.get("status") != OMITTED]
     payload["baseline"] = block
     return block
 
@@ -621,20 +623,23 @@ def claim_drift(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> dict
 
     A claim is matched to the baseline's by :func:`_key` and its order among the claims of that key, not by line, so an
     edit above it moves it without making it gone and added. ``changed`` compares the final statuses (``old``, ``new``) and
-    ``changed_by`` counts them per ``"<old> -> <new>"``."""
+    ``changed_by`` counts them per ``"<old> -> <new>"``. An ``OMITTED`` note holds its place, and the baseline's claim there is gone."""
     before: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for c in old:
         before.setdefault(_key(c), []).append(c)
     seen: Counter = Counter()
-    added, changed = [], []
+    added, changed, left_out = [], [], []
     for c in claims:
         key = _key(c)
         seen[key] += 1
-        if seen[key] > len(before.get(key, [])):
+        if c.get("status") == OMITTED:
+            left_out.append(before[key][seen[key] - 1])  # :mod:`.lost_claims` keeps one only at a place of the baseline
+        elif seen[key] > len(before.get(key, [])):
             added.append({**_entry(c), "status": c.get("status")})
         elif (was := before[key][seen[key] - 1].get("status")) != c.get("status"):
             changed.append({**_entry(c), "old": was, "new": c.get("status")})
-    gone = [{**_entry(c), "status": c.get("status")} for key, cs in before.items() for c in cs[seen[key]:]]
+    left_out += [c for key, cs in before.items() for c in cs[seen[key]:]]
+    gone = [{**_entry(c), "status": c.get("status")} for c in left_out]
     by = Counter(f"{c['old']} -> {c['new']}" for c in changed)
     return {"n_added": len(added), "n_gone": len(gone), "n_changed": len(changed), "changed_by": dict(by),
             "added": added, "gone": gone, "changed": changed}
