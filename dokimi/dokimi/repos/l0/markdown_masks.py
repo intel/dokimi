@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 from typing import Any
 
 from markdown_it import MarkdownIt
@@ -53,6 +54,8 @@ def _recorded(rule: Rule, blanks: Blanks) -> Rule:
     def run(state: StateInline, silent: bool) -> bool:
         start, count = state.pos, len(state.tokens)
         found = rule(state, silent)
+        for token in state.tokens[count:]:
+            token.meta["at"] = start
         if blanks(state.tokens[count:], state.src[start:state.pos]):
             state.env["dokimi_blanks"].append((start, state.pos))
         return found
@@ -143,20 +146,34 @@ def shown(text: str) -> str:
     return _parsed(text, hide=True)[0]
 
 
-def read(text: str) -> tuple[str, frozenset[int], frozenset[int], frozenset[int]]:
-    """:func:`masked` text, the 0-based lines that markdown-it reads as paragraph or heading text (a ``` four columns in
-    after a paragraph line is one of them, and opens no fence), those of them where a paragraph starts, and those where
-    no list item opens (a marker there is text)."""
+def bold_code(text: str) -> frozenset[int]:
+    """The offsets in ``text``, one paragraph's, of each code span that is alone in strong emphasis as CommonMark reads it,
+    or with only a ``:`` or ``.`` after it there."""
+    env: dict[str, Any] = {"dokimi_blanks": [], "dokimi_hidden": []}
+    tokens = _PARSER.inline.parse(text, _PARSER, env, [])
+    out: set[int] = set()
+    for i, (before, code) in enumerate(pairwise(tokens), 1):
+        if before.type == "strong_open" and code.type == "code_inline":
+            end = i + 1 + (tokens[i + 1].content in (":", "."))
+            if tokens[end].type == "strong_close":
+                out.add(code.meta["at"])
+    return frozenset(out)
+
+
+def read(text: str) -> tuple[str, dict[int, int], frozenset[int], frozenset[int]]:
+    """:func:`masked` text, the 0-based lines that markdown-it reads as paragraph or heading text, each with the first line
+    of its paragraph or heading (a ``` four columns in after a paragraph line is one of them, and opens no fence), those of
+    them where a paragraph starts, and those where no list item opens (a marker there is text)."""
     return _parsed(text, hide=False)
 
 
-def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozenset[int], frozenset[int], frozenset[int]]:
+def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, dict[int, int], frozenset[int], frozenset[int]]:
     block, inline = (" ", _NO_LINK) if spans else (_BLANK, _BLANK)
     lines = markdown_blocks.lines(text)
     starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
     chars = list(text)
     env: dict[str, Any] = {}
-    prose: set[int] = set()
+    prose: dict[int, int] = {}
     heads: set[int] = set()
     tokens = _PARSER.parse(text, env)
     for tok in tokens:
@@ -167,7 +184,7 @@ def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozens
         elif tok.type == "paragraph_open":
             heads.add(tok.map[0])
         elif tok.type == "inline":
-            prose.update(range(*tok.map))
+            prose.update(dict.fromkeys(range(*tok.map), tok.map[0]))
             env["dokimi_blanks"], env["dokimi_hidden"] = [], []
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
             at = _offsets(tok.content, tok.map[0], lines, starts)
@@ -178,4 +195,4 @@ def _parsed(text: str, *, hide: bool, spans: bool = False) -> tuple[str, frozens
     for ref in [*env.get("references", {}).values(), *env.get("duplicate_refs", ())] if hide else ():
         _blank_lines(chars, ref["map"], lines, starts, " ")
     items = {tok.map[0] for tok in tokens if tok.map and tok.type == "list_item_open"}
-    return "".join(chars), frozenset(prose), frozenset(heads), frozenset(prose - items)
+    return "".join(chars), prose, frozenset(heads), frozenset(prose.keys() - items)
