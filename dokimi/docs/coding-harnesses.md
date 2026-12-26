@@ -3,6 +3,7 @@ depends_on:
   - dokimi/dokimi/harnesses/**
   - dokimi/dokimi/commands/tasks.py
   - dokimi/dokimi/report/task_runs_report.py
+  - dokimi/dokimi/report/completion.py
   - dokimi/dokimi/eval/binary_stats.py
   - dokimi/dokimi/schemas/task_runs.v1.json
 ---
@@ -1187,6 +1188,38 @@ python cli.py tasks run --tasks <task-name> \
   --tasks-root <checkout>/evaluation/harbor/tasks \
   --harness docker-oracle --out results/oracle-check.json
 ```
+
+#### Solver endings and task verdicts
+
+A solver can edit the right files and then stop without a final reply.
+For each harness with at least one recorded ending, the report groups
+passes, failures and ungraded attempts by `metrics.terminal_reason`.
+A solver timeout takes precedence and appears as `solver_timeout`.
+An absent, blank or non-string reason appears as **Unreported**.
+Dry runs are omitted. Harness errors, solver errors and rows without a
+boolean verdict count as ungraded. The report uses the saved task verdict
+and never infers correctness from prose.
+
+To estimate the cost in lost passes of requiring a particular ending,
+replay an extra condition on the same rows. Choose the accepted reasons
+for your own client. In this example the host accepts two exact spellings.
+
+```python
+import json
+from dokimi.report.completion import completion_counts, replay_completion
+
+with open("results/skill-task-arms.json", encoding="utf-8") as stream:
+    rows = json.load(stream)["results"]
+for harness, counts in completion_counts(rows).items():
+    print(harness, replay_completion(counts, accepted={"completed", "success"}))
+```
+
+For three passing tasks ending in `success`, `no_result` and an unreported
+reason, this yields `CompletionReplay(kept=1, lost=1, unknown=1)`.
+A failed task ending in `success` stays failed and contributes to none
+of these three counts. The replay result is immutable. No files or verdicts change. This calculation
+holds the agent's actions fixed. To test a different verifier on saved
+files, use the separate regrading workflow.
 
 ## Output Artifact
 
