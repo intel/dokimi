@@ -5,7 +5,7 @@
 
 It is read as a path span, as a code span would be: the list convention of an AGENTS.md that lists its files.
 The checkbox of a task-list item may come before it (``- [ ] **build.sh**``), and the item may be in a block quote.
-A bold label (``**Linux:**``), a name with a space other than one beside a delimiter of a brace (``**build.{sh, bat}**``), a slash pair without a file suffix (``**CI/CD**``, ``**I/O**``) and a
+A bold label (``**Linux:**``), a question (``**src/setup.py?**``), a name with a space other than one beside a delimiter of a brace (``**build.{sh, bat}**``), a slash pair without a file suffix (``**CI/CD**``, ``**I/O**``) and a
 bold span anywhere else in an item are no claim.
 """
 
@@ -35,7 +35,7 @@ def _is_file_name(name: str) -> bool:
 def head(line: str, root_files: Container[str]) -> str | None:
     """The bold name at the head of the list item that opens on ``line`` (tabs expanded, without the markers of the block quotes it is in), when it is a path with a suffix or a trailing ``/``, or is one of ``root_files``."""
     m = _HEAD.match(line)
-    return m[1] if m and (braces.pathlike(m[1]) and _is_file_name(m[1]) or m[1] in root_files) else None
+    return m[1] if m and (not m[1].endswith("?") and braces.pathlike(m[1]) and _is_file_name(m[1]) or m[1] in root_files) else None
 
 
 def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str | None, near: tuple[str, ...]) -> None:
