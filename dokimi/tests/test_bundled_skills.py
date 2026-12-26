@@ -25,8 +25,8 @@ from dokimi.frontmatter import parse_frontmatter
 SKILLS = Path(__file__).resolve().parents[1] / "data" / "skills"
 BUNDLED = sorted(d for d in SKILLS.iterdir() if (d / "SKILL.md").is_file())
 LINK = re.compile(r"\]\(<?([^)#<>\s][^)#<>]*?)>?(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)")
-JUDGE_VALIDITY = re.compile(r"python cli\.py eval judge validate[^`\n]*")
-SHELL_BLOCK = re.compile(r"^```(?:bash|sh|shell)\s*\n(.*?)^```", re.M | re.S)
+JUDGE_VALIDITY = re.compile(r"dokimi eval judge validate[^`\n]*")
+SHELL_BLOCK = re.compile(r"^[ \t]*```(?:bash|sh|shell)\s*\n(.*?)^[ \t]*```", re.M | re.S)
 
 
 def _broken_links(skill_dir: Path, root: Path = SKILLS) -> list[str]:
@@ -42,7 +42,22 @@ def _broken_links(skill_dir: Path, root: Path = SKILLS) -> list[str]:
 
 
 def test_the_bundle_is_not_empty():
-    assert {d.name for d in BUNDLED} >= {"fastcontext", "dokimi-design-evals", "dokimi-fix-opportunities"}
+    assert {d.name for d in BUNDLED} >= {
+        "fastcontext", "design-agent-evals", "resolve-guidance-findings", "hermes-memory-review", "trace-code-path",
+    }
+
+
+@pytest.mark.parametrize(("previous", "current"), [
+    ("dokimi-design-evals", "design-agent-evals"),
+    ("dokimi-hermes-dream", "hermes-memory-review"),
+])
+def test_previous_direct_installs_ship_the_same_helpers(previous, current):
+    # Hub clients fetch a directory in isolation, so both IDs need actual files.
+    def scripts(slug):
+        return {p.name: p.read_bytes() for p in (SKILLS / slug / "scripts").glob("*.py") if not p.is_symlink()}
+
+    assert scripts(current)
+    assert scripts(previous) == scripts(current)
 
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
@@ -55,6 +70,8 @@ def test_bundled_skill_description_fits_the_listing(skill_dir):
     meta, _ = parse_frontmatter((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
     description = str(meta.get("description", "")).strip()
     assert 40 <= len(description) <= LISTING_TEXT_CAP, description
+    if skill_dir.name in {"hermes-memory-review", "dokimi-hermes-dream"}:
+        assert len(description) <= 60  # Hermes default SKILL_PROMPT_DESC_LIMIT
 
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
@@ -64,12 +81,14 @@ def test_bundled_skill_links_stay_inside_and_resolve(skill_dir):
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
 def test_bundled_skill_shell_blocks_run_only_cli_commands(skill_dir):
-    # test_docs_code_refs resolves `python cli.py` lines; a raw `docker run` drifts from a harness.
+    # Bundled CLI examples run in the target repository, without a local cli.py.
     other = []
     for doc in sorted(skill_dir.rglob("*.md")):
-        for block in SHELL_BLOCK.findall(doc.read_text(encoding="utf-8")):
+        instructions = doc.read_text(encoding="utf-8")
+        assert "python cli.py " not in instructions, doc.relative_to(SKILLS)
+        for block in SHELL_BLOCK.findall(instructions):
             lines = [ln.strip() for ln in re.sub(r"\\\r?\n", " ", block).splitlines()]
-            other += [ln for ln in lines if ln and not ln.startswith(("#", "python cli.py "))]
+            other += [ln for ln in lines if ln and not ln.startswith(("#", "dokimi "))]
     assert other == []
 
 
@@ -78,7 +97,7 @@ def test_bundled_skill_judge_validity_commands_fail_on_an_inconclusive_run(skill
     # Without --strict an inconclusive judge-validity run exits 3 (test_judge_validity).
     for doc in sorted(skill_dir.rglob("*.md")):
         for command in JUDGE_VALIDITY.findall(doc.read_text(encoding="utf-8")):
-            args = build_parser().parse_args(shlex.split(command)[2:])
+            args = build_parser().parse_args(shlex.split(command)[1:])
             assert args.strict, f"{doc.relative_to(SKILLS)}: {command}"
 
 
@@ -107,7 +126,7 @@ def _harness_names(skill_dir: Path) -> list[str]:
 
 
 def test_the_harness_name_check_reads_the_skills_commands():
-    assert "docker-oracle" in _harness_names(SKILLS / "dokimi-design-evals")
+    assert "docker-oracle" in _harness_names(SKILLS / "design-agent-evals")
 
 
 @pytest.mark.parametrize("text, names", [
@@ -129,3 +148,9 @@ def test_bundled_skill_harness_names_are_registered(skill_dir):
     registered = {key.split(":")[0] for key in known_harnesses()}
     unknown = [n for n in _harness_names(skill_dir) if n.split(":")[0] not in registered]
     assert unknown == []
+
+
+@pytest.mark.parametrize("slug", ["dokimi-fix-opportunities", "resolve-guidance-findings"])
+def test_guidance_skills_include_training_questions_for_failed_verdicts(slug):
+    instructions = (SKILLS / slug / "SKILL.md").read_text(encoding="utf-8")
+    assert "--training-questions" in instructions

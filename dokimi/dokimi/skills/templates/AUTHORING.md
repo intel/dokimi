@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Work from this directory with the installed `dokimi` command. Read `brief.md` first. Keep the interview, evidence notes, eval prompts, answer keys, and run artifacts outside `skills/{{skill_name}}/`. That directory is the treatment.
 
-If you have a Dokimi source checkout, the product skill intake in `data/skills/dokimi-design-evals/references/product-skill-intake.md` covers source discovery, review and export from scenario notes. Follow `docs/start/create-skill.md` for a worked example.
+If you have a Dokimi source checkout, the product skill intake in `data/skills/design-agent-evals/references/product-skill-intake.md` covers source discovery, review and export from scenario notes. Follow `docs/start/create-skill.md` for a worked example.
 
 Use `dokimi skill status {{skill_name}} --root . --json` to resume. Read the stage, blockers and next step even on exit 0. Verify any recorded confirmation and saved run against the owner’s decision and the revision under review.
 
@@ -79,7 +79,7 @@ Check the routes, estimate and permissions with the owner. Allow for two answers
 
 ## Decide and hand off
 
-Read `results/pilot/pilot.md` and compare the paired answers with each check. Examine gains, regressions, controls, errors and judge disagreements. Resolve missing evidence before drawing conclusions. For a focused revision, rerun the checks and pilot with unchanged questions and model settings. If the evaluation changes, rerun both revisions. In a Dokimi checkout, follow `data/skills/dokimi-design-evals/references/skill-iteration.md` to compare saved pilots and test installation.
+Read `results/pilot/pilot.md` and compare the paired answers with each check. Examine gains, regressions, controls, errors and judge disagreements. Resolve missing evidence before drawing conclusions. For a focused revision, rerun the checks and pilot with unchanged questions and model settings. If the evaluation changes, rerun both revisions. In a Dokimi checkout, follow `data/skills/design-agent-evals/references/skill-iteration.md` to compare saved pilots and test installation.
 
 Freeze the candidate. Have the reviewer import the reserved cases separately and check for leakage. Repeat planning and approval with the new questions and a fresh output directory for the holdout. If those results guide another edit, reserve fresh cases. Test discovery on in-scope and unrelated requests in fresh sessions with the intended agent. The pilot injects text directly.
 

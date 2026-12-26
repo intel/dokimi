@@ -17,7 +17,7 @@ import pytest
 from dokimi.cli import main as dokimi_cli
 
 PROJECT = Path(__file__).resolve().parents[1]
-BUNDLE = PROJECT / "data" / "skills" / "dokimi-hermes-dream"
+BUNDLE = PROJECT / "data" / "skills" / "hermes-memory-review"
 
 
 @pytest.fixture
@@ -275,3 +275,32 @@ def test_helper_subprocess_forwards_real_dokimi_reports_and_exit_codes(helper, t
     assert report["data"]["estimate"]["calls"] == 1
     assert report["cost"]["calls"] == 0
     assert not out.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+def test_verify_live_detects_wiki_changes_after_review(helper, tmp_path):
+    host = tmp_path / "wiki-store"
+    wiki = host / "wiki"
+    wiki.mkdir(parents=True)
+    active = wiki / "routes.md"
+    active.write_bytes(b"Primary route\r\n")
+    archived = wiki / "backup.md"
+    archived.write_text("Backup route")
+    (host / "index.md").write_text("[[routes]] [[backup]]")
+    current = tmp_path / "current"
+    helper("freeze", "hermes-wiki", host, current)
+    assert helper("verify-live", current, host) == {
+        "status": "matches", "added": [], "removed": [], "modified": [],
+    }
+
+    active.write_bytes(b"Concurrent edit\r\n")
+    archived.unlink()
+    (wiki / "replacement.md").write_text("Replacement route")
+    assert json.loads(helper("verify-live", current, host, error_code=1)) == {
+        "status": "drift",
+        "added": ["wiki/replacement.md"],
+        "removed": ["wiki/backup.md"],
+        "modified": ["wiki/routes.md"],
+    }
+    assert active.read_bytes() == b"Concurrent edit\r\n"
+    assert not archived.exists()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import runpy
+import shutil
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from dokimi.eval.checklist import ASK_COVERED
 from dokimi.llm import prompt_text
 from scripts import compare_skill_pilots
 
-BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/dokimi-design-evals"
+BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/design-agent-evals"
 NAME = "dokimi-answer-import"
 ANSWERS = {
     "Intended users and recurring task": "Reuse skill-creator cases in Dokimi for a baseline comparison.",
@@ -89,19 +90,23 @@ def _confirm_scope(workspace, interview, example):
 
 def test_interview_to_paired_dev_report(tmp_path, monkeypatch, fake_llm, capsys):
     workspace, interview = _interview(tmp_path, monkeypatch)
-    doc = BUNDLE / "references/product-skill-example.md"
+    installed = tmp_path / "agent-profile" / "skills" / BUNDLE.name
+    shutil.copytree(BUNDLE, installed)
+    assert not (workspace / "cli.py").exists()
+    doc = installed / "references/product-skill-example.md"
     example = doc.read_text(encoding="utf-8")
     skill = workspace / "skills" / NAME
     brief = workspace / "brief.md"
     (skill / "SKILL.md").write_text(example.split("```markdown\n")[1].split("```", 1)[0], encoding="utf-8")
     draft = workspace / "reviewed.json"
-    runpy.run_path(str(BUNDLE / "scripts/export_answer_cases.py"))["main"](
+    monkeypatch.chdir(workspace)
+    runpy.run_path(str(installed / "scripts/export_answer_cases.py"))["main"](
         [str(doc), "--skill-name", NAME, "--out", str(draft)])
     assert json.loads((workspace / "evals.json").read_text(encoding="utf-8"))["evals"] == []
     draft.replace(workspace / "evals.json")
     verified = _confirm_scope(workspace, interview, example)
     for args in (["skill", "check", "--root", ".", NAME, "--strict"],
-                 ["eval", "import", "evals.json", "--out", "questions.json"],
+                 ["eval", "import", "evals.json", "--format", "skill-creator-evals", "--out", "questions.json"],
                  ["eval", "leak", str(skill), "questions.json"]):
         result = run_main(args, cwd=workspace)
         assert result.returncode == 0, (result.stdout, result.stderr)

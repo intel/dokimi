@@ -22,7 +22,7 @@ python3 -m venv .venv-openclaw
 export DOKIMI_PYTHON="$PWD/.venv-openclaw/bin/python"
 cd dokimi/integrations/openclaw-memory-review
 npm pack
-openclaw plugins install ./dokimi-memory-review-0.1.2.tgz --force --accept-capabilities
+openclaw plugins install ./dokimi-memory-review-0.1.3.tgz --force --accept-capabilities
 openclaw memory-review --help
 ```
 
@@ -98,3 +98,24 @@ journal path and the expected before and after digests. Save a copy of your
 edited file and compare it with the saved proposal in the same state directory.
 Restore the exact before or after contents to match the decision you want to
 keep. The next command reconciles the approval and clears the journal.
+
+## Publish to ClawHub
+
+This integration has its own package version. From its directory in a clean,
+merged Dokimi checkout, build the archive and preview the exact bytes to publish.
+Set `CLAWHUB_OWNER` to the handle of a publisher you manage. The source commit
+and path identify the plugin in this monorepo.
+
+```bash
+archive=$(npm pack --silent)
+clawhub package validate .
+clawhub package publish "./$archive" --family code-plugin --owner "$CLAWHUB_OWNER" \
+  --source-repo intel/dokimi --source-commit "$(git rev-parse HEAD)" \
+  --source-path dokimi/integrations/openclaw-memory-review --dry-run
+```
+
+Sign in with `clawhub login` and check the publisher account with `clawhub whoami`.
+Use the same publish command with `--wait` in place of `--dry-run` to submit the
+release. Once review completes, verify the listing with
+`openclaw plugins search dokimi` and use the publisher-qualified install command
+shown on the listing. Install the Python prerequisites above on the host.

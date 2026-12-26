@@ -1,6 +1,10 @@
 ---
 name: dokimi-hermes-dream
-description: Use when updating Hermes memory from new evidence or estimating the cost of a Dream pass with Dokimi.
+description: Preview costs and propose Hermes memory updates with Dokimi.
+platforms: [linux, macos]
+metadata:
+  hermes:
+    tags: [memory, dreaming, cost, dokimi]
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -9,8 +13,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Propose a Hermes memory update
 
-Install this entire directory under the active Hermes profile's `skills/`. Set
-`HELPER` to the installed [scripts/dream.py](scripts/dream.py). Use POSIX and
+Set `HELPER` to the installed [scripts/dream.py](scripts/dream.py). Use POSIX and
 Python 3.11+ with Dokimi on PATH, or set `DOKIMI_CLI` to its checkout's cli.py.
 Use a private working directory (`RUN`) outside the profile. Snapshots and
 proposals contain memory contents.
@@ -48,8 +51,11 @@ Each operation includes its `source_path` when either snapshot maps the topic
 to a host page, including pages a proposal would restore.
 A null source path means the generated MEMORY.md or a new topic without a
 known destination. Review those operations before choosing where they belong.
-Report the cost, verdict and changed host paths. For a requested live edit,
-check that each destination still matches the current snapshot, including that
-a page to be restored is still absent. On drift, recapture and re-evaluate.
-Apply reviewed edits through the active Hermes memory tool, keeping USER and
-MEMORY entries distinct. A proposal by itself changes no live files.
+Report the cost, verdict and changed host paths. Before a requested live edit,
+run `python "$HELPER" verify-live "$RUN/current" "$SOURCE"`, where `SOURCE` is
+the active directory captured in that snapshot. Exit 1 lists added, removed
+and modified host notes. On drift, capture a fresh snapshot and review again.
+The check reads the workspace without writing it. Keep exclusive access
+between checking and editing. If another process may still write, return the
+proposal for the owner to review. Apply reviewed edits through the active
+Hermes memory tool, keeping USER and MEMORY entries distinct.
