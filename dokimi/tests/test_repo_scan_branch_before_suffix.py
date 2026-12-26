@@ -4,7 +4,8 @@
 """#2087: a branch name or pattern the repository configures is read as the branch before a suffix match on a directory of its name.
 
 Contract: repo-evaluation-contract.md, section 8, the branch paragraph ("A path or glob the rules above leave `unresolved`
-or `ok_suffix`").
+or `ok_suffix`"). These cases call ``resolve_path`` with no line, so an `ok_suffix` no branch rule names stays one; for a line that
+calls the claim a branch, see ``test_repo_scan_called_branch.py`` (#2208).
 """
 
 from __future__ import annotations

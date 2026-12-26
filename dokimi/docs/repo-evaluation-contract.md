@@ -2396,7 +2396,15 @@ link to a directory there), is `ok` when the
 repository configures it as a branch: the branch reading comes before a suffix
 match on a directory of that name below the root (`release/*` beside
 `docs/release/notes.md`), and a `fail` or other verdict stays. An `ok_suffix`
-no branch rule names stays `ok_suffix`, with no note of a file not read. The
+no branch rule names stays `ok_suffix`, with no note of a file not read, unless
+the line calls it a branch: the word `branch` or `branches`, in any case, comes right
+after the code span (`` a `release/*` branch ``) or after the list it is in (`` the
+`release/*` and `hotfix/*` branches ``), with only blanks between, a line end inside
+the paragraph too; a word before the span, in another table cell or in `branch-specific`
+does not count. Such a claim is `unresolved` (`the line calls it a branch, and no branch
+the repository configures has that name; as a path it is below a directory the text does
+not name; ...`, plus the note of each file not read), so `--baseline` makes it
+`fail_regressed` once the hook or workflow no longer names the branch (#2208). The
 sources are: a `--branch` name or a `--pattern` regex, in each form the hook's
 argparse reads (`-b X`, `-bX`, `-b=X`, `--branch=X`, a prefix such as `--bra X`;
 the same of `-p`), in the `args` of a `no-commit-to-branch` hook of the

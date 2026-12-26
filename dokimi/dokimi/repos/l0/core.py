@@ -250,7 +250,7 @@ class Scan:
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False,
-                     under: str | None = None, near: tuple[str, ...] = ()) -> tuple[str, str] | None:
+                     under: str | None = None, near: tuple[str, ...] = (), branch: bool = False) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         A bare name in a list item nested under one that names the directory ``under`` is read in it: ``ok`` or ``fail``.
@@ -259,6 +259,7 @@ class Scan:
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
+        A ``branch`` is a claim the line calls one (``a `release/*` branch``): ``ok_suffix`` only when its first directory is at the root (:meth:`_as_branch`).
         """
         self.matched = self.glob_hit = self.glob_rel = ""
         self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
@@ -266,7 +267,7 @@ class Scan:
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
-            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near), self.exists),
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near, branch=branch), self.exists),
                                 self.explanation)
         self.bases = bases = ancestors(file)  # the directories this path claim is tried from, read by generated.rule_for
         head, _, rest = p.partition("/")
@@ -289,7 +290,7 @@ class Scan:
         if held:
             return held
         verdict = glob_verdict(self, bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
-        return self._as_branch(p, verdict)
+        return self._as_branch(p, verdict, branch)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
         """The verdict of a path that is not a glob, tried at each of ``cands`` (see :meth:`resolve_path`)."""
@@ -342,20 +343,25 @@ class Scan:
         own = None if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
         return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
-    def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
+    # mutation-ok[flip-bool]: the one caller that leaves `called` out has an `unresolved` and no match yet, which `called` does not change
+    def _as_branch(self, name: str, verdict: tuple[str, str], called: bool = False) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` or ``ok_suffix`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
 
         A ``fail`` found the path's directory or the path itself at a base; an ``ok_suffix`` only a directory of that name
         below one the text does not name (``docs/release/`` for ``release/*``), which the branch reading comes before (#2087).
         A name whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
-        directory) is a path. Left ``unresolved``, its reason also names each file the branch reading skipped, once.
+        directory) is a path. An ``ok_suffix`` the line calls a branch (``called``) is ``unresolved`` when none names it, so ``--baseline``
+        fails it once its pattern is dropped (#2208). An ``unresolved`` reason also names each file the branch reading skipped, once.
         """
         if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]):
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
-        if branch:
+        if branch or called:
             self.matched, self.glob_hit, self.glob_files = "", "", []  # a branch is no file of the tree: the suffix match is not the claim's
+        if branch:
             return "ok", branch
+        if called and verdict[0] == "ok_suffix":
+            verdict = "unresolved", f"the line calls it a branch, and no branch the repository configures has that name; as a path it is {verdict[1]}"
         notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
 
@@ -478,7 +484,7 @@ class Scan:
                 hint = "" if found else reference_hint(labels, target.strip("<>"))
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
-    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False) -> None:
+    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False, branch: bool = False) -> None:
         from . import adapters, command_claims, strong_names
         if strong:  # a bold name at the head of a list item: a path, never a command or an identifier
             strong_names.path_claim(self, file, line, span, ctx, under, near)
@@ -493,7 +499,7 @@ class Scan:
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return
         if braces.pathlike(span) or span in ROOT_FILES:
-            strong_names.path_claim(self, file, line, span, ctx, under, near)
+            strong_names.path_claim(self, file, line, span, ctx, under, near, branch)
         elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
@@ -566,7 +572,7 @@ class Scan:
         self._cd, self._cd_stack = None, []
 
     def check_file(self, file: str) -> None:
-        from . import ci_claims
+        from . import ci_claims, next_to
 
         text = self.text(file)
         pieces, found = split(text, ROOT_FILES), read_references(text)
@@ -576,12 +582,14 @@ class Scan:
         check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
+        placed = next_to.placed(pieces)
+        called = next_to.called_branches(pieces, placed)
         for i, (n, span, ctx) in enumerate(pieces.spans):
-            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
+            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong, i in called)
         named_elements.check(self, file, pieces, ancestors(file))
         for fence in pieces.fences:
             self.check_fence(file, fence)
-        ci_claims.check(self, file, pieces)
+        ci_claims.check(self, file, pieces, placed)
 
 
 def ancestors(file: str) -> list[str]:
