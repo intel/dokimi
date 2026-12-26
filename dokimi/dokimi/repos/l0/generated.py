@@ -41,6 +41,7 @@ GENERATES_IT = " generates it when the project is built"  # ends the reason of a
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|\\\r?\n|[A-Za-z_]\w*|\S")
 _MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator", "extension_module"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
+_MESON_ESCAPE = re.compile(r"\\(?:U[0-9A-Fa-f]{8}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|[0-7]{1,3}|N\{[^}\\]+\}|[\\'abfnrtv])")  # the escapes of a single-quoted Meson string
 _GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
 _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
@@ -274,10 +275,20 @@ def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
     return [_output(file, base + suffix, line, "extension_module", name or "") for base, line in sources if base.endswith(".pyx") and base != ".pyx"]
 
 
+def _unescaped(text: str | None) -> str | None:
+    """``text`` of a Meson string with its escape sequences decoded; ``None`` for ``None`` and for an escape that names no character."""
+    if text is None:
+        return None
+    try:
+        return _MESON_ESCAPE.sub(lambda m: m.group().encode("utf-8", "strict").decode("unicode_escape"), text)
+    except UnicodeError:
+        return None
+
+
 def meson_extension_names(text: str) -> list[str | None]:
     """The module name of each ``extension_module('<name>', ...)`` call of a Meson file, ``None`` for one that is not one literal string (#2132)."""
     toks = _tokens(_MESON_TOKEN, text, set())
-    return [_str(toks[i + 2]) if toks[i + 3][0] in (",", ")") else None
+    return [_unescaped(_str(toks[i + 2])) if toks[i + 3][0] in (",", ")") else None
             for i in range(len(toks) - 3) if toks[i][0] == "extension_module" and toks[i + 1][0] == "("]
 
 

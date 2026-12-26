@@ -48,6 +48,14 @@ def test_a_rule_that_names_the_last_part_declares_a_bare_name(tmp_path, path, te
     assert _rules(tmp_path, {path: text}) == ExtensionRules(bare={"_ext"})
 
 
+@pytest.mark.parametrize(("spelled", "name"), [
+    (r"\x5fext", "_ext"), (r"\137ext", "_ext"), (r"\u005fext", "_ext"), (r"\U0000005fext", "_ext"), (r"\N{LOW LINE}ext", "_ext"),
+    (r"a\\x5f", r"a\x5f"), (r"a\'b", "a'b"), (r"a\tb", "a\tb"), (r"a\qb", r"a\qb"),
+], ids=["hex", "octal", "short-unicode", "long-unicode", "named", "escaped-backslash", "quote", "tab", "no-escape"])
+def test_a_meson_name_is_read_with_its_escapes_decoded(tmp_path, spelled, name):
+    assert _rules(tmp_path, {"meson.build": f"py.extension_module('{spelled}', 'a.c')\n"}) == ExtensionRules(bare={name})
+
+
 def test_ext_package_makes_a_setup_name_a_last_part_too(tmp_path):
     rules = _rules(tmp_path, {"setup.py": 'setup(ext_package="pkg", ext_modules=[Extension("sub._ext", [])])\n'})
     assert rules == ExtensionRules(dotted={"sub._ext"}, bare={"_ext"})
@@ -82,12 +90,14 @@ def test_a_mention_of_ext_package_that_passes_none_leaves_a_name_whole(tmp_path,
     ("tools/build.py", "from setuptools import Extension\nExtension(name, [])\n"),
     ("meson.build", "py.extension_module(name, 'a.c')\n"),
     ("meson.build", "py.extension_module('_ext' + suffix, 'a.c')\n"),
+    ("meson.build", "py.extension_module('\\U00110000', 'a.c')\n"),
+    ("meson.build", "py.extension_module('\\N{NO SUCH NAME}', 'a.c')\n"),
     ("CMakeLists.txt", "pybind11_add_module(${target} a.cpp)\n"),
     ("CMakeLists.txt", "pybind11_add_module(@target@ a.cpp)\n"),
     ("CMakeLists.txt", 'set_target_properties(core PROPERTIES OUTPUT_NAME "${module_name}")\n'),
     ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME ${module_name})\n"),
     ("CMakeLists.txt", "set_target_properties(core PROPERTIES OUTPUT_NAME @module_name@)\n"),
-], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "meson-variable", "meson-sum", "cmake-variable", "cmake-template",
+], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "meson-variable", "meson-sum", "meson-no-such-code-point", "meson-no-such-character", "cmake-variable", "cmake-template",
         "output-name-variable", "output-name-property-variable", "output-name-template"])
 def test_a_rule_whose_name_is_no_literal_leaves_its_build_file_unread(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules(unread=[path])

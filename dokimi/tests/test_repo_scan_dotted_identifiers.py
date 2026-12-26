@@ -508,11 +508,12 @@ def test_an_open_package_or_one_reached_through_a_link_takes_no_module_part_from
     {"setup.py": 'Extension("pkg._ext", ["src/ext.c"])\n'},
     {"meson.build": "py.extension_module('_ext', 'src/ext.c', subdir: 'pkg')\n"},
     {"CMakeLists.txt": "pybind11_add_module(_ext src/ext.c)\n"},
+    {"meson.build": "py.extension_module('\\x5fext', 'src/ext.c', subdir: 'pkg')\n"},
     {".gitignore": "pkg/_ext.py\n"},
     {".gitignore": "_ext/\n"},
     {"pyproject.toml": '[tool.setuptools_scm]\nwrite_to = "pkg/_ext.py"\n'},
     {"CMakeLists.txt": "configure_file(ext.py.in pkg/_ext.py)\n"},
-], ids=["setup-py", "meson", "cmake", "gitignored-file", "gitignored-directory", "version-file", "cmake-output"])
+], ids=["setup-py", "meson", "cmake", "meson-escaped", "gitignored-file", "gitignored-directory", "version-file", "cmake-output"])
 def test_a_module_part_a_build_or_gitignore_rule_names_is_no_missing_module(tmp_path, capsys, rule):
     """#2132, contract §8: the tree only builds `_ext`, so the last segment keeps its check in the whole tree."""
     code, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": "", **FUNC, **rule, ".dokimi/scan.toml": ""},
