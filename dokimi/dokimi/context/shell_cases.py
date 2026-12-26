@@ -9,6 +9,7 @@ A ``)`` that ends a ``case`` pattern or closes a process substitution is no clos
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from typing import Any
 
 _PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+(?:(?:\\\n)+[^\s;&|()<>`'\"\\$#]+)*")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern; a run of backslash-newlines inside it continues it
@@ -87,7 +88,12 @@ class Cases:
 
     def reading_patterns(self, d: int) -> bool:
         """Whether depth ``d`` is where the innermost block reads its patterns (a pattern may be wrapped in ``(...)``)."""
-        return bool(self.depths) and self.patterns[-1] and (d == self.depths[-1] or (d == self.depths[-1] + 1 and d not in self.subs))
+        return bool(self.depths) and self.patterns[-1] and (d == self.depths[-1] or (d == self.depths[-1] + 1 and not self.in_substitution(d)))
+
+    def in_substitution(self, d: int) -> bool:
+        """Whether ``d`` is the depth inside an open ``$(``. ``subs`` only grows deeper, so no scan of it is needed."""
+        i = bisect_left(self.subs, d)
+        return i < len(self.subs) and self.subs[i] == d
 
     def start(self, text: str, j: int) -> None:
         """Note the character at ``j``: a command word starts with no backslash, quote or ``$``, but a continued line changes nothing."""
@@ -117,7 +123,7 @@ class Cases:
         self.switch(ch)
         self.tick = self.tick != (ch == "`")
         self.command = ch in ";&(\n" or (ch == "`" and self.tick) or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and (in_case or empty_parens(text, j)))  # `f() { ...; }`: the function body follows
-        if ch == ")" and self.depths[-1:] == [d - 1] and d not in self.subs:  # not the `)` of a `$(` nested in an arm
+        if ch == ")" and self.depths[-1:] == [d - 1] and not self.in_substitution(d):  # not the `)` of a `$(` nested in an arm
             self.command = True  # after a pattern `(x)` a command word follows
         if ch == ")" and pattern:
             self.patterns[-1] = False
