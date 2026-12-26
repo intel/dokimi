@@ -36,7 +36,7 @@ from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFIX, TASK_PROBLEMS
 from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
 from .graders.mutation import file_problems as mutation_file_problems
-from .guidance_globs import glob_selects
+from .guidance_globs import alternative_warnings, glob_selects, glob_warnings
 from .host_spec import HostSpecError, parse_host
 from .manifest_guidance import guidance_fields, guidance_problems
 from .process_metrics import Counter, parse_counters
@@ -385,8 +385,8 @@ def check_repo(tree: RepoTree, manifest: RepoManifest,
     """
     report = RepoCheckReport(tree=tree.label, manifest=manifest)
     if manifest.eval_dir is None or manifest.tasks is None:
-        report.warnings.extend(f"guidance glob matches no file: {p}"
-                               for p in _check_guidance(tree, manifest, report))
+        _check_guidance(tree, manifest, report)
+        report.warnings.extend(glob_warnings(manifest.written_globs, tree.files()))
         report.notes.append("guidance-only manifest: no eval_dir or tasks, "
                             "so `repo scan` and `repo reach` apply and `repo run` does not")
         return report
@@ -406,7 +406,7 @@ def check_repo(tree: RepoTree, manifest: RepoManifest,
     else:
         report.errors.append(f"tasks directory does not exist: {manifest.tasks}")
     if open_base is None:
-        report.warnings.extend(f"guidance glob matches no file: {p}" for p in unmatched)
+        report.warnings.extend(glob_warnings(manifest.written_globs, files))
         _check_mcp_at_tree(tree, report)
     else:
         from .bases import check_bases
@@ -485,7 +485,9 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
             if why:
                 report.warnings.append(f"guidance file not scanned: {m}: {why}")
     for pattern in manifest.also_scan:
-        if not any(match_glob(pattern, f) for f in files):
+        if any(match_glob(pattern, f) for f in files):
+            report.warnings.extend(alternative_warnings(pattern, files, "guidance/also_scan"))
+        else:
             report.warnings.append(f"guidance/also_scan matches no file: {pattern}")
     return unmatched
 
