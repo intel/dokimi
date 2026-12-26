@@ -3,9 +3,10 @@
 
 """Markdown as CommonMark reads it, for the skill checks of :mod:`dokimi.external.validate`.
 
-:func:`outside_fences` gives the lines of a body that are not code, and :func:`link_pieces`
-the link destinations and code-span texts of those lines. The fenced code blocks are those of
-:func:`dokimi.markdown_blocks.read`; the blockquote markers, the paragraphs and the link-destination rules
+:func:`outside_fences` gives the lines of a body that are in no fenced code block, :func:`link_view` those lines
+without the text CommonMark reads as other code or raw HTML, and :func:`link_pieces` the link destinations and code-span
+texts of the lines it is given. The fenced code blocks are those of :func:`dokimi.markdown_blocks.read`, the rest is
+:func:`dokimi.repos.l0.markdown_masks.without_code_and_html`; the blockquote markers, the paragraphs and the link-destination rules
 (parentheses up to :data:`LINK_PAREN_DEPTH_MAX` deep, escapes, reference definitions) are read here.
 """
 
@@ -20,6 +21,7 @@ from urllib.parse import unquote
 from dokimi import markdown_blocks
 from dokimi.code_spans import CodeSpan, iter_code_spans, replace_code_spans
 from dokimi.markdown_escapes import decoded
+from dokimi.repos.l0.markdown_masks import without_code_and_html
 
 
 def code_spans(text: str) -> Iterator[CodeSpan]:
@@ -45,9 +47,9 @@ _URI_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+\-.]*:")
 _FILE_SUFFIX_RE = re.compile(r"\d+(?:[-:]\d+)?|[A-Za-z_]\w*")
 _REFERENCE_RE = re.compile(r"\]\[([^\[\]]+)\]")
 # A reference definition at the start of a block: label (no unescaped bracket, 999 characters at most), destination,
-# and a title from that line or the next; an unclosed title is no title, and text after it no definition.
+# and a title from that line or the next; an unclosed title is no title, text after it no definition; a bare one has no "<" first.
 _DEFINITION_RE = re.compile(
-    r"""[ ]{0,3}\[(?!\^)([^\[\]]{1,999})\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+)"""
+    r"""[ ]{0,3}\[(?!\^)([^\[\]]{1,999})\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|[^\s<]\S*)"""
     rf"""(?:(?:[ \t]+|[ \t]*\n[ \t]*){_TITLE})?[ \t]*(?:\n|$)"""
 )
 # A thematic break line (``---``, ``* * *``, ``___``), with its line end.
@@ -81,11 +83,23 @@ def fenced_view(body: str) -> list[tuple[int, str]]:
     blank line stands before the block and after a closed one. A line ``splitlines`` cuts in pieces (at a form feed
     or a line separator) is dropped piece by piece with its line. A change of quote depth is a blank line.
     """
+    return _view(body, body)
+
+
+def link_view(body: str) -> list[tuple[int, str]]:
+    """:func:`fenced_view` for the link and path checks: indented code, an autolink, a tag, a comment and an HTML block
+    hold no link and no path (#2323, #2290). The fences are those of ``body`` itself, since a blanked list marker would
+    turn the fence under it into indented code."""
+    return _view(body, without_code_and_html(body))
+
+
+def _view(body: str, shown: str) -> list[tuple[int, str]]:
+    """The lines of ``shown``, ``body`` with some text blanked, that are in no fenced code block of ``body``."""
     lines: list[tuple[int, str]] = []
     current: markdown_blocks.Fence | None = None
     last_depth = 0
-    # mutation-ok[flip-bool]: both sides are the pieces of body.splitlines(), so their lengths never differ
-    for index, (piece, fence) in enumerate(zip(body.splitlines(), _fence_of_pieces(body), strict=True)):
+    # mutation-ok[flip-bool]: ``shown`` keeps every line end of ``body``, so their lengths never differ
+    for index, (piece, fence) in enumerate(zip(shown.splitlines(), _fence_of_pieces(body), strict=True)):
         if fence is not current:
             if current is not None and current.closed:
                 lines.append((-1, ""))  # a blank line keeps a definition above the block from reaching below it

@@ -55,8 +55,8 @@ instead (a wrong base). Example links such as ``[Title](URL)`` are common, so th
 an error and does not fail ``--strict``. A link to a file outside the skill directory is a ``warn``
 (``link-escapes-skill``): it breaks when the skill is installed alone. A ``../`` code span
 naming such a file is ``path-escapes-skill``. A code span naming a bundled file the skill does
-not have is ``path-missing`` (see :mod:`dokimi.external.bundle_paths`). Other code spans, and code
-fences, are not checked: those are usually examples or paths in the user's own project.
+not have is ``path-missing`` (see :mod:`dokimi.external.bundle_paths`). Other code spans, code
+blocks and raw HTML are not checked: those are usually examples or paths in the user's own project.
 
 Bundled scripts and documents that ``SKILL.md`` never names are one ``warn`` per skill
 (``bundle-file-unreferenced``, see :mod:`dokimi.external.bundle_refs`).

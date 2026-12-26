@@ -167,7 +167,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     online = None if probe is None else probe(external_links(scan, checked))
     off = adapters_off(scan, detected)  # the scanned files' commands only: a listed doc is checked later, on a copy
     typecheck_block = None if typecheck is None else check_fences(scan, checked, typecheck)
-    framework = [dict(c.to_dict(), source="framework") for c in scan.claims]  # a rule's frontmatter is blanked (Scan)
+    framework: list[dict[str, Any]] = [c.to_dict(source="framework") for c in scan.claims]  # a rule's frontmatter is blanked (Scan)
 
     static_info: dict[str, Any] | None = None
     repository: list[dict[str, Any]] = []
