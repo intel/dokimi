@@ -138,7 +138,13 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_count_reads.py
-      # The seven checks above in one short report, for the step summary and the sticky PR comment
+      # No new str.splitlines() in a module that reads Markdown line numbers, past scripts/line_splits_baseline.json (#2289).
+      - name: Line splits
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_line_splits.py
+      # The eight checks above in one short report, for the step summary and the sticky PR comment
       # (cli-interface-comment.yml); never fails, each check's own step is the gate.
       - name: Gardening checks report
         if: ${{ !cancelled() }}

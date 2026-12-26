@@ -23,6 +23,7 @@ from markdown_it.token import Token
 
 from dokimi.external.validate import DESCRIPTION_MAX
 from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict
+from dokimi.markdown_blocks import lines
 from dokimi.runs.bundle import safe_path
 from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS
 from dokimi.task_formats.imports import import_path
@@ -148,9 +149,21 @@ def _draft_body_lines(body: str, tokens: list[Token]) -> Iterator[int]:
         for token in tokens if token.type in {"fence", "code_block", "hr"} and token.map is not None
         for index in range(*token.map)
     }
-    for index, line in enumerate(body.splitlines()):
+    for index, line in enumerate(lines(body)):
         if index not in literal_lines and _draft_line(line, closing_tags):
             yield index
+
+
+def _file_body(text: str, body: str) -> tuple[int, str]:
+    """The number of lines before ``body`` in the file, and the body with the file's own line ends.
+    ``parse_frontmatter_strict`` rejoins the ``str.splitlines`` pieces after front matter with ``\n``."""
+    if body == text.lstrip("\ufeff"):  # no front matter was cut
+        return 0, body
+    if not body:  # nothing follows the closing delimiter, which no slice by the body's pieces would leave out
+        return 0, ""
+    pieces = text.splitlines(keepends=True)  # lines-ok: finds the parser's cut; the lines are counted by lines()
+    head = "".join(pieces[:-len(body.split("\n"))])
+    return len(lines(head)) - 1, text[len(head):]
 
 
 def _skill_issues(text: str, name: str) -> Iterator[str]:
@@ -164,11 +177,11 @@ def _skill_issues(text: str, name: str) -> Iterator[str]:
     description = meta.get("description")
     if not isinstance(description, str) or not _filled(description) or len(description.strip()) > DESCRIPTION_MAX:
         yield f"provide a finished, nonempty description of at most {DESCRIPTION_MAX} characters"
-    tokens = _MARKDOWN.parse(body)
+    offset, source = _file_body(text, body)
+    tokens = _MARKDOWN.parse(source)
     if not _has_guidance(tokens):
         yield "write the product guidance in the skill body"
-    offset = len(text.splitlines()) - len(body.splitlines())
-    for index in _draft_body_lines(body, tokens):
+    for index in _draft_body_lines(source, tokens):
         yield f"line {offset + index + 1}: replace the draft text with product guidance"
     if len(body.strip()) > SKILL_CONTEXT_MAX_CHARS:
         yield f"trim the body to {SKILL_CONTEXT_MAX_CHARS} characters so the skill arm can inject it in full"
