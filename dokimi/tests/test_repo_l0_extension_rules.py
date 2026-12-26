@@ -82,6 +82,16 @@ def test_the_files_that_may_name_a_computed_extension_are_those_of_its_build_sys
     assert _rules(tmp_path, {**files, "meson.build": "project('x')\n"}) == ExtensionRules(unread=unread)
 
 
+@pytest.mark.parametrize("build_import", [
+    "from Cython.Distutils import Extension",
+    "from setuptools_rust import RustExtension as Extension",
+    "from pythran.dist import PythranExtension as Extension",
+], ids=["cython-distutils", "setuptools-rust", "pythran"])
+def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_py_unread(tmp_path, build_import):
+    files = {"tools/build.py": f"{build_import}\n\n\ndef make(name):\n    return Extension(name, [])\n", "setup.py": 'make("pkg._ext")\n'}
+    assert _rules(tmp_path, files) == ExtensionRules(unread=["tools/build.py", "setup.py"])
+
+
 @pytest.mark.parametrize(("path", "text"), [
     ("templates.py", "env.add(FooExtension(env))\n"),
     ("setup.py", "class CMakeExtension(Extension):\n    pass\n"),

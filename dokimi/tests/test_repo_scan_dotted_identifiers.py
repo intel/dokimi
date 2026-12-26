@@ -562,6 +562,13 @@ def test_a_module_part_behind_a_computed_cmake_output_name_is_unresolved(tmp_pat
     assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
 
 
+def test_a_module_part_a_cython_build_helper_may_declare_is_unresolved(tmp_path, capsys):
+    helper = "from Cython.Distutils import Extension\n\n\ndef make(name):\n    return Extension(name, ['src/ext.c'])\n"
+    files = {"pkg/__init__.py": "", **FUNC, "tools/build.py": helper, "setup.py": 'from tools.build import make\nmake("pkg._ext")\n', ".dokimi/scan.toml": ""}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
+
+
 def test_a_package_reached_through_a_link_keeps_the_check_of_the_last_segment(tmp_path, capsys):
     (tmp_path / "repo" / "realpkg").mkdir(parents=True)
     (tmp_path / "repo" / "pkg").symlink_to("realpkg", target_is_directory=True)

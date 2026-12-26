@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 _CMAKE_RULES = frozenset({"python_add_library", "python2_add_library", "python3_add_library", "python_add_module", "pybind11_add_module",
                           "nanobind_add_module", "add_cython_target", "add_python_extension", "python_extension_module"})
 _PY_RULE = re.compile(r"Extension\b|\badd_extension\b|\bset_source\b")
-_PY_BUILD = re.compile(r"\b(?:setuptools|distutils|cythonize|cpp_extension|setup_helpers|skbuild|cffi)\b")  # a `*Extension(name)` call of a file with none of these may be any class, such as a Jinja extension
+_PY_BUILD = re.compile(r"\b(?:setuptools(?:_\w+)?|distutils|Cython|cythonize|pythran|cpp_extension|setup_helpers|skbuild|cffi)\b")  # a `*Extension(name)` call of a file with none of these may be any class, such as a Jinja extension
 _CFG_SECTION = re.compile(r"^\[extension[ \t]*[:=][ \t]*([\w.]+)[ \t]*\]", re.MULTILINE)
 
 
