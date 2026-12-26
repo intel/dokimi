@@ -792,8 +792,10 @@ def _commit(target: Path) -> None:
     if not git:
         return
     identity = ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "commit.gpgsign=false"]
+    # CLI reach compares repo fetch output. Equal trees must keep the same commit ID across seconds.
+    env = dict(_git_env(), GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
     for words in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-q", "-m", "x"]):
-        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True, env=_git_env())
+        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True, env=env)
 
 
 def _git_env() -> dict[str, str]:
