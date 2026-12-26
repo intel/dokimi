@@ -208,6 +208,112 @@ def test_an_older_file_of_fallback_ids_is_compared_with_no_stored(monkeypatch, c
     assert _cli(monkeypatch, *argv, "--no-stored") == 0
 
 
+def _eval(name: str, *qids: object, asks: int = 0) -> str:
+    """A binary eval file of answer rows with these ids, then *asks* ask rows with the first one."""
+    rows = [{"question_id": qid, "question_text": "How?", "with_docs": {"aggregate": 60 + i},
+             "without_docs": {"aggregate": 50}, "delta": 10 + i} for i, qid in enumerate(qids)]
+    rows += [{**rows[0], "expected_outcome": "ask"} for _ in range(asks)]
+    return _write(name, {"evaluations": rows})
+
+
+def _saved(monkeypatch, *qids: object, asks: int = 0) -> str:
+    """The path `baseline save` wrote for an eval of these rows, saved as ``b``."""
+    assert _cli(monkeypatch, "baseline", "save", "--from-eval", _eval("base.json", *qids, asks=asks), "--name", "b") == 0
+    return str(Path("baselines/eval/b.json"))
+
+
+#: the answer ids of a file with a repeat, the id the message names, and the rows
+ID_SHAPES = {name: ([qid for qid, _ in rows], named, at) for name, (rows, named, at) in SHAPES.items()}
+GATES = [[], ["--strict"], ["--max-context-drop", "0"], ["--max-lift-drop", "0", "--strict"]]
+
+
+@pytest.mark.parametrize("gate", GATES, ids=["no gate", "strict", "context drop", "lift drop, strict"])
+@pytest.mark.parametrize("shape", ID_SHAPES)
+@pytest.mark.parametrize("side", ["--baseline", "--eval"])
+def test_baseline_compare_refuses_two_rows_of_one_id_in_either_file(monkeypatch, capsys, side, shape, gate):
+    """docs/benchmarking-and-comparison.md: exit 2, not the `--strict` or gate verdict, naming file, id and rows."""
+    qids, named, at = ID_SHAPES[shape]
+    saved = _saved(monkeypatch, *(qids if side == "--baseline" else ["q1"]))
+    current = _eval("current.json", *(qids if side == "--eval" else ["q1"]))
+    assert _cli(monkeypatch, "baseline", "compare", "--eval", current, "--baseline", "b", *gate) == 2
+    path = saved if side == "--baseline" else current
+    assert (f"Error: {side} {path}: question id {named} is repeated in rows {at}; "
+            "only one would be kept") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("qids", [("q1", "q2"), (1, "1.0")], ids=["distinct ids", "a float-like string"])
+def test_baseline_compare_reads_distinct_ids_and_ask_rows_of_an_id(monkeypatch, qids):
+    """docs/benchmarking-and-comparison.md: ask rows are not compared, so they hide nothing."""
+    _saved(monkeypatch, *qids, asks=2)
+    assert _cli(monkeypatch, "baseline", "compare", "--eval", _eval("current.json", *qids, asks=2),
+                "--baseline", "b") == 0
+
+
+def test_baseline_compare_refuses_a_float_id_as_a_float(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: an eval reader rejects a float id before the repeat rule."""
+    _saved(monkeypatch, "q1")
+    assert _cli(monkeypatch, "baseline", "compare", "--eval", _eval("current.json", 1, 1.0), "--baseline", "b") == 2
+    assert "question_id must be a string or an integer, got 1.0" in capsys.readouterr().err
+
+
+def _plugin_run(name: str, plugin_set: str, *qids: object, asks: int = 0) -> str:
+    """A judged ``arms.v1`` run with these answer rows, then *asks* ask rows with the first id."""
+    rows = [(qid, "answer") for qid in qids] + [(qids[0], "ask")] * asks
+    return _write(name, {
+        "schema_version": "arms.v1", "library_name": "x", "model": "m", "provider": "openai", "harness": "agent",
+        "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set,
+        "plugin_set_id": "sha256:" + ("0" if plugin_set == "none" else "1") * 64, "plugins": [],
+        "arms": list(BOTH), "baseline_arm": "baseline", "total_questions": len(rows), "cost_summary": {},
+        "answers": [{"question_id": qid, "question_text": "How?", "expected_outcome": outcome,
+                     "arms": {a: {"answer": a, "metrics": {}} for a in BOTH}} for qid, outcome in rows],
+        "evaluations": [{"question_id": qid, "expected_outcome": outcome,
+                         "scores": {a: {"aggregate": 10 + i} for a in BOTH}} for i, (qid, outcome) in enumerate(rows)]})
+
+
+def _plugin_delta(monkeypatch, control: str, plugin: str) -> int:
+    return _cli(monkeypatch, "arms", "plugin-delta", "--baseline", control, "--plugin-json", plugin, "--out", "out.json")
+
+
+@pytest.mark.parametrize("shape", ID_SHAPES)
+@pytest.mark.parametrize("side", ["--baseline", "--plugin-json"])
+def test_plugin_delta_refuses_two_rows_of_one_id_in_either_run(monkeypatch, capsys, side, shape):
+    """docs/benchmarking-and-comparison.md: exit 2 naming the flag, file, id and rows, a repeat in one run included."""
+    qids, named, at = ID_SHAPES[shape]
+    control = _plugin_run("control.json", "none", *(qids if side == "--baseline" else ["q1"]))
+    plugin = _plugin_run("plugin.json", "caveman", *(qids if side == "--plugin-json" else ["q1"]))
+    assert _plugin_delta(monkeypatch, control, plugin) == 2
+    path = control if side == "--baseline" else plugin
+    assert (f"Error: cannot compute plugin delta: {side} {path}: question id {named} is repeated in rows {at}; "
+            "only one would be kept") in capsys.readouterr().err
+    assert not Path("out.json").exists()
+
+
+@pytest.mark.parametrize("qids", [("q1", "q2"), (1, "1.0")], ids=["distinct ids", "a float-like string"])
+def test_plugin_delta_pairs_distinct_ids_beside_ask_rows_of_an_id(monkeypatch, qids):
+    """docs/benchmarking-and-comparison.md: ask rows are not paired, so they hide nothing."""
+    runs = [_plugin_run(f"{p}.json", p, *qids, asks=2) for p in ("none", "caveman")]
+    assert _plugin_delta(monkeypatch, *runs) == 0
+    assert json.loads(Path("out.json").read_text(encoding="utf-8"))["score_deltas"]["skill"]["n"] == 2
+
+
+def test_plugin_delta_refuses_a_float_id_as_a_float(monkeypatch, capsys):
+    """docs/benchmarking-and-comparison.md: an arms reader rejects a float id before the repeat rule."""
+    control, plugin = _plugin_run("control.json", "none", 1, 1.0), _plugin_run("plugin.json", "caveman", "q1")
+    assert _plugin_delta(monkeypatch, control, plugin) == 2
+    assert "question_id must be a string or an integer, got 1.0" in capsys.readouterr().err
+
+
+def test_the_matrix_rollup_warns_of_a_repeated_id_where_it_pairs_a_cell(tmp_path):
+    """docs/benchmarking-and-comparison.md: the matrix rollup pairs cells by the same comparison, so it says why not."""
+    from dokimi.eval.matrix_rollup import _paired_plugin_deltas
+
+    cells = [(p, tmp_path / f"{p}.json", json.loads(Path(_plugin_run(f"{p}.json", p, "q1", "q1")).read_text("utf-8")))
+             for p in ("none", "caveman")]
+    deltas, warnings = _paired_plugin_deltas(cells, tmp_path)
+    assert deltas == []
+    assert "baseline: question id 'q1' is repeated in rows 0, 1" in warnings[0]
+
+
 def test_repeated_ask_rows_hide_nothing_from_judge_agreement(provider_calls, monkeypatch):
     """docs/benchmarking-and-comparison.md: an ask row is not judged by `eval judge agreement`."""
     Path("answers.json").write_text(json.dumps({"answers": [
