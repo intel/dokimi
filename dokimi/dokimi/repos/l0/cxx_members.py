@@ -25,8 +25,9 @@ _TOKEN = re.compile(r"#[ \t]*(?:if|el|endif)[^\n]*|\w+|::|->|[<>(){};:]")
 _HEAD = re.compile(
     rf"(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(?:{namespaces._ATTRIBUTE}|alignas\s*{namespaces._ARGS}\s*)*"
     rf"(?:[A-Z][A-Z0-9_]*\s+)?(?!final\b)({namespaces._NAME})")
-# `Tag{}`, `Tag{{1}}` or `decltype(x){}` as a template argument: its braces open no body
-_BRACED_ARGUMENT = re.compile(r"[<,]\s*[\w:]+\s*(?:\([^(){}]*\)\s*)?\{(?:[^{};]|\{[^{};]*\})*\}(?=\s*[,>])")
+# `Tag{}`, `Tag{{1}}` or `decltype(f()){}` as a template argument: its braces open no body
+_BRACES = r"\{(?:[^{};]|\{[^{};]*\})*\}(?=\s*[,>])"
+_BRACED_ARGUMENT = re.compile(rf"[<,]\s*[\w:]+\s*(?:{namespaces._ARGS}\s*)?{_BRACES}")
 _NO_BRACES = str.maketrans("{}", "  ")  # a space for each, so no offset moves
 _KEYWORDS = frozenset({"class", "struct", "union", "enum"})
 _INCLUDE_OR_CALL = r"^[ \t]*#[ \t]*include\b|\b(_*[A-Z][A-Z0-9_]+)\s*\("

@@ -62,7 +62,7 @@ def test_the_default_identifiers_setting_demotes_it_as_any_missing_name(tmp_path
     ({"w.hpp": "template <> struct Widget<Tag{}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "template <> struct Widget<int{1}, ns::Tag {2}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "template <> struct Widget<Tag{{1}, {}}> { void draw(); };\n"}, "w.hpp"),
-    ({"w.hpp": "template <> struct Widget<decltype(x) {}> { void draw(); };\n"}, "w.hpp"),
+    ({"w.hpp": "template <> struct Widget<decltype(f(g(x))) {}> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "struct Widget : Base<decltype(Tag{})> { void draw(); };\n"}, "w.hpp"),
     ({"w.hpp": "struct Widget { MEMBERS(int) };\n", "w.cpp": "void Widget<Tag{}>::draw() {}\n"}, "w.cpp"),
 ], ids=["body", "out-of-class", "out-of-class-template", "nested-template-arguments", "spelled-in-another-language", "nested-type",
