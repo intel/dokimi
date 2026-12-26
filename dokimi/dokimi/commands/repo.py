@@ -157,12 +157,13 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     loaded, not_counted = loaded_with_default(tree, manifest)  # before the run: its plan pins these files too
 
     def scan() -> dict:
+        declined: list[dict] | None = None if base is None else []
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files, probe=probe_links if args.online else None,
-                            resolved_before=resolved_keys(base))
+                            resolved_before=resolved_keys(base), declined=declined)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
             apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree), held_dirs=tree_dirs(tree),
-                           fragment=fragment_note(fragment_dirs(tree)))
+                           fragment=fragment_note(fragment_dirs(tree)), declined=declined or ())
         return payload
 
     try:

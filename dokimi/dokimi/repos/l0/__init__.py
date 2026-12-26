@@ -26,6 +26,7 @@ from .adapters import ADAPTERS, detect
 from .adapters_off import adapters_off
 from .config import apply_config, load_config
 from .core import Claim, Scan
+from .declined import hand_over, keep_notes
 from .external_links import Probe, external_links
 from .fragments import fragment_dirs, is_fragment
 from .resolved_before import KEY as RESOLVED_BEFORE
@@ -125,7 +126,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
               typecheck: Check | None = None, also: tuple[str, ...] = (),
               not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] | None = None,
               probe: Probe | None = None,
-              resolved_before: frozenset[tuple[str, str, str]] = frozenset()) -> dict[str, Any]:
+              resolved_before: frozenset[tuple[str, str, str]] = frozenset(),
+              declined: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The ``repo_readiness.v1`` payload (without ``schema_version``) for ``tree``.
 
     ``probe`` checks the ``http(s)`` links of the scanned files (``--online``): it gets their ``(file, line, target)``
@@ -139,6 +141,9 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     tree: they are not code for the identifier check. None means it was read from the tree at its own path (and
     through a link there); a manifest read from elsewhere leaves that path, a virtual one, to the code.
     ``not_counted`` are the warnings of the rules the tree cannot list (a link to a directory): the scan is incomplete.
+
+    ``declined`` is a list that gets the claims the scan read and gave none for (:mod:`.declined`), for
+    :func:`.config.apply_baseline`; the payload holds nothing of them.
 
     ``static`` is the document the repository's ``static`` entry point wrote.
     Its claims replace the framework's claim on the same file, line and text,
@@ -157,6 +162,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
+    keep_notes(scan, declined, detected)
     adapters = [a for a in ADAPTERS if a in scan.adapters]
     skipped: dict[str, str] = {}
     scan.preload(files, skipped)
@@ -182,6 +188,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
             static_info["claims"] = len(repository)
     keys = {_key(c, scan) for c in repository if c.get("claim") is not None}
     kept = [c for c in framework if _key(c, scan) not in keys]
+    hand_over(scan, declined, lambda c: _key(c, scan) in keys)  # before a listed doc is checked, on a copy that shares the notes
     if static_info is not None:
         static_info["superseded"] = len(framework) - len(kept)
     claims = sorted(repository + kept, key=lambda c: (c["file"], c["line"], c["source"]))

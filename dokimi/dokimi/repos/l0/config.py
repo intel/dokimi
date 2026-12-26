@@ -26,7 +26,8 @@ A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). Wit
 fails only on a ``fail`` claim the baseline does not hold: drift a change introduced, not the
 state the repository started from. A claim the baseline resolved (``ok``, ``ok_basename``, ...) and that is
 ``unresolved`` now, a path under a renamed directory or a bare name whose file is gone, is such a claim too:
-``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108).
+``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108),
+and one in a guidance file the head no longer scans is ``no_longer_scanned`` (#2224).
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ from .config_settings import CONFIG_PATH, Ignore, ScanConfig
 from .config_settings import CONFIG_PATHS, STRAY_CONFIG_DIRS, STRAY_CONFIG_NAMES, STRAY_CONFIG_PATHS, Unscanned, load_config, parse_config  # noqa: F401 - re-exported: importers read the settings from here
 from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
+from .lost_claims import OMITTED, restore_declined, scanned_less
 from .settings_drift import settings_drift
 
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
@@ -312,9 +314,15 @@ def _position(entries: list[tuple[int, str]], place: int, default: int) -> int:
     return next((i for i, (p, _) in enumerate(entries) if p == place), default)
 
 
+def _spends(claim: dict[str, Any]) -> bool:
+    """Whether ``claim`` holds the baseline occurrence of its place: it resolves, or it is put back (#2201) before :func:`_regress` runs."""
+    status = str(claim.get("status", ""))
+    return status_class(status) == "ok" or status == "fail_regressed"
+
+
 def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
-    """Per key, the claims that resolve now and did not fail at the baseline in their own place: a claim that resolves
-    where the baseline held a failure is that failure fixed, and covers no occurrence the baseline resolved."""
+    """Per key, the claims that resolve now, or were put back as ``fail_regressed``, and did not fail at the baseline in their own place:
+    each covers an occurrence the baseline resolved. A claim that resolves where the baseline held a failure is that failure fixed, and covers none."""
     before: dict[tuple[str, str, str], list[str]] = {}
     for c in old:
         before.setdefault(_key(c), []).append(status_class(str(c.get("status", ""))))
@@ -324,7 +332,7 @@ def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
         key = _key(c)
         seen[key] += 1
         classes = before.get(key, [])
-        if status_class(str(c.get("status", ""))) == "ok" and not (seen[key] <= len(classes) and classes[seen[key] - 1] == "fail"):
+        if _spends(c) and not (seen[key] <= len(classes) and classes[seen[key] - 1] == "fail"):
             out[key] += 1
     return out
 
@@ -344,7 +352,7 @@ def _extra_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
 
 def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
         dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
-    """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
+    """Per key, the entries of ``meant`` a claim that :func:`_spends` its place keeps (its own place's), and the places of the
     unresolved claims, whose own entry no other claim takes."""
     used: dict[tuple[str, str, str], set[int]] = defaultdict(set)
     reserved: dict[tuple[str, str, str], set[int]] = defaultdict(set)
@@ -354,7 +362,7 @@ def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str]
         counted[key] += 1
         if _turnable(claim):
             reserved[key].add(counted[key] - 1)
-        elif status_class(str(claim.get("status", ""))) == "ok":
+        elif _spends(claim):
             used[key].update(i for i, (p, _) in enumerate(meant.get(key, [])) if p == counted[key] - 1)
     return used, reserved
 
@@ -567,14 +575,17 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
                    files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
-                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> dict[str, Any]:
+                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None,
+                   declined: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
     and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
-    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
+    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict, and :func:`.lost_claims.scanned_less` the files they scanned; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`).
+    A claim the scan ``declined`` (:mod:`.declined`) whose file at the baseline is gone comes back as ``fail_regressed`` (#2201)."""
+    files, held_dirs = None if files is None else set(files), set(held_dirs)  # each is read more than once
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -582,15 +593,23 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         claim["baselined"] = left[_key(claim)] > 0
         if claim["baselined"]:
             left[_key(claim)] -= 1
+    if files is not None:  # first: the claims that come back take their places among those of their key
+        dirs = {str(p) for f in files for p in PurePosixPath(f).parents} | held_dirs
+        tree = files
+        restore_declined(payload, baseline, left, list(declined), _key, _meant, lambda m: not _held(m, tree, dirs, is_link), _ignore_regression, _count_as_fail)
     _keep_target(payload, baseline)
     _regress(payload, baseline, left, fragment)
     if files is not None:
         _moved(payload, baseline, files, left, is_link, held_dirs)
-    failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
+    placed = payload["claims"]  # with each omitted note at its place, for the pairing below
+    failing = [c for c in placed if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
              **settings_drift(payload, baseline, left, _key, Ignore, _settler, SETTINGS),
-             **claim_drift(payload["claims"], baseline.get("claims") or [])}
+             **scanned_less(payload, baseline, left, _key, files),
+             **claim_drift(placed, baseline.get("claims") or [])}
+    block["fixed"] -= block.get("no_longer_scanned", 0)
+    payload["claims"] = [c for c in placed if c.get("status") != OMITTED]
     payload["baseline"] = block
     return block
 
@@ -604,20 +623,23 @@ def claim_drift(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> dict
 
     A claim is matched to the baseline's by :func:`_key` and its order among the claims of that key, not by line, so an
     edit above it moves it without making it gone and added. ``changed`` compares the final statuses (``old``, ``new``) and
-    ``changed_by`` counts them per ``"<old> -> <new>"``."""
+    ``changed_by`` counts them per ``"<old> -> <new>"``. An ``OMITTED`` note holds its place, and the baseline's claim there is gone."""
     before: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for c in old:
         before.setdefault(_key(c), []).append(c)
     seen: Counter = Counter()
-    added, changed = [], []
+    added, changed, left_out = [], [], []
     for c in claims:
         key = _key(c)
         seen[key] += 1
-        if seen[key] > len(before.get(key, [])):
+        if c.get("status") == OMITTED:
+            left_out.append(before[key][seen[key] - 1])  # :mod:`.lost_claims` keeps one only at a place of the baseline
+        elif seen[key] > len(before.get(key, [])):
             added.append({**_entry(c), "status": c.get("status")})
         elif (was := before[key][seen[key] - 1].get("status")) != c.get("status"):
             changed.append({**_entry(c), "old": was, "new": c.get("status")})
-    gone = [{**_entry(c), "status": c.get("status")} for key, cs in before.items() for c in cs[seen[key]:]]
+    left_out += [c for key, cs in before.items() for c in cs[seen[key]:]]
+    gone = [{**_entry(c), "status": c.get("status")} for c in left_out]
     by = Counter(f"{c['old']} -> {c['new']}" for c in changed)
     return {"n_added": len(added), "n_gone": len(gone), "n_changed": len(changed), "changed_by": dict(by),
             "added": added, "gone": gone, "changed": changed}
