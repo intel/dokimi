@@ -151,10 +151,19 @@ def _python(text: str) -> tuple[set[str], set[str], bool, bool]:
 
 
 def _passes_ext_package(node: ast.AST) -> bool:
-    """Whether ``node`` is the keyword ``ext_package=``, or the string ``"ext_package"`` alone, a key of options a call is given as ``**``."""
+    """Whether ``node`` is the keyword ``ext_package=``, or has the string ``"ext_package"`` as a key of options: of a dict, a subscript or ``setdefault``."""
     if isinstance(node, ast.keyword):
         return node.arg == "ext_package"
-    return isinstance(node, ast.Constant) and node.value == "ext_package"
+    return any(isinstance(key, ast.Constant) and key.value == "ext_package" for key in _keys(node))
+
+
+def _keys(node: ast.AST) -> list[Any]:
+    """The expressions ``node`` uses as keys, none for any other node."""
+    if isinstance(node, ast.Dict):
+        return node.keys
+    if isinstance(node, ast.Subscript):
+        return [node.slice]
+    return node.args[:1] if isinstance(node, ast.Call) and _callee(node) == "setdefault" else []
 
 
 def _callee(node: ast.AST) -> str:

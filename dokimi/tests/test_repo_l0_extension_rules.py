@@ -68,7 +68,8 @@ def test_ext_package_makes_a_setup_name_a_last_part_too(tmp_path):
 @pytest.mark.parametrize("options", [
     'options = {"ext_package": "pkg"}\n',
     'options = {}\noptions["ext_package"] = "pkg"\n',
-], ids=["dict-key", "subscript"])
+    'options = {}\noptions.setdefault("ext_package", "pkg")\n',
+], ids=["dict-key", "subscript", "setdefault"])
 def test_ext_package_given_as_an_option_key_makes_a_name_a_last_part(tmp_path, options):
     rules = _rules(tmp_path, {"setup.py": f'{options}setup(ext_modules=[Extension("sub._ext", [])], **options)\n'})
     assert rules == ExtensionRules(dotted={"sub._ext"}, bare={"_ext"})
@@ -93,7 +94,12 @@ def test_ext_package_of_a_file_that_is_no_setup_py_covers_its_own_extensions_alo
     '"""ext_package is not used."""\n',
     'print("set no ext_package")\n',
     "ext_package = None\n",
-], ids=["comment", "docstring", "message", "variable"])
+    '"""ext_package"""\n',
+    'print("ext_package")\n',
+    'KEYS = ["ext_package"]\n',
+    'OPTIONS = {"name": "ext_package"}\n',
+    'log.debug("ext_package")\n',
+], ids=["comment", "docstring", "message", "variable", "exact-docstring", "exact-message", "list-item", "dict-value", "method-argument"])
 def test_a_mention_of_ext_package_that_passes_none_leaves_a_name_whole(tmp_path, mention):
     assert _rules(tmp_path, {"setup.py": f'{mention}Extension("other._ext", [])\n'}) == ExtensionRules(dotted={"other._ext"})
 

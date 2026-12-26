@@ -529,7 +529,7 @@ def test_a_module_part_only_a_source_outside_the_package_spells_fails(tmp_path, 
         ("pkg._ext.func", "fail", f"{LACKS.format('_ext')}; `_ext` is in src/ext.c")]
 
 
-@pytest.mark.parametrize("mention", ["", "# ext_package is not used\n"], ids=["alone", "ext-package-comment"])
+@pytest.mark.parametrize("mention", ["", "# ext_package is not used\n", 'print("ext_package")\n'], ids=["alone", "ext-package-comment", "ext-package-message"])
 def test_an_extension_of_another_package_is_no_module_of_this_one(tmp_path, capsys, mention):
     files = {"pkg/__init__.py": "", **FUNC, "setup.py": f'{mention}Extension("other._ext", ["src/ext.c"])\n'}
     assert _why(_scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n")[1]) == [
