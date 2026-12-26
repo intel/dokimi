@@ -793,6 +793,8 @@ code being searched normally live in different checkouts — `--tasks-root` is
 the YAML directory, `--repo-root` the tree a task is scored against when its
 own YAML omits `repo_root:`. The YAML files are found under `--tasks-root` at any depth; a directory
 there that cannot be listed is an input error (exit 2), not a smaller task set.
+So is, for `explore run`, a tree that is not a directory it can list and enter: the `--repo-root` you pass or a
+selected task's `repo_root:`. The run stops before any arm starts.
 
 ```console
 $ python cli.py eval tasks list --format localization --tasks-root C:/Users/Public/content-repo/explore_tasks
