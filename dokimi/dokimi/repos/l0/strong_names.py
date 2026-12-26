@@ -5,7 +5,7 @@
 
 It is read as a path span, as a code span would be: the list convention of an AGENTS.md that lists its files.
 The checkbox of a task-list item may come before it (``- [ ] **build.sh**``), and the item may be in a block quote.
-A bold label (``**Linux:**``), a name with a space, a slash pair without a file suffix (``**CI/CD**``, ``**I/O**``) and a
+A bold label (``**Linux:**``), a name with a space other than one beside a delimiter of a brace (``**build.{sh, bat}**``), a slash pair without a file suffix (``**CI/CD**``, ``**I/O**``) and a
 bold span anywhere else in an item are no claim.
 """
 

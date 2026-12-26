@@ -262,7 +262,7 @@ class Scan:
         """
         self.matched = self.glob_hit = self.glob_rel = ""
         self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
-        p = raw.strip().rstrip(".,:;")
+        p = braces.without_blanks(raw.strip().rstrip(".,:;"))
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character

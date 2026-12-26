@@ -61,7 +61,7 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     if r:
         matched, directory = scan.matched, False
         if (runs or must) and r[0] != "fail":  # mutation-ok[drop-clause]: with neither `runs` nor `must` the loop's two conditions are false, so it only re-resolves the alternatives; an unresolved brace (`{a,b*}`) is checked too
-            for alt in braces.expand(word) or [word]:
+            for alt in braces.expand(braces.without_blanks(word)) or [word]:
                 if alt != word:
                     scan.resolve_path(file, alt, alt=True)
                 found = scan.matched or scan.glob_hit  # a wildcard is judged by the first path it matches, as the shell passes it first
