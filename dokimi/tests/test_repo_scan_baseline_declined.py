@@ -246,9 +246,10 @@ def test_a_pyargs_module_of_an_adapter_that_is_off_stays_gone_when_something_pro
     assert code == 0 and _counts(data) == (0, 0, 0) and data["claims"] == [] and data["baseline"]["n_gone"] == 1
 
 
-@pytest.mark.parametrize(("rule", "failed"), [("/pkg/gen.py\n", 1), ("/sub/pkg/gen.py\n", 0)], ids=["another-directory", "below-the-cd"])
-def test_a_pyargs_module_after_a_cd_is_explained_only_by_a_rule_below_it(tmp_path, capsys, rule, failed):
-    root = _tree(tmp_path, "```bash\ncd sub\npytest --pyargs pkg.gen\n```\n", "conftest.py", "sub/pkg/__init__.py", "sub/pkg/gen.py")
+@pytest.mark.parametrize(("to", "rule", "failed"), [("sub", "/pkg/gen.py\n", 1), ("sub", "/sub/pkg/gen.py\n", 0), ("$BUILD", "/pkg/gen.py\n", 0)],
+                         ids=["another-directory", "below-the-cd", "unfollowable-cd-keeps-the-ancestors"])
+def test_a_pyargs_module_after_a_cd_is_explained_only_by_a_rule_below_it(tmp_path, capsys, to, rule, failed):
+    root = _tree(tmp_path, f"```bash\ncd {to}\npytest --pyargs pkg.gen\n```\n", "conftest.py", "sub/pkg/__init__.py", "sub/pkg/gen.py")
     base = _base(capsys, root)
     _delete(root, "sub/pkg/gen.py", "conftest.py")
     _write(root, {".gitignore": rule})

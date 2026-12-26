@@ -91,7 +91,7 @@ def pytest_module(scan: Scan, bases: list[str], name: str, verdict: tuple[str, s
     # mutation-ok[drop-clause]: `lost_claims._lost` leaves out an `ok` note and an explained one alike
     if "pytest" in scan.adapters or verdict[0] == "ok":
         return verdict
-    if (cd := scan.cd_dirs) is not None:
+    if cd := scan.cd_dirs:  # empty after a `cd` the scan cannot follow: `bases` stay
         bases = cd  # as for `python -m`: a rule for another directory's file explains nothing
     roots, rel = [r for b in bases for r in (b, posixpath.join(b, "src"))], name.replace(".", "/")
     paths = [posixpath.normpath(posixpath.join(r, rel + end)) for r in roots for end in (".py", "/__init__.py")]
