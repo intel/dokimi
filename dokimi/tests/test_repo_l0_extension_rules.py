@@ -65,7 +65,11 @@ def test_ext_package_makes_a_setup_name_a_last_part_too(tmp_path):
     ("meson.build", "py.extension_module('_ext' + suffix, 'a.c')\n"),
     ("CMakeLists.txt", "pybind11_add_module(${target} a.cpp)\n"),
     ("CMakeLists.txt", "pybind11_add_module(@target@ a.cpp)\n"),
-], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "meson-variable", "meson-sum", "cmake-variable", "cmake-template"])
+    ("CMakeLists.txt", 'set_target_properties(core PROPERTIES OUTPUT_NAME "${module_name}")\n'),
+    ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME ${module_name})\n"),
+    ("CMakeLists.txt", "set_target_properties(core PROPERTIES OUTPUT_NAME @module_name@)\n"),
+], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "meson-variable", "meson-sum", "cmake-variable", "cmake-template",
+        "output-name-variable", "output-name-property-variable", "output-name-template"])
 def test_a_rule_whose_name_is_no_literal_leaves_its_build_file_unread(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules(unread=[path])
 

@@ -551,6 +551,17 @@ def test_a_module_part_a_build_file_may_declare_under_a_computed_name_is_unresol
         ("pkg._ext.gone_func", "fail", f"`gone_func` {NOT_FOUND}")]
 
 
+@pytest.mark.parametrize("command", [
+    'set_target_properties(core PROPERTIES OUTPUT_NAME "${module_name}")',
+    'set_property(TARGET core PROPERTY OUTPUT_NAME "${module_name}")',
+], ids=["target-properties", "property"])
+def test_a_module_part_behind_a_computed_cmake_output_name_is_unresolved(tmp_path, capsys, command):
+    cmake = f'set(module_name "_ext")\nadd_library(core MODULE src/ext.c)\n{command}\n'
+    files = {"pkg/__init__.py": "", **FUNC, "CMakeLists.txt": cmake, ".dokimi/scan.toml": ""}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
+
+
 def test_a_package_reached_through_a_link_keeps_the_check_of_the_last_segment(tmp_path, capsys):
     (tmp_path / "repo" / "realpkg").mkdir(parents=True)
     (tmp_path / "repo" / "pkg").symlink_to("realpkg", target_is_directory=True)

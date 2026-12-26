@@ -70,13 +70,18 @@ def _meson(text: str) -> list[str | None]:
 
 
 def _cmake(text: str) -> Iterator[str | None]:
-    """The target of each command that builds an extension module, ``None`` for a computed one, and each ``OUTPUT_NAME`` a target property gives."""
+    """The target of each command that builds an extension module and each ``OUTPUT_NAME`` a target property gives, ``None`` for a computed one."""
     for command, args in _cmake_commands(text):
         words = [a for a, _ in args]
         if words and (command in _CMAKE_RULES or (command == "add_library" and "MODULE" in words[1:2])):
-            yield None if "$" in words[0] or "@" in words[0] else words[0]
+            yield _cmake_name(words[0])
         elif command in ("set_target_properties", "set_property"):
-            yield from (value for key, value in zip(words, words[1:], strict=False) if key == "OUTPUT_NAME")
+            yield from (_cmake_name(value) for key, value in zip(words, words[1:], strict=False) if key == "OUTPUT_NAME")
+
+
+def _cmake_name(word: str) -> str | None:
+    """``word``, or ``None`` when a variable or a ``configure_file`` template computes it."""
+    return None if "$" in word or "@" in word else word
 
 
 def _python_files(scan: Scan, rules: ExtensionRules) -> None:
