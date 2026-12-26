@@ -625,7 +625,7 @@ def test_the_value_of_a_combined_bash_flag_ending_in_o_is_skipped_so_the_script_
     assert code == 1 and _claims(data) == [("script_path", "ci/build.sh", "fail")] * 2
 
 
-def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_so_a_rename_keeps_the_baseline(tmp_path, capsys):
+def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_and_a_rename_of_all_it_matched_fails_the_baseline(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\npython tools/*.py\n```\n", "tools/a.py/__main__.py")
     code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
     assert code == 0 and [(c["status"], c.get("match", "")) for c in before["claims"] if c["kind"] == "script_path"] == [("ok", "")]
@@ -633,7 +633,7 @@ def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_so_a_rename_
     (root / "tools/a.py").rename(root / "tools/b.py")
     (root / "tools/b.py/keep.py").rename(root / "tools/b.py/__main__.py")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
-    assert code == 0 and [(c["status"], c.get("match", "")) for c in data["claims"] if c["kind"] == "script_path"] == [("ok", "")]
+    assert code == 1 and [(c["status"], c.get("match", "")) for c in data["claims"] if c["kind"] == "script_path"] == [("fail_regressed", "")]  # #2217: none of its `matches` is left
 
 
 @pytest.mark.parametrize("command", ["python -cpass -m pkg", "python -c pass -m pkg", "python - ci/missing.py", "python - -m pkg", "python3 -u - ci/missing.py",

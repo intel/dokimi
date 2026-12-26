@@ -26,6 +26,7 @@ from . import command_claims, node_files, pytest_files
 from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
 from .starlark_tokens import TOKEN as _TOKEN, argument, spans, tokens as _tokens
+from .bare_names import nearest
 
 ADAPTERS = ("bazel", "make", "cmake", "pytest", "pre-commit")
 _DETECT = {
@@ -684,7 +685,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             scan.matched = r[1] if r[0] == "ok" else ""  # the module's file
         if r is None:
             continue
-        scan.add(file, line, kind, path, r[0], r[1], text, match=scan.matched if r[0].startswith("ok") and "{" not in path else "")  # a brace is judged per alternative
+        scan.add(file, line, kind, path, r[0], r[1], text, **scan.resolved_to(r[0], path, template=holes))
         if node and not dynamic(node):
             node_files.check_node(scan, file, line, path, node, r, text, ancestors, glob_regex)
 
@@ -698,26 +699,25 @@ def _pytest_module(scan: Scan, file: str, name: str) -> tuple[str, str]:
     that package is where an import would find it: at the root or in ``src/``, of the tree or of a directory
     from ``file`` up. A package found only deeper (``docs/examples/a/``, a vendored copy) may not be the one
     imported, and a module with no enclosing package in the tree may be installed: both are ``unresolved``.
-    Of two copies of the module, the one at an import root is the one named and the one a ``::test`` is read in.
+    Of several copies, the one named, where a ``::test`` is read, is the nearest to ``file`` (:func:`.bare_names.nearest`)
+    of those at an import root, else of all; the package a reason names is picked the same way.
     """
-    def found(rel: str) -> list[str]:
-        return [f for f in scan.by_name.get(posixpath.basename(rel), []) if f == rel or f.endswith("/" + rel)]
+    def found(*rels: str) -> list[str]:
+        return nearest(scan, [f for rel in rels for f in scan.by_name.get(posixpath.basename(rel), []) if f == rel or f.endswith("/" + rel)], file, ())
 
-    roots = {r for b in ancestors(file) for r in (b, posixpath.join(b, "src"))}  # a set: the order of the bases is no matter
+    roots = {r for b in ancestors(file) for r in (b, posixpath.join(b, "src"))}  # a set: the copies are in order already
 
-    def at_root(f: str, leaf: str) -> bool:
-        return f[: -len(leaf)].rstrip("/") in roots
+    def at_root(hits: list[str], *rels: str) -> str | None:
+        return next((f for f in hits if any(f == posixpath.join(r, rel) for r in roots for rel in rels)), None)
 
     rel = name.replace(".", "/")
-    for leaf in (rel + ".py", rel + "/__init__.py"):
-        if hits := found(leaf):
-            return "ok", next((f for f in hits if at_root(f, leaf)), hits[0])
+    if hits := found(*(leaves := (rel + ".py", rel + "/__init__.py"))):
+        return "ok", at_root(hits, *leaves) or hits[0]
     parts, deeper = name.split("."), ""
     for n in range(len(parts) - 1, 0, -1):  # the nearest enclosing package at an import root
         init = "/".join(parts[:n]) + "/__init__.py"
         homes = found(init)
-        home = next((f for f in homes if at_root(f, init)), None)
-        if home:
+        if home := at_root(homes, init):
             package, rest = ".".join(parts[:n]), ".".join(parts[n:])
             return "fail", f"package {package} ({posixpath.dirname(home)}/) has no module {rest}"
         deeper = deeper or next((f"package {'.'.join(parts[:n])} is only in {posixpath.dirname(f)}/" for f in homes), "")
