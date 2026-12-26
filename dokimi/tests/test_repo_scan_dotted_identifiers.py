@@ -574,6 +574,14 @@ def test_output_name_as_the_value_of_another_cmake_property_declares_no_module(t
     assert (code, [c["status"] for c in claims]) == (1, ["fail"])
 
 
+def test_a_module_part_an_unparsed_setup_py_with_no_rule_spells_is_unresolved(tmp_path, capsys):
+    """Contract §8: a Python build file that cannot be parsed and has the word leaves the name `unresolved`."""
+    setup = 'from setuptools import setup\nprint "building _ext"\nsetup(**options)\n'
+    files = {"pkg/__init__.py": "", **FUNC, "setup.py": setup, ".dokimi/scan.toml": ""}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
+
+
 def test_a_module_part_a_cython_build_helper_may_declare_is_unresolved(tmp_path, capsys):
     helper = "from Cython.Distutils import Extension\n\n\ndef make(name):\n    return Extension(name, ['src/ext.c'])\n"
     files = {"pkg/__init__.py": "", **FUNC, "tools/build.py": helper, "setup.py": 'from tools.build import make\nmake("pkg._ext")\n', ".dokimi/scan.toml": ""}

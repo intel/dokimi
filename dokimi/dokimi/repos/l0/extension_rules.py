@@ -107,7 +107,8 @@ def _python_files(scan: Scan, rules: ExtensionRules) -> None:
         if not f.endswith(".py"):
             continue
         setup, text = posixpath.basename(f) == "setup.py", scan.text(f)
-        if not _PY_RULE.search(text) and not (setup and "ext_package" in text):
+        build = setup or _PY_BUILD.search(text) is not None
+        if not build and not _PY_RULE.search(text):  # a build file is parsed even with no rule spelled: one `ast` cannot read is unread
             continue
         dotted, bare, literal, packaged = _python(text)
         rules.dotted |= dotted
@@ -116,7 +117,7 @@ def _python_files(scan: Scan, rules: ExtensionRules) -> None:
             rules.bare |= _last_parts(dotted)
         named |= dotted
         setup_packaged = setup_packaged or (setup and packaged)
-        if not literal and (setup or _PY_BUILD.search(text)):
+        if build and not literal:
             computed.append(f)
     if setup_packaged:  # its `Extension` objects may be built in a helper file
         rules.bare |= _last_parts(named)

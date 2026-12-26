@@ -106,6 +106,8 @@ def test_a_mention_of_ext_package_that_passes_none_leaves_a_name_whole(tmp_path,
     ("setup.py", "Extension(1, [])\n"),
     ("setup.py", 'print "python 2"\nExtension("pkg._ext", [])\n'),
     ("tools/build.py", "from setuptools import Extension\nExtension(name, [])\n"),
+    ("setup.py", 'print "building _ext"\n'),
+    ("tools/build.py", 'from setuptools import setup\nprint "building _ext"\nsetup(**options)\n'),
     ("meson.build", "py.extension_module(name, 'a.c')\n"),
     ("meson.build", "py.extension_module('_ext' + suffix, 'a.c')\n"),
     ("meson.build", "py.extension_module('\\U00110000', 'a.c')\n"),
@@ -115,7 +117,7 @@ def test_a_mention_of_ext_package_that_passes_none_leaves_a_name_whole(tmp_path,
     ("CMakeLists.txt", 'set_target_properties(core PROPERTIES OUTPUT_NAME "${module_name}")\n'),
     ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME ${module_name})\n"),
     ("CMakeLists.txt", "set_target_properties(core PROPERTIES OUTPUT_NAME @module_name@)\n"),
-], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "meson-variable", "meson-sum", "meson-no-such-code-point", "meson-no-such-character", "cmake-variable", "cmake-template",
+], ids=["f-string", "loop", "star-args", "keywords", "number", "syntax-error", "helper", "setup-syntax-error-without-a-rule", "helper-syntax-error-without-a-rule", "meson-variable", "meson-sum", "meson-no-such-code-point", "meson-no-such-character", "cmake-variable", "cmake-template",
         "output-name-variable", "output-name-property-variable", "output-name-template"])
 def test_a_rule_whose_name_is_no_literal_leaves_its_build_file_unread(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules(unread=[path])
@@ -144,7 +146,7 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("setup.py", "class CMakeExtension(Extension):\n    pass\n"),
     ("setup.py", '# Extension("pkg._ext", [])\n'),
     ("notes.txt", 'Extension("pkg._ext", [])\n'),
-    ("setup.py", 'print "python 2"\n'),
+    ("tools/report.py", 'print "python 2"\n'),
     ("notes.txt","py.extension_module('_ext', 'a.c')\npybind11_add_module(_ext a.cpp)\n"),
     ("meson.build", "x = extension_module\ny = '_ext'\n"),
     ("meson.build", "# extension_module('_ext', 'a.c')\n"),
@@ -161,7 +163,7 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("pyproject.toml", '[tool.maturin]\nmodule-name = 1\n[tool.setuptools]\next-modules = [1, {name = 2}, {sources = []}]\n'),
     ("pyproject.toml", "x = " + "[" * 5000 + "\n"),
     ("pyproject.toml", "x = " + "1" * 5000 + "\n"),
-], ids=["other-class", "class-definition", "python-comment", "doc", "unparsed-setup-without-a-rule", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
+], ids=["other-class", "class-definition", "python-comment", "doc", "unparsed-file-that-is-no-build-file", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
         "output-name-as-another-property-value", "output-name-of-a-source", "set-property-without-property", "output-name-as-a-value", "set-target-properties-without-properties",
         "not-toml", "tool-no-table", "tables-of-another-shape", "values-of-another-shape", "deep", "digits"])
 def test_a_file_that_declares_no_extension_gives_no_rule(tmp_path, path, text):
