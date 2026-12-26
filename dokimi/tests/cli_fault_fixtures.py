@@ -97,6 +97,8 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
     candidate = study.replace('"stock"', '"candidate"')
     good_content.update({
         ("tools inspect", "--mcp"): '{"tools":[]}',
+        ("tools routing", "--suite"): _artifact("routing_study.v1.json"),
+        ("tools routing", "--baseline"): _artifact("routing_study.v1.json").replace('"stock"', '"base"'),
         ("tools optimize", "--baseline"): study,
         ("tools replay-names", "--baseline"): graph,
         ("tools replay-names", "--candidate"): graph,

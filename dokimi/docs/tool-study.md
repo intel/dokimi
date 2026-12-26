@@ -4,6 +4,7 @@ depends_on:
   - dokimi/dokimi/commands/tool_study.py
   - dokimi/dokimi/schemas/tool_interface.v1.json
   - dokimi/dokimi/schemas/tool_study.v1.json
+  - dokimi/dokimi/schemas/routing_study.v1.json
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -452,3 +453,77 @@ versions with independent checkers and supply the two graded study files
 in the same order as the graphs. A regression fails the check. Incomplete
 pairs and failures shared by both studies make the result inconclusive.
 The command reads saved evidence and never executes commands from a trace.
+
+## Routing decisions
+
+Use `tools routing` to ask whether a model picked a suitable skill, command,
+API, MCP tool, document or specialist agent from a menu. Supply one recorded
+[routing study](https://github.com/intel/dokimi/blob/main/dokimi/dokimi/schemas/routing_study.v1.json)
+per variant. The command reads external annotations offline. It neither runs
+the agent nor infers calls from text. Compare two arms with the same protocol,
+including task inputs, grading rules, models, host and transport.
+
+```bash
+python cli.py tools routing --suite revised.json --baseline original.json --json
+```
+
+In this example the right specialist declines a handoff. On a different request
+the model correctly explains why neither specialist fits, and the host fails
+the required literal reply. Check all four grades before editing a label.
+
+```json
+{
+  "schema_version": "routing_study.v1",
+  "protocol": "release-v1",
+  "variant": "stock",
+  "catalog": [
+    {"id": "plan", "kind": "agent", "name": "Plan release"},
+    {"id": "apply", "kind": "agent", "name": "Publish release"}
+  ],
+  "rows": [
+    {"task": "publish", "model": "test", "rep": 1, "eligible": ["apply"],
+     "visible": ["plan", "apply"], "decision": "selected", "chosen": "apply",
+     "dispatch": {"requested": "apply", "resolved": "apply", "accepted": false,
+                  "parent_trace": "root", "child_trace": "child", "reason": "declined"},
+     "passed": false, "format_ok": true, "input_tokens": 150},
+    {"task": "unrelated", "model": "test", "rep": 1, "eligible": [],
+     "visible": ["apply", "plan"], "decision": "abstain", "format_ok": false, "dispatch": null}
+  ]
+}
+```
+
+- Give each capability a stable unique ID and kind. An agent offered through
+  a function stays an agent. Keep the name and optional description as shown.
+  Resolve aliases to IDs before import. Optional parent IDs must form an acyclic
+  graph. Use public metadata and redacted run_id, revision and event_id references.
+- Record one first decision per task, model and repetition. Freeze family and
+  eligible IDs by task, including any authority constraints. Multiple IDs may
+  qualify. An empty set requires abstention. Set allow_abstain to true when
+  abstention is also acceptable alongside a match. Record the ordered visible
+  IDs after retrieval or null for unknown exposure. A discovery miss means
+  no eligible ID appeared in a known menu on a task with eligible IDs.
+- Use selected with a chosen catalog ID, or abstain for an intentional decline.
+  Use ambiguous, invalid or missing for unresolved decisions, including truncated
+  replies. These stay in assigned and count as unknown for selection. Supply
+  format_ok independently. A chosen ID outside the visible menu can come from
+  prior knowledge. Only observed menu positions are reported.
+- Omit dispatch for unknown evidence, use null for observed absence, and record
+  an object for an actual request. A valid dispatch requires an eligible
+  requested ID, an eligible resolved ID and acceptance. Rejections and known
+  wrong routes fail. Missing evidence otherwise stays unknown, including no
+  request. Acceptance alone measures the recipient's response. Keep child
+  activity in its own trace. Supply passed only from an independent checker.
+- Supply inclusive input_tokens, output_tokens, turns, elapsed seconds and
+  cost_usd once per case. Avoid adding child costs to inclusive parent totals.
+  Each resource total requires complete coverage. Inspect observed counts.
+
+Read data.all and data.models in JSON output. Rates use known grades. Divide
+correct by assigned for confirmed successes across all assignments. Check
+no_match_dispatch_observed before interpreting unwanted_dispatches. The
+confusions list counts wrong selections by eligible set and chosen ID.
+The optional baseline requires matching catalog IDs, kinds and protocol.
+The comparison pairs task, model and repetition, rejects changed task contracts,
+and lists unpaired cases, changes in chosen IDs or one-based positions, and
+gains, losses and unknown pairs for each grade. Inspect losses on neighboring
+entries even when totals tie. This descriptive report has no release verdict.
+Malformed studies and incompatible comparisons exit with code 2.

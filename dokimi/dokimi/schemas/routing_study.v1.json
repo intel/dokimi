@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/routing_study.v1.json",
+  "title": "One routing variant with independent decision, dispatch and outcome evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "protocol", "variant", "catalog", "rows"],
+  "properties": {
+    "schema_version": {"const": "routing_study.v1"},
+    "protocol": {"$ref": "#/$defs/name"},
+    "variant": {"$ref": "#/$defs/name"},
+    "run_id": {"$ref": "#/$defs/name"},
+    "revision": {"$ref": "#/$defs/name"},
+    "catalog": {"type": "array", "items": {"$ref": "#/$defs/entry"}},
+    "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/row"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "\\S"},
+    "ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "count": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991},
+    "quantity": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000000000},
+    "grade": {"type": ["boolean", "null"]},
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "kind": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"type": "string"},
+        "aliases": {"$ref": "#/$defs/ids"},
+        "parent": {"$ref": "#/$defs/name"}
+      }
+    },
+    "dispatch": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["requested", "resolved", "accepted"],
+      "properties": {
+        "requested": {"$ref": "#/$defs/name"},
+        "resolved": {"oneOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "accepted": {"$ref": "#/$defs/grade"},
+        "reason": {"$ref": "#/$defs/name"},
+        "parent_trace": {"$ref": "#/$defs/name"},
+        "child_trace": {"$ref": "#/$defs/name"}
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "model", "rep", "eligible", "visible", "decision"],
+      "properties": {
+        "task": {"$ref": "#/$defs/name"},
+        "family": {"$ref": "#/$defs/name"},
+        "model": {"$ref": "#/$defs/name"},
+        "rep": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "event_id": {"$ref": "#/$defs/name"},
+        "eligible": {"$ref": "#/$defs/ids"},
+        "allow_abstain": {"type": "boolean"},
+        "visible": {"oneOf": [{"$ref": "#/$defs/ids"}, {"type": "null"}]},
+        "decision": {"enum": ["selected", "abstain", "ambiguous", "invalid", "missing"]},
+        "chosen": {"$ref": "#/$defs/name"},
+        "dispatch": {"$ref": "#/$defs/dispatch"},
+        "format_ok": {"$ref": "#/$defs/grade"},
+        "passed": {"$ref": "#/$defs/grade"},
+        "input_tokens": {"$ref": "#/$defs/count"},
+        "output_tokens": {"$ref": "#/$defs/count"},
+        "turns": {"$ref": "#/$defs/count"},
+        "cost_usd": {"$ref": "#/$defs/quantity"},
+        "seconds": {"$ref": "#/$defs/quantity"}
+      },
+      "if": {"properties": {"decision": {"const": "selected"}}},
+      "then": {"required": ["chosen"]},
+      "else": {"not": {"required": ["chosen"]}}
+    }
+  }
+}

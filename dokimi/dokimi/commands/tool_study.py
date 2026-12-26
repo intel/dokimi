@@ -105,7 +105,12 @@ def _run(args: argparse.Namespace) -> dict:
 
 
 def _command(args: argparse.Namespace) -> None:
-    data = _run(args)
+    if args.tools_command == "routing":
+        from dokimi.tool_study.routing import report
+
+        data = report(args.suite, args.baseline)
+    else:
+        data = _run(args)
     if args.json:
         outputs = {"out": args.out} if args.tools_command == "collect" else None
         verdict = None
@@ -175,6 +180,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     variants.add_argument("--operation", required=True, help="Stable target operation ID")
     cli_flags.add(variants, "output", "--out-dir", required=True, help="Write variant graphs and patches here")
     variants.add_argument("--patch-path", help="Repository-relative path of the graph loaded by the interface")
+    routing = _leaf(sub, "routing", "Score choices, dispatches, verified outcomes and format independently")
+    cli_flags.add(routing, "suite", "--suite", required=True, help="Recorded routing_study.v1 JSON file")
+    cli_flags.add(routing, "baseline", "--baseline", help="Optional routing_study.v1 for a paired comparison")
     replay = _leaf(sub, "replay-names", "Check old public names and aliases against the new operation IDs")
     cli_flags.add(replay, "baseline", "--baseline", required=True, help="Original interface graph JSON")
     replay.add_argument("--candidate", required=True, help="New interface graph JSON")
