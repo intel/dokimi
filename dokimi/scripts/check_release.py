@@ -94,15 +94,18 @@ def _raw_html(blocks: Blocks) -> set[int]:
     return set().union(*blocks.html) - set().union(*blocks.comments)
 
 
-def _left_open(tokens: list[Token], lines: list[str], code: set[int]) -> set[int]:
-    """The rows past a top-level HTML block that leaves a comment open, up to the next ``-->``, as in the page."""
+def _left_open(tokens: list[Token], lines: list[str], code: set[int]) -> dict[int, int]:
+    """The rows past a top-level HTML block that leaves a comment open, up to the next ``-->`` as in the page, each
+    with the number of its characters that are inside that comment."""
     # ``<!-- a --> <!-- b``, or ``<details>`` then ``<!-- b``.
-    inside: set[int] = set()
+    inside: dict[int, int] = {}
     for tok in tokens:
         if tok.type == "html_block" and tok.level == 0 and tok.map and _opener(tok.content) is not None:
-            rows = range(tok.map[1], len(lines))
-            end = next((row for row in rows if row not in code and "-->" in lines[row]), len(lines) - 1)
-            inside.update(range(tok.map[1], end + 1))
+            for row in range(tok.map[1], len(lines)):
+                closes = row not in code and "-->" in lines[row]
+                inside[row] = lines[row].index("-->") + 3 if closes else len(lines[row])
+                if closes:
+                    break
     return inside
 
 
@@ -126,7 +129,12 @@ def _read(lines: list[str], comments_only: bool = False) -> tuple[list[bool], li
     kinds = ("paragraph_open", "heading_open") if comments_only else ("paragraph_open",)
     spans = [range(*tok.map) for tok in tokens if tok.type in kinds and tok.map]
     held = blocks.html if comments_only else blocks.comments
-    inside: set[int] = set()   # the rows that start inside a comment
+    past = _left_open(tokens, source.split("\n"), code)
+    inside = set(past)   # the rows that start inside a comment
+    if comments_only:   # blank what that comment holds before the spans are read; block markers stay for _unquoted
+        for row, held_to in past.items():
+            markers = _MARKERS.findall(shown[row][:held_to])[0]
+            shown[row] = markers + " " * (held_to - len(markers)) + shown[row][held_to:]
     raw_html = _HTML if comments_only else _INLINE   # a backtick in an HTML block opens no code span
     for span, pattern in (*((span, _INLINE) for span in spans), *((span, raw_html) for span in held)):
         stripped, rows = _strip(shown[span.start:span.stop], pattern, comments_only)
@@ -140,11 +148,9 @@ def _read(lines: list[str], comments_only: bool = False) -> tuple[list[bool], li
             shown[cut] = shown[cut][:at - text.rfind("\n", 0, at) - 1]
             inside.update(span[span.index(cut) + 1:])
             shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
-    past = _left_open(tokens, lines, code)
-    inside.update(past)
     if comments_only:
-        for row in past:
-            shown[row] = ""
+        for row, held_to in past.items():
+            shown[row] = shown[row][held_to:]
     else:   # a line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry
         for row in _raw_html(blocks):
             shown[row] = ""

@@ -219,6 +219,20 @@ def test_comment_removal_beside_a_tag_still_removes_the_comment(text, left):
     assert cr.uncommented(text) == left
 
 
+@pytest.mark.parametrize("text, left", [
+    ("<div>\n<!-- open\n\n<div>--> Visible text\n\nthen --> this", "<div>\n\n\n Visible text\n\nthen --> this"),
+    ("<div>\n<!-- open\n\n<!-- b --> a <!-- c --> d", "<div>\n\n\n a  d"),
+    ("<div>\n<!-- open\n\n<div>--> a <!-- b\n\nhidden\n\n--> c", "<div>\n\n\n a \n\n\n\n c"),
+    ('<div>\n<!-- open\n\n> --> <div\n> title="<!-- a -->">', '<div>\n\n\n <div\n> title="<!-- a -->">'),
+    ("<div>\n<!-- open\n\n```\n--> code\n```\n\n--> shown", "<div>\n\n\n\n\n\n\n shown"),
+    ("<div>\n<!-- open\n\nhidden", "<div>\n\n\n"),
+], ids=["text-after-the-close", "comment-after-the-close", "opened-again", "quoted-tag-after-the-close",
+        "close-in-code", "never-closed"])
+def test_comment_removal_keeps_what_follows_the_close_of_a_comment_left_open(text, left):
+    """#2303: the comment ends at the ``-->``, not at the end of its line."""
+    assert cr.uncommented(text) == left
+
+
 def test_a_comment_opened_on_the_heading_hides_nothing(tmp_path):
     """A heading is one line: CommonMark reads ``<!--`` on it as text, so the bullet after it is an entry."""
     text = "## [0.2.0] <!-- draft\n- Real entry\n-->\n\n## [0.1.0]\n- Old entry\n"

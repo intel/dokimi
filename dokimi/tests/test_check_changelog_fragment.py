@@ -355,6 +355,15 @@ def test_a_fragment_entry_keeps_the_text_after_an_opener_in_an_attribute():
     assert release_notes.fragment_entries(f"### Fixed\n\n{entry}\n") == {"Fixed": [entry]}
 
 
+def test_a_fragment_entry_keeps_the_text_after_a_comment_an_html_block_left_open():
+    """#2303: the comment ends at the ``-->``, not at the end of its line."""
+    import release_notes
+
+    entry = "- **One.**\n<div>\n<!-- open\n\n<div>--> Visible text"
+    assert release_notes.fragment_entries(f"### Fixed\n\n{entry}\n") == {
+        "Fixed": ["- **One.**\n<div>\n\n\n Visible text"]}
+
+
 def test_an_unclosed_comment_block_hides_the_rest_of_the_fragment(tmp_path):
     """#2303: as CommonMark renders it."""
     import release_notes
