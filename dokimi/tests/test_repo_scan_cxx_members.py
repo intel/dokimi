@@ -13,6 +13,7 @@ from functools import partial
 
 import pytest
 
+from dokimi.repos.l0.comments import unquoted
 from dokimi.repos.l0.cxx_members import _build, _Reader
 from dokimi.repos.l0.own_files import corpus_words
 from tests.growth_timing import GROWTH_LIMIT, growth
@@ -121,6 +122,52 @@ def test_a_member_the_tree_cannot_place_is_unresolved_and_says_why(tmp_path, cap
         "pointer-to-member", "pointer-to-data-member", "pointer-to-member-in-a-macro"])
 def test_what_is_no_member_of_the_body_fails(tmp_path, capsys, body):
     assert _one(tmp_path, capsys, {"a_other.cpp": OTHER, "w.hpp": body})[:2] == (1, "fail")
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("labels.rs", 'const LABEL: &str = "Widget::draw";\n'),
+    ("labels.rs", 'const HELP: &str = "say \\"hi\\"\n  Widget::draw";\n'),
+    ("labels.rs", 'const RAW: &str = r#"\n"Widget::draw"\n"#;\n'),
+    ("a.rs", "let a = 1; // Widget::draw\n"),
+    ("a.py", "x = 'Widget::draw'\n"),
+    ("a.py", 'def f():\n    """\n    Widget::draw\n    """\n'),
+    ("a.py", "x = '''\nit's Widget::draw\n'''\n"),
+    ("conf.yaml", 'name: "Widget::draw"\n'),
+    ("a.ts", "const x = `\nWidget::draw`;\n"),
+    ("a.js", "const x = 'Widget::draw';\n"),
+    ("a.go", "var x = `\nWidget::draw`\n"),
+    ("A.java", 'String x = """\n  Widget::draw""";\n'),
+    ("run.sh", 'echo "usage:\n  Widget::draw"\n'),
+    ("run.sh", "echo 'usage:\n  Widget::draw'\n"),
+    ("CMakeLists.txt", 'message("usage:\n  Widget::draw")\n'),
+], ids=["rust", "rust-over-lines", "rust-raw", "trailing-slashes", "python", "docstring", "single-quoted-docstring", "yaml",
+        "template-literal", "javascript", "go-raw", "java-text-block", "shell-over-lines", "shell-single-over-lines", "cmake-over-lines"])
+@pytest.mark.parametrize(("name", "why"), [
+    ("Widget::draw", "`draw` not found in tracked non-doc files of the type `Widget` (w.hpp); it is in {0}, outside the type"),
+    ("Widget::dr*", "`Widget::dr*` not found in tracked non-doc files of the type `Widget` (w.hpp); `draw` is in {0}, outside the type"),
+], ids=["plain", "wildcard"])
+def test_a_string_of_another_language_spells_no_member(tmp_path, capsys, path, text, name, why):
+    assert _one(tmp_path, capsys, {"w.hpp": "struct Widget {};\n", path: text}, name) == (1, "fail", why.format(path))
+
+
+@pytest.mark.parametrize(("path", "text"), [
+    ("a.rs", "fn f<'a>(x: &'a str) { Widget::draw(\"x\") }\n"),
+    ("a.py", "x = 1  # don't\nf = Widget::draw\n"),
+    ("run.sh", "echo \\\" ${#x} Widget::draw \\\"\n"),
+    ("run.sh", "x=1 # don't\npytest Widget::draw\n"),
+    ("conf.yaml", "a: don't\nb: Widget::draw\n"),
+    ("a.go", "var x, y = 'a', Widget::draw\n"),
+], ids=["rust-lifetimes", "apostrophe-in-a-trailing-comment", "escaped-quotes", "apostrophe-in-a-shell-comment", "unclosed-on-the-line-before",
+        "character-literal"])
+def test_a_member_spelled_outside_the_strings_is_ok(tmp_path, capsys, path, text):
+    assert _one(tmp_path, capsys, {"w.hpp": "struct Widget {};\n", path: text}) == (0, "ok", f"`draw` in {path}")
+
+
+@pytest.mark.parametrize("path", ["a.py", "run.sh", "a.rs", "a.ts", "a.go"])
+@pytest.mark.parametrize("unit", ['"', "'", "`", "\\", '"\\', '"""', " #", '\\"', "r#\""])
+def test_blanking_the_strings_is_linear(path: str, unit: str) -> None:
+    ratio, _ = growth(lambda k: partial(unquoted, path, unit * k), 1500)
+    assert ratio < GROWTH_LIMIT
 
 
 def test_each_member_claim_of_one_type_is_judged_by_the_type(tmp_path, capsys):

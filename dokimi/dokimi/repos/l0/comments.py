@@ -68,6 +68,14 @@ _BY_SUFFIX = ((SCRIPT_SUFFIXES, _SCRIPT_COMMENT), ((".rs",), _RUST_COMMENT), (("
               ((".kt",), _KOTLIN_COMMENT), ((".swift",), _SWIFT_COMMENT), (C_FAMILY, _C_COMMENT))
 
 
+# The strings of a file whose comments are `#` lines: a triple-quoted one runs over lines, and in shell and CMake any does
+_TRIPLE = (_BLOCK_STRING, _BLOCK_STRING.replace('"', "'"))
+_HASH_STRING = re.compile(rf"(?<![^ \t\n])#[^\n]*|(?P<code>{'|'.join((*_TRIPLE, STRING, _QUOTED))})")
+_SHELL_SUFFIXES = (".sh", ".bash", ".zsh", ".cmake", "cmakelists.txt")
+_SHELL_STRING = re.compile(r"""\\[\s\S]|(?<![^ \t\n])#[^\n]*|(?P<code>"(?:[^"\\]|\\(?:[\s\S]|\Z))*(?:"|\Z)|'[^']*(?:'|\Z))""")
+# A Rust string runs over lines too
+_RUST_STRINGS = _comments(RUST_RAW, NUMBER, r'''"(?:[^"\\]|\\(?:[\s\S]|\Z))*(?:"|\Z)''', RUST_CHAR)
+
 _BLOCK_EDGE = re.compile(r"/\*|\*/")
 
 
@@ -79,6 +87,17 @@ def _nested_block_end(text: str, start: int) -> int:
         if depth == 0:
             return edge.end()
     return len(text)
+
+
+def unquoted(path: str, code: str) -> str:
+    """``code``, the text :func:`split` left of a file, with its strings blanked too, and in :data:`C_FAMILY` a trailing ``//``."""
+    lower = path.lower()
+    pattern = _SHELL_STRING if lower.endswith(_SHELL_SUFFIXES) else _HASH_STRING
+    if lower.endswith(".rs"):
+        pattern = _RUST_STRINGS
+    else:
+        pattern = next((found for suffixes, found in _BY_SUFFIX if lower.endswith(suffixes)), pattern)
+    return pattern.sub(lambda m: " " if m.lastgroup == "code" else m[0], code)
 
 
 def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
