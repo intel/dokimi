@@ -76,8 +76,22 @@ def _cmake(text: str) -> Iterator[str | None]:
         words = [a for a, _ in args]
         if words and (command in _CMAKE_RULES or (command == "add_library" and "MODULE" in words[1:2])):
             yield _cmake_name(words[0])
-        elif command in ("set_target_properties", "set_property"):
-            yield from (_cmake_name(value) for key, value in zip(words, words[1:], strict=False) if key == "OUTPUT_NAME")
+        else:
+            yield from map(_cmake_name, _output_names(command, words))
+
+
+def _output_names(command: str, words: list[str]) -> list[str]:
+    """The values a call gives the property ``OUTPUT_NAME``: of the one name after ``PROPERTY`` in ``set_property(TARGET ...)``, or of the name-value pairs after ``PROPERTIES`` in ``set_target_properties``."""
+    if command == "set_property" and words[:1] == ["TARGET"] and "PROPERTY" in words:
+        at = words.index("PROPERTY")
+        return words[at + 2:at + 3] if words[at + 1:at + 2] == ["OUTPUT_NAME"] else []
+    if command != "set_target_properties" or "PROPERTIES" not in words:
+        return []
+    pairs = words[words.index("PROPERTIES") + 1:]
+    keys, values = pairs[::2], pairs[1::2]
+    if any(k.startswith("${") and k.endswith("}") for k in keys):  # a list variable holds any number of words, so any two neighbours may pair
+        keys, values = pairs, pairs[1:]
+    return [value for key, value in zip(keys, values, strict=False) if key == "OUTPUT_NAME"]
 
 
 def _cmake_name(word: str) -> str | None:

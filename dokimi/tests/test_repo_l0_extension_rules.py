@@ -44,7 +44,10 @@ def test_a_rule_that_names_the_whole_module_declares_its_dotted_name(tmp_path, p
     ("CMakeLists.txt", 'set_target_properties(core PROPERTIES PREFIX "" OUTPUT_NAME "_ext")\n'),
     ("CMakeLists.txt", "set_property(TARGET core PROPERTY OUTPUT_NAME _ext)\n"),
     ("CMakeLists.txt", 'set_target_properties(core PROPERTIES OUTPUT_NAME "\\_ext")\n'),
-], ids=["numpy-distutils", "meson-method", "meson-one-argument", "pybind11", "find-python", "cython-target", "module-library", "output-name", "output-name-property", "output-name-escaped"])
+    ("CMakeLists.txt", "set_property(TARGET core other APPEND PROPERTY OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_target_properties(core PROPERTIES ${COMMON_PROPERTIES} OUTPUT_NAME _ext)\n"),
+], ids=["numpy-distutils", "meson-method", "meson-one-argument", "pybind11", "find-python", "cython-target", "module-library", "output-name", "output-name-property", "output-name-escaped",
+        "output-name-of-targets", "output-name-after-a-list-variable"])
 def test_a_rule_that_names_the_last_part_declares_a_bare_name(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules(bare={"_ext"})
 
@@ -147,6 +150,11 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("meson.build", "# extension_module('_ext', 'a.c')\n"),
     ("CMakeLists.txt", "add_library(_ext SHARED a.c)\nadd_executable(_ext a.c)\npybind11_add_module()\n"),
     ("CMakeLists.txt", "message(OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_property(TARGET core PROPERTY COMPILE_DEFINITIONS OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_property(SOURCE a.c PROPERTY OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_property(TARGET core OUTPUT_NAME _ext)\n"),
+    ("CMakeLists.txt", "set_target_properties(core PROPERTIES FOLDER OUTPUT_NAME _ext bar)\n"),
+    ("CMakeLists.txt", "set_target_properties(core OUTPUT_NAME _ext)\n"),
     ("pyproject.toml", "[tool.maturin\n"),
     ("pyproject.toml", "tool = 1\n"),
     ("pyproject.toml", '[tool]\nmaturin = "x"\n[tool.setuptools]\next-modules = 1\n'),
@@ -154,6 +162,7 @@ def test_a_helper_of_any_build_import_with_a_computed_name_leaves_it_and_setup_p
     ("pyproject.toml", "x = " + "[" * 5000 + "\n"),
     ("pyproject.toml", "x = " + "1" * 5000 + "\n"),
 ], ids=["other-class", "class-definition", "python-comment", "doc", "unparsed-setup-without-a-rule", "doc-of-meson-and-cmake", "meson-name", "meson-comment", "cmake-other-targets", "cmake-other-command",
+        "output-name-as-another-property-value", "output-name-of-a-source", "set-property-without-property", "output-name-as-a-value", "set-target-properties-without-properties",
         "not-toml", "tool-no-table", "tables-of-another-shape", "values-of-another-shape", "deep", "digits"])
 def test_a_file_that_declares_no_extension_gives_no_rule(tmp_path, path, text):
     assert _rules(tmp_path, {path: text}) == ExtensionRules()

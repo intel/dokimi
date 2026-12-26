@@ -564,6 +564,16 @@ def test_a_module_part_behind_a_computed_cmake_output_name_is_unresolved(tmp_pat
     assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
 
 
+@pytest.mark.parametrize("command", [
+    "set_property(TARGET core PROPERTY COMPILE_DEFINITIONS OUTPUT_NAME _ext)",
+    "set_target_properties(core PROPERTIES FOLDER OUTPUT_NAME _ext bar)",
+], ids=["property", "target-properties"])
+def test_output_name_as_the_value_of_another_cmake_property_declares_no_module(tmp_path, capsys, command):
+    files = {"pkg/__init__.py": "", **FUNC, "CMakeLists.txt": f"add_library(core MODULE src/ext.c)\n{command}\n"}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (1, ["fail"])
+
+
 def test_a_module_part_a_cython_build_helper_may_declare_is_unresolved(tmp_path, capsys):
     helper = "from Cython.Distutils import Extension\n\n\ndef make(name):\n    return Extension(name, ['src/ext.c'])\n"
     files = {"pkg/__init__.py": "", **FUNC, "tools/build.py": helper, "setup.py": 'from tools.build import make\nmake("pkg._ext")\n', ".dokimi/scan.toml": ""}
