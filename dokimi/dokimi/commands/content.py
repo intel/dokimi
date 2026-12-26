@@ -48,10 +48,13 @@ def register(sub, positive_int) -> None:
     add_common_args(analyze_p, positive_int)
     add_model_args(analyze_p, positive_int)
     add_cache_dir_arg(analyze_p, reruns_pay_for="every model call except memoized retention adjudications")
-    analyze_p.add_argument("--out-dir", default=None, dest="out_dir",
-                           help="Directory for novelty.json and the view (default: results/novelty/<artifact>)")
+    analyze_p.add_argument("--out-dir", default=None, dest="out_dir", metavar="DIR",
+                           help="Run in this new run directory: run.json, plan.v1, result.v1, novelty.v1.json and "
+                                "the files beside it (docs/run-directories.md). Default: novelty.json and the "
+                                "view in results/novelty/<artifact>")
     cli_flags.add(analyze_p, "output", "--out", default=None, dest="out_json",
-                  help="novelty.v1 JSON path (default: novelty.json in --out-dir)")
+                  help="novelty.v1 JSON path (default: novelty.json in results/novelty/<artifact>; with "
+                       "--out-dir, a copy only when given)")
     cli_flags.add(analyze_p, "output", "--format", default="html", choices=["html", "md"],
                   dest="view_format", help="Rendered view format: html or md (default: html)")
     analyze_p.add_argument("--json", action="store_true",

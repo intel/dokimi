@@ -1325,7 +1325,9 @@ does not vary what it should:
 The retention verdicts of `--cache-dir` are memoized on disk and are not counted in
 `replayed_calls`, so a retest must not reuse the baseline's `--cache-dir` either.
 
-A baseline or retest given as a directory is searched for files named `novelty.json`: a run saved
+A baseline or retest given as a directory is searched for files named `novelty.json`, and
+`novelty.v1.json`, the name `analyze --out-dir` gives it in its run directory
+([run-directories.md](run-directories.md#content-novelty-analyze)): a run saved
 under another name (for example `analyze --out foo.json`) is not read there, and the item
 shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
@@ -1580,7 +1582,9 @@ confidence blocks, and `judge2`: the second judge shares the cap, so it cannot r
 the cap stops the run).
 A partial file is for inspection; rerun to get a finished one.
 `analyze` does the same beside its `novelty.json` (`<out stem>.partial.json`, never over a
-finished file; the `--out` file, `novelty.json` in `--out-dir` by default). Its partial file has
+finished file; the `--out` file, `results/novelty/<artifact>/novelty.json` by default, and with
+`--out-dir` the run directory's `novelty.v1.json`, so its partial file is `novelty.v1.partial.json`
+there and the run is recorded `incomplete`). Its partial file has
 `"status": "partial"` and a `partial` block: `reason` (`spend_cap`, `no_price` for a call with
 no known price, or `permanent_error`), `stage` (`extraction`, `verify`, `need_graph`, `probes`, `measurement`, `classify`
 or `attribution`: the stage that was running), `message`, `cause` (the cap's own text, with what was

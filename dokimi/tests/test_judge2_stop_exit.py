@@ -12,6 +12,7 @@ The second judge's stop is no exception to either: the result file stays as it i
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
@@ -58,8 +59,25 @@ def _argv(tmp_path, monkeypatch, sub):
     return [*base, *J2]
 
 
+def _clear_run(tmp_path) -> None:
+    """Remove the counting run's output: analyze --out-dir opens a run directory, which a second run may not reuse."""
+    shutil.rmtree(tmp_path / "out", ignore_errors=True)
+
+
+def _stopped_run(tmp_path, sub, reason: str) -> None:
+    """analyze --out-dir: the run a stopped second judge ends is ``incomplete`` with the stop's reason, its arms
+    measured and its finished analysis listed (#1944 review)."""
+    if sub != "analyze":
+        return
+    run = json.loads((tmp_path / "out" / "run.json").read_text(encoding="utf-8"))
+    result = json.loads((tmp_path / "out" / "result.v1.json").read_text(encoding="utf-8"))
+    assert (run["status"], run["stop"]["reason"]) == ("incomplete", reason)
+    assert "novelty.v1.json" in {a["path"] for a in run["artifacts"]}
+    assert {c["status"] for c in result["cells"]} == {"inconclusive"}
+
+
 def _saved(tmp_path, sub) -> dict:
-    path = tmp_path / "out" / "novelty.json" if sub == "analyze" else tmp_path / "probes.json"
+    path = tmp_path / "out" / "novelty.v1.json" if sub == "analyze" else tmp_path / "probes.json"
     assert path.is_file() and not list(path.parent.glob("*.partial*.json"))
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -70,6 +88,8 @@ def test_a_second_judge_stopped_by_a_permanent_error_writes_its_result_and_exits
     assert _run(monkeypatch, argv, _responding(raises=AuthenticationError("invalid api key"))) == 1
     judge2 = _saved(tmp_path, sub)["judge2"]
     assert judge2["stopped"] == "permanent error: invalid api key"
+    if sub == "analyze":  # not a budget stop: the run ends by its cells, as for a call that failed
+        assert json.loads((tmp_path / "out" / "run.json").read_text(encoding="utf-8"))["stop"] is None
     err = capsys.readouterr().err
     assert "WARNING second judge stopped: permanent error: invalid api key" in err
     assert "second judge stopped: permanent error: invalid api key; the result is in" in err
@@ -82,11 +102,13 @@ def test_a_second_judge_stopped_by_the_spend_cap_keeps_its_result_and_exits_3(tm
     calls: list[str] = []
     assert _run(monkeypatch, argv, _responding(raises=AuthenticationError("x"), calls=calls, price=1.0)) == 1
     before_judge2 = len([m for m in calls if m != "j2"])
+    _clear_run(tmp_path)
     capsys.readouterr()
     # the cap equals the cost of every call before the second judge's first
     assert _run(monkeypatch, [*argv, "--max-usd", str(before_judge2)], _responding(price=1.0)) == 3
     judge2 = _saved(tmp_path, sub)["judge2"]
     assert judge2["stopped"].startswith("spend cap reached")
+    _stopped_run(tmp_path, sub, "spend_cap")
     err = capsys.readouterr().err
     assert "WARNING second judge stopped: spend cap reached" in err
     assert err.rstrip().endswith("so this exits 3")
@@ -98,8 +120,10 @@ def test_a_second_judge_stopped_by_the_call_cap_exits_3(tmp_path, monkeypatch, s
     calls: list[str] = []
     assert _run(monkeypatch, argv, _responding(raises=AuthenticationError("x"), calls=calls)) == 1
     before_judge2 = len([m for m in calls if m != "j2"])
+    _clear_run(tmp_path)
     assert _run(monkeypatch, [*argv, "--max-calls", str(before_judge2)], _responding()) == 3
     assert _saved(tmp_path, sub)["judge2"]["stopped"].startswith("call cap reached")
+    _stopped_run(tmp_path, sub, "call_cap")
 
 
 @pytest.mark.parametrize("sub", ["analyze", "probe"])
@@ -109,6 +133,7 @@ def test_json_names_the_cap_that_stopped_the_second_judge(tmp_path, monkeypatch,
     calls: list[str] = []
     assert _run(monkeypatch, argv, _responding(raises=AuthenticationError("x"), calls=calls, price=1.0)) == 1
     before_judge2 = len([m for m in calls if m != "j2"])
+    _clear_run(tmp_path)
     capsys.readouterr()
     assert _run(monkeypatch, [*argv, cap, str(before_judge2), "--json"], _responding(price=1.0)) == 3
     document = json.loads(capsys.readouterr().out)
@@ -122,6 +147,7 @@ def test_a_second_judge_stopped_by_a_call_with_no_price_exits_3(tmp_path, monkey
     assert _run(monkeypatch, argv, _responding(price=1.0, j2_priced=False)) == 3
     assert _saved(tmp_path, sub)["judge2"]["stopped"].startswith("no price is known")
     assert capsys.readouterr().err.rstrip().endswith("so this exits 3")
+    _clear_run(tmp_path)
     assert _run(monkeypatch, [*argv, "--json"], _responding(price=1.0, j2_priced=False)) == 3
     assert json.loads(capsys.readouterr().out)["status"] == "budget_stopped"
 

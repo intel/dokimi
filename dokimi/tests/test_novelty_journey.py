@@ -131,12 +131,12 @@ def test_the_authoring_path_runs_end_to_end(tmp_path, skill, stub_models, capsys
     # --include-resources, as the atoms were extracted: step 8 refuses atoms of another text (#1305).
     _run("content", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "study",
          "--include-resources", "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir))
-    novelty_json = out_dir / "novelty.json"
+    novelty_json = out_dir / "novelty.v1.json"
     artifact = json.loads(novelty_json.read_text(encoding="utf-8"))
     assert artifact["schema_version"] == "novelty.v1"
     assert artifact["run_config"]["tier"]["name"] == "study"
-    assert (out_dir / "novelty.md").exists()
-    verdicts = json.loads((out_dir / "novelty.atom_verdicts.json").read_text(encoding="utf-8"))
+    assert (out_dir / "novelty.v1.md").exists()
+    verdicts = json.loads((out_dir / "novelty.v1.atom_verdicts.json").read_text(encoding="utf-8"))
     assert verdicts["schema_version"] == "novelty_atoms.v1" and verdicts["atoms"]
     # Step 6 of the walkthrough is about this file.
     view = out_dir / "annotated.html"
@@ -153,7 +153,7 @@ def test_a_cheap_tier_run_writes_its_forfeits_into_the_artifact(tmp_path, skill,
     out_dir = tmp_path / "triage"
     _run("content", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "triage",
          "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir))
-    artifact = json.loads((out_dir / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((out_dir / "novelty.v1.json").read_text(encoding="utf-8"))
     assert artifact["run_config"]["tier"]["name"] == "triage"
     assert any(w.startswith("tier `triage` forfeits:") for w in artifact["warnings"])
     # The cheap run measured the entry point only, and the artifact says how much it skipped.
@@ -168,7 +168,7 @@ def test_the_stdout_headline_says_how_much_of_the_artifact_was_read(tmp_path, sk
     _run("content", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "triage",
          "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(entry_out))
     printed = capsys.readouterr().out
-    measured = json.loads((entry_out / "novelty.json").read_text(encoding="utf-8"))[
+    measured = json.loads((entry_out / "novelty.v1.json").read_text(encoding="utf-8"))[
         "bundle"]["measured_share"]
     assert measured < 0.5
     assert f"coverage: {int(Decimal(str(measured)).scaleb(2).to_integral_value(ROUND_FLOOR))}% of the artifact's readable words were measured " \

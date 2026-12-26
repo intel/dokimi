@@ -270,12 +270,14 @@ def test_a_stop_in_the_need_graph_is_named_as_that_stage(tmp_path):
 # --- the command ---------------------------------------------------------------------------
 
 def _command(tmp_path, monkeypatch, cost_of, *extra):
+    """The command writing to ``run/novelty.json`` (--out): with --out-dir the run directory keeps the partial
+    file (tests/test_novelty_analyze_run_directory.py)."""
     path = _skill(tmp_path)
     clients = _clients(cost_of)
     monkeypatch.setattr(novelty_cost, "clients", lambda args: clients)
     out_dir = tmp_path / "run"
     args = build_parser().parse_args([*novelty_argv("analyze"), "--artifact", f"skill:{path}",
-                                      "--model", "m", "--out-dir", str(out_dir), "--max-usd", "1",
+                                      "--model", "m", "--out", str(out_dir / "novelty.json"), "--max-usd", "1",
                                       "--concurrency", "1", *extra])
     return args, out_dir
 

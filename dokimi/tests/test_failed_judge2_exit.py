@@ -121,7 +121,7 @@ def test_regrade_with_a_reply_naming_no_verdict_is_no_failed_call(reply):
 def test_analyze_with_a_raised_second_judge_call_writes_its_artifact_and_exits_1(tmp_path, monkeypatch, capsys):
     argv = [*_analyze_argv(tmp_path), "--judge2", "j2", "--judge2-frac", "1"]
     assert _run(monkeypatch, argv, _judge2_responding(raises=BROKEN)) == 1
-    artifact = json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))
     assert artifact["judge2"]["n_errored"] == artifact["judge2"]["n_sampled"] > 0
     assert artifact["judge2"]["n_compared"] == 0
     assert "call(s) failed (last error: grade call: Unforeseen: the second judge broke)" in capsys.readouterr().err

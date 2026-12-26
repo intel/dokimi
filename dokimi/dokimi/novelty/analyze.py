@@ -76,7 +76,7 @@ class AnalyzeConfig:
     tier_overrides: dict[str, Any] = field(default_factory=dict)
 
 
-def _run_config(config: "AnalyzeConfig") -> dict:
+def run_config(config: "AnalyzeConfig") -> dict:
     """What decided this cell's numbers beyond the models: two cells compare only if these match."""
     framing = {} if config.context_framing == "reference" else {
         "context_framing": config.context_framing}
@@ -385,7 +385,7 @@ def _extract_and_sample(text: str, config: AnalyzeConfig, *, extractor: LLMClien
     extracted = progress.extracted = atoms_mod.extract_atoms(
         span_list, client=extractor, cap=config.max_atoms, report=extraction
     )
-    progress.run_config = _run_config(config)  # a stop in extraction keeps this much of it
+    progress.run_config = run_config(config)  # a stop in extraction keeps this much of it
     _raise_if_extraction_stopped(extraction)
     # Spans, attribution and shortening's structure index every atom; the paid stages see the
     # cap's sample: https://github.com/intel/dokimi/issues/371
@@ -402,7 +402,7 @@ def _extract_and_sample(text: str, config: AnalyzeConfig, *, extractor: LLMClien
     # A label for a sample only when the cap left atoms out; a cap the atoms meet is a full run.
     # Older runs recorded `cap-per-artifact:<n>`, the first n atoms in document order (#293).
     sampling = progress.sampling = f"cap-spread:{config.max_atoms}" if capped else "full"
-    progress.run_config = {**_run_config(config), "tier": settings.tier_record(sampled=capped),
+    progress.run_config = {**run_config(config), "tier": settings.tier_record(sampled=capped),
                            "extractor_judge": relation}
     if extraction.sampled:  # set only when the cap left atoms out
         warnings.append(report.cap_warning(extraction.as_dict()))
@@ -684,7 +684,7 @@ def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classifie
         cost=roll_up_cost([extractor, answerer, judge, *panel]),
         warnings=warnings,
     )
-    payload["run_config"] = _run_config(config)
+    payload["run_config"] = run_config(config)
     payload["provenance"] = provenance.provenance(
         artifact_digest=ref_digest, answerer_model=answerer.model, judge_model=judge.model,
         context_framing=config.context_framing)

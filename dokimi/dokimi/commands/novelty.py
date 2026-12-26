@@ -12,6 +12,7 @@ expensive stage can be paid for once and reused.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 from collections.abc import Callable
@@ -93,7 +94,8 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
     path = stop.path if isinstance(stop, PartialStop) and state["partial"] else None
     if not state["partial"]:
         path = state["out"]
-    fields: dict[str, Any] = {"cost": cost, "artifacts": {"out": str(path)} if path is not None else None,
+    artifacts = {"out": str(path), **({"copy": str(state["copy"])} if state.get("copy") else {})}
+    fields: dict[str, Any] = {"cost": cost, "artifacts": artifacts if path is not None else None,
                               "subjects": subjects}
     if stop is None:
         cli_output.emit_leaf(kind, payload, **fields)
@@ -103,28 +105,17 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
 
 
 def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
-    """Run the full pipeline over one artifact and write the novelty artifact + views."""
+    """Run the full pipeline over one artifact and write the novelty artifact + views: in the run directory
+    --out-dir (commands/novelty_rundir.py), else in results/novelty/<artifact> and at --out."""
     from dokimi.novelty import cost
-    from dokimi.artifacts import save_artifact
-    from dokimi.commands._output import write_report_text
-    # Import the symbols, not the module: the package re-exports `analyze` as the
-    # function, which shadows the submodule of the same name.
-    from dokimi.novelty.analyze import AnalyzeConfig, analyze
-    from dokimi.novelty.atom_verdicts import save_atom_verdicts, save_run_atoms
-    from dokimi.novelty.atoms import ExtractionError
-    from dokimi.novelty.measure import SelfJudgeError
-    from dokimi.novelty.report import (
-        render_annotated_html,
-        render_annotated_markdown,
-        render_novelty_markdown,
-    )
-
+    from dokimi.novelty.analyze import AnalyzeConfig
     from dokimi.commands.novelty_budget import (
         analyze_failed_calls,
         exit_if_calls_failed,
         print_estimate_only,
         print_run_estimate,
     )
+    from dokimi.commands.novelty_rundir import analyze_in_run, analyze_plan, refuse_run_files
     from dokimi.novelty import cli_preset
 
     cli_preset.apply(args)
@@ -142,6 +133,7 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     if args.estimate_only:
         state["estimate"] = print_estimate_only(args, settings, artifact_bundle.text, cost.estimate_usd)  # --json
         return
+    refuse_run_files(args)  # a taken --out-dir or a bad --out copy: exit 2 before the first paid call
     cache_dir = usable_cache_dir(args.cache_dir)
     print_run_estimate(args, settings, artifact_bundle.text, cost.estimate_usd)
 
@@ -149,6 +141,7 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     extractor, answerer, judge = cost.clients(args)
     panel = panel_clients(args, cost.client)
     judge2 = judge2_client(args, answerer, judge, cost.client, panel)
+    roles = {"extractor": extractor, "answerer": answerer, "judge": judge, "panel": panel, "judge2": judge2}
     # The clients are kept for --json: a stop before the payload still reports the calls the run made
     state["clients"] = [extractor, answerer, judge, *panel, *([judge2] if judge2 is not None else [])]
     config = AnalyzeConfig(
@@ -168,20 +161,76 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
         resource_roles=tuple(args.resource_roles) if args.resource_roles else None,
         **settings.config_fields(),
     )
+    _check_judges(args, config, roles)  # what analyze refuses first, refused before a run directory is made
+    run_analysis = functools.partial(_run_analysis, args, artifact_bundle, config, roles)
+    save = functools.partial(_save_analysis, args, state, artifact_bundle, config, roles)
+    if args.out_dir is None:
+        out_json = Path(args.out_json) if args.out_json else default_dir(args.artifact) / "novelty.json"
+        result = run_analysis()
+        saved = save(result, out_json, view_dir=default_dir(args.artifact))
+    else:
+        result, saved = analyze_in_run(args, analyze_plan(args, config, artifact_bundle, roles), run_analysis, save,
+                                       lambda: state.get("judge2_stop"))
+        state["copy"] = saved.get("copy")
+    for label, path in saved.items():
+        if path is not None:
+            print(f"OK Saved {label + ':':<18}{path}")
+    _print_headline(result.artifact)
+    exit_if_calls_failed(analyze_failed_calls(result), saved["novelty artifact"], state.get("judge2_stop"))
+
+
+def _check_judges(args: argparse.Namespace, config, roles: dict) -> None:
+    """Refuse the judges as analyze does before its first call (a judge that is the answering model, one model
+    twice in the panel, an unknown --judge-aggregate): exit 2."""
+    from dokimi.novelty import measure, panel_grade
+
     try:
-        result = analyze(artifact_bundle.text, config,
-                         extractor=extractor, answerer=answerer, judge=judge,
-                         artifact_bundle=artifact_bundle,
-                         panel=panel, aggregate=args.judge_aggregate)
+        panel_grade.check_judges((roles["judge"], *roles["panel"]), args.judge_aggregate,
+                                 lambda member: measure.check_self_judge(member, roles["answerer"],
+                                                                         config.allow_self_judge))
+    except measure.SelfJudgeError as exc:  # the judge is the answering model: the flags contradict
+        raise InputError(str(exc)) from exc
+
+
+def _run_analysis(args: argparse.Namespace, artifact_bundle, config, roles: dict):
+    """The analysis (``AnalyzeResult``); a model failure under way exits 1."""
+    # Import the symbols, not the module: the package re-exports `analyze` as the
+    # function, which shadows the submodule of the same name.
+    from dokimi.novelty.analyze import analyze
+    from dokimi.novelty.atoms import ExtractionError
+    from dokimi.novelty.measure import SelfJudgeError
+
+    try:
+        return analyze(artifact_bundle.text, config,
+                       extractor=roles["extractor"], answerer=roles["answerer"], judge=roles["judge"],
+                       artifact_bundle=artifact_bundle,
+                       panel=roles["panel"], aggregate=args.judge_aggregate)
     except SelfJudgeError as exc:  # the judge is the answering model: the flags contradict
         raise InputError(str(exc)) from exc
     except (ExtractionError, ValueError) as exc:  # a model failure under way
         raise SystemExit(str(exc)) from None
-    out_dir = Path(args.out_dir) if args.out_dir else default_dir(args.artifact)
-    out_json = Path(args.out_json) if args.out_json else out_dir / "novelty.json"
+
+
+def _save_analysis(args: argparse.Namespace, state: dict, artifact_bundle, config, roles: dict, result,
+                   out_json: Path, *, view_dir: Path | None = None) -> dict[str, Path | None]:
+    """Write the novelty artifact at ``out_json``, the files beside it and the view in ``view_dir`` (default:
+    beside it); return them by the name the output gives them, a file not written None. A run the cap stopped
+    keeps its partial file instead and exits (exit_if_analyze_partial)."""
+    from dokimi.artifacts import save_artifact
+    from dokimi.commands._output import write_report_text
+    from dokimi.novelty.atom_verdicts import save_atom_verdicts, save_run_atoms
+    from dokimi.novelty.report import (
+        render_annotated_html,
+        render_annotated_markdown,
+        render_novelty_markdown,
+    )
+
+    extractor, answerer = roles["extractor"], roles["answerer"]
     state.update(payload=result.artifact, partial=bool(result.partial), out=out_json)  # kept for --json
     exit_if_analyze_partial(result, out_json)  # a run the cap stopped keeps what it paid for
-    judge2_stop = stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
+    # the second judge's stop exits 1 or 3 once the files are written (#2035); the caller reads it
+    state["judge2_stop"] = stamp(result.artifact, args, result.measure_result, answerer=answerer,
+                                 judge=roles["judge"], judge2=roles["judge2"])
     save_artifact("novelty", result.artifact, out_json)
     state["saved"] = True  # novelty.json is this run's from here on (a failed write names no file)
     verdicts_path = save_panel_verdicts(result, out_json)
@@ -192,19 +241,11 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     out_md = out_json.with_suffix(".md")
     write_report_text(out_md, render_novelty_markdown(result.artifact))
     title = f"{artifact_bundle.name or args.artifact} × {answerer.model}"
-    view_path = out_dir / ("annotated.html" if args.view_format == "html" else "annotated.md")
+    view_path = (view_dir or out_json.parent) / ("annotated.html" if args.view_format == "html" else "annotated.md")
     render = render_annotated_html if args.view_format == "html" else render_annotated_markdown
     write_report_text(view_path, render(result.attributions, title=title))
-
-    print(f"OK Saved novelty artifact: {out_json}")
-    print(f"OK Saved novelty report:   {out_md}")
-    print(f"OK Saved annotated view:   {view_path}")
-    if verdicts_path:
-        print(f"OK Saved judge verdicts:   {verdicts_path}")
-    print(f"OK Saved atom verdicts:    {atom_verdicts_path}")
-    print(f"OK Saved atoms:            {atoms_path}")
-    _print_headline(result.artifact)
-    exit_if_calls_failed(analyze_failed_calls(result), out_json, judge2_stop)
+    return {"novelty artifact": out_json, "novelty report": out_md, "annotated view": view_path,
+            "judge verdicts": verdicts_path, "atom verdicts": atom_verdicts_path, "atoms": atoms_path}
 
 
 def run_paid_leaf(args: argparse.Namespace, kind: str, body: Callable[[argparse.Namespace, dict], None]) -> None:
