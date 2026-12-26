@@ -43,7 +43,20 @@ USE = "n = text.splitlines()\n"
     ("import markdown_it\nn = text.split('\\n')\nsplitlines = 1\n", []),
 ])
 def test_splitlines_beside_markdown_line_numbers_is_flagged(tmp_path, src, expected):
-    assert cls.sites(_tree(tmp_path, "m.py", src)) == expected
+    assert cls.sites(_tree(tmp_path, "m.py", src), tmp_path) == expected
+
+
+@pytest.mark.parametrize("rel, imports, expected", [
+    ("dokimi/m.py", "from .markdown_blocks import lines", [2]),
+    ("dokimi/m.py", "from . import markdown_blocks", [2]),
+    ("dokimi/__init__.py", "from . import markdown_blocks", [2]),
+    ("dokimi/sub/m.py", "from ..markdown_blocks import lines", [2]),
+    ("dokimi/sub/m.py", "from .. import markdown_blocks", [2]),
+    ("dokimi/sub/m.py", "from .markdown_blocks import lines", []),  # dokimi.sub.markdown_blocks
+    ("dokimi/m.py", "from .markdown_it import x", []),  # dokimi.markdown_it, not the library
+])
+def test_a_relative_import_is_resolved_from_the_package_of_the_module(tmp_path, rel, imports, expected):
+    assert cls.sites(_tree(tmp_path, rel, f"{imports}\n{USE}"), tmp_path) == expected
 
 
 def test_scan_reads_the_package_and_the_scripts(tmp_path):

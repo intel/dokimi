@@ -26,20 +26,25 @@ WAIVER = re.compile(r"#\s*lines-ok:\s*\S")
 SOURCES = ("markdown_it", "dokimi.markdown_blocks")  # where a module gets Markdown line numbers from
 
 
-def _imported(node: ast.AST) -> list[str]:
-    """The dotted names an import statement brings in (``from a import b`` gives ``a.b``)."""
+def _imported(node: ast.AST, package: tuple[str, ...]) -> list[str]:
+    """The dotted names an import statement brings in (``from a import b`` gives ``a.b``), a relative one resolved
+    from ``package``, the package of the module that holds it."""
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
     if isinstance(node, ast.ImportFrom):
-        return [f"{node.module}.{alias.name}" for alias in node.names]
+        base = package[:len(package) - node.level + 1] if node.level else ()
+        return [".".join([*base, *([node.module] if node.module else []), alias.name]) for alias in node.names]
     return []
 
 
-def sites(path: Path) -> list[int]:
-    """The line of each ``.splitlines(`` call in ``path``, none when the module imports no Markdown reader."""
+def sites(path: Path, root: Path) -> list[int]:
+    """The line of each ``.splitlines(`` call in ``path``, a file under ``root``, none when the module imports no
+    Markdown reader."""
     text = path.read_text(encoding="utf-8")
     nodes = list(ast.walk(ast.parse(text)))
-    if not any(name == s or name.startswith(s + ".") for n in nodes for name in _imported(n) for s in SOURCES):
+    package = path.relative_to(root).parts[:-1]
+    if not any(name == s or name.startswith(s + ".")
+               for n in nodes for name in _imported(n, package) for s in SOURCES):
         return []
     waived = waived_lines(text, WAIVER)
     called = (n.func for n in nodes if isinstance(n, ast.Call))
@@ -51,7 +56,7 @@ def scan(root: Path) -> dict[str, list[int]]:
     found = {}
     for top in ("dokimi", "scripts"):
         for p in py_files(root / top):
-            s = sites(p)
+            s = sites(p, root)
             if s:
                 found[p.relative_to(root).as_posix()] = s
     return found
