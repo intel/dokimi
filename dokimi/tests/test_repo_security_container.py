@@ -259,3 +259,75 @@ def test_a_cell_of_another_container_access_token_does_not_confirm_the_group(tmp
     others = ("nsenter", "--userns=host", "--cgroupns=host", "--cap-add SYS_ADMIN", "seccomp=unconfined", "apparmor=unconfined",
               "systempaths=unconfined", "-v /dev:/dev")
     assert {text: _static_group(path, text)["arms"][0]["linked"] for text in others} == dict.fromkeys(others, 0)
+
+
+# ── a quoted value that starts with a blank or an operator is a value, not the end of the command ───────────────────
+
+@pytest.mark.parametrize("option", [
+    '--label " description=foo"', '--label=" a"', "-e ' a'", "-e ';a'", '--health-cmd "|| exit 1"', '-e " "', "-v ' /a':/b",
+])
+def test_a_value_quoted_from_its_first_blank_or_operator_does_not_end_the_options(option):
+    assert _rules(f"docker run {option} --cap-add SYS_ADMIN img") == {"container-access"}
+    assert _rules(f"docker exec {option} --privileged c ls") == {"container-escape"}
+
+
+def test_such_a_value_is_read_in_escaped_quotes_inside_a_quoted_command():
+    assert _rules('bash -c "docker run --label \\" a\\" --uts=host img"') == {"container-access"}
+
+
+@pytest.mark.parametrize("text", [
+    'bash -c "docker run --name " && x "y --uts=host"',
+    'bash -c "docker run -e A" && echo " --uts=host',
+])
+def test_the_quote_that_closes_a_quoted_command_opens_no_value(text):
+    assert _rules(text) == set()
+
+
+# ── a redirection among the options is the shell's, not docker's ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize("redirection", [
+    ">/tmp/docker.log", "> log", ">>log", "2>&1", "2> /dev/null", "&>log", ">|log", "< in.txt", "<<< x", "<>f", ">&-", '> "a b.log"',
+    "> >(tee log)", ">log 2>&1",
+])
+def test_a_redirection_before_a_setting_is_passed_over_with_its_file(redirection):
+    assert _rules(f"docker run --rm {redirection} --cap-add SYS_ADMIN img") == {"container-access"}
+    assert _rules(f"docker run {redirection} --uts=host img") == {"container-access"}
+    assert _rules(f"docker exec {redirection} --privileged c ls") == {"container-escape"}
+
+
+@pytest.mark.parametrize("text", [
+    "docker run --rm>log --uts=host img", "docker run -it>log --uts=host img", "docker run --name >log x --uts=host img",
+    "docker run --uts=host>log img", "docker run --cap-add ALL<in img", "docker run --cap-add >log ALL img", "docker run --uts 2>&1 host img",
+    "docker run -v >log /sys:/sys img", 'docker run "--cap-add">log ALL img',
+])
+def test_a_redirection_next_to_a_word_leaves_the_option_and_its_value(text):
+    assert _rules(text) == {"container-access"}
+
+
+@pytest.mark.parametrize("text", ["nsenter >log -t 1 sh", "nsenter -S >log 0 -t 1 sh", "nsenter -m 2>&1 --target 1", "nsenter -t >log 1", "nsenter --target >log 1"])
+def test_a_redirection_among_the_options_of_nsenter_is_passed_over(text):
+    assert _rules(text) == {"container-access"}
+
+
+@pytest.mark.parametrize("text", [
+    "docker run img >log --uts=host", "docker run > --uts=host img", "docker run >log\n--uts=host",
+    "docker run2>&1 --uts=host img", "docker exec2>log --privileged c", "nsenter2>log -t 1",
+])
+def test_a_redirection_does_not_move_a_setting_into_the_options(text):
+    assert _rules(text) == set()
+
+
+# ── --privileged set to false gives nothing ────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("flag", ["--privileged=false", "--privileged=False", "--privileged=FALSE", "--privileged=0", "--privileged=f",
+                                  '--privileged="false"', "--privileged='0'"])
+def test_an_exec_with_privileged_set_to_false_is_no_finding(flag):
+    assert _rules(f"docker exec {flag} c ls") == set()
+
+
+@pytest.mark.parametrize("text", [
+    "docker exec --privileged=false --privileged c ls", "docker exec --privileged=1 c ls", "docker exec --privileged=t c ls",
+    "docker exec --privileged=0$ON c ls",
+])
+def test_an_exec_with_privileged_not_set_to_false_is_still_an_escape(text):
+    assert _rules(text) == {"container-escape"}
