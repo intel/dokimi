@@ -126,6 +126,7 @@ class AgentOptions:
     probes: dict[str, tuple[str, ...]] | None = None  # the run's --probes, over the manifest's (repos/probes.py)
     candidates: dict[str, dict[str, tuple[str, ...]]] | None = None  # the run's --candidates (repos/choices.py)
     canaries: bool = False  # --canaries: fake secrets in home/ and the env (repos/canaries.py)
+    commit_per_cell: bool = False  # --commit-per-cell: the commit's date comes from the cell's name (contract §3)
 
 
 def execution_record(opts: AgentOptions, arm: str | None = None, *,
@@ -142,7 +143,7 @@ def execution_record(opts: AgentOptions, arm: str | None = None, *,
     probes = {**(manifest_probes or {}), **(opts.probes or {})} or None
     inputs: dict[str, Any] = {
         "candidates": opts.candidates, "probes": probes,
-        "canaries": CANARY_LAYOUT if opts.canaries else None,
+        "canaries": CANARY_LAYOUT if opts.canaries else None, "commit_per_cell": opts.commit_per_cell or None,
         **egress_inputs(opts.egress_proxy),
     }
     return batch_ledger.execution_record(opts.profile, opts.tools, opts.delegation, harness_sha256(opts.harness_bin),
@@ -155,7 +156,7 @@ def check_batch_executions(batch_dir: Path, options: list[AgentOptions], replaci
     (see :func:`batch_ledger.check_batch_executions`). Each option's plain cells and its overlay cells are both
     this execution, so a batch may hold either kind of cell of one profile."""
     wanted = {execution_record(o, a, manifest_probes=manifest_probes)["id"] for o in options for a in (None, OVERLAY_ARM)}
-    batch_ledger.check_batch_executions(batch_dir, wanted, replacing)
+    batch_ledger.check_batch_executions(batch_dir, wanted, replacing, any(o.commit_per_cell for o in options))
 
 
 def agent_network(opts: AgentOptions, ctx: EvalContext, task: Task) -> str:
@@ -255,10 +256,6 @@ def _write_trace_events(rd: Path, transcript: Transcript, ctx: EvalContext, opts
     (rd / "events.jsonl").write_text(transcript.events_jsonl(shown), encoding="utf-8", errors="replace")
 
 
-def _cpu_provenance(cpus: float | None, key: str) -> dict[str, float]:
-    return {} if cpus is None else {key: cpus}
-
-
 def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, opts: AgentOptions,
              force: bool = False, host: dict[str, Any] | None = None,
              match: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -279,11 +276,11 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         remove_tree(rd)
     rd.mkdir(parents=True)
     meta = prepare_workspace(ctx.git_dir, ctx.manifest, task, arm, rd, opts.profile, ctx.content_dir,
-                             base_git_dir=ctx.git_dir_for(task.id))
+                             base_git_dir=ctx.git_dir_for(task.id), commit_per_cell=opts.commit_per_cell)
     held = held_guidance(rd, ctx.manifest)  # before the agent runs: a file it creates is not guidance it read
     meta.update(harness=opts.profile.name, harness_version=opts.harness_version, model=opts.model, rep=rep,
                 batch=batch_dir.name, agent_network=network, egress_proxy=opts.egress_proxy, execution=execution, host=host,
-                isolation=opts.profile.isolation, **_cpu_provenance(cpus, "container_cpus"))
+                isolation=opts.profile.isolation, **run_context.cpu_provenance(cpus, "container_cpus"))
     _add_origin(meta, ctx, task, match)
     present = _workspace_args(task, opts, rd, meta)
     _write_json(rd / "meta.json", meta)
@@ -321,7 +318,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
         "cache_write_tokens": None, "usage_scope": None, "first_prompt_tokens": None, "subagent_calls": None,
         "plugins": [], "over_budget": False, "caps": caps, "network": network,
-        "trace_errors": [login_note] if login_note else [], **_cpu_provenance(cpus, "cpus"), **sidecar.result_fields()}
+        "trace_errors": [login_note] if login_note else [], **run_context.cpu_provenance(cpus, "cpus"), **sidecar.result_fields()}
     process: dict[str, Any] | None = None  # null when the trace could not be read
     added = meta.get("arm_patch") or {}
     uptake_of = (added.get("added") or [], added.get("mcp_servers") or [])
