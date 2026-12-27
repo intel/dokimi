@@ -219,6 +219,7 @@ def _quote_after(text: str, at: int, end: int, quote: str, step: Callable[[re.Ma
 
 
 quote_after, quote_inert = _quote_after, _inert  # for a reader of its own lines: the stack at a ``<<`` and whether it hides the ``<<``
+quote_step, starts_word, COMMAND_SCOPES = _quote_step, _starts_word, _COMMAND  # for a reader with a ``step`` of its own (``repos/shell_comments.py``)
 
 _ARITHMETIC_MARKS = re.compile(r"[\\'\"\n#()$`}<]" + _CASE_WORDS)
 
