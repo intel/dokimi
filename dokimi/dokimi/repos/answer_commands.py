@@ -68,8 +68,9 @@ def render_answer_commands(report: dict[str, Any]) -> str:
     for data in report["arms"]:
         for rule_id, e in data.get("answer_commands", {}).items():
             base = None if data["baseline"] else bases.get(data["model"])
-            named = base.get("answer_commands", {}).get(rule_id, {}).get("cells", 0) if base else 0
-            shown = f"{named}/{base['cells']}" if base else "—"
+            shown = "—"
+            if base:
+                shown = f"{base.get('answer_commands', {}).get(rule_id, {}).get('cells', 0)}/{base['cells']}"
             rows.append(f"| {table_cell(arm_label(data, report))} | {rule_id} | {e['cells']}/{e['of']} | {shown} |")
     if not rows:
         return ""

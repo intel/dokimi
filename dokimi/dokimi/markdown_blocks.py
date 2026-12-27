@@ -148,6 +148,7 @@ def _fence_at(src: list[str], at: int, stop: int) -> Fence | None:
     size = 1  # mutation-ok[bump-int]: where the reading starts changes its cost only
     while True:
         fences = read("\n".join(src[at:min(at + size, stop)])).fences
+        # mutation-ok[shift-boundary]: at exactly `stop`, one more round reads the same lines again
         if not fences or fences[0].closed or at + size >= stop:
             return _shifted(fences[0], at) if fences else None
         size *= 2  # mutation-ok[bump-int]: any factor above 1 gives the same fence
