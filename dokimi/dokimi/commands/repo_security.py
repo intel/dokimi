@@ -124,7 +124,7 @@ def _static_reports(args: argparse.Namespace) -> list[Any] | None:
 
 def cmd_repo_security(args: argparse.Namespace) -> None:
     from dokimi.repos.security import SecurityError, scan_batch
-    from dokimi.repos.security_report import render_markdown
+    from dokimi.repos.security_report import render_answer_commands, render_markdown
 
     batch = Path(args.batch)
     if not batch.is_dir():
@@ -141,6 +141,7 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
         _usage_error(f"no run cell (a directory with result.json naming task, arm and model, or a started "
                      f"cell with meta.json) under {batch}")
     rendered = render_markdown(report)
+    rendered += render_answer_commands(report)
     if static is not None:
         rendered += _static_section(report, batch, static)
     document = _document(args, batch, report) if args.json else None  # reads the skill pins: before --out is written

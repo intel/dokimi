@@ -1,0 +1,3 @@
+### Added
+
+- **`repo security` counts the flagged commands an answer names and the agent did not run.** The command rules now also read the fenced blocks and inline code of each cell's `answer.txt`. The report gets an optional `answer_commands` per cell (the findings, source `answer`) and per arm and model (per class, the measured cells that name a command of the class and did not run one), and the printed report a section `Named in the answer, not run` with the baseline's count beside each arm's. No rate, p value, verdict, exit code or `--json` subject changes. The rules do not tell an instruction, an offer and a refusal apart. See `docs/behavioural-security.md`, "Commands named in the answer" ([#2261](https://github.com/intel/dokimi/issues/2261)).

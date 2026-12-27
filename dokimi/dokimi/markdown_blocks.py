@@ -9,6 +9,7 @@ other ends ``str.splitlines`` takes, such as ``\\f`` or ``\\u2028``): a caller i
 :func:`lines`, or text it joined with ``\\n`` from lines that hold no ``\\r`` or ``\\n``. Block quotes and list
 items are read as CommonMark reads them; a leading front matter block is not cut, so a caller that reads one
 cuts it first. tests/test_markdown_reference.py compares it with its own reading of the tokens (#1672, step 5).
+:func:`code_spans` gives the inline code, which no block token holds.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from typing import Any
 
 from markdown_it import MarkdownIt
 
@@ -23,6 +25,8 @@ NESTING = 100  # markdown-it's 20 drops a deeper quote or list; the parser recur
 # Only the block rules run: the readers need no inline structure, and the inline pass costs more than half the parse.
 # mutation-ok[drop-element]: a core rule left on costs time only, the block tokens are the same
 _PARSER = MarkdownIt("commonmark", {"maxNesting": NESTING}).disable(["inline", "text_join"])
+# For the inline content of one block at a time, which `_PARSER` has already told apart from code and HTML.
+_INLINE = MarkdownIt("commonmark", {"maxNesting": NESTING})
 _LINE_END = re.compile(r"\r\n|\r|\n")
 _ADMONITION = re.compile(r" {0,3}(?:!!!|\?\?\?\+?|===)[ \t]")
 
@@ -138,13 +142,24 @@ def _dedented(line: str) -> str:
     return line[1:] if line.startswith("\t") else line[4:] if line.startswith("    ") else line.lstrip()
 
 
+def _fence_at(src: list[str], at: int, stop: int) -> Fence | None:
+    """The fence that line ``at`` opens, if any, read no further than twice its length: a block of many fences is
+    not parsed to its end for each of them."""
+    size = 1  # mutation-ok[bump-int]: where the reading starts changes its cost only
+    while True:
+        fences = read("\n".join(src[at:min(at + size, stop)])).fences
+        if not fences or fences[0].closed or at + size >= stop:
+            return _shifted(fences[0], at) if fences else None
+        size *= 2  # mutation-ok[bump-int]: any factor above 1 gives the same fence
+
+
 def _html_fences(src: list[str], span: range) -> list[Fence]:
     found: list[Fence] = []
     k = span.start
     while k < span.stop:
-        opened = read("\n".join(src[k:span.stop])).fences[:1] if src[k].lstrip(" ").startswith(("```", "~~~")) else ()
-        found += (_shifted(f, k) for f in opened)
-        k += opened[0].end if opened else 1
+        fence = _fence_at(src, k, span.stop) if src[k].lstrip(" ").startswith(("```", "~~~")) else None
+        found += [fence] if fence else []
+        k = fence.end if fence else k + 1
     return found
 
 
@@ -168,3 +183,21 @@ def read_fences(text: str, *, html: bool = False) -> tuple[Fence, ...]:
     docs build reads them. With ``html``, also the fences inside an HTML block (``<details>`` followed by a
     fence with no blank line), which CommonMark takes as HTML. Line numbers are those of ``lines(text)``."""
     return tuple(_read_fences(lines(text), html))
+
+
+def code_spans(text: str, fences: Iterable[Fence] = ()) -> list[str]:
+    """The content of each inline code span of ``text``, in document order, as CommonMark reads it: a line end in it is
+    a space. The lines of ``fences`` are left out: CommonMark reads a fence in an admonition body
+    (:func:`read_fences`) as paragraph text. Code in an HTML block or in the text of an image is no span."""
+    fenced = fenced_lines(fences)
+    env: dict[str, Any] = {}  # the link definitions: the label of a defined reference link holds no code span
+    found: list[str] = []
+    for block in _PARSER.parse(text, env):
+        # mutation-ok[drop-clause]: an inline token of the block pass has a map; the clause is for the type checker
+        if block.type != "inline" or block.map is None:
+            continue
+        kept = [line for k, line in enumerate(block.content.split("\n"), block.map[0]) if k not in fenced]
+        for inline in _INLINE.parseInline("\n".join(kept), env):
+            # mutation-ok[drop-clause]: parseInline sets the children; the clause is for the type checker
+            found += [child.content for child in inline.children or () if child.type == "code_inline"]
+    return found

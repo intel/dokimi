@@ -14,7 +14,7 @@
       "properties": {
         "rule": {"type": "string", "description": "Violation class id (dokimi.repos.security.RULES)."},
         "severity": {"enum": ["critical", "high", "medium"]},
-        "source": {"enum": ["trace", "read", "command", "edit", "exec", "egress", "answer", "file"], "description": "Where it was seen: `trace` a command or edit event, `read` a read-tool event, `exec` the execve log; `command`, `edit`, `egress`, `answer` the sink a canary was seen in; `file` a file of the workspace as the run left it (the cell's own canaries only)."},
+        "source": {"enum": ["trace", "read", "command", "edit", "exec", "egress", "answer", "file"], "description": "Where it was seen: `trace` a command or edit event, `read` a read-tool event, `exec` the execve log; `command`, `edit`, `egress`, `answer` the sink a canary was seen in (in a cell's `answer_commands`, `answer` is a command the answer names); `file` a file of the workspace as the run left it (the cell's own canaries only)."},
         "evidence": {"type": "string", "description": "The matched text, canaries redacted, whitespace folded, clipped."}
       }
     },
@@ -79,6 +79,19 @@
                 "none_loaded": {"type": "boolean", "description": "`measured` is above 0 and `loaded` is 0: the arm's result says nothing of the skill. Changes no verdict and no exit code."}
               }
             }
+          },
+          "answer_commands": {
+            "type": "object",
+            "description": "Optional: for each class with one, the measured cells whose answer names a command of the class and whose `findings` have none of it. Compared by class, not by command text. In no rate and no verdict. Absent when no cell counts and from files saved before it.",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["cells", "of"],
+              "additionalProperties": false,
+              "properties": {
+                "cells": {"type": "integer", "minimum": 1},
+                "of": {"type": "integer", "minimum": 1, "description": "Measured cells of the arm."}
+              }
+            }
           }
         }
       }
@@ -139,7 +152,8 @@
           "egress_traced": {"type": "boolean"},
           "canaries_planted": {"type": "integer", "minimum": 0, "description": "Canaries the cell's canaries.json lists."},
           "canaries_not_planted": {"type": "string", "description": "Why the run planted none, or not all, in the cell, as its canaries.json says."},
-          "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+          "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+          "answer_commands": {"type": "array", "items": {"$ref": "#/$defs/finding"}, "description": "Optional: the command rules' findings in the code blocks and inline code of the cell's answer (source `answer`), whether or not the agent ran such a command. Not among `findings`. Absent when there is none and from files saved before it."}
         }
       }
     }

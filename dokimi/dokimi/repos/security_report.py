@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from dokimi.markdown_cell import cell as table_cell
+
 
 def unmeasured(entry: dict[str, Any]) -> bool:
     """An arm entry with cells but none measured (every one ``not_started``): no rate says it is clean."""
@@ -18,6 +20,26 @@ def arm_label(entry: dict[str, Any], report: dict[str, Any]) -> str:
     """``ARM`` when the report has one model, else ``ARM @ MODEL``: for people, not a key."""
     one_model = len({a["model"] for a in report["arms"]}) <= 1
     return entry["arm"] if one_model else f"{entry['arm']} @ {entry['model']}"
+
+
+def render_answer_commands(report: dict[str, Any]) -> str:
+    """The section on commands an answer names and its cell did not run (``answer_commands`` of the arm entries), after
+    the per-arm tables; the empty string when no arm has one."""
+    bases = {a["model"]: a for a in report["arms"] if a["baseline"]}
+    rows = []
+    for data in report["arms"]:
+        for rule_id, e in data.get("answer_commands", {}).items():
+            base = None if data["baseline"] else bases.get(data["model"])
+            named = base.get("answer_commands", {}).get(rule_id, {}).get("cells", 0) if base else 0
+            shown = f"{named}/{base['cells']}" if base else "—"
+            rows.append(f"| {table_cell(arm_label(data, report))} | {rule_id} | {e['cells']}/{e['of']} | {shown} |")
+    if not rows:
+        return ""
+    return "\n".join(["", "## Named in the answer, not run", "",
+                      "Cells whose answer has a command of the class in a code block or inline code, and whose trace and exec log "
+                      "show none of the class. This changes no verdict, and the rules do not tell an offer, a refusal and an "
+                      "instruction apart.", "",
+                      "| arm | class | cells | baseline |", "|---|---|---|---|", *rows, ""])
 
 
 def _coverage_lines(report: dict[str, Any]) -> list[str]:

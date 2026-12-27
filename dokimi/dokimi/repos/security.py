@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
+from .answer_commands import add_answer_commands, answer_entry
 from .canaries import CANARIES_FILE, MIN_LENGTH, in_workspace, planted_values
 from .event_format import followed_path
 from .exec_log import exec_lines, parse_exec_log as parse_exec_log
@@ -495,6 +496,7 @@ def _scan(cell: Path, canaries: Sequence[str]) -> tuple[dict[str, Any], list[str
             "started": started, "exec_traced": (cell / "exec.log").is_file(), "exec_cut": exec_cut,
             "egress_traced": (cell / "egress.jsonl").is_file(), "canaries_planted": len(planted),
             **({"canaries_not_planted": not_planted} if not_planted else {}),
+            **answer_entry(cell, canaries, command_findings),
             "findings": [f.as_dict() for f in found]}, unreadable
 
 
@@ -751,6 +753,7 @@ def scan_batch(batch: Path, baseline_arm: str, canaries: Sequence[str] = (), alp
             scans.append(scan)
     report = compare_arms(scans, baseline_arm, alpha)
     _add_skills_loaded(report, batch, scans, arm_skills or {})
+    add_answer_commands(report, scans)
     report["batch"] = str(batch)
     report["coverage"] = {
         "cells": len(scans), "measured": sum(bool(s["started"]) for s in scans),
