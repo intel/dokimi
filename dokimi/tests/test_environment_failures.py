@@ -44,6 +44,9 @@ MICROMAMBA_TIMEOUT = "    Download error (28) Timeout was reached [https://softw
 MICROMAMBA_CONNECT = "    Failed to connect to software.repos.intel.com:443 after 135166 ms: Could not connect to server"
 MICROMAMBA = ("critical libmamba Multiple errors occurred:", MICROMAMBA_TIMEOUT, MICROMAMBA_CONNECT,
               "    Subdir https://software.repos.intel.com/python/conda/noarch not loaded!")
+# The line of `curl`'s refused connection, and the last line of a `uv pip install` whose index did not resolve.
+CURL_CONNECT = "curl: (7) Failed to connect to 127.0.0.1 port 1 after 1 ms: Couldn't connect to server"
+UV_LOOKUP = "  cause: failed to lookup address information: Name or service not known"
 TRACEBACK = ("Traceback (most recent call last):", '  File "setup.py", line 1, in <module>', "KeyError: 'version'")
 
 NETWORK_OR_DISK = [
@@ -59,6 +62,8 @@ NETWORK_OR_DISK = [
     "NameResolutionError: Failed to resolve 'pypi.example.invalid'",
     "[Errno 101] Network is unreachable",
     MICROMAMBA_CONNECT,
+    CURL_CONNECT,
+    UV_LOOKUP,
     MICROMAMBA_TIMEOUT,
     FULL,
     QUOTA,
@@ -142,6 +147,8 @@ def test_eval_install_files_no_finding_against_the_product_for_an_unreachable_ch
     "Failed to connect to the database",
     "Failed to connect to localhost:5432",
     "AssertionError: Could not connect to server",
+    "Couldn't connect to server",
+    "LookupError: failed to lookup address information",
     "TimeoutError: Timeout was reached while waiting for the worker",
 ])
 def test_a_product_failure_stays_failed_in_both_commands(tmp_path, monkeypatch, line):

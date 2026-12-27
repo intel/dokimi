@@ -27,7 +27,8 @@ NETWORK_OR_DISK_WORDS = (
     r"could not resolve host",
     r"failed to resolve",
     r"network is unreachable",
-    r"failed to connect to [^\n]*\d after \d+ ms: could not connect to server",  # libcurl, as micromamba prints it
+    r"failed to lookup address information: ",  # uv
+    r"failed to connect to [^\n]*\d after \d+ ms: could(?: not|n't) connect to server",  # micromamba, curl
     r"download error \(28\) timeout was reached",  # micromamba
     r"no space left on device",
     r"disk quota exceeded",
