@@ -388,7 +388,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
     reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
     type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone. So does a claim
     that resolved at the baseline to a changelog fragment, which a release deletes, or that the scan reads as a missing one
-    (``fragment``, :func:`_kept_fragment`, #2112, #2225)."""
+    (``fragment``, :func:`_kept_fragment`, #2112, #2225), unless the baseline holds its own place as ``fail_regressed``."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     reached = _reached(claims)
@@ -409,7 +409,9 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
         if not _turnable(claim):
             continue
         was = next((target for p, target in meant.get(key, []) if p == place), None)  # None: its own place did not resolve there
-        if _kept_fragment(claim, reached.get(key, {}).get(place), _files(was or {}), fragment):
+        entries = held.get(key, [])
+        # a place the baseline holds as a regression stays one, fragment or not: its report is often the next baseline
+        if all(p != place for p, _ in entries) and _kept_fragment(claim, reached.get(key, {}).get(place), _files(was or {}), fragment):
             if was is None:
                 continue  # it kept no occurrence of the baseline: one that resolved there is another claim's
             if extra[key] > 0:
@@ -417,7 +419,6 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
             else:
                 ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
             continue
-        entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
         spare = next((i for i, (p, _) in enumerate(entries) if p >= total[key]), None)
         pick = _position(entries, place, spare if spare is not None else -1)

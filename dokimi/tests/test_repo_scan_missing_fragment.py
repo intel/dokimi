@@ -180,3 +180,23 @@ def test_a_claim_the_baseline_resolved_to_a_file_of_another_directory_still_regr
     files = {**TOWNCRIER, **KEPT, "sub/AGENTS.md": f"See `{name}`.\n", "sub/changelog.d/1.fixed.md": ""}
     *_, (code, claims) = _release(capsys, tmp_path, "No claim.\n", files, {"sub/changelog.d/1.fixed.md": None})
     assert (code, [(c, s) for c, s, _ in claims]) == (1, [(name, "fail_regressed")])
+    # that report as the next baseline, the tree unchanged: the regression is known, not fixed, and keeps its target
+    base = str(tmp_path / "base.json")
+    for held in (str(tmp_path / "held.json"), str(tmp_path / "again.json")):
+        code, doc = scan(capsys, tmp_path / "r", None, "--fail-on", "fail", "--baseline", base, "--out", held)
+        base = held
+    block, [claim] = doc["data"]["baseline"], doc["data"]["claims"]
+    assert (code, claim["status"], block["known"], block["new"], block["fixed"]) == (0, "fail_regressed", 1, 0, 0)
+    assert claim.get("match", claim.get("matches")) in ("sub/changelog.d/1.fixed.md", ["sub/changelog.d/1.fixed.md"])
+
+
+def test_a_mention_the_baseline_resolved_to_a_fragment_stays_exempt_beside_a_held_regression(tmp_path, capsys):
+    """The held regression is the second mention's place only, so the release still exempts the first."""
+    root, base = write_tree(tmp_path / "r", {"AGENTS.md": (ITEM + SOURCE).format("1.run.md"), **BOTH}), str(tmp_path / "base.json")
+    held = str(tmp_path / "held.json")
+    _claims(capsys, root, "--out", base)
+    (root / "src/1.run.md").unlink()
+    _claims(capsys, root, "--baseline", base, "--out", held)
+    (root / "changelog.d/1.run.md").unlink()
+    code, claims = _claims(capsys, root, "--baseline", held)
+    assert (code, [s for c, s, _ in claims if c == "1.run.md"]) == (0, ["unresolved", "fail_regressed"])
