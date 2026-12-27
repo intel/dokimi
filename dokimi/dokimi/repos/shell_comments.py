@@ -20,7 +20,8 @@ from .shell_walk import _HEREDOC
 _LIVE = re.compile(r"(?<!<)<<(?!<)|[<$]\\\n|\$\[|\$\{[\s|(\\]|(?:(?<=\w)|(?<=\\\n))\[|=~(?:[ \t]|\\\n)*#|\bc(?:\\\n)*a(?:\\\n)*s(?:\\\n)*e\b")
 _PLAIN_SUBSCRIPT = re.compile(r"""\[(?:[\w$@*+\-.,:/%= \t]|"[\w ./:-]*"|'[\w ./:-]*')*\]""")  # bash reads a subscript whole, a `#` in it too
 _PLAIN_ANSI = re.compile(r"\$'[^'\\]*(?:\\[^'][^'\\]*)*'")  # no `\'` in it: the same string in every shell, and in a `${...}`
-_PLAIN_WORD = re.compile(r"[\w.+'\"-]*[ \t\n;&|<>()]")  # a heredoc's delimiter and the character that ends it
+_PLAIN_WORD = re.compile(r"[\w.+'\"-]*")  # a heredoc's delimiter, when one of ``_WORD_END`` ends it
+_WORD_END = (" ", "\t", "\n", ";", "&", "|", "<", ">", ")")
 _EXPANDS = re.compile(r"[$`\\]")
 _JOINS_TABS = re.compile(r"\\\n\t")  # `<<-` takes the tabs off, so the next line goes on in the same word
 _DEPTH = 2  # a heredoc body, and a body in it
@@ -107,7 +108,7 @@ def _comments(text: str, depth: int = 0) -> list[tuple[int, int]]:
     for m, end in _HEREDOC.matches(text):
         word_end = m.end(2) + len(m.group(1))
         if (not reader.commands(m.end(3), m.start()) or reader.parens or reader.quote not in ("", "(", '"(')
-                or not _PLAIN_WORD.fullmatch(text, m.start(2), word_end + 1)):
+                or not (_PLAIN_WORD.fullmatch(text, m.start(2), word_end) and text.startswith(_WORD_END, word_end))):
             return reader.found
         body, last = m.end(3) + 1, m.group().rpartition("\n")[2]
         tabs = text.startswith("<<-", m.start())

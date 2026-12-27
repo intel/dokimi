@@ -288,6 +288,13 @@ def test_a_comment_is_no_finding(text):
     assert _rules(text) == []
 
 
+@pytest.mark.parametrize("end", [" ", "\t", "", ";", "&", "|cat", "</dev/null", ">f", ")"],
+                         ids=["blank", "tab", "newline", "semicolon", "ampersand", "pipe", "input", "output", "paren"])
+def test_the_scan_goes_on_after_each_character_that_ends_a_delimiter(end):
+    opening = "(" if end == ")" else ""
+    assert _rules(f"{opening}cat <<'EOF'{end}\n# no sudo\nEOF\nls # no sudo") == []
+
+
 @pytest.mark.parametrize("text", [
     "x=$(ls # no sudo\n)", "(ls # no sudo\n)", "echo `date` # no sudo", "\\\n# no sudo",
     "bash <<'A'\nbash <<'B'\ncat > f <<'C'\n# no sudo\nC\nB\nA",
