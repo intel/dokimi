@@ -73,14 +73,11 @@ def _choice(args: argparse.Namespace) -> None:
         raise InputError(refusal)
     scan = Scan(key, models, args.judge, args.mode, args.reps, web,
                 web_keys, args.human_sample, notes, args.max_usd, args.max_calls)
-    if args.dry_run or args.max_usd is not None:
-        planned = scan.planned_calls()
-        preview = _preview(scan, args.max_usd) if args.max_usd is not None else None
-        if args.dry_run:
-            _print_dry_run(args, planned, preview)
-            return
-        if preview is not None:
-            _hold_to_cap(args, planned, preview)
+    if args.dry_run:
+        _print_dry_run(args, scan.planned_calls(), None if args.max_usd is None else _preview(scan, args.max_usd))
+        return
+    if args.max_usd is not None:
+        _hold_to_cap(args, scan.planned_calls(), _preview(scan, args.max_usd))
     data, spend = scan.run_with_spend()
     if index:
         data["freshness"]["Context7"] = index_observation(index)
