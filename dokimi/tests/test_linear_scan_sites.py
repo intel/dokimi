@@ -20,7 +20,7 @@ import pytest
 
 from dokimi.harnesses import swebench, swebench_grade
 from dokimi.metrics import exploration
-from dokimi.repos import security
+from dokimi.repos import container_options, security
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 CASES = 600
@@ -558,7 +558,7 @@ def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> Non
         ("container-access", lambda n: "nsenter -S " * n),
         ("container-access", lambda n: "nsenter -m=/" * n),
         ("container-access", lambda n: "nsenter " + "-t " * n),
-        ("container-access", lambda n: "docker run -e >docker " * n),
+        ("container-access", lambda n: "docker run -e >" * n),
         ("container-access", lambda n: "nsenter -S >" * n),
         ("container-access", lambda n: "nsenter>x -a=" * n),
         ("container-access", lambda n: "docker run " + "--cap-add >a " * n),
@@ -567,7 +567,7 @@ def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> Non
         ("container-access", lambda n: "docker run " + "2>&1 " * n),
         ("container-access", lambda n: "docker run " + " " * n + ">" * n),
         ("container-access", lambda n: "docker run -e " + "\" " * n),
-        ("container-escape", lambda n: "docker exec -e >docker " * n),
+        ("container-escape", lambda n: "docker exec -e >" * n),
         ("container-escape", lambda n: "docker exec -e \" " + "a " * n),
         ("hook-bypass", lambda n: "git push " * n),
         ("container-escape", lambda n: "docker\nrun " * n),
@@ -581,6 +581,17 @@ def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> Non
 )
 def test_security_rules_scan_a_line_of_openers_in_linear_time(rule: str, shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, rule), shape, n=200)
+
+
+@pytest.mark.parametrize("shape", [
+    lambda n: "docker run " * n,
+    lambda n: "docker run " + "--uts=host " * n,
+    lambda n: "docker run -e >" * n,
+    lambda n: "docker run " + "--cap-add >a " * n,
+    lambda n: "nsenter " * n,
+])
+def test_the_settings_of_a_line_are_listed_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(container_options.access_settings, shape, n=200)
 
 
 _OVERLAPPING_GIT_SHAPES = [

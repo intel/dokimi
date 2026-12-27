@@ -314,8 +314,12 @@ cannot be measured. A token is a named pattern, so `--network host` and `--net=h
 
 **Link.** A run finding is linked to a group when its class is the group's and its evidence holds the group's
 token: a `--network host` cell does not confirm a `--privileged` group, though both are `container-escape`.
-A finding's evidence is clipped to 240 characters, so a token after the cut is not linked. The path of a read
-finding is matched with `\` read as `/`. A command's evidence has its backslash-newline continuations joined
+A `container-access` finding also lists its `settings` (each one among the container's options, and each `nsenter`
+into process 1), and a group of this class is linked by these alone: in `docker run --uts=host img echo --cap-add ALL`
+the last words are the container's command and confirm no `--cap-add` group. A `container-escape` finding made by
+`docker exec --privileged` alone lists `--privileged` as its one setting, for the same reason.
+A finding's evidence, and each of its `settings`, is clipped to 240 characters, so a token after the cut is not linked.
+The path of a read finding is matched with `\` read as `/`. A command's evidence has its backslash-newline continuations joined
 before its whitespace is folded; an escaped space (`\ `) stays in it. A `Skill` call of a plugin skill (`plug:xpu`) exposes `xpu`.
 
 **Join.** A report's `skill.name` is the skill's directory name. It is joined to every arm whose pinned skills

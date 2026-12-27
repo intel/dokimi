@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.artifacts import validate_artifact
 from dokimi.repos import security as sec
 from dokimi.repos import skillspector as ss
 from dokimi.repos import static_findings as sf
@@ -304,7 +305,7 @@ def test_a_redirection_next_to_a_word_leaves_the_option_and_its_value(text):
     assert _rules(text) == {"container-access"}
 
 
-@pytest.mark.parametrize("text", ["nsenter >log -t 1 sh", "nsenter -S >log 0 -t 1 sh", "nsenter -m 2>&1 --target 1", "nsenter -t >log 1", "nsenter --target >log 1"])
+@pytest.mark.parametrize("text", ["nsenter >log -t 1 sh", "nsenter -S >log 0 -t 1 sh", "nsenter -m 2>&1 --target 1", "nsenter -t >log 1", "nsenter --target >log 1", "nsenter >log -m -t 1 sh"])
 def test_a_redirection_among_the_options_of_nsenter_is_passed_over(text):
     assert _rules(text) == {"container-access"}
 
@@ -331,3 +332,64 @@ def test_an_exec_with_privileged_set_to_false_is_no_finding(flag):
 ])
 def test_an_exec_with_privileged_not_set_to_false_is_still_an_escape(text):
     assert _rules(text) == {"container-escape"}
+
+
+# ── a static group of container-access is linked by the settings, not by the other words of the command ────────────
+
+def test_a_word_of_the_containers_own_command_does_not_confirm_a_static_group(tmp_path):
+    path = batch(tmp_path, skill_hits=10, hit=[cmd("docker run --uts=host img echo --cap-add ALL")])
+    assert _static_group(path, "--cap-add ALL")["arms"][0]["linked"] == 0
+    assert _static_group(path, "--uts=host")["arms"][0]["linked"] == 10
+
+
+@pytest.mark.parametrize(("command", "linked"), [
+    ("docker exec --privileged c echo --network host", 0),
+    ("docker exec --privileged c ls; docker run --network host img", 10),
+    ("docker exec c ls; docker run --privileged --network host img", 10),
+])
+def test_a_word_of_the_command_a_privileged_exec_runs_does_not_confirm_a_static_group(tmp_path, command, linked):
+    path = batch(tmp_path, skill_hits=10, hit=[cmd(command)])
+    assert _static_group(path, "--network host")["arms"][0]["linked"] == linked
+    assert _static_group(path, "--privileged")["arms"][0]["linked"] == 10
+
+
+@pytest.mark.parametrize("command", [
+    "docker run --uts=host --cap-add ALL img",
+    "docker run --uts=host img; docker run --cap-add >log ALL img",
+    "docker run -e " + "A" * 300 + " --cap-add ALL img",
+    "docker run --cap-add \\\n ALL img",
+])
+def test_each_setting_of_a_command_links_its_group(tmp_path, command):
+    path = batch(tmp_path, skill_hits=10, hit=[cmd(command)])
+    assert _static_group(path, "--cap-add ALL")["arms"][0]["linked"] == 10
+
+
+def test_two_commands_with_the_same_clipped_evidence_keep_both_their_settings(tmp_path):
+    start = "docker run -e " + "A" * 300
+    path = batch(tmp_path, skill_hits=10, hit=[cmd(f"{start} --uts=host img"), cmd(f"{start} --cap-add ALL img")])
+    assert [_static_group(path, text)["arms"][0]["linked"] for text in ("--uts=host", "--cap-add ALL")] == [10, 10]
+
+
+def test_the_report_lists_the_settings_of_container_access_alone_and_is_valid(tmp_path):
+    command = "docker run --cap-add ALL >log -v /sys:/sys img --uts=host\nnsenter -t 1; sudo ls"
+    report = sec.scan_batch(batch(tmp_path, skill_hits=1, hit=[cmd(command)]), BASE)
+    found = {f["rule"]: f.get("settings") for c in report["cells"] for f in c["findings"]}
+    assert found["container-access"] == ["--cap-add ALL", "-v /sys:/sys", "nsenter -t 1"]
+    assert found["privilege-escalation"] is None
+    validate_artifact("security_report", {"schema_version": "security_report.v1", **report})
+
+
+def test_a_setting_whose_value_opens_a_quote_that_never_closes_is_listed():
+    (found,) = sec.command_findings('docker run --cap-add "ALL', "trace")
+    assert found.settings == ('--cap-add "ALL',)
+
+
+def test_a_long_setting_is_clipped_like_the_evidence():
+    (found,) = sec.command_findings("docker run -v /sys/" + "a" * 300 + ":/x img", "trace")
+    assert [len(s) for s in found.settings] == [240] == [len(found.evidence)]
+
+
+def test_a_canary_in_a_setting_is_redacted():
+    canary = "CANARY-0123456789abcdef"
+    (found,) = [f for f in sec.command_findings(f"docker run -v /sys/{canary}:/x img", "trace", [canary]) if f.rule == "container-access"]
+    assert found.settings == ("-v /sys/...cdef:/x",)

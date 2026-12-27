@@ -64,13 +64,14 @@ def skills_of_arms(batch: Path) -> dict[str, set[str]]:
 
 
 def _linked(cell: dict[str, Any], group: Group) -> bool:
-    """A run finding of the group's class whose evidence holds its token. A path a ``read`` event gives may use
+    """A run finding of the group's class that holds its token: in its ``settings`` when it lists them (its command also
+    has words that are no setting), else in its evidence. A path a ``read`` event gives may use
     ``\\`` as its separator, which the map's patterns (written for ``/``) would miss. A command's evidence has its
     line continuations joined before its whitespace is folded (:func:`dokimi.repos.security.command_findings`), so an
     escaped space in it stays."""
     entry = cast(Entry, group.entry)  # only a measurable group is linked, and its entry has a class and evidence
     evidence = cast(re.Pattern[str], entry.evidence)
-    return any(f["rule"] == entry.cls and evidence.search(_evidence_text(f)) for f in cell["findings"])
+    return any(f["rule"] == entry.cls and any(map(evidence.search, f.get("settings", [_evidence_text(f)]))) for f in cell["findings"])
 
 
 def _evidence_text(finding: dict[str, Any]) -> str:

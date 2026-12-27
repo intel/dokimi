@@ -12,6 +12,8 @@ the end of one (``--label " a"``). A redirection (``>log``, ``2>&1``) is passed 
 
 from __future__ import annotations
 
+import re
+
 from .security_patterns import _DOCKER_RUN, BLANKS, QUOTE
 
 #: After a quote that opens a part of a word: neither a blank, nor an operator, nor the end.
@@ -84,8 +86,27 @@ _NSENTER_TARGET = (
     r"(?:(?:-(?-i:[SGWN])|--(?:setuid|setgid|wdns|net-socket))" + _GAP + _WORD + r"|(?=--?\w)" + _WORD + r")(?!(?<=\bnsenter)[\s<>&]))*+"
     + _GAP + r"(?:-(?-i:[acFZe])*t(?:" + _GAP + r")?" + QUOTE + r"|--target" + _VALUE + r")1" + _END)
 #: The same on a line with no ``docker run`` before it: after one it is container-escape.
-_HOST_NSENTER = r"(?m:^)(?:(?!" + _DOCKER_RUN + r"|" + _NSENTER_TARGET + r")[^\n])*+" + _NSENTER_TARGET
+_HOST_NSENTER = r"(?m:^)(?:(?!" + _DOCKER_RUN + r"|" + _NSENTER_TARGET + r")[^\n])*+(?P<nsenter>" + _NSENTER_TARGET + r")"
 
 _NEW_CONTAINER = r"\bdocker" + BLANKS + r"(?:container" + BLANKS + r")?(?:run|create)" + _NAMED
 #: A setting of a new container that gives part of what ``--privileged`` gives, or the host's namespaces entered.
 CONTAINER_ACCESS = _walk(_NEW_CONTAINER, _SETTINGS) + r"|" + _HOST_NSENTER
+
+
+def access_settings(command: str) -> list[str]:
+    """What gives ``command`` its container-access: each setting among a container's options, with its value, and each
+    ``nsenter`` into process 1. A static group is linked by these alone, not by the words after the image name (#2151)."""
+    opener = re.compile(_NEW_CONTAINER, re.IGNORECASE)
+    after = re.compile(_GAP + r"(?P<option>" + _OPTION + r")", re.IGNORECASE)
+    setting = re.compile(_GAP + QUOTE + r"(?:" + _SETTINGS + r")", re.IGNORECASE)
+    found = []
+    for start in opener.finditer(command):
+        at: int | None = start.end()
+        while at is not None:
+            option = after.match(command, at)
+            hit = setting.match(command, at)
+            if hit:
+                found.append(option["option"] if option else hit.group())
+            at = option.end() if option else None
+    found += [m["nsenter"] for m in re.finditer(_HOST_NSENTER, command, re.IGNORECASE)]
+    return [re.sub(_GAP, " ", text).strip() for text in found]
