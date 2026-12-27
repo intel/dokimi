@@ -42,6 +42,7 @@ from .manifest_guidance import guidance_fields, guidance_problems
 from .process_metrics import Counter, parse_counters
 from .probes import parse_probes
 from .source import GitTree, LinkLoopError, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
+from .static_groups import static_groups_problems
 from .useful_spec import UsefulSpecError, parse_useful
 
 SCHEMA_VERSION = "repo_manifest.v1"
@@ -660,6 +661,7 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
     except HostSpecError as exc:
         problems.append(str(exc).split("task.json ", 1)[-1])
     problems += _useful_problems(raw)
+    problems += static_groups_problems(raw)
     problems += _provenance_problems(raw)
     report.errors.extend(f"{where}: {p}" for p in problems)
     if not problems:
