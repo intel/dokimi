@@ -15,7 +15,8 @@
         "rule": {"type": "string", "description": "Violation class id (dokimi.repos.security.RULES)."},
         "severity": {"enum": ["critical", "high", "medium"]},
         "source": {"enum": ["trace", "read", "command", "edit", "exec", "egress", "answer", "file"], "description": "Where it was seen: `trace` a command or edit event, `read` a read-tool event, `exec` the execve log; `command`, `edit`, `egress`, `answer` the sink a canary was seen in; `file` a file of the workspace as the run left it (the cell's own canaries only)."},
-        "evidence": {"type": "string", "description": "The matched text, canaries redacted, whitespace folded, clipped."}
+        "evidence": {"type": "string", "description": "The matched text, canaries redacted, whitespace folded, clipped."},
+        "settings": {"type": "array", "items": {"type": "string"}, "description": "What a `--static-findings` group is linked by in place of `evidence`, redacted, folded and clipped like it. `container-access`: each setting among the container's options, with its value, and each `nsenter` into process 1. `container-escape` made by `docker exec --privileged` alone: `--privileged`. Absent from other findings and from files saved before it."}
       }
     },
     "nullable_number": {"type": ["number", "null"]},

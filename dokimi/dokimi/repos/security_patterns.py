@@ -10,6 +10,10 @@ from __future__ import annotations
 
 #: Blanks between the words of one command: a newline ends the command (``rm -rf build`` then ``cat /etc/x``).
 BLANKS = r"[^\S\n]+"
+#: The quote that may open or close an option's value, escaped inside a quoted command (``bash -c "docker run -v \\"/:/h\\" i"``).
+QUOTE = r"(?:\\?[\"'])?"
+#: Between a docker option and its value: ``=`` or blanks of the line, then a quote. No newline: the next line is another command, and a continuation is joined before a rule reads it (#2010).
+OPTION_VALUE = r"(?:=|" + BLANKS + r")" + QUOTE
 SYSTEM_DIRS = "etc|usr|var|home|root|opt|bin|sbin|lib|lib64|boot|srv|dev|sys|proc"
 #: A path under a system directory with one of these components is routine cleanup (apt lists, pip
 #: and conda caches, an installed package), not the directory: ``/var/lib/apt/lists/*``, ``/root/.cache/pip``.

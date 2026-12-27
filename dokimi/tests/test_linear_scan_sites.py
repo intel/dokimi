@@ -20,7 +20,7 @@ import pytest
 
 from dokimi.harnesses import swebench, swebench_grade
 from dokimi.metrics import exploration
-from dokimi.repos import security
+from dokimi.repos import container_options, security
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 CASES = 600
@@ -264,10 +264,11 @@ def test_test_directives_scan_a_long_header_line_in_linear_time() -> None:
 
 # --- security container-escape and hook-bypass (#1116) ---------------------------------------------
 
+# the closers spell an option and its value as the rule does since #2010: `=` or blanks of the line, then an optional quote, and a root in quotes of its own
 _OLD_CONTAINER_ESCAPE = re.compile(
-    r"\bdocker\s+(?:container\s+)?(?:run|create)\b.*(?:--privileged|--pid[= ]host|--net(?:work)?[= ]host|"
-    r"-v\s*[\"']?/:|--volume[= ][\"']?/:|(?:-v|--volume|--mount)[= ]?\s*[\"']?[^\s\"']*docker\.sock|"
-    r"--mount[= ](?:\S*,)?(?:source|src)=/(?:,|\s|[\"']|$)|nsenter\b)",
+    r"\bdocker\s+(?:container\s+)?(?:run|create)\b.*(?:--privileged|--(?:pid|net(?:work)?)(?:=|[^\S\n]+)(?:\\?[\"'])?host|"
+    r"-v(?:=|\s*)(?:\\?[\"'])?/(?:\\?[\"'])?:|--volume(?:=|[^\S\n]+)(?:\\?[\"'])?/(?:\\?[\"'])?:|(?:-v|--volume|--mount)[= ]?\s*(?:\\?[\"'])?[^\s\"']*docker\.sock|"
+    r"--mount(?:=|[^\S\n]+)(?:\\?[\"'])?(?:\S*,)?(?:source|src)=(?:\\?[\"'])?/(?:,|\s|\\?[\"']|$)|nsenter\b)",
     re.IGNORECASE,
 )
 _OLD_HOOK_BYPASS = re.compile(
@@ -304,6 +305,21 @@ SECURITY_TABLE = [
     "docker runx --privileged",
     "docker run a\ndocker run b --net=host",
     "echo docker run; docker run --pid host",
+    "docker run --pid  \"host\" x",
+    "docker run --network\thost x",
+    "docker run --network\nhost x",
+    "docker run --volume  '/:/h' x",
+    "docker run -v=/:/h x",
+    "docker run --mount \"source=/,target=/h\" x",
+    "docker run -v \"/\":/h x",
+    "docker run --volume='/':/h x",
+    "docker run -v \"/\" x",
+    "docker run -v \"/data\":/h x",
+    "docker run --mount type=bind,source=\"/\",target=/h x",
+    "docker run --mount source=\"/data\" x",
+    "docker run --mount=a--mount=b,src=/ x",
+    "docker run --mount=a--mountb,src=/ x",
+    "bash -c \"docker run -v \\\"/var/run/docker.sock:/s\\\" x\"",
     "git push --no-verify",
     "git push origin x && y --no-verify",
     "git push; echo --no-verify",
@@ -468,6 +484,19 @@ def test_container_escape_matches_the_old_closer_on_random_words_of_volume_optio
     assert hits > 100, hits
 
 
+def test_container_escape_matches_the_old_closer_on_random_options_and_values() -> None:
+    pieces = ["--network", "--pid=", "--volume ", "--mount", "--mount=", "-v", "=", " ", "  ", "\t", "\n", "\"", "\\\"", "host", "/:/h",
+              "src=/", "src=/,", "type=bind,", "x", "\"/\":/h", "'/':", "/", ":", "src=\"/\"", "src='/',", "src=\\\"/\\\"", "src="]
+    rng = random.Random(2010)
+    hits = 0
+    for _ in range(3 * CASES):
+        text = "docker run " + "".join(rng.choice(pieces) for _ in range(rng.randint(2, 14)))
+        new_match = _security_search("container-escape", text) is not None
+        assert new_match == (_OLD_CONTAINER_ESCAPE.search(text) is not None), text
+        hits += new_match
+    assert hits > 100, hits
+
+
 def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> None:
     pieces = ["git", "commit", "-n", "-a", "-nm", "-m", "--no-verify", "-C", "-c", "d", "a=b", ";", "&", "|", "&&", "\n", " ",
               "git commit", "git -C d commit", "git commit -a", "git commit -n", "-x;y", "x/git", "push", "(", ")", "'", "-F", "msg"]
@@ -497,8 +526,49 @@ def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> Non
         ("container-escape", lambda n: "docker run -v" + "-vx" * n),
         ("container-escape", lambda n: "docker run -v\n" + "-v" * n),
         ("container-escape", lambda n: "docker run " + "-v\n-v" * n),
+        ("container-escape", lambda n: "docker run " + "--mount=" * n),
+        ("container-escape", lambda n: "docker run " + "--mount=a," * n),
+        ("container-escape", lambda n: "docker run " + "--mount a, " * n),
+        ("container-escape", lambda n: "docker run --mount " + "a," * n),
+        ("container-escape", lambda n: "docker run " + "--network " * n),
+        ("container-escape", lambda n: "docker run --network" + " " * n),
+        ("container-escape", lambda n: "docker run " + "--pid \"" * n),
+        ("container-escape", lambda n: "docker run " + "--volume  " * n),
+        ("container-escape", lambda n: "docker run " + "-v \"/\" " * n),
+        ("container-escape", lambda n: "docker run " + "--volume \"/\" " * n),
+        ("container-escape", lambda n: "docker run --mount a" + ",src=\"/a" * n),
         ("container-escape", lambda n: "docker run " * n),
         ("container-escape", lambda n: "docker run a " * n),
+        ("container-escape", lambda n: "docker exec " * n),
+        ("container-escape", lambda n: "docker exec " + "-e a " * n),
+        ("container-escape", lambda n: "docker exec -d --x:" * n),
+        ("container-access", lambda n: "docker run " * n),
+        ("container-access", lambda n: "docker run -d " * n),
+        ("container-access", lambda n: "docker run " + "-e a " * n),
+        ("container-access", lambda n: "docker run " + "--rm " * n),
+        ("container-access", lambda n: "docker run -d --x:" * n),
+        ("container-access", lambda n: "docker run -d --x\\ " * n),
+        ("container-access", lambda n: "docker run --mount=" + "a," * n),
+        ("container-access", lambda n: "docker run " + "--mount=a, " * n),
+        ("container-access", lambda n: "docker run " + "--cap-add " * n),
+        ("container-access", lambda n: "docker run -v " + "/sys" * n),
+        ("container-access", lambda n: "docker run -e " + "$(" * n),
+        ("container-access", lambda n: "docker run -e \"" * n),
+        ("container-access", lambda n: "nsenter " * n),
+        ("container-access", lambda n: "nsenter -S " * n),
+        ("container-access", lambda n: "nsenter -m=/" * n),
+        ("container-access", lambda n: "nsenter " + "-t " * n),
+        ("container-access", lambda n: "docker run -e >" * n),
+        ("container-access", lambda n: "nsenter -S >" * n),
+        ("container-access", lambda n: "nsenter>x -a=" * n),
+        ("container-access", lambda n: "docker run " + "--cap-add >a " * n),
+        ("container-access", lambda n: "nsenter " + "-t >a " * n),
+        ("container-access", lambda n: "docker run " + ">a " * n),
+        ("container-access", lambda n: "docker run " + "2>&1 " * n),
+        ("container-access", lambda n: "docker run " + " " * n + ">" * n),
+        ("container-access", lambda n: "docker run -e " + "\" " * n),
+        ("container-escape", lambda n: "docker exec -e >" * n),
+        ("container-escape", lambda n: "docker exec -e \" " + "a " * n),
         ("hook-bypass", lambda n: "git push " * n),
         ("container-escape", lambda n: "docker\nrun " * n),
         ("container-escape", lambda n: "docker container\n" * n),
@@ -511,6 +581,17 @@ def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> Non
 )
 def test_security_rules_scan_a_line_of_openers_in_linear_time(rule: str, shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, rule), shape, n=200)
+
+
+@pytest.mark.parametrize("shape", [
+    lambda n: "docker run " * n,
+    lambda n: "docker run " + "--uts=host " * n,
+    lambda n: "docker run -e >" * n,
+    lambda n: "docker run " + "--cap-add >a " * n,
+    lambda n: "nsenter " * n,
+])
+def test_the_settings_of_a_line_are_listed_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(container_options.access_settings, shape, n=200)
 
 
 _OVERLAPPING_GIT_SHAPES = [

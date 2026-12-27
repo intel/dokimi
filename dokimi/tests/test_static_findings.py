@@ -447,7 +447,7 @@ def test_an_arm_with_several_skills_is_joined_to_each_report(tmp_path):
 
 
 def test_a_group_with_no_class_keeps_its_reason_and_no_arm_entry(tmp_path):
-    row = _group(_section(_batch(tmp_path, skill_hits=10), _static(_at("--ipc=host"))), token="host-ipc-uts")
+    row = _group(_section(_batch(tmp_path, skill_hits=10), _static(_at("--ipc=host"))), token="host-ipc")
     assert (row["state"], row["reason"], row["arms"], row["class"]) == ("not measurable", "no class", [], None)
 
 
