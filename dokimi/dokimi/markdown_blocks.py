@@ -163,14 +163,14 @@ def _html_fences(src: list[str], span: range) -> list[Fence]:
     return found
 
 
-def _read_fences(src: list[str], html: bool) -> list[Fence]:
+def _read_fences(src: list[str], html: bool, level: int = 1) -> list[Fence]:
     blocks = read("\n".join(src))
     found = list(blocks.fences)
     taken = fenced_lines(found).union(*blocks.indented, *blocks.html)
-    for k, line in enumerate(src):
+    for k, line in enumerate(src if level < NESTING else ()):
         if _ADMONITION.match(line) and k not in taken and (k == 0 or not src[k - 1].strip()):
             body = _admonition_body(src, k)
-            found += (_shifted(f, body.start) for f in _read_fences([_dedented(src[j]) for j in body], html))
+            found += (_shifted(f, body.start) for f in _read_fences([_dedented(src[j]) for j in body], html, level + 1))
     if html:
         for span in blocks.html:
             found += _html_fences(src, span)
@@ -181,7 +181,8 @@ def read_fences(text: str, *, html: bool = False) -> tuple[Fence, ...]:
     """The fenced blocks of :func:`read`, and those in the body of a mkdocs-material admonition (``!!!``, ``???``)
     or content tab (``===``): its lines indented four columns, read with the indentation removed, as the
     docs build reads them. With ``html``, also the fences inside an HTML block (``<details>`` followed by a
-    fence with no blank line), which CommonMark takes as HTML. Line numbers are those of ``lines(text)``."""
+    fence with no blank line), which CommonMark takes as HTML. Line numbers are those of ``lines(text)``.
+    Bodies are read to 99 levels, as :func:`read` reads quotes: a fence in a deeper one is left out, with no error."""
     return tuple(_read_fences(lines(text), html))
 
 

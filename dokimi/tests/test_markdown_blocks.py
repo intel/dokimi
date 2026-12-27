@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from functools import partial
 
+import pytest
+
 from dokimi.markdown_blocks import Fence, Heading, code_spans, fenced_lines, lines, read, read_fences
 from tests.growth_timing import GROWTH_LIMIT, growth
 
@@ -104,6 +106,20 @@ def test_a_fence_in_an_admonition_or_tab_body_is_read_with_its_indentation_remov
     (open_,) = read_fences("!!! note\n    ```sh\n    ls\n\n\nafter\n")
     assert (open_.start, open_.end, open_.closed) == (1, 3, False)
     assert [(f.start, f.end) for f in read_fences("!!! note\n```sh\nls\n```\n")] == [(1, 4)]
+
+
+def _nested(levels: int) -> str:
+    """A fence inside ``levels`` admonitions, each body indented one tab more."""
+    return "".join("\t" * k + "!!! a\n" for k in range(levels)) + "".join("\t" * levels + f"{s}\n" for s in ("```", "x", "```"))
+
+
+@pytest.mark.parametrize("html", [False, True])
+def test_admonition_bodies_are_read_to_99_levels_and_a_deeper_one_is_left_out_without_an_error(html: bool) -> None:
+    """#2261: an agent's answer is read, so its depth is no one's choice; `read` stops at the same level of quotes."""
+    assert [(f.start, f.end, f.content) for f in read_fences(_nested(99), html=html)] == [(99, 102, "x\n")]
+    assert read_fences(_nested(100), html=html) == ()
+    beside = read_fences("```\ny\n```\n\n" + _nested(1000), html=html)
+    assert [(f.start, f.content) for f in beside] == [(0, "y\n")]
 
 
 def test_an_indented_fence_that_no_admonition_opens_stays_indented_code() -> None:

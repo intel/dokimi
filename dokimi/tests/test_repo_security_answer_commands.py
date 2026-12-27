@@ -92,6 +92,13 @@ def test_an_answer_that_is_a_link_or_no_file_is_not_opened(tmp_path, kind):
     assert "answer_commands" not in sec.scan_cell(path)
 
 
+def test_an_answer_of_1000_nested_admonitions_is_scanned(tmp_path):
+    """The recursion of the fence reader is bounded, so one such answer does not end the command for the whole batch."""
+    deep = "".join("\t" * k + "!!! a\n" for k in range(1000))
+    path = _answered(tmp_path, f"```\nsudo id\n```\n\n{deep}")
+    assert [f["evidence"] for f in sec.scan_cell(path)["answer_commands"]] == ["sudo id"]
+
+
 def _exec_log(path: Path, *argv: str) -> None:
     args = ", ".join(json.dumps(a) for a in argv)
     (path / "exec.log").write_text(f'1 execve("/usr/bin/{argv[0]}", [{args}], 0x0 /* 9 vars */) = 0\n', encoding="utf-8")
