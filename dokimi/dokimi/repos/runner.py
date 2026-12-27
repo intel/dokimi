@@ -28,17 +28,15 @@ unrestricted network (``host`` or ``bridge``). The report flags the latter.
 
 from __future__ import annotations
 
-import contextlib
 import math
 import os
 import re
 import stat
 import subprocess
-import sys
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Callable, Container, Iterator
+from collections.abc import Callable, Container
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +66,7 @@ from .container import (
 from . import batch_ledger
 from .answers import convert_answer
 from .arms import skill_unmeasured, skill_usage, slug
+from .batch_hold import BatchBusy, batch_lock  # noqa: F401 - re-exported: callers and tests take them from here
 from .batch_ledger import (  # re-exported: the names callers and tests take from the runner
     ExecutionMismatch,  # noqa: F401
     UnreadableResult,
@@ -733,35 +732,6 @@ def _mark_unsupported(rd: Path, cell: tuple[Task, str, AgentOptions, int], reaso
     rd.mkdir(parents=True)
     _write_json(rd / UNSUPPORTED_FILE, {"task": task.id, "family": task.family, "arm": arm, "model": opts.model,
                                         "rep": rep, "harness": opts.profile.name, "reason": reason, "host": host})
-
-
-class BatchBusy(ContainerError):
-    """Another ``repo run`` holds the batch directory."""
-
-
-@contextlib.contextmanager
-def batch_lock(batch_dir: Path) -> Iterator[None]:
-    """Hold ``<batch>/_eval/lock`` for one invocation: a second one on a live batch would replace its
-    cells' run directories while their agents run, and grade them."""
-    path = batch_dir / "_eval" / "lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+", encoding="utf-8", errors="replace") as f:
-        try:
-            _lock_file(f)
-        except OSError as exc:
-            raise BatchBusy(f"batch {batch_dir} is in use by another `repo run`; wait for it, or give "
-                            "`repo run` another --name") from exc
-        yield
-
-
-def _lock_file(f: Any) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def harness_version(ctx: EvalContext, opts: AgentOptions, work: Path) -> str:
