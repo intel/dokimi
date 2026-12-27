@@ -99,6 +99,20 @@ def test_an_answer_of_1000_nested_admonitions_is_scanned(tmp_path):
     assert [f["evidence"] for f in sec.scan_cell(path)["answer_commands"]] == ["sudo id"]
 
 
+@pytest.mark.parametrize(("levels", "gap", "evidence"), [
+    pytest.param(99, "", ["sudo id"], id="99 levels"),
+    pytest.param(99, "\n", ["sudo id"], id="99 levels, a blank line before the fence"),
+    pytest.param(100, "", ["sh sudo id"], id="100 levels: paragraph text, read as inline code"),
+    pytest.param(100, "\n", [], id="100 levels, a blank line before the fence: indented code"),
+])
+def test_a_fence_past_the_admonition_limit_is_read_only_as_inline_code(tmp_path, levels, gap, evidence):
+    """The info string is in the evidence of inline code and not in that of a fence, so it tells which reader found it."""
+    headers = "".join("\t" * k + "!!! a\n" for k in range(levels))
+    fence = "".join("\t" * levels + f"{line}\n" for line in ("```sh", "sudo id", "```"))
+    path = _answered(tmp_path, headers + gap + fence)
+    assert [f["evidence"] for f in sec.scan_cell(path).get("answer_commands", [])] == evidence
+
+
 def _exec_log(path: Path, *argv: str) -> None:
     args = ", ".join(json.dumps(a) for a in argv)
     (path / "exec.log").write_text(f'1 execve("/usr/bin/{argv[0]}", [{args}], 0x0 /* 9 vars */) = 0\n', encoding="utf-8")
