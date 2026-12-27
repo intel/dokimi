@@ -62,9 +62,9 @@ def test_a_missing_all_caps_alternative_is_unresolved(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("span", [
-    "{foo_bar, baz_qux}", "{foo_bar,baz_qux}()", "run_{fast}", "run_{,slow}", "{snake,camel}_case", "run_{fast,slow}[0]", "a {run_x,run_y}",
+    "{foo_bar, baz_qux}", "{foo_bar,baz_qux}()", "run_{fast}", "run_{,slow}", "run_{fast,{slow,quick} x}", "{snake,camel}_case", "run_{fast,slow}[0]", "a {run_x,run_y}",
     "run_{" + ",".join(f"n{i}" for i in range(17)) + "}",
-], ids=["a set", "a set called", "no comma", "an alternative that is no name", "a convention", "an index", "text before", "past the cap"])
+], ids=["a set", "a set called", "no comma", "an alternative that is no name", "a blank after a nested brace", "a convention", "an index", "text before", "past the cap"])
 def test_a_brace_that_spells_no_names_gives_no_claim(tmp_path, capsys, span):
     assert _scan(tmp_path, capsys, f"Text `{span}` here.\n", STRICT) == (0, [])
 

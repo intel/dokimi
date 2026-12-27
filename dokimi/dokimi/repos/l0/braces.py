@@ -24,13 +24,13 @@ _FLAT = re.compile(
     rf"|^\{{[\w\-*?.]+\.(?:{_EXT})(?:\.src)?(?:,[\w\-*?.]+\.(?:{_EXT})(?:\.src)?)+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`, a template included
 _MAX_DEPTH = MAX_DEPTH  # a span nested deeper is no brace expansion; a span with more than MAX_ALTERNATIVES is judged with each brace read as ``*``
 MIXED = "its alternatives are explained by different rules, so no one policy settles it"
-_BLANKS = re.compile(r"(?<=[{,}])[ \t]+|(?<![ \t])[ \t]+(?=[{,}])")  # a run is matched from its start only, which keeps a long one linear
+_BLANKS = re.compile(r"(?<=[{,])[ \t]+|(?<![ \t])[ \t]+(?=[,}])")  # a run is matched from its start only, which keeps a long one linear
 
 
 def without_blanks(span: str) -> str:
-    """``span`` without the blanks beside a ``{``, ``,`` or ``}`` of a closed brace that holds a comma (``src/{a, b}.h``, ``{ a ,b }``).
+    """``span`` without the blanks after a ``{`` or ``,`` and before a ``,`` or ``}`` of a closed brace that holds a comma (``src/{a, b}.h``, ``{ a ,b }``).
 
-    A blank before or after the brace (``src {a, b}.h``), inside a name (``{a b}``) or in an unclosed brace stays.
+    A blank before or after a brace, also a nested one (``src {a, b}.h``, ``{a,{b,c} d}``), inside a name (``{a b}``) or in an unclosed brace stays.
     """
     pairs = _pairs(span)
     out, i = [], 0

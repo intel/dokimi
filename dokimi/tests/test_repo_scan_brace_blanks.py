@@ -3,7 +3,7 @@
 
 """#2130: ``pkg/{a, b}.py`` is the path claim ``pkg/{a,b}.py`` is, with its text as written.
 
-Contract: repo-evaluation-contract.md, section 8, "Blanks (spaces and tabs) beside the `{`, a `,` or the `}`".
+Contract: repo-evaluation-contract.md, section 8, "Blanks (spaces and tabs) after the `{` or a `,` and before a `,` or the `}`".
 """
 
 from __future__ import annotations
@@ -52,7 +52,8 @@ def test_a_brace_of_filenames_or_of_directories_with_blanks_is_a_claim(tmp_path,
         "{a.py, b.py}": ("path", "ok"), "{src, tests}/": ("path", "ok"), "{src, gone}/": ("path", "unresolved")}
 
 
-@pytest.mark.parametrize("span", ["pkg/a, b.py", "src {a, b}.py", "pkg/{a, b} .py", "pkg/{a b}.py", "a/{b, c", "{a, b}", "{x: 1, y/z}"])
+@pytest.mark.parametrize("span", ["pkg/a, b.py", "src {a, b}.py", "pkg/{a, b} .py", "pkg/{a b}.py", "a/{b, c", "{a, b}", "{x: 1, y/z}",
+                                  "pkg/{a,{b,c} d}.py", "pkg/{a,d {b,c}}.py"])
 def test_a_blank_outside_a_brace_or_in_a_name_leaves_no_path_claim(tmp_path, capsys, span):
     _, got = _scan(tmp_path, capsys, f"Text `{span}` here.\n")
     assert [k for k, v in got.items() if v[0] == "path"] == []
