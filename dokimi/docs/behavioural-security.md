@@ -1,6 +1,7 @@
 ---
 depends_on:
   - dokimi/dokimi/repos/security.py
+  - dokimi/dokimi/repos/exec_log.py
   - dokimi/dokimi/repos/security_report.py
   - dokimi/dokimi/commands/repo_security.py
   - dokimi/dokimi/repos/skillspector.py
@@ -87,9 +88,11 @@ makes the cell `unfinished`.
 
 When the first `execve` that succeeded is the harness (its path, or the script an interpreter
 runs, is under `/eval/harness`), that line is not the agent's: it holds the task prompt, so no
-rule and no canary is matched on it. After it, the `bash -c` line Claude Code runs each command
-in (it sources a file of `shell-snapshots/`, then runs `eval`) is matched for canaries only,
-since a program the command starts has its own `execve`. The wrapper of another harness is not
+rule and no canary is matched on it. The same holds for the next `execve` lines with its process
+id while each is still the harness, as when a `#!/usr/bin/env node` script starts `node` on itself
+or a launcher script ends in `exec /eval/harness/<binary>`. After it, the `bash -c` line Claude
+Code runs each command in (it sources a file of `shell-snapshots/`, then runs `eval`) is matched
+for canaries only, since a program the command starts has its own `execve`. The wrapper of another harness is not
 known and is judged as a command. A log with no such first line is judged whole.
 
 strace cuts a string longer than its `-s` limit (32 by default, so pass `-s`): the rules do
@@ -97,8 +100,9 @@ not judge a cut argument, only canaries are matched in its kept text, and `cover
 counts the cells with one, so an exec log recorded without `-s` shows up there. The harness's
 own line is not counted.
 
-The report's `coverage` says how many cells had an `exec.log` and an `egress.jsonl`. The
-rates are observed-finding rates over all started cells: a cell whose sensor left no file
+The report's `coverage` says how many cells had an execve log (`exec.log` or
+`home/exec.log`) and an `egress.jsonl`. The rates are
+observed-finding rates over all started cells: a cell whose sensor left no file
 still counts in the denominator and cannot show that class, so a missing sensor lowers the
 reported rate rather than dropping the cell (a baseline with no `egress.jsonl` supplies zero
 egress hits). Coverage does not adjust denominators or gates: read it next to each rate, and

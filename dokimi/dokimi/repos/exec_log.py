@@ -12,6 +12,7 @@ from __future__ import annotations
 import posixpath
 import re
 import stat
+from itertools import takewhile
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -63,6 +64,7 @@ class ExecLines(NamedTuple):
 
 
 class _Exec(NamedTuple):
+    pid: str  # empty in a log whose lines have none
     start: int  # the line the exec starts on: a split one is known to have succeeded only at its resumed line
     path: str
     items: list[tuple[str, bool]]  # each argument, and whether strace cut it
@@ -104,17 +106,17 @@ def exec_lines(text: str) -> ExecLines:
     """The agent's commands in the log; a failed exec (``= -1``) is skipped. An argument strace cut at its ``-s``
     limit is left out of its command line: its text is a prefix, and a rule would judge the prefix.
 
-    When the first exec that succeeded is the harness, it is left out whole, and the harness's shell lines after it
-    are ``unjudged``. Any other log is read as it is: nothing says which of its lines are the harness's.
+    When the first exec that succeeded is the harness, its own execs (:func:`_harness_execs`) are left out whole, and
+    its shell lines after them are ``unjudged``. Any other log is read as it is: nothing says which of its lines are
+    the harness's.
     """
     commands: list[str] = []
     unjudged: list[str] = []
     execs = _successful(text)
-    first = min(execs, key=lambda e: e.start, default=None)
-    harness = first if first and _is_harness(first) else None
+    harness = _harness_execs(execs)
     cut = 0
     for e in execs:
-        if e is harness:
+        if e in harness:
             continue
         cut_texts = [a for a, was_cut in e.items if was_cut]
         cut += len(cut_texts)
@@ -139,13 +141,13 @@ def _successful(text: str) -> list[_Exec]:
             ended = held.get(key)
             held[key] = (number, m)
         if ended and not _EXEC_FAILED.search(line):
-            out.append(_exec(*ended))
+            out.append(_exec(key, *ended))
     # never resumed (the log ends first): nothing shows it failed
-    return out + [_exec(*started) for started in held.values()]
+    return out + [_exec(key, *started) for key, started in held.items()]
 
 
-def _exec(start: int, m: re.Match[str]) -> _Exec:
-    return _Exec(start, strace_text(m.group("path")),
+def _exec(pid: str, start: int, m: re.Match[str]) -> _Exec:
+    return _Exec(pid, start, strace_text(m.group("path")),
                  [(strace_text(a), bool(cut)) for a, cut in _ARGV_ITEM.findall(m.group("argv"))])
 
 
@@ -181,6 +183,14 @@ def _is_harness(e: _Exec) -> bool:
         return True
     code, script = _operand(e)
     return bool(_INTERPRETER.fullmatch(posixpath.basename(e.path))) and not code and _in_harness_dir(script)
+
+
+def _harness_execs(execs: list[_Exec]) -> list[_Exec]:
+    """The first exec, and the next ones of its process, up to one that is not the harness. A script starts so:
+    ``#!/usr/bin/env node`` execs node on it, and a launcher execs the binary. Without pids, the first exec alone."""
+    ordered = sorted(execs, key=lambda e: e.start)
+    same_process = [e for e in ordered if e.pid and e.pid == ordered[0].pid]
+    return list(takewhile(_is_harness, same_process or ordered[:1]))
 
 
 def _is_wrapper(e: _Exec) -> bool:
