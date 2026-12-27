@@ -119,8 +119,8 @@ Live JSON counts model and web calls. `cost.priced: false` means some pricing
 is unavailable and `cost.spent_usd` is the known subtotal. `cost.by_role` splits
 those figures between `choice-answer` (the answers and web searches) and
 `choice-judge`, with each role's prompt and reply token counts. A role that made
-no call has no row, and a token count is null when no paid call of the role
-reported one. Exit 0 means the
+no call has no row. Both token counts of a row are null when no paid call of the
+role reported one above 0; otherwise a count of 0 stays 0. Exit 0 means the
 requested modes have usable results, 2 means invalid input, and 3 means a
 requested mode is inconclusive or was not run.
 

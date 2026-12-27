@@ -93,6 +93,11 @@ class _RoleCap(SpendCap):
         finally:  # the cap counts a call before it raises on it, so the share does too
             self.add_call(usage)
 
+    @property
+    def reported_tokens(self) -> bool:
+        """Whether a paid call reported a token count: usage reads a missing one as 0, so two zeros report none."""
+        return bool(self.prompt_tokens or self.completion_tokens)
+
 
 class RunCap(SpendCap):
     """The one cap of a scan, with the share of each role in what it counted."""
@@ -104,11 +109,13 @@ class RunCap(SpendCap):
     def by_role(self) -> list[dict[str, Any]]:
         """The ``cost.by_role`` rows: one per role that made a call.
 
-        A token count is None when no paid call of the role reported one (a web search, a failed or replayed call).
+        Both token counts are None when no paid call of the role reported one above 0 (a web search, a failed or
+        replayed call); otherwise a 0 is a count.
         """
         return [{"role": role, "calls": share.calls, "spent_usd": round(share.spent_usd, 6),
-                 "priced": not share.unpriced_calls, "prompt_tokens": share.prompt_tokens or None,
-                 "completion_tokens": share.completion_tokens or None}
+                 "priced": not share.unpriced_calls,
+                 "prompt_tokens": share.prompt_tokens if share.reported_tokens else None,
+                 "completion_tokens": share.completion_tokens if share.reported_tokens else None}
                 for role, share in self.shares.items() if share.calls]
 
 

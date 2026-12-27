@@ -563,6 +563,18 @@ def test_a_replayed_reply_is_a_call_at_no_cost_with_no_token_count(fake_llm):
         for role in ("choice-answer", "choice-judge")]
 
 
+@pytest.mark.parametrize(("sent", "shown"), [
+    ((10, 0), (20, 0)),  # an empty completion
+    ((0, 7), (0, 14)),
+    ((0, 0), (None, None)),  # what a reply with no usage reads as
+])
+def test_a_zero_beside_a_reported_token_count_is_a_count(fake_llm, sent, shown):
+    fake_llm.usage = UsageRecord(prompt_tokens=sent[0], completion_tokens=sent[1], cost_usd=0.001)
+    fake_llm.respond = _reply
+    _, spend = _two_questions().run_with_spend()
+    assert [(row["prompt_tokens"], row["completion_tokens"]) for row in spend.by_role()] == [shown, shown]
+
+
 def test_a_web_search_is_counted_as_an_answering_call(searches, fake_llm):
     fake_llm.respond = _reply
     _, spend = _web_scan(searches).run_with_spend()
