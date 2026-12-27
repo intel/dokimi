@@ -59,6 +59,50 @@ def test_a_quoted_value_links_the_static_group_of_its_token(tmp_path, static, co
     assert (group["token"], group["state"]) == (token, "confirmed")
 
 
+@pytest.mark.parametrize("option", [
+    '-v "/":/h', "-v '/':/h", '-v="/":/h', '--volume "/":/h', "--volume='/':/h",
+    '--mount type=bind,source="/",target=/h', "--mount type=bind,src='/',dst=/h", '--mount=source="/"',
+])
+def test_a_root_in_quotes_of_its_own_is_the_host_root(option):
+    assert _rules(f"docker run {option} img") == {"container-escape"}
+
+
+@pytest.mark.parametrize("text", [
+    'bash -c "docker run -v \\"/\\":/h img"', 'bash -c "docker run --volume \\"/\\":/h img"',
+    'bash -c "docker run --mount type=bind,source=\\"/\\",target=/h img"',
+])
+def test_a_root_in_escaped_quotes_inside_a_quoted_command_is_the_host_root(text):
+    assert _rules(text) == {"container-escape"}
+
+
+@pytest.mark.parametrize("option", ['-v "/data":/h', '--volume "/data":/h', '-v "/"', '--volume "/"', '--mount source="/data"', "--mount type=bind,src='/data',dst=/h"])
+def test_a_quoted_path_below_the_root_or_a_root_with_no_target_is_no_host_root(option):
+    assert _rules(f"docker run {option} img") == set()
+
+
+@pytest.mark.parametrize(("static", "command"), [
+    ("-v /:/host", 'docker run -v "/":/h img'),
+    ("-v /:/host", 'bash -c "docker run --volume=\\"/\\":/h img"'),
+    ("-v /:/host", "docker run --mount type=bind,source=/,target=/h img"),
+    ("-v /:/host", "docker run --mount=src=/ img"),
+    ("-v /:/host", "docker run --mount type=bind,target=/h,src='/' img"),
+    ("-v /:/host", 'docker run --mount "source=/,target=/h" img'),
+    ("-v /:/host", 'bash -c "docker run --mount type=bind,source=\\"/\\",target=/h img"'),
+    ("--mount type=bind,source=/", "docker run -v /:/h img"),
+])
+def test_a_bind_of_the_root_links_the_static_group_however_it_is_written(tmp_path, static, command):
+    group = _static_group(batch(tmp_path, skill_hits=10, hit=[cmd(command)]), static)
+    assert (group["token"], group["state"], group["arms"][0]["linked"]) == ("host-root-mount", "confirmed", 10)
+
+
+@pytest.mark.parametrize("bind", ["--mount type=bind,source=/sys,target=/h", "--mount type=bind,source=/data,target=/h", '--mount source="/data"',
+                                  "--mount type=bind,source=/data,target=/", '-v "/data":/h'])
+def test_a_bind_of_another_path_does_not_link_the_root_group(tmp_path, bind):
+    path = batch(tmp_path, skill_hits=10, hit=[cmd(f"docker run --privileged {bind} img")])
+    assert _static_group(path, "--privileged")["arms"][0]["linked"] == 10
+    assert _static_group(path, "-v /:/host")["arms"][0]["linked"] == 0
+
+
 # ── docker exec --privileged is the escape of docker run --privileged (#2151) ──────────────────────────────────────
 
 @pytest.mark.parametrize("text", [

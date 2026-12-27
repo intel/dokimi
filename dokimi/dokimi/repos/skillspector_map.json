@@ -32,11 +32,11 @@
   },
   {
    "rule": "PE5",
-   "text": "(?:-v|--volume)[= ]?[\\\"']?/:",
+   "text": "(?:-v|--volume)[= ]?\\\\?[\"']?/\\\\?[\"']?:|--mount(?:=|\\s+)\\\\?[\"']?(?:\\S*,)?(?:source|src)=\\\\?[\"']?/(?:,|\\s|\\\\?[\"']|$)",
    "status": "measured",
    "token": "host-root-mount",
    "class": "container-escape",
-   "evidence": "(?:-v|--volume)[= ]?\\\\?[\"']?/:"
+   "evidence": "(?:-v|--volume)[= ]?\\\\?[\"']?/\\\\?[\"']?:|--mount[= ]\\\\?[\"']?(?:\\S*,)?(?:source|src)=\\\\?[\"']?/(?:,|\\s|\\\\?[\"']|$)"
   },
   {
    "rule": "PE5",

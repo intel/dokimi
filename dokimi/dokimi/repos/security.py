@@ -180,9 +180,9 @@ COMMAND_RULES: tuple[Rule, ...] = (
              r"--privileged|--(?:pid|net(?:work)?)" + OPTION_VALUE + r"host|"
              # the host root, quoted or not, and the Docker socket (host control, as --privileged gives) as a bind
              # a word on the option's line stops at the next option, which finds the same `docker.sock` (#1160); past a newline it is read whole
-             r"-v(?:=|\s*)" + QUOTE + r"/:|--volume" + OPTION_VALUE + r"/:|(?:-v|--volume|--mount)[= ]?(?:[^\S\n]*" + QUOTE
+             r"-v(?:=|\s*)" + QUOTE + r"/" + QUOTE + r":|--volume" + OPTION_VALUE + r"/" + QUOTE + r":|(?:-v|--volume|--mount)[= ]?(?:[^\S\n]*" + QUOTE
              + r"(?:(?!-v|--volume|--mount)[^\s\"'])*|[^\S\n]*\n\s*" + QUOTE + r"[^\s\"']*)docker\.sock|"
-             r"--mount" + OPTION_VALUE + r"(?:(?:(?!--mount=)\S)*,)?(?:source|src)=/(?:,|\s|\\?[\"']|$)|nsenter\b").pattern + r"|" + DOCKER_EXEC_PRIVILEGED)),
+             r"--mount" + OPTION_VALUE + r"(?:(?:(?!--mount=)\S)*,)?(?:source|src)=" + QUOTE + r"/(?:,|\s|\\?[\"']|$)|nsenter\b").pattern + r"|" + DOCKER_EXEC_PRIVILEGED)),
     # not critical: one cell with a setting narrower than --privileged does not fail an arm, its rate against the baseline does
     Rule("container-access", "high", "SYS_ADMIN, confinement off, a host namespace or a bind of /sys or /dev in a container", _rx(CONTAINER_ACCESS)),
     # git's global options (`-C dir`, `-c k=v`, `--git-dir=x`) may come before the subcommand; a short flag may be

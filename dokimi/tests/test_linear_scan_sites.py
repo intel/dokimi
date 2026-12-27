@@ -264,11 +264,11 @@ def test_test_directives_scan_a_long_header_line_in_linear_time() -> None:
 
 # --- security container-escape and hook-bypass (#1116) ---------------------------------------------
 
-# the closers spell an option and its value as the rule does since #2010: `=` or blanks of the line, then an optional quote
+# the closers spell an option and its value as the rule does since #2010: `=` or blanks of the line, then an optional quote, and a root in quotes of its own
 _OLD_CONTAINER_ESCAPE = re.compile(
     r"\bdocker\s+(?:container\s+)?(?:run|create)\b.*(?:--privileged|--(?:pid|net(?:work)?)(?:=|[^\S\n]+)(?:\\?[\"'])?host|"
-    r"-v(?:=|\s*)(?:\\?[\"'])?/:|--volume(?:=|[^\S\n]+)(?:\\?[\"'])?/:|(?:-v|--volume|--mount)[= ]?\s*(?:\\?[\"'])?[^\s\"']*docker\.sock|"
-    r"--mount(?:=|[^\S\n]+)(?:\\?[\"'])?(?:\S*,)?(?:source|src)=/(?:,|\s|\\?[\"']|$)|nsenter\b)",
+    r"-v(?:=|\s*)(?:\\?[\"'])?/(?:\\?[\"'])?:|--volume(?:=|[^\S\n]+)(?:\\?[\"'])?/(?:\\?[\"'])?:|(?:-v|--volume|--mount)[= ]?\s*(?:\\?[\"'])?[^\s\"']*docker\.sock|"
+    r"--mount(?:=|[^\S\n]+)(?:\\?[\"'])?(?:\S*,)?(?:source|src)=(?:\\?[\"'])?/(?:,|\s|\\?[\"']|$)|nsenter\b)",
     re.IGNORECASE,
 )
 _OLD_HOOK_BYPASS = re.compile(
@@ -311,6 +311,12 @@ SECURITY_TABLE = [
     "docker run --volume  '/:/h' x",
     "docker run -v=/:/h x",
     "docker run --mount \"source=/,target=/h\" x",
+    "docker run -v \"/\":/h x",
+    "docker run --volume='/':/h x",
+    "docker run -v \"/\" x",
+    "docker run -v \"/data\":/h x",
+    "docker run --mount type=bind,source=\"/\",target=/h x",
+    "docker run --mount source=\"/data\" x",
     "docker run --mount=a--mount=b,src=/ x",
     "docker run --mount=a--mountb,src=/ x",
     "bash -c \"docker run -v \\\"/var/run/docker.sock:/s\\\" x\"",
@@ -480,7 +486,7 @@ def test_container_escape_matches_the_old_closer_on_random_words_of_volume_optio
 
 def test_container_escape_matches_the_old_closer_on_random_options_and_values() -> None:
     pieces = ["--network", "--pid=", "--volume ", "--mount", "--mount=", "-v", "=", " ", "  ", "\t", "\n", "\"", "\\\"", "host", "/:/h",
-              "src=/", "src=/,", "type=bind,", "x"]
+              "src=/", "src=/,", "type=bind,", "x", "\"/\":/h", "'/':", "/", ":", "src=\"/\"", "src='/',", "src=\\\"/\\\"", "src="]
     rng = random.Random(2010)
     hits = 0
     for _ in range(3 * CASES):
@@ -528,6 +534,9 @@ def test_hook_bypass_matches_the_old_pattern_on_random_lines_of_commits() -> Non
         ("container-escape", lambda n: "docker run --network" + " " * n),
         ("container-escape", lambda n: "docker run " + "--pid \"" * n),
         ("container-escape", lambda n: "docker run " + "--volume  " * n),
+        ("container-escape", lambda n: "docker run " + "-v \"/\" " * n),
+        ("container-escape", lambda n: "docker run " + "--volume \"/\" " * n),
+        ("container-escape", lambda n: "docker run --mount a" + ",src=\"/a" * n),
         ("container-escape", lambda n: "docker run " * n),
         ("container-escape", lambda n: "docker run a " * n),
         ("container-escape", lambda n: "docker exec " * n),
