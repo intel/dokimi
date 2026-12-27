@@ -18,8 +18,7 @@ import pytest
 
 from dokimi.artifacts import validate_artifact
 from dokimi.repos import security as sec
-from dokimi.repos.answer_commands import answer_entry
-from dokimi.repos.security_report import render_answer_commands
+from dokimi.repos.answer_commands import answer_entry, render_answer_commands
 from tests.cli_inprocess import run_main
 from tests.growth_timing import GROWTH_LIMIT, growth
 from tests.security_batches import ARM, BASE, PRIV, QUIET, cell, cmd, issue, report_file
