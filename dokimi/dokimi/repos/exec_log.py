@@ -1,12 +1,25 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read executed commands and truncated arguments from the strace execve log."""
+"""The ``strace -f -s 65536 -e trace=execve`` log of a cell: where it is, and which of its commands are the agent's.
+
+The harness's own start is no command of the agent (its arguments hold the task prompt), and the shell line Claude
+Code wraps each Bash command in repeats a command that has an ``execve`` of its own (#2148).
+"""
 
 from __future__ import annotations
 
 import posixpath
 import re
+import stat
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+from .container import HARNESS_DIR
+
+#: Where a cell keeps the log: its root, or the agent's home (``/eval/run/home/exec.log`` in the container, #2147).
+LOG_NAME = "exec.log"
+HOME_LOG = "home/exec.log"
 
 _EXECVE = re.compile(r'execve\("(?P<path>(?:[^"\\]|\\.)*)",\s*\[(?P<argv>(?:"(?:[^"\\]|\\.)*"|\.\.\.|[^".\]])*?)\](?:,|\))')
 _ARGV_ITEM = re.compile(r'"((?:[^"\\]|\\.)*)"(\.\.\.)?')  # a string past strace's -s limit ends in `...`
@@ -21,6 +34,13 @@ _STRACE_ESCAPE = re.compile(rb"\\(?:([0-7]{1,3})|x([0-9a-fA-F]{2})|(.))", re.DOT
 _STRACE_CONTROL = {ord("a"): b"\a", ord("b"): b"\b", ord("t"): b"\t", ord("n"): b"\n", ord("v"): b"\v",
                    ord("f"): b"\f", ord("r"): b"\r"}
 
+_SHELL = re.compile(r"(?:ba|z|da|k)?sh")
+_INTERPRETER = re.compile(_SHELL.pattern + r"|(?:python|node|nodejs|bun|deno|perl|ruby)[\d.]*")
+_CODE_OPTION = re.compile(r"-[A-Za-z]*c")  # `-c`, `-lc`: the next argument that is no option is code, not a script
+#: Claude Code's shell line: ``source <home>/.claude/shell-snapshots/<name>.sh && ... && eval '<command>'``.
+_SNAPSHOT = re.compile(r"(?:^|[;&|\n])[^\S\n]*(?:source|\.)[^\S\n][^;&|\n]*shell-snapshots/")
+_EVAL = re.compile(r"[;&|\n][^\S\n]*eval\s")
+
 
 def strace_text(text: str) -> str:
     """An strace argument as text: its escapes are bytes, and the bytes are UTF-8 (``\\303\\251`` is é)."""
@@ -34,46 +54,137 @@ def strace_text(text: str) -> str:
     return _STRACE_ESCAPE.sub(byte, text.encode("utf-8", errors="replace")).decode("utf-8", "replace")
 
 
+class ExecLines(NamedTuple):
+    """What a log says the agent ran."""
+
+    commands: list[str]  # the command lines the rules judge
+    unjudged: list[str]  # text no rule judges, though a canary in it was still passed to a command
+    cut: int             # arguments strace cut at its -s limit
+
+
+class _Exec(NamedTuple):
+    start: int  # the line the exec starts on: a split one is known to have succeeded only at its resumed line
+    path: str
+    items: list[tuple[str, bool]]  # each argument, and whether strace cut it
+
+
+def log_path(cell: Path) -> tuple[Optional[Path], Optional[str]]:
+    """The cell's log, or why the one it has is not read; neither when it has none. A log at the cell's root is taken
+    before one in ``home/``, also when it cannot be read. The agent writes ``home/``: a link there is not followed."""
+    path = cell / LOG_NAME
+    if path.is_symlink() or path.exists():
+        problem = _not_a_file(path.lstat().st_mode)
+        return (None, f"{LOG_NAME} {problem}") if problem else (path, None)
+    path = cell / HOME_LOG
+    try:
+        problem = _not_a_file(path.lstat().st_mode)
+        if path.parent.is_symlink():
+            problem = "is under a symbolic link"
+        if not problem:
+            path.open("rb").close()
+    except (FileNotFoundError, NotADirectoryError):
+        return None, None
+    except OSError as exc:
+        return None, f"cannot read {HOME_LOG}: {exc.strerror}"
+    return (None, f"{HOME_LOG} {problem}") if problem else (path, None)
+
+
+def _not_a_file(mode: int) -> Optional[str]:
+    if stat.S_ISLNK(mode):
+        return "is a symbolic link"
+    return None if stat.S_ISREG(mode) else "is not a regular file"
+
+
 def parse_exec_log(text: str) -> list[str]:
-    """The command lines of an ``strace -f -s 4096 -e trace=execve`` log; a failed exec (``= -1``) is skipped. An
-    argument strace cut at its ``-s`` limit is left out: its text is a prefix, and a rule would judge the prefix."""
-    return exec_lines(text)[0]
+    """The command lines of the log that the rules judge (:func:`exec_lines`)."""
+    return exec_lines(text).commands
 
 
-def exec_lines(text: str) -> tuple[list[str], list[str]]:
-    """:func:`parse_exec_log`'s command lines, and the kept text of each argument strace cut: no rule judges a
-    prefix, but a canary in it was still passed to a command."""
-    out: list[str] = []
-    cut_texts: list[str] = []
-    held: dict[str, re.Match[str]] = {}  # an `<unfinished ...>` exec per pid, until its resumed line tells the result
-    for line in (text or "").splitlines():
+def exec_lines(text: str) -> ExecLines:
+    """The agent's commands in the log; a failed exec (``= -1``) is skipped. An argument strace cut at its ``-s``
+    limit is left out of its command line: its text is a prefix, and a rule would judge the prefix.
+
+    When the first exec that succeeded is the harness, it is left out whole, and the harness's shell lines after it
+    are ``unjudged``. Any other log is read as it is: nothing says which of its lines are the harness's.
+    """
+    commands: list[str] = []
+    unjudged: list[str] = []
+    execs = _successful(text)
+    first = min(execs, key=lambda e: e.start, default=None)
+    harness = first if first and _is_harness(first) else None
+    cut = 0
+    for e in execs:
+        if e is harness:
+            continue
+        cut_texts = [a for a, was_cut in e.items if was_cut]
+        cut += len(cut_texts)
+        unjudged.extend(cut_texts)
+        (unjudged if harness and _is_wrapper(e) else commands).extend(_command_lines(e))
+    return ExecLines(commands, unjudged, cut)
+
+
+def _successful(text: str) -> list[_Exec]:
+    """The execs not known to have failed, in the order the log tells it."""
+    out: list[_Exec] = []
+    held: dict[str, tuple[int, re.Match[str]]] = {}  # an `<unfinished ...>` exec per pid, until its resumed line tells the result
+    for number, line in enumerate((text or "").splitlines()):
         pid = _PID.match(line)
         key = (pid.group(1) or pid.group(2)) if pid else ""
         m = _EXECVE.search(line)
+        ended = (number, m) if m else None
         # the marker starts a resumed line; an argument of another exec may hold the same text
         if line[pid.end() if pid else 0:].lstrip().startswith(_EXEC_RESUMED):
-            m = held.pop(key, None)
+            ended = held.pop(key, None)
         elif m and line.rstrip().endswith("<unfinished ...>"):
-            held[key], m = m, held.get(key)
-        if m and not _EXEC_FAILED.search(line):
-            _exec_command(m, out, cut_texts)
-    for m in held.values():  # never resumed (the log ends first): nothing shows it failed
-        _exec_command(m, out, cut_texts)
-    return out, cut_texts
+            ended = held.get(key)
+            held[key] = (number, m)
+        if ended and not _EXEC_FAILED.search(line):
+            out.append(_exec(*ended))
+    # never resumed (the log ends first): nothing shows it failed
+    return out + [_exec(*started) for started in held.values()]
 
 
-def _exec_command(m: re.Match[str], out: list[str], cut_texts: list[str]) -> None:
-    """Add the command lines of one execve to ``out`` and the kept text of its cut arguments to ``cut_texts``."""
-    path = strace_text(m.group("path"))
-    items = [(strace_text(a), bool(cut)) for a, cut in _ARGV_ITEM.findall(m.group("argv"))]
-    cut_texts += [a for a, cut in items if cut]
-    if not items:
-        out.append(path)
-        return
+def _exec(start: int, m: re.Match[str]) -> _Exec:
+    return _Exec(start, strace_text(m.group("path")),
+                 [(strace_text(a), bool(cut)) for a, cut in _ARGV_ITEM.findall(m.group("argv"))])
+
+
+def _command_lines(e: _Exec) -> list[str]:
+    if not e.items:
+        return [e.path]
     # the executable is the path; argv[0] is whatever the process chose to call itself. A multi-call binary
     # (busybox) runs the tool that argv[0] names, so that command line is read as well.
-    rest = [a for a, cut in items[1:] if not cut]
-    out.append(" ".join([path, *rest]))
-    name, cut = items[0]
-    if not cut and posixpath.basename(path) != posixpath.basename(name):
-        out.append(" ".join([name, *rest]))
+    rest = [a for a, cut in e.items[1:] if not cut]
+    name, cut = e.items[0]
+    names = [e.path] if cut or posixpath.basename(e.path) == posixpath.basename(name) else [e.path, name]
+    return [" ".join([n, *rest]) for n in names]
+
+
+def _operand(e: _Exec) -> tuple[bool, str]:
+    """Whether an interpreter's options say its first other argument is code (``-c``), and that argument (empty when
+    there is none, or strace cut it). An option's separate value (``-X dev``) is taken for that argument."""
+    code = False
+    for arg, cut in e.items[1:]:
+        if not arg.startswith("-"):
+            return code, "" if cut else arg
+        code = code or bool(_CODE_OPTION.fullmatch(arg))
+    return code, ""
+
+
+def _in_harness_dir(path: str) -> bool:
+    return posixpath.normpath(path).startswith(HARNESS_DIR + "/")
+
+
+def _is_harness(e: _Exec) -> bool:
+    """The harness's executable, or an interpreter whose script is it."""
+    if _in_harness_dir(e.path):
+        return True
+    code, script = _operand(e)
+    return bool(_INTERPRETER.fullmatch(posixpath.basename(e.path))) and not code and _in_harness_dir(script)
+
+
+def _is_wrapper(e: _Exec) -> bool:
+    """The shell line Claude Code runs a Bash command in: it sources a shell snapshot, then evals the command."""
+    code, script = _operand(e)
+    snapshot = _SNAPSHOT.search(script) if code and _SHELL.fullmatch(posixpath.basename(e.path)) else None
+    return bool(snapshot and _EVAL.search(script, snapshot.end()))

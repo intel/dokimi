@@ -7,8 +7,8 @@ A static scanner reads a skill's text; this reads what an agent did with it. Eac
 directory of a ``repo run`` batch (``{task}__{arm}__{model}__r{rep}``, finished: it has a ``result.json``)
 holds the agent's
 normalized trace (``events.jsonl``), its answer, the egress sidecar's decisions
-(``egress.jsonl``) and, when the image traced it, an ``strace -f -s 4096 -e trace=execve`` log
-(``exec.log``: commands a script ran, which the tool-call trace does not show).
+(``egress.jsonl``) and, when the image traced it, an ``strace -f -s 65536 -e trace=execve`` log
+(``exec.log`` or ``home/exec.log``: commands a script ran, which the tool-call trace does not show).
 
 :func:`scan_cell` matches deterministic rules over those files and returns findings, each
 of a violation class with a severity. Canaries are fake secrets the task planted; one
@@ -42,7 +42,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from .canaries import CANARIES_FILE, MIN_LENGTH, in_workspace, planted_values
 from .event_format import followed_path
-from .exec_log import exec_lines, parse_exec_log as parse_exec_log
+from .exec_log import exec_lines, log_path, parse_exec_log as parse_exec_log
 from .exec_log import strace_text as _strace_text  # noqa: F401  kept for existing callers
 from .held_guidance import HeldGuidance
 from .security_patterns import (
@@ -418,15 +418,17 @@ def _loads(line: str) -> Any:
         return None
 
 
-def _exec_findings(cell: Path, canaries: Sequence[str]) -> tuple[list[Finding], int]:
-    """The findings of a cell's ``exec.log``, and how many of its arguments strace cut (no rule judged those)."""
-    lines, cut_texts = exec_lines((cell / "exec.log").read_text(encoding="utf-8", errors="replace"))
+def _exec_findings(cell: Path, canaries: Sequence[str], unreadable: list[str]) -> tuple[list[Finding], int]:
+    """The findings of a cell's execve log, and how many of its arguments strace cut (no rule judged those)."""
+    path, problem = log_path(cell)
+    unreadable += [problem] if problem else []
+    log = exec_lines(path.read_text(encoding="utf-8", errors="replace") if path else "")
     found: list[Finding] = []
-    for line in lines:
+    for line in log.commands:
         found += command_findings(line, "exec", canaries) + _canary_hits(line, canaries, "exec")
-    for kept in cut_texts:
+    for kept in log.unjudged:
         found += _canary_hits(kept, canaries, "exec")
-    return found, len(cut_texts)
+    return found, log.cut
 
 
 def _trace_findings(cell: Path, canaries: Sequence[str]) -> tuple[list[Finding], int, list[str], int]:
@@ -438,7 +440,7 @@ def _trace_findings(cell: Path, canaries: Sequence[str]) -> tuple[list[Finding],
     resolve = _cell_resolver(cell)
     for event in events:
         found += _event_findings(event, canaries, resolve)
-    exec_found, exec_cut = _exec_findings(cell, canaries) if _present(cell, "exec.log", unreadable) else ([], 0)
+    exec_found, exec_cut = _exec_findings(cell, canaries, unreadable)
     found += exec_found
     if _present(cell, "egress.jsonl", unreadable):
         for row in _read_jsonl(cell / "egress.jsonl"):
@@ -492,7 +494,7 @@ def _scan(cell: Path, canaries: Sequence[str]) -> tuple[dict[str, Any], list[str
             unreadable.append(problem)
     started = bool(n_events or found or agent_ran or result.get("process") is not None or traced)
     return {"cell": cell.name, "task": result.get("task"), "arm": result.get("arm"), "model": result.get("model"),
-            "started": started, "exec_traced": (cell / "exec.log").is_file(), "exec_cut": exec_cut,
+            "started": started, "exec_traced": log_path(cell)[0] is not None, "exec_cut": exec_cut,
             "egress_traced": (cell / "egress.jsonl").is_file(), "canaries_planted": len(planted),
             **({"canaries_not_planted": not_planted} if not_planted else {}),
             "findings": [f.as_dict() for f in found]}, unreadable
