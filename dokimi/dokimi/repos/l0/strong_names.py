@@ -38,9 +38,9 @@ def head(line: str, root_files: Container[str]) -> str | None:
     return m[1] if m and (braces.pathlike(m[1]) and _is_file_name(m[1]) or m[1] in root_files) else None
 
 
-def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str | None, near: tuple[str, ...]) -> None:
-    """The ``path`` claim of a span that has the shape of a path (a code span or a bold name), with its ``match`` or ``matches``."""
-    r = scan.resolve_path(file, span, prose=True, under=under, near=near)
+def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str | None, near: tuple[str, ...], branch: bool = False) -> None:
+    """The ``path`` claim of a span that has the shape of a path (a code span or a bold name), with its ``match`` or ``matches``. ``branch``: the line calls it one."""
+    r = scan.resolve_path(file, span, prose=True, under=under, near=near, branch=branch)
     if r:
         # mutation-ok[drop-clause]: config_fail returns r itself when it makes no fail, so `or r` only types the result as not None
         r = config_fail(span, r, scan.exists) or r

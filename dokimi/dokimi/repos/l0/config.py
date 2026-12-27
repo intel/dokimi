@@ -387,7 +387,8 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
     (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
     reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
     type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone. So does a claim
-    that resolved at the baseline to a changelog fragment, which a release deletes (``fragment``, :func:`_kept_fragment`, #2112)."""
+    that resolved at the baseline to a changelog fragment, which a release deletes, or that the scan reads as a missing one
+    (``fragment``, :func:`_kept_fragment`, #2112, #2225), unless the baseline holds its own place as ``fail_regressed``."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     reached = _reached(claims)
@@ -407,13 +408,17 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
         if not _turnable(claim):
             continue
-        if _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
+        was = next((target for p, target in meant.get(key, []) if p == place), None)  # None: its own place did not resolve there
+        entries = held.get(key, [])
+        # a place the baseline holds as a regression stays one, fragment or not: its report is often the next baseline
+        if all(p != place for p, _ in entries) and _kept_fragment(claim, reached.get(key, {}).get(place), _files(was or {}), fragment):
+            if was is None:
+                continue  # it kept no occurrence of the baseline: one that resolved there is another claim's
             if extra[key] > 0:
                 extra[key] -= 1  # a new mention that resolves took this occurrence already (the one exempt from failing goes first)
             else:
                 ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
             continue
-        entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
         spare = next((i for i, (p, _) in enumerate(entries) if p >= total[key]), None)
         pick = _position(entries, place, spare if spare is not None else -1)
@@ -455,13 +460,18 @@ def _reached(claims: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[in
     return out
 
 
-def _kept_fragment(claim: dict[str, Any], path: str | None, fragment: Callable[[str], str | None]) -> bool:
+def _kept_fragment(claim: dict[str, Any], path: str | None, files: list[str], fragment: Callable[[str], str | None]) -> bool:
     """Whether the file ``claim`` reached at the baseline, in its own place (``path``), is a changelog fragment (#2112), its note then put in the claim's ``why``.
 
-    A claim written as a directory (a trailing ``/``) reached no fragment, which is a file."""
-    if path is None or str(claim.get("claim")).endswith("/") or not (note := fragment(path)):
+    A claim written as a directory (a trailing ``/``) reached no fragment, which is a file. Also a claim with no ``path``, or a brace,
+    whose ``path`` is that of one alternative, that the scan reads as a missing fragment (:attr:`.claim.Row.fragment`, whose ``why`` has the
+    note), unless one of the ``files`` it matched there is no fragment (#2225)."""
+    missing = getattr(claim, "fragment", False)
+    if path is None or (missing and "{" in str(claim.get("claim"))):
+        return missing and all(map(fragment, files))
+    if str(claim.get("claim")).endswith("/") or not (note := fragment(path)):
         return False
-    claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
+    claim["why"] = f"resolved at the baseline ({path}){'' if missing else f', {note}'}; {claim.get('why')}"
     return True
 
 

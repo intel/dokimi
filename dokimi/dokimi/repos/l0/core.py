@@ -228,7 +228,8 @@ class Scan:
         if dep:
             why = f"{why}; {note_of(dep, kind)}"
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or [], every or []))
+        # mutation-ok[drop-clause]: Claim.to_dict reads an `every` of None as the empty list
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match, matches or [], every or [], self.missing_fragment(status, why)))
 
     def resolved_to(self, status: str, text: str, match: str | None = None, template: bool = False) -> dict[str, Any]:
         """The ``match`` and ``matches`` of a path claim ``text`` with ``status``, after :meth:`resolve_path`: the one path it resolved to
@@ -240,17 +241,25 @@ class Scan:
         every = glob_anywhere(self, self.glob_rel) if files else []
         return {"match": self.matched if match is None else match, "matches": files, "every": every}
 
+    def missing_fragment(self, status: str, why: str) -> bool:
+        """Whether the reason ``why`` is that of a missing changelog fragment (:func:`.fragments.settle`), or of a brace whose combined verdict names one."""
+        seen = self.cached("missing_fragments", set)
+        # mutation-ok[drop-clause]: only the reason of an `unresolved` verdict is ever added to `missing_fragments`
+        return status == "unresolved" and (why in seen or why.partition(": ")[2] in seen)
+
     def explanation(self, status: str, why: str) -> frozenset[str]:
-        """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
+        """What explains an ``unresolved`` reason: ``dependency``, ``fragment``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
         if recorded(self.cached("dependencied", dict), status, why):
             return frozenset({"dependency"})
+        if self.missing_fragment(status, why):
+            return frozenset({"fragment"})
         if status != "unresolved":
             return frozenset()
         return frozenset(k for k, seen, m in (("gitignore", "gitignored", IGNORES_IT), ("generated", "generated", GENERATES_IT)) if rule_of(self.cached(seen, dict), why, m))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False,
-                     under: str | None = None, near: tuple[str, ...] = ()) -> tuple[str, str] | None:
+                     under: str | None = None, near: tuple[str, ...] = (), branch: bool = False) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         A bare name in a list item nested under one that names the directory ``under`` is read in it: ``ok`` or ``fail``.
@@ -259,14 +268,16 @@ class Scan:
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
         this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
+        A ``branch`` is a claim the line calls one (``a `release/*` branch``): ``ok_suffix`` only when its first directory is at the root (:meth:`_as_branch`).
         """
+        self.called_branch = branch  # set by every call, the alternatives of a brace included: `_as_branch` reads it
         self.matched = self.glob_hit = self.glob_rel = ""
         self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
         p = raw.strip().rstrip(".,:;")
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
-            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near), self.exists),
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near, branch=branch), self.exists),
                                 self.explanation)
         self.bases = bases = ancestors(file)  # the directories this path claim is tried from, read by generated.rule_for
         head, _, rest = p.partition("/")
@@ -348,14 +359,19 @@ class Scan:
         A ``fail`` found the path's directory or the path itself at a base; an ``ok_suffix`` only a directory of that name
         below one the text does not name (``docs/release/`` for ``release/*``), which the branch reading comes before (#2087).
         A name whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
-        directory) is a path. Left ``unresolved``, its reason also names each file the branch reading skipped, once.
+        directory) is a path. An ``ok_suffix`` the line calls a branch (``called_branch``) is ``unresolved`` when none names it, so ``--baseline``
+        fails it once its pattern is dropped (#2208). An ``unresolved`` reason also names each file the branch reading skipped, once.
+        A missing changelog fragment keeps its reading: like a ``fail``, it found the path's directory.
         """
-        if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]):
+        if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]) or self.missing_fragment(*verdict):
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
-        if branch:
+        if branch or self.called_branch:
             self.matched, self.glob_hit, self.glob_files = "", "", []  # a branch is no file of the tree: the suffix match is not the claim's
+        if branch:
             return "ok", branch
+        if self.called_branch and verdict[0] == "ok_suffix":
+            verdict = "unresolved", f"the line calls it a branch, and no branch the repository configures has that name; as a path it is {verdict[1]}"
         notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
 
@@ -399,18 +415,22 @@ class Scan:
         return [pre + p for p in dict.fromkeys(paths) if rx.match(p)]
 
     def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail",
-                 prefix_ok: dict[str, bool] | None = None, bare: str = "", built: list[str] | None = None) -> tuple[str, str]:
+                 prefix_ok: dict[str, bool] | None = None, bare: str = "", built: list[str] | None = None,
+                 written: list[str] | None = None) -> tuple[str, str]:
         """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it or a build file declares it (``bare``: a name alone).
 
         ``paths`` are the files a glob names, or the path at each base it is tried from; any being ignored is enough.
         An unanchored rule counts only above a directory the tree has (see :meth:`_explains`). A build file is asked
-        about ``built`` when given, else ``paths``.
+        about ``built`` when given, else ``paths``. A ``fail`` none of them lifts is ``unresolved`` when the path, or the glob as
+        ``written``, names a changelog fragment (:func:`.fragments.settle`, #2225).
         """
+        from . import fragments
         from .adapters import _build_names  # adapters imports core: a lazy import, as the others here
 
         rule = next(filter(None, (self._ignored_by(p, is_dir, prefix_ok is not None and prefix_ok[p]) for p in paths)), None)
-        return generated.settle(self, _build_names, paths if built is None else built, bare, why, status,
-                                f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "", is_dir)
+        verdict = generated.settle(self, _build_names, paths if built is None else built, bare, why, status,
+                                   f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "", is_dir)
+        return verdict if is_dir else fragments.settle(self, paths if written is None else written, verdict)
 
     def _ignored_by(self, path: str, is_dir: bool, prefix_ok: bool) -> Rule | None:
         """The rule that ignores ``path`` and explains its miss (:meth:`.GitIgnore.explained_by`, :meth:`_explains`)."""
@@ -478,7 +498,8 @@ class Scan:
                 hint = "" if found else reference_hint(labels, target.strip("<>"))
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
-    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False) -> None:
+    # mutation-ok[flip-bool]: `check_file`, the one caller, passes `strong` and `branch`
+    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False, branch: bool = False) -> None:
         from . import adapters, command_claims, strong_names
         if strong:  # a bold name at the head of a list item: a path, never a command or an identifier
             strong_names.path_claim(self, file, line, span, ctx, under, near)
@@ -493,7 +514,7 @@ class Scan:
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return
         if braces.pathlike(span) or span in ROOT_FILES:
-            strong_names.path_claim(self, file, line, span, ctx, under, near)
+            strong_names.path_claim(self, file, line, span, ctx, under, near, branch)
         elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
@@ -566,7 +587,7 @@ class Scan:
         self._cd, self._cd_stack = None, []
 
     def check_file(self, file: str) -> None:
-        from . import ci_claims
+        from . import ci_claims, next_to
 
         text = self.text(file)
         pieces, found = split(text, ROOT_FILES), read_references(text)
@@ -576,12 +597,14 @@ class Scan:
         check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
+        placed = next_to.placed(pieces)
+        called = next_to.called_branches(pieces, placed)
         for i, (n, span, ctx) in enumerate(pieces.spans):
-            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
+            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong, i in called)
         named_elements.check(self, file, pieces, ancestors(file))
         for fence in pieces.fences:
             self.check_fence(file, fence)
-        ci_claims.check(self, file, pieces)
+        ci_claims.check(self, file, pieces, placed)
 
 
 def ancestors(file: str) -> list[str]:

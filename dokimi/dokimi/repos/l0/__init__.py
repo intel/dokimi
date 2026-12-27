@@ -27,7 +27,7 @@ from .adapters_off import adapters_off
 from .config import apply_config, load_config
 from .core import Claim, Scan
 from .external_links import Probe, external_links
-from .fragments import fragment_dirs, is_fragment
+from .fragments import is_fragment, of_scan
 from .resolved_before import KEY as RESOLVED_BEFORE
 from .typecheck import Check, check_fences
 from .unscanned import SETTINGS_KEY, acknowledged_block, acknowledging, described
@@ -147,7 +147,6 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     """
     head, dirty = head_of(tree)  # read before the scan, §8
     files = guidance_files(tree, manifest, also)
-    fragments = fragment_dirs(tree)
     if manifest_files is None:
         manifest_files = (manifest.path, *_link_target(tree, manifest.path))
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
@@ -231,7 +230,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
         "incomplete_reasons": reasons,
         "scan_config": scan_config,
         "referenced_unscanned": [r for r in _referenced_unscanned(claims, files, scan)
-                                 if not is_fragment(r["file"], fragments)],  # a release deletes a fragment (#2112)
+                                 if not is_fragment(r["file"], of_scan(scan))],  # a release deletes a fragment (#2112)
         "claims": claims,
     }
     docs = [item["file"] for item in payload["referenced_unscanned"]]
