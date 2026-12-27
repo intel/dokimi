@@ -56,6 +56,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+from dokimi.question_ids import refuse_repeats
 from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_context import (
@@ -289,19 +290,24 @@ def _unverified_withheld_arms(rows: Sequence[Record]) -> List[str]:
     })
 
 
-def stored_measure(data: Dict[str, Any], name: Optional[str] = None) -> Optional[Measure]:
+def stored_measure(data: Dict[str, Any], name: Optional[str] = None, *, source: str = "<input>") -> Optional[Measure]:
     """The aggregate the arms run itself recorded in its ``evaluations``, if it was judged.
 
     Only ``evaluations[].scores``: a legacy inline ``arms[name].evaluation`` and a
-    binary file's condition scores are not this measure.
+    binary file's condition scores are not this measure. Two scores for one id and
+    arm are an :class:`InputError` naming *source* (older files' ``unknown_q`` rows).
     """
     m = Measure(name=name or stored_label(data), kind="aggregate")
     sources = set()
-    rows = [r for r in _unjoined(data, "evaluations") if r.expected_outcome != ASK]
+    numbered = [(i, r) for i, r in enumerate(_unjoined(data, "evaluations")) if r.expected_outcome != ASK]
+    rows = [r for _, r in numbered]
     withheld = isinstance(data, dict) and data.get("judge_context") == PROTOCOL_WITHHELD
+    no_stored = "Pass --no-stored to compare without these scores."
     if withheld and (unverified := _unverified_withheld_arms(rows)):
         raise InputError(f"withheld judge_context has no proof of empty material for {', '.join(unverified)}. "
-                         "Pass --no-stored to compare without these scores.")
+                         f"{no_stored}")
+    refuse_repeats(((i, r.question_id, [f"arm {arm!r}" for arm, s in arm_scores(r).items() if s.aggregate is not None])
+                    for i, r in numbered), where=f"--answers {source} evaluations", hint=f". {no_stored}")
     for r in rows:
         for arm, s in arm_scores(r).items():
             if s.aggregate is not None:
@@ -324,13 +330,15 @@ def _number(x: Any) -> float:
     return value
 
 
-def coverage_measure(checklist: Dict[str, Any], name: str) -> Measure:
+def coverage_measure(checklist: Dict[str, Any], name: str, *, source: str = "<input>") -> Measure:
     """An `eval score checklist` report as a measure: each arm scores its coverage.
 
     Raises ValueError naming the first question that is not ``{question_id, arms: {arm:
-    {coverage}}}`` with a finite number or null as the coverage.
+    {coverage}}}`` with a finite number or null as the coverage, and :class:`InputError`
+    naming *source* for two questions of one id that hold the same arm.
     """
     m = Measure(name=name, kind="coverage")
+    held: List[Tuple[int, Any, List[str]]] = []
     for i, q in enumerate(checklist.get("questions") or []):
         try:
             qid, arms = q["question_id"], q["arms"]
@@ -339,9 +347,11 @@ def coverage_measure(checklist: Dict[str, Any], name: str) -> Measure:
             for arm, v in arms.items():
                 coverage = v.get("coverage")
                 m.scores[(qid, arm)] = None if coverage is None else _number(coverage)
+            held.append((i, qid, [f"arm {arm!r}" for arm in arms]))
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             raise ValueError(f"questions[{i}] is not a checklist question: a question_id and an arms "
                              "object of {arm: {coverage: a finite number or null}}") from None
+    refuse_repeats(held, where=f"--checklist {source}")
     return m
 
 
@@ -366,21 +376,23 @@ def pairwise_measure(pairwise: Dict[str, Any], name: str, baseline_arm: str) -> 
 
 
 def scored_answers(
-    records: Sequence[RecordLike], arms: Optional[Sequence[str]] = None,
+    records: Sequence[RecordLike], arms: Optional[Sequence[str]] = None, *, source: str = "<input>",
 ) -> List[Tuple[Record, str, Answer, str]]:
     """The (record, arm, answer, question) answers :func:`score_measure` sends to a judge.
 
     Ask rows are outside this comparison. Pure: no judge call. Raises :class:`EmptyQuestionError` for a record with an
     answer to score and no question text; a record with only empty answers is
-    skipped, not refused.
+    skipped, not refused. Two answers for one id and arm are an :class:`InputError` naming *source*.
     """
-    return [
-        (r, arm, a, require_question_text(r.raw, i))
+    scored = [
+        (i, r, arm, a)
         for i, r in enumerate(as_records(records, source="answers", kind="answers"))
         if r.expected_outcome != ASK
         for arm, a in arm_answers(r).items()
         if a.text and (arms is None or arm in arms)
     ]
+    refuse_repeats(((i, r.question_id, (f"arm {arm!r}",)) for i, r, arm, _ in scored), where=f"--answers {source}")
+    return [(r, arm, a, require_question_text(r.raw, i)) for i, r, arm, a in scored]
 
 
 def score_measure(

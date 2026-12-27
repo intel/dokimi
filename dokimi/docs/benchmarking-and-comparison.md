@@ -979,6 +979,18 @@ counts them. The flip side: latency from a cached run is a recording,
 not a measurement. That is why this cache is opt-in, and why it should stay off
 for any run whose latency numbers you intend to quote.
 
+## Two rows with one question id
+
+A command that keys rows by question id would keep one of two rows with one id and drop the other without a word, so it refuses them with exit 2, naming the flag, the file, the id and the rows: `<flag> <path>: question id '<id>' is repeated in rows <index>, <index>; only one would be kept`. Ids are compared as strings, and a whole-number float as its integer, so `1`, `"1"` and `1.0` are one id and `"1.0"` is another. A reader of arm answers or scores rejects a float id before this rule applies.
+
+- `eval score pairwise` and `eval judge agreement --judge` refuse two answers for one id and arm before any call, `--dry-run` and `--max-usd` included. Two rows of one id that answer different arms are read, as are rows the command would not judge (no baseline answer under `eval score pairwise`, an ask row under `eval judge agreement`).
+- `eval judge agreement` refuses two stored scores for one id and arm (`--answers <path> evaluations: ...`), before any call, and names `--no-stored`, which compares without them: an older file whose rows all hold the `unknown_q` fallback id is such a file. The reproducibility gate still reads it.
+- `eval judge agreement --checklist` refuses two questions of one id that hold one arm, in any of its files, before any call. A `verdicts` object of an `eval score pairwise` report that repeats a JSON key is not checked: the JSON reader keeps the last one.
+- `baseline compare` refuses two answer evaluations of one id in the current eval (`--eval`) or the saved baseline (`--baseline`), with and without `--strict` or a regression gate. Ask rows are not compared, so they are not counted. `baseline save` still saves such a file.
+- `arms plugin-delta` refuses two answer evaluations of one id in either run (`cannot compute plugin delta: --baseline <path>: ...`); the rollup of `arms matrix-run` reports the same refusal as a warning. It pairs answer rows only, so an ask row and an answer row of one id hide nothing.
+- `report eval` counts every evaluation row and gives each the answers of its id, so it refuses two answer rows, or two ask rows, of one id (`--eval <path> evaluations: ...`). Two answers rows of one id (in the answers file, or an arms artifact's own) are not refused: a `⚠` line on stderr names the id and the rows, the Q&A JSON has no answer for that id, and the exit is 0.
+- `report generate` refuses a question set where two records share an id, with exit 2 ([methodology](methodology.md)).
+
 ## Baselines
 
 Save meaningful eval outputs as named baselines:

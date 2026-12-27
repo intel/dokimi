@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -66,6 +67,8 @@ def _result_measure(path: str, key: str, kind: type, build):
     doc = _load_json_object(path, key, kind)
     try:
         return build(doc, _judge_name(doc, path))
+    except InputError:  # a refusal that already names the flag and the file
+        raise
     except ValueError as exc:
         raise InputError(f"{path}: {exc}") from exc
 
@@ -192,7 +195,7 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
-    jobs = pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
+    jobs = pairwise_jobs(records, baseline_arm=baseline, arms=arms, source=args.answers)  # refusals before the probe call
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
         raise InputError(f"no question has both a `{baseline}` answer and another arm's")
@@ -483,7 +486,8 @@ def _load_pairs(args: argparse.Namespace, baseline: str) -> list[Measure]:
 
     from_files = [_result_measure(p, "verdicts", dict, lambda doc, name: pairwise_measure(doc, name, baseline))
                   for p in args.pairwise or []]
-    from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
+    from_files += [_result_measure(p, "questions", list, partial(coverage_measure, source=p))
+                   for p in args.checklist or []]
     return from_files
 
 
@@ -503,7 +507,7 @@ def _agreement_judge_specs(args: argparse.Namespace, records, *, probe: bool = T
     if not specs:
         return []
     _require_arms(args.answers, records, "eval judge agreement --judge")
-    jobs = scored_answers(records)  # refuse a blank question before the probe call
+    jobs = scored_answers(records, source=args.answers)  # refusals before the probe call
     ask_count = sum(row.expected_outcome == ASK for row in records)
     if ask_count and notes:
         noun = "question" if ask_count == 1 else "questions"
@@ -605,7 +609,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     materials: Optional[JudgeContextStore] = (
         JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
     )
-    stored = None if args.no_stored or not isinstance(data, dict) else stored_measure(data)
+    stored = None if args.no_stored or not isinstance(data, dict) else stored_measure(data, source=args.answers)
     if (m := stored):
         # The comparison is refused, not mixed, when the stored judge's input differs from the re-scored one.
         problems = _cross_judge_problems(args, data, baseline, materials)

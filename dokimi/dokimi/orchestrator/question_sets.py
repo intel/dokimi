@@ -7,6 +7,13 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from dokimi.artifacts import ArtifactValidationError
+from dokimi.files import InputError
+
+
+class RefusedQuestionSet(InputError, ArtifactValidationError):
+    """A set refused from a flag: exit 2 on the command line, still the schema refusal to a Python caller."""
+
 
 def resolve_questions_from_path(questions_from: Path, product_slug: str) -> Path:
     """Resolve a --questions-from file or run directory for a target slug."""
@@ -32,8 +39,14 @@ def load_questions_payload(path: Path, flag: Optional[str] = None) -> List[Dict[
     :func:`dokimi.questions.artifact.load_questions` reads it: v1, v2, a bare list, or a legacy
     shape (logged once); a set still invalid after that raises ``ArtifactValidationError`` (a
     ``ValueError``) naming the record. ``flag`` is the option ``path`` came from: a file that is
-    not UTF-8 or JSON then raises ``InputError`` ``<flag> <path>: <reason>``. ``path`` is not written.
+    not UTF-8 or JSON then raises ``InputError`` ``<flag> <path>: <reason>``, and a refused set
+    :class:`RefusedQuestionSet`, an ``InputError`` too. ``path`` is not written.
     """
     from dokimi.questions.artifact import load_questions
 
-    return load_questions(path, flag=flag).questions
+    try:
+        return load_questions(path, flag=flag).questions
+    except ArtifactValidationError as exc:
+        if flag is None:
+            raise
+        raise RefusedQuestionSet(f"{flag}: {exc}") from exc

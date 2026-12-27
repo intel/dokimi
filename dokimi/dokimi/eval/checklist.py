@@ -37,6 +37,7 @@ from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, T
 from dokimi.artifacts import listed_ids, shared_question_ids
 from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.files import JSON_TYPES, InputError
+from dokimi.question_ids import rows_of
 from dokimi.eval.pairwise import standalone_verdict
 from dokimi.llm import Unparseable
 from dokimi.judged import judged_reply
@@ -400,11 +401,10 @@ def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:
         if not (isinstance(qid, str) or type(qid) is int or (type(qid) is float and qid.is_integer())):  # load_questions numbered a record with no id
             what = "a number that is not whole" if type(qid) is float else JSON_TYPES[type(qid)]
             raise InputError(f"--questions {path}: question {index} has an id that is {what}, not a string or a whole number")
-    # the points are keyed by id, where a later record replaces an earlier one; 1.0 == 1 as a key, so compare it as 1
-    ids = [int(qid) if type(qid) is float else qid for qid in map(question_id, records)]
-    shared = shared_question_ids({"questions": [{"id": qid} for qid in ids]})
+    # the points are keyed by id, where a later record replaces an earlier one
+    shared = shared_question_ids({"questions": [{"id": question_id(q)} for q in records]})
     if shared:
-        at = ", ".join(str(index) for index, qid in enumerate(ids) if str(qid) == shared[0])
+        at = rows_of(map(question_id, records), shared[0])
         raise InputError(f"--questions {path}: duplicate question ids {listed_ids(shared)}: {shared[0]!r} is the id of questions {at}")
     # Only ids, points and outcomes are read here, so a record without question text is no fault.
     questions = [q for q in records if question_id(q) is not None]  # mutation-ok[drop-filter]: load_questions numbers a record with no id, so every one has an id

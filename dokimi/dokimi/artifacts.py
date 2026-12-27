@@ -61,6 +61,7 @@ from dokimi._version import __version__
 from dokimi.atomic_write import publishes_by_rename, write_bytes_atomic, write_bytes_in_place_or_atomic
 from dokimi.dokimi_commit import dokimi_commit
 from dokimi.process_io import json_utf8_bytes
+from dokimi.question_ids import id_text
 from dokimi.files import InputError, lock_fd, read_json_input, unlock_fd
 
 logger = logging.getLogger(__name__)
@@ -285,12 +286,12 @@ def schema_errors(schema: str | Path, instance: Any) -> list[str]:
 
 
 def shared_question_ids(data: dict) -> list[str]:
-    """The ids two or more records of a ``questions`` payload share, compared as strings, as
-    :attr:`dokimi.records.Record.key` joins answers by them; questions.v2 declares an id unique (#687)."""
+    """The ids two or more records of a ``questions`` payload share, compared as :func:`~dokimi.question_ids.id_text`
+    gives them (as strings, a whole-number float as its integer); questions.v2 declares an id unique (#687)."""
     records = data.get("questions")
     if not isinstance(records, list):
         return []
-    counts = Counter(str(q["id"]) for q in records if isinstance(q, dict) and "id" in q)
+    counts = Counter(id_text(q["id"]) for q in records if isinstance(q, dict) and "id" in q)
     return sorted(qid for qid, n in counts.items() if n > 1)
 
 
