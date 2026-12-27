@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 import dokimi.repos.reach as reach
+from dokimi.repos.guidance_globs import glob_warnings
 from repo_eval_fixture import cli_parser, git
 
 GLOB = "{**/AGENTS.md,**/CLAUDE.md,**/GEMINI.md}"
@@ -69,6 +70,11 @@ def _commit(root: Path) -> str:
     git(root, "add", "-A")
     git(root, "commit", "-qm", "c")
     return git(root, "rev-parse", "HEAD").strip()
+
+
+def test_a_glob_that_matches_warns_for_its_empty_alternative_and_one_that_does_not_is_named_whole():
+    assert glob_warnings(["{a,b}.md", "{c,d}.md"], ["a.md"]) == [
+        _alternative("b.md", "{a,b}.md"), "guidance glob matches no file: {c,d}.md"]
 
 
 @pytest.mark.parametrize("runs", [False, True], ids=["guidance only", "tasks and no git history"])
