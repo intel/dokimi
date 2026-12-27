@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 
@@ -13,8 +14,18 @@ import pytest
 
 from dokimi import cli
 from dokimi.artifacts import save_artifact
+from dokimi.llm import Reply
+from dokimi.llm_pricing import list_cost_usd
 from dokimi.metrics.usage import UsageRecord
-from dokimi.scorecard.choice import STOPPED_REASON, UNGRADED_REASON, Scan
+from dokimi.scorecard.choice import (
+    ANSWER_REPLY_TOKENS,
+    ANSWER_REPLY_TOKENS_HIGH,
+    JUDGE_REPLY_TOKENS,
+    JUDGE_REPLY_TOKENS_HIGH,
+    STOPPED_REASON,
+    UNGRADED_REASON,
+    Scan,
+)
 from dokimi.scorecard.web import WebAnswer
 
 MODELS = ["--model", "openai/gpt-4o", "--judge", "anthropic/claude-sonnet-4-5"]  # both have a list price
@@ -366,3 +377,117 @@ def test_the_refusal_of_a_partial_scan_gives_the_advice_for_its_reason(tmp_path,
     with pytest.raises(InputError) as refused:
         load_artifact("choice_scan", path, validate=False)
     assert str(refused.value).endswith(advice)
+
+
+def _billed(fake_llm, *answer_tokens, judge_tokens=JUDGE_REPLY_TOKENS):
+    """Each call is billed at list price for what it was sent and what came back, at four characters a token.
+
+    The answers take the given lengths in turn.
+    """
+    lengths = itertools.cycle(answer_tokens)
+
+    def respond(request):
+        sent = "\n".join(message["content"] for message in request.messages)
+        judging = "Grade the candidate" in sent
+        reply_tokens = judge_tokens if judging else next(lengths)
+        prompt_tokens = len(sent) // 4 + 1
+        usage = UsageRecord(prompt_tokens=prompt_tokens, completion_tokens=reply_tokens,
+                            total_tokens=prompt_tokens + reply_tokens, model=request.model, provider=request.provider,
+                            cost_usd=list_cost_usd(request.model, request.provider, prompt_tokens, reply_tokens))
+        return Reply(text=VERDICT if judging else "x" * (4 * reply_tokens), usage=usage, finish_reason="stop")
+
+    fake_llm.respond = respond
+
+
+def _estimate(monkeypatch, capsys, tmp_path, *extra):
+    """``data`` of a priced dry run: the estimate and the refusal."""
+    code, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "1000", "--dry-run", "--json", *extra)
+    assert code == 0
+    return json.loads(text.out)["data"]
+
+
+@pytest.mark.parametrize(("answer_tokens", "judge_tokens", "figure"), [
+    (ANSWER_REPLY_TOKENS, JUDGE_REPLY_TOKENS, "usd"),
+    (ANSWER_REPLY_TOKENS_HIGH, JUDGE_REPLY_TOKENS_HIGH, "usd_high"),
+])
+def test_a_run_whose_replies_have_the_assumed_length_costs_the_figure(tmp_path, monkeypatch, capsys, answer_key, fake_llm,
+                                                                      answer_tokens, judge_tokens, figure):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    _billed(fake_llm, answer_tokens, judge_tokens=judge_tokens)
+    _, doc, _ = _scan(monkeypatch, capsys, tmp_path)
+    assert doc["cost"]["spent_usd"] == pytest.approx(estimate[figure], abs=2e-6)
+    assert (estimate["assumed_answer_tokens"], estimate["assumed_answer_tokens_high"]) == (400, 2000)
+    assert (estimate["assumed_judge_tokens"], estimate["assumed_judge_tokens_high"]) == (30, 500)
+    assert estimate["usd"] < estimate["usd_high"] == round(estimate["usd_high"], 6)
+
+
+def test_replies_shorter_than_assumed_cost_less_than_the_low_figure(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    _billed(fake_llm, 20, 100)
+    code, doc, _ = _scan(monkeypatch, capsys, tmp_path, "--max-usd", str(estimate["usd"]))
+    assert code == 0 and doc["cost"]["spent_usd"] < estimate["usd"]
+
+
+def test_longer_replies_pass_the_low_figure_and_stop_a_run_capped_between_the_two(
+        tmp_path, monkeypatch, capsys, answer_key, fake_llm, planned_answers):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    cap = round(estimate["usd"] * 1.5, 6)
+    _billed(fake_llm, 3 * ANSWER_REPLY_TOKENS, ANSWER_REPLY_TOKENS, 2 * ANSWER_REPLY_TOKENS)
+    code, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", str(cap), "--json")
+    doc = json.loads(text.out)  # stdout holds the one document; the warning is on stderr
+    assert code == 3 and doc["status"] == "budget_stopped" and "Warning" not in text.out
+    assert "may stop part of the way through" in text.err and f"--max-usd {cap:g}" in text.err
+    assert f"~${estimate['usd']:.6f}" in text.err and f"~${estimate['usd_high']:.6f}" in text.err
+    assert doc["data"]["partial"]["answers_done"] < planned_answers
+    assert estimate["usd"] < doc["cost"]["spent_usd"] < estimate["usd_high"]
+
+
+@pytest.mark.parametrize(("end", "offset", "outcome"), [
+    ("usd", -1e-6, "refused"),
+    ("usd", 0, "may stop"),
+    ("usd", 1e-6, "may stop"),
+    ("usd_high", -1e-6, "may stop"),
+    ("usd_high", 0, "within"),
+    ("usd_high", 1e-6, "within"),
+])
+def test_the_cap_is_held_to_both_figures_before_the_first_call(tmp_path, monkeypatch, capsys, answer_key, fake_llm,
+                                                              end, offset, outcome):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    cap = f"{estimate[end] + offset:.6f}"
+    figures = (f"~${estimate['usd']:.6f} at list prices for answers of 400 tokens (judge reply 30), "
+               f"~${estimate['usd_high']:.6f} for answers of 2000 tokens (judge reply 500)")
+    lines = {"refused": "Real run: refused before the first call (exit 3): ",
+             "may stop": "Real run: starts, but may stop mid-run: ", "within": "Real run: within --max-usd "}
+
+    code, dry = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", cap, "--dry-run")
+    assert code == 0 and f"Estimate: {figures}" in dry.out and "depends on the length of the answers" in dry.out
+    assert lines[outcome] in dry.out and dry.out.count("Real run:") == 1 and dry.err == ""
+    assert fake_llm.requests == []
+
+    _billed(fake_llm, 20)
+    code, real = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", cap)
+    assert (code, bool(fake_llm.requests)) == ((3, False) if outcome == "refused" else (0, True))
+    assert ("may stop part of the way through" in real.err) is (outcome == "may stop")
+    assert (figures in real.err) is (outcome != "within")
+    assert ("exceeds the cap" in real.err) is (outcome == "refused")
+
+
+@pytest.mark.parametrize("extra", [
+    ["--model", "openai/no-such-model-for-prices"],
+    ["--mode", "web", "--web-route", "openai=https://example.org/responses", "--web-key-env", "WEB_KEY"],
+])
+def test_a_scan_with_no_price_has_neither_figure(tmp_path, monkeypatch, capsys, answer_key, fake_llm, extra):
+    data = _estimate(monkeypatch, capsys, tmp_path, *extra)
+    assert data["estimate"]["usd"] is None and data["estimate"]["usd_high"] is None and data["refusal"]
+    _, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "5", "--dry-run", *extra)
+    assert "Estimate: no list price for every planned call" in text.out and "~$" not in text.out
+    assert "may stop" not in text.out + text.err and fake_llm.requests == []
+
+
+def test_the_help_names_the_assumed_answer_lengths(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--help"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    shown = " ".join(capsys.readouterr().out.split())
+    assert f"for answers of {ANSWER_REPLY_TOKENS} and of {ANSWER_REPLY_TOKENS_HIGH} tokens" in shown
+    assert "not a bound" in shown

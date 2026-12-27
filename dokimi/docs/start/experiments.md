@@ -91,8 +91,16 @@ in notes when it can be verified from the service.
 
 Use `dokimi scan choice --dry-run` with the scan arguments to preview
 training, web and maximum judging calls before retries. The preview makes
-no network calls and writes no artifact. With `--max-usd` it also prints a
-list-price estimate; the estimate is not the bill.
+no network calls and writes no artifact. With `--max-usd` it also prints two
+list-price estimates of a training scan: one for answers of 400 tokens with a
+judge reply of 30, and one for long answers of 2000 tokens with a judge reply of
+500 (a reasoning judge bills its reasoning as output). Both lengths are
+assumptions, not a bound and not fitted to any run: the real cost depends on
+the length of the answers. When the first figure is over the cap, the run is
+refused before its first call (exit 3). When only the second is over it, the run
+starts and stderr says it may stop mid-run. A figure equal to the cap is not
+over it. With `--json` the figures are `data.estimate.usd` and `usd_high`, beside
+the assumed token counts; `usd_high` is null whenever `usd` is.
 `--max-usd X` checks the settled spend before each call and starts no further
 call once it has reached $X; a call that started below $X can take the total
 past it, so $X is not a hard ceiling (use the provider's own spending limit if

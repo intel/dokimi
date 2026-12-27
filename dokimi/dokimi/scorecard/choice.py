@@ -30,7 +30,11 @@ STOPPED_REASON = "the run stopped at its limit before this answer"
 #: The reason of an answer that came back but the stop came before it was graded (an INCONCLUSIVE row that keeps it).
 UNGRADED_REASON = "the run stopped at its limit before this answer was graded"
 _CAP_REASONS = (STOPPED_REASON, UNGRADED_REASON)
-ANSWER_REPLY_TOKENS = 400  # assumed length of an answer in the --max-usd estimate
+# The --max-usd estimate assumes these reply lengths, a low and a high end: neither is a bound or fitted to a run.
+ANSWER_REPLY_TOKENS = 400
+ANSWER_REPLY_TOKENS_HIGH = 2000
+JUDGE_REPLY_TOKENS = 30
+JUDGE_REPLY_TOKENS_HIGH = 500  # a reasoning judge bills its reasoning as output
 WEIGHTS = {"recall": 30, "rank": 20, "current": 30, "no_retired": 20}
 _CREDENTIAL = re.compile(r"TOKEN|PASSWORD|SECRET|AUTH|API_KEY|PROXY", re.I)
 _JUDGED_CHECKS = ("current", "rank", "no_retired")
@@ -99,24 +103,32 @@ class Scan:
         """List-price dollars of the planned calls, before any is made; ``usd`` is None when one has no price.
 
         A web-search answer reports no price, and a model absent from the price map has none, so either makes
-        the figure unavailable. Each answer is assumed to be ``ANSWER_REPLY_TOKENS`` long, as the judge reads it.
+        both figures unavailable. ``usd`` assumes short answers and ``usd_high`` long ones: neither is a bound.
         """
-        from dokimi.spend_preview import price_calls
-
         questions = self._validated_questions()
         phrasings = [(question, phrasing) for question in questions for phrasing in question["phrasings"]]
-        asked = [phrasing for _, phrasing in phrasings] * self.repeats
         web_models = [pair for pair in self.models if pair[0] in self.web_routes] if "web" in self.modes else []
-        parts = [price_calls(asked, model, provider, ANSWER_REPLY_TOKENS)
-                 for provider, model in self.models if "training" in self.modes]
-        answerers = len(parts) + len(web_models)
+        usd = None if web_models else self._list_usd(phrasings, ANSWER_REPLY_TOKENS, JUDGE_REPLY_TOKENS)
+        usd_high = None if usd is None else self._list_usd(phrasings, ANSWER_REPLY_TOKENS_HIGH, JUDGE_REPLY_TOKENS_HIGH)
+        return {"usd": usd, "usd_high": usd_high,
+                "web_answers_unpriced": len(web_models) * len(phrasings) * self.repeats,
+                "assumed_answer_tokens": ANSWER_REPLY_TOKENS,
+                "assumed_answer_tokens_high": ANSWER_REPLY_TOKENS_HIGH,
+                "assumed_judge_tokens": JUDGE_REPLY_TOKENS, "assumed_judge_tokens_high": JUDGE_REPLY_TOKENS_HIGH}
+
+    def _list_usd(self, phrasings: list[tuple[dict[str, Any], str]], answer_tokens: int,
+                  judge_tokens: int) -> float | None:
+        """The training answers and their judge calls at these reply lengths; the judge reads a stand-in answer."""
+        from dokimi.spend_preview import price_calls
+
+        models = self.models if "training" in self.modes else []
+        asked = [phrasing for _, phrasing in phrasings] * self.repeats
+        parts = [price_calls(asked, model, provider, answer_tokens) for provider, model in models]
         judged = [f"{_JUDGE_SYSTEM}\nTrial 1\nAnswer key:\n{json.dumps(_grading_key(self.key, question, phrasing))}"
-                  f"\n\nCandidate answer:\n{'x' * (4 * ANSWER_REPLY_TOKENS)}"
-                  for question, phrasing in phrasings] * (self.repeats * answerers)
-        parts.append(price_calls(judged, self.judge[1], self.judge[0], 30))
-        usd = None if web_models else _sum_usd(part["usd"] for part in parts)
-        return {"usd": usd, "web_answers_unpriced": len(web_models) * len(asked),
-                "assumed_answer_tokens": ANSWER_REPLY_TOKENS}
+                  f"\n\nCandidate answer:\n{'x' * (4 * answer_tokens)}"
+                  for question, phrasing in phrasings] * (self.repeats * len(models))
+        parts.append(price_calls(judged, self.judge[1], self.judge[0], judge_tokens))
+        return _sum_usd(part["usd"] for part in parts)
 
     def _owner_sources(self, secrets: Iterable[str] = ()) -> list[str]:
         values = self.key.get("owner_sources", [])
