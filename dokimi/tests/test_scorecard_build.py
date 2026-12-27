@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from dokimi.agent_run.helpers import Helper, helper_effects
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.eval_coverage import Mapping, coverage_report
 
@@ -402,6 +403,107 @@ def test_blocking_finding_on_an_unrun_action_eight_keeps_the_scan_record():
 
     assert (row["status"], row["measurement"], row["record"]) == ("FAIL", "Unseen", "choice.json")
     assert line.endswith("| [Evidence](choice.json) · [F-1](findings.md#F-1) |")
+
+
+_POINTS = {("base", "PASS"): 88, ("base", "FAIL"): 30}  # any other arm scores one point more than the base
+
+
+def _arm(arm, verdicts, agent="codex", model="m", component="fit"):
+    """One session per letter: P passes, F fails, U is unscored; three repeats to a task."""
+    named = {"P": "PASS", "F": "FAIL", "U": "INCONCLUSIVE"}
+    return [{"task": f"{component}{i // 3}", "group": "Core", "agent": agent, "model": model, "arm": arm,
+             "repeat": i % 3 + 1, "verdict": named[letter], "claimed": True, "false_success": False, "transcript": None,
+             "points": None if letter == "U" else _POINTS.get((arm, named[letter]), _POINTS["base", named[letter]] + 1),
+             "component": component}
+            for i, letter in enumerate(verdicts)]
+
+
+def _helper_card(tmp_path, sessions, *names, component=None):
+    helpers = helper_effects(sessions, tuple(Helper(name, tmp_path) for name in names), 3)
+    path = tmp_path / "agents.json"
+    save_artifact("agent_run", {"mode": "host", "repeats": 3, "sessions": sessions, "usage": [], "helpers": helpers}, path)
+    agents = Evidence(load_artifact("agent_run", path), "agents.json")
+    return build(replace(_ready(Evidence()), agents=agents, component=component))
+
+
+@pytest.mark.parametrize(("base", "helped", "status", "said"), [
+    ("PPPPPP", "PPPPPP", "PASS", "+0.10 (8.80 to 8.90; 6/6 and 6/6 sessions pass)"),
+    ("FFFFFF", "FFFFFF", "PASS", "+0.10 (3.00 to 3.10; 0/6 and 0/6 sessions pass)"),
+    ("PPPPPPFFF", "PPPPPPPPP", "PASS", "+2.03 (6.87 to 8.90; 6/9 and 9/9 sessions pass)"),
+    ("PPPPPPPPF", "PPPPPPPPU", "PASS", "+0.10 (8.80 to 8.90; 8/8 and 8/8 sessions pass, 1 of 9 pairs not scored)"),
+    ("PPPPPPPPP", "PPPPPUUUU", "OPEN", "inconclusive (5/5 and 5/5 sessions pass, 4 of 9 pairs not scored)"),
+    ("UUUPPPPPP", "PPPPPPUUU", "OPEN", "inconclusive (3/3 and 3/3 sessions pass, 6 of 9 pairs not scored)"),
+])
+def test_helper_row_shows_both_usage_figures_and_the_scored_pairs(tmp_path, base, helped, status, said):
+    card = _helper_card(tmp_path, _arm("base", base) + _arm("docs", helped), "docs")
+
+    row = card["actions"][6]
+    assert (row["status"], row["measurement"]) == (status, f"docs on Codex {said}")
+    assert f"| {row['measurement']} | {status} | [Evidence](agents.json) |" in markdown(card)
+
+
+def test_helper_row_counts_each_helper_agent_and_model_on_its_own(tmp_path):
+    sessions = []
+    for agent, model, base, docs, index in [("claude-code", "m", "PPP", "PPF", "PPP"),
+                                            ("codex", "a", "FPP", "FPP", "FFP"), ("codex", "b", "FFF", "FFF", "FFF")]:
+        for arm, verdicts in (("base", base), ("docs", docs), ("index", index)):
+            sessions += _arm(arm, verdicts, agent=agent, model=model)
+
+    measurement = _helper_card(tmp_path, sessions, "docs", "index")["actions"][6]["measurement"]
+
+    assert [part.split(" (")[0].rsplit(" ", 1)[0] for part in measurement.split("); ")] == [
+        "docs on Claude Code", "docs on Codex", "docs on Codex",
+        "index on Claude Code", "index on Codex", "index on Codex"]
+    assert [part.split("; ")[-1].rstrip(")") for part in measurement.split("); ")] == [
+        "3/3 and 2/3 sessions pass", "2/3 and 2/3 sessions pass", "0/3 and 0/3 sessions pass",
+        "3/3 and 3/3 sessions pass", "2/3 and 1/3 sessions pass", "0/3 and 0/3 sessions pass"]
+
+
+def test_component_card_counts_the_passes_of_its_own_sessions(tmp_path):
+    sessions = [row for component, verdicts in (("fit", "PPPPPP"), ("serve", "FFF"))
+                for arm in ("base", "docs") for row in _arm(arm, verdicts, component=component)]
+
+    said = {component: _helper_card(tmp_path, sessions, "docs", component=component)["actions"][6]["measurement"]
+            for component in ("fit", "serve")}
+
+    assert said == {"fit": "docs on Codex +0.10 (8.80 to 8.90; 6/6 and 6/6 sessions pass)",
+                    "serve": "docs on Codex +0.10 (3.00 to 3.10; 0/3 and 0/3 sessions pass)"}
+
+
+def test_agent_without_a_helper_session_gets_no_pass_counts(tmp_path):
+    sessions = _arm("base", "PPP") + _arm("docs", "PPP") + _arm("base", "PPP", agent="claude-code")
+
+    measurement = _helper_card(tmp_path, sessions, "docs")["actions"][6]["measurement"]
+
+    assert measurement == ("docs on Claude Code inconclusive; "
+                           "docs on Codex +0.10 (8.80 to 8.90; 3/3 and 3/3 sessions pass)")
+
+
+@pytest.mark.parametrize(("extra", "said"), [
+    ({}, ""),
+    ({"base_usage": 9.0}, ""),
+    ({"helper_usage": 9.0}, ""),
+    ({"base_usage": 9.0, "helper_usage": 9.0, "model": "m"}, " (9.00 to 9.00)"),
+])
+def test_hand_written_comparison_shows_only_what_it_holds(extra, said):
+    ready = _ready(Evidence())
+    ready.agents.data["helpers"]["comparisons"][0].update(extra)
+
+    assert build(ready)["actions"][6]["measurement"] == f"docs on Codex +0.00{said}"
+
+
+def test_comparison_of_a_model_with_no_base_session_gets_no_pass_counts():
+    ready = _ready(Evidence())
+    ready.agents.data["sessions"] += [{**row, "arm": "docs", "model": "other"} for row in ready.agents.data["sessions"]]
+    ready.agents.data["helpers"]["comparisons"][0]["model"] = "other"
+
+    assert build(ready)["actions"][6]["measurement"] == "docs on Codex +0.00"
+
+
+def test_missing_helper_reason_stands_alone(tmp_path):
+    row = _helper_card(tmp_path, _arm("base", "PPP"))["actions"][6]
+
+    assert (row["status"], row["measurement"]) == ("FAIL", "no shipping helper declared")
 
 
 @pytest.mark.parametrize(("product", "owner_sources", "citations", "expected"), [

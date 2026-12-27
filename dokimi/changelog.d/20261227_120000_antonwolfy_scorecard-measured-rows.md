@@ -1,3 +1,4 @@
 ### Changed
 
 - **`scorecard build` says on Action 8 what a training-only Choice scan measured** — with training answers and no web scan the row read `No evidence supplied`; it now reads, for example, `Web scan not run; training-only scan: Choice 5.2, 90/90 answers` (`no Choice value` when the training score has none) and links the Choice record. Its status stays NOT RUN, and the badge, `choice`, levels and release flag are unchanged.
+- **The Action 7 row shows the two Usage figures and the sessions behind a helper's difference** — `dpnp-skills on Claude Code +0.01` now reads `dpnp-skills on Claude Code +0.01 (8.86 to 8.87; 24/24 and 24/24 sessions pass)`, base first, counted over the pairs scored in both arms, with the unscored pairs named. It is computed when the card is built, so records already written show it; the helper gate and its status are unchanged.

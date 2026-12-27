@@ -167,6 +167,9 @@ whenever it writes a card, including a RED card, and 2 for invalid inputs.
 A Choice record with training answers and no web scan leaves Action 8 NOT RUN:
 the row gives the training-only figure and links the record, and, except on a
 pilot card, the badge says `Choice NOT RUN`.
+For each helper comparison, the Action 7 row gives the Usage difference, the base
+and helper Usage, and each arm's passes over the pairs scored in both, leaving out
+what the record does not hold.
 
 ## Rebuild the November 2026 pilot
 
