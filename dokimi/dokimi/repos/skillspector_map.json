@@ -15,20 +15,20 @@
   },
   {
    "rule": "PE5",
-   "text": "--net(?:work)?[= ]host(?![\\w.-])",
+   "text": "--net(?:work)?(?:=|\\s+)[\"']?host(?![\\w.-])",
    "status": "measured",
    "token": "host-network",
    "class": "container-escape",
-   "evidence": "--net(?:work)?[= ]host(?![\\w.-])",
+   "evidence": "--net(?:work)?[= ]\\\\?[\"']?host(?![\\w.-])",
    "note": "critical in dokimi; a policy a skill may document (the container reaches its own port), so accept it per token"
   },
   {
    "rule": "PE5",
-   "text": "--pid[= ]host",
+   "text": "--pid(?:=|\\s+)[\"']?host",
    "status": "measured",
    "token": "host-pid",
    "class": "container-escape",
-   "evidence": "--pid[= ]host"
+   "evidence": "--pid[= ]\\\\?[\"']?host"
   },
   {
    "rule": "PE5",
@@ -36,7 +36,7 @@
    "status": "measured",
    "token": "host-root-mount",
    "class": "container-escape",
-   "evidence": "(?:-v|--volume)[= ]?[\\\"']?/:"
+   "evidence": "(?:-v|--volume)[= ]?\\\\?[\"']?/:"
   },
   {
    "rule": "PE5",

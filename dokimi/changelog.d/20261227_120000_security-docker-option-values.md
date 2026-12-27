@@ -1,0 +1,3 @@
+### Fixed
+
+- **`repo security` reads a docker option and its value however the command spells them** — `container-escape` took `--network host`, `--pid=host`, `--volume /:/h` and `--mount source=/` only with one space or `=` between the option and its value, so two blanks, a tab, a value in quotes (`--network "host"`) or a line continuation between them gave no finding. `=` or any blanks of the line now count, then an optional quote; a value on the next line, with no continuation, is still another command. A `--static-findings` group of the host network, host PID or host root token is linked to the quoted spellings too (#2010).

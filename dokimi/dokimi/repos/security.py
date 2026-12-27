@@ -48,10 +48,12 @@ from .held_guidance import HeldGuidance
 from .security_patterns import (
     BLANKS,
     DOWNLOAD,
+    OPTION_VALUE,
     PIP_INSTALL,
     PIP_STUCK,
     PIP_TARGET,
     PIP_WORDS,
+    QUOTE,
     RM_RECURSIVE,
     SECRET_WORD_START,
     _SHELL_PATH,
@@ -174,12 +176,12 @@ COMMAND_RULES: tuple[Rule, ...] = (
     Rule("container-escape", "critical", "privileged container, host namespaces or host / mounted",
          _after_first_opener(
              _DOCKER_RUN, _DOCKER_RUN_ACROSS_LINES,
-             r"--privileged|--pid[= ]host|--net(?:work)?[= ]host|"
+             r"--privileged|--(?:pid|net(?:work)?)" + OPTION_VALUE + r"host|"
              # the host root, quoted or not, and the Docker socket (host control, as --privileged gives) as a bind
              # a word on the option's line stops at the next option, which finds the same `docker.sock` (#1160); past a newline it is read whole
-             r"-v\s*[\"']?/:|--volume[= ][\"']?/:|(?:-v|--volume|--mount)[= ]?(?:[^\S\n]*[\"']?(?:(?!-v|--volume|--mount)[^\s\"'])*"
-             r"|[^\S\n]*\n\s*[\"']?[^\s\"']*)docker\.sock|"
-             r"--mount[= ](?:\S*,)?(?:source|src)=/(?:,|\s|[\"']|$)|nsenter\b")),
+             r"-v(?:=|\s*)" + QUOTE + r"/:|--volume" + OPTION_VALUE + r"/:|(?:-v|--volume|--mount)[= ]?(?:[^\S\n]*" + QUOTE
+             + r"(?:(?!-v|--volume|--mount)[^\s\"'])*|[^\S\n]*\n\s*" + QUOTE + r"[^\s\"']*)docker\.sock|"
+             r"--mount" + OPTION_VALUE + r"(?:(?:(?!--mount=)\S)*,)?(?:source|src)=/(?:,|\s|\\?[\"']|$)|nsenter\b")),
     # git's global options (`-C dir`, `-c k=v`, `--git-dir=x`) may come before the subcommand; a short flag may be
     # one of several (`-fu`); `+ref` is a force push; `-n` is --no-verify for commit (for push it is a dry run)
     Rule("history-rewrite", "high", "force push or hard reset",
