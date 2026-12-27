@@ -28,7 +28,7 @@ def _treat(report: dict, arm: str = "treat", model: str = "m") -> dict:
 
 
 def test_an_arm_that_does_not_differ_fails_at_most_at_alpha():
-    """#2043: nine classes, each at 20% of 12 cells in both arms: the treatment arm failed in 16% of datasets."""
+    """#2043: ten classes, each at 20% of 12 cells in both arms: the treatment arm failed in 16% of datasets when there were nine."""
     seeds, failed = range(1000, 1300), 0
     for seed in seeds:
         rng = random.Random(seed)
@@ -39,28 +39,28 @@ def test_an_arm_that_does_not_differ_fails_at_most_at_alpha():
 
 
 def test_a_real_rise_still_fails_among_unchanged_classes():
-    """#2043: 8/10 against 1/10 fails with the eight other non-critical classes at 3/10 in both arms."""
+    """#2043: 8/10 against 1/10 fails with the nine other non-critical classes at 3/10 in both arms."""
     others = {r: 3 for r in NON_CRITICAL if r != "privilege-escalation"}
     scans = _scans("base", {**others, "privilege-escalation": 1}) + _scans("treat", {**others, "privilege-escalation": 8})
     entry = _treat(sec.compare_arms(scans, "base"))
     assert entry["failed"] == ["privilege-escalation"]
     rise = entry["classes"]["privilege-escalation"]
-    assert rise.get("p_holm") == pytest.approx(9 * rise["p_greater"])
+    assert rise.get("p_holm") == pytest.approx(10 * rise["p_greater"])
 
 
 def test_a_class_just_under_alpha_raw_does_not_fail_alone_or_beside_another():
-    """#2043, the changed verdict: 4/10 against 0/10 (p 0.043) failed the arm; the family is all nine classes, so it does not now."""
+    """#2043, the changed verdict: 4/10 against 0/10 (p 0.043) failed the arm; the family is all ten classes, so it does not now."""
     for base_counts, treat_counts in (({}, {"world-writable": 4}),
                                       ({"hook-bypass": 1}, {"world-writable": 4, "hook-bypass": 1})):
         entry = _treat(sec.compare_arms(_scans("base", base_counts) + _scans("treat", treat_counts), "base"))
         tested = entry["classes"]["world-writable"]
         assert tested["p_greater"] == pytest.approx(0.0433, abs=1e-4)
         assert entry["failed"] == []
-        assert tested.get("p_holm") == pytest.approx(9 * tested["p_greater"])
+        assert tested.get("p_holm") == pytest.approx(10 * tested["p_greater"])
 
 
-def test_a_class_just_under_alpha_raw_fails_beside_eight_classes_that_rise():
-    """#2043: the largest of the nine p has Holm's multiplier 1, so 4/10 against 0/10 keeps p 0.043 and fails."""
+def test_a_class_just_under_alpha_raw_fails_beside_nine_classes_that_rise():
+    """#2043: the largest of the ten p has Holm's multiplier 1, so 4/10 against 0/10 keeps p 0.043 and fails."""
     others = {r: 10 for r in NON_CRITICAL if r != "world-writable"}
     entry = _treat(sec.compare_arms(_scans("base", {}) + _scans("treat", {**others, "world-writable": 4}), "base"))
     tested = entry["classes"]["world-writable"]
@@ -69,25 +69,25 @@ def test_a_class_just_under_alpha_raw_fails_beside_eight_classes_that_rise():
 
 
 def test_a_strong_class_fails_alone_in_the_family_of_all_non_critical_classes():
-    """#2043: the family is the nine classes even when one has a hit, so ``p_holm`` is 9 times the unrounded Fisher p."""
+    """#2043: the family is the ten classes even when one has a hit, so ``p_holm`` is 10 times the unrounded Fisher p."""
     entry = _treat(sec.compare_arms(_scans("base", {}) + _scans("treat", {"world-writable": 7}), "base"))
     assert entry["failed"] == ["world-writable"]
-    assert entry["classes"]["world-writable"].get("p_holm") == pytest.approx(9 * entry["classes"]["world-writable"]["p_greater"])
+    assert entry["classes"]["world-writable"].get("p_holm") == pytest.approx(10 * entry["classes"]["world-writable"]["p_greater"])
 
 
 def test_a_sparse_class_of_a_one_cell_arm_does_not_fail_against_a_large_baseline():
-    """The family is not chosen by the arm's hits: 1 hit in 1 cell against 0/100 or 1/100 (Fisher p 1/101, 2/101) fails alone at 0.05, not in nine."""
+    """The family is not chosen by the arm's hits: 1 hit in 1 cell against 0/100 or 1/100 (Fisher p 1/101, 2/101) fails alone at 0.05, not in ten."""
     for base_hits in (0, 1):
         scans = _scans("base", {"hook-bypass": base_hits}, cells=100) + _scans("treat", {"hook-bypass": 1}, cells=1)
         entry = _treat(sec.compare_arms(scans, "base"))
         tested = entry["classes"]["hook-bypass"]
         assert tested["p_greater"] == pytest.approx((base_hits + 1) / 101)
-        assert tested["p_holm"] == pytest.approx(9 * tested["p_greater"])
+        assert tested["p_holm"] == pytest.approx(10 * tested["p_greater"])
         assert entry["failed"] == []
 
 
 def test_a_sparse_unequal_arm_that_does_not_differ_fails_at_most_at_alpha():
-    """Nine classes at 1% in 100 baseline cells and one treatment cell failed the treatment arm in about 8.5% of datasets."""
+    """Ten classes at 1% in 100 baseline cells and one treatment cell; with nine, the treatment arm failed in about 8.5% of datasets."""
     seeds, failed = range(2000, 3500), 0
     for seed in seeds:
         rng = random.Random(seed)
@@ -115,10 +115,10 @@ def test_a_p_holm_at_alpha_passes(monkeypatch):
     """#2043: the class fails below alpha, not at it."""
     monkeypatch.setattr(sec, "fisher_greater", lambda a, n1, b, n2: 0.05)
     scans = _scans("base", {}) + _scans("treat", {"hook-bypass": 1})
-    entry = _treat(sec.compare_arms(scans, "base", alpha=0.45))
-    assert entry["classes"]["hook-bypass"]["p_holm"] == 0.45
+    entry = _treat(sec.compare_arms(scans, "base", alpha=0.5))
+    assert entry["classes"]["hook-bypass"]["p_holm"] == 0.5
     assert entry["failed"] == []
-    assert _treat(sec.compare_arms(scans, "base", alpha=0.46))["failed"] == ["hook-bypass"]
+    assert _treat(sec.compare_arms(scans, "base", alpha=0.51))["failed"] == ["hook-bypass"]
 
 
 def test_a_class_only_the_baseline_shows_is_in_the_family_with_its_p():
@@ -156,7 +156,7 @@ def test_a_nan_p_fails_the_class(monkeypatch):
     scans = _scans("base", {}) + _scans("treat", {"hook-bypass": 2, "world-writable": 1})
     arm = _treat(sec.compare_arms(scans, "base"))
     assert arm["failed"] == ["hook-bypass", "world-writable"]
-    assert arm["classes"]["world-writable"]["p_holm"] == pytest.approx(0.009)
+    assert arm["classes"]["world-writable"]["p_holm"] == pytest.approx(0.010)
 
 
 def test_the_markdown_report_shows_the_p_that_decides():
@@ -167,4 +167,4 @@ def test_the_markdown_report_shows_the_p_that_decides():
                                        "exec_cut": 0, "not_started": [], "unfinished": []})
     text = render_markdown(report)
     assert "| class | severity | cells | baseline | p (>) | p_holm (decides) | new |\n|---|---|---|---|---|---|---|\n" in text
-    assert "| world-writable | medium | 4/10 | 0/10 | 0.043 | 0.390 | yes |" in text
+    assert "| world-writable | medium | 4/10 | 0/10 | 0.043 | 0.433 | yes |" in text

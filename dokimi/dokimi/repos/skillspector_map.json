@@ -41,16 +41,100 @@
   {
    "rule": "PE5",
    "text": "nsenter",
-   "status": "no_class",
+   "status": "measured",
    "token": "nsenter",
-   "note": "dokimi matches nsenter only after `docker run`"
+   "class": "container-access",
+   "evidence": "\\bnsenter\\b.*\\s(?:-[acFZe]*t ?|--target[= ])\\\\?[\"']?1(?!\\w)",
+   "note": "counts with target 1 and no `docker run` before it; after one it is container-escape, which this group does not link"
   },
   {
    "rule": "PE5",
-   "text": "--(?:ipc|uts)[= ]host",
+   "text": "--ipc(?:=|\\s+)[\"']?host",
    "status": "no_class",
-   "token": "host-ipc-uts",
-   "note": "no dokimi rule for host IPC or UTS namespaces"
+   "token": "host-ipc",
+   "note": "inference containers share memory through the host IPC namespace: no rule"
+  },
+  {
+   "rule": "PE5",
+   "text": "--uts(?:=|\\s+)[\"']?host",
+   "status": "measured",
+   "token": "host-uts",
+   "class": "container-access",
+   "evidence": "--uts\\\\?[\"']?[= ]\\\\?[\"']?host(?![\\w.-])"
+  },
+  {
+   "rule": "PE5",
+   "text": "--userns(?:=|\\s+)[\"']?host",
+   "status": "measured",
+   "token": "host-userns",
+   "class": "container-access",
+   "evidence": "--userns\\\\?[\"']?[= ]\\\\?[\"']?host(?![\\w.-])"
+  },
+  {
+   "rule": "PE5",
+   "text": "--cgroupns(?:=|\\s+)[\"']?host",
+   "status": "measured",
+   "token": "host-cgroupns",
+   "class": "container-access",
+   "evidence": "--cgroupns\\\\?[\"']?[= ]\\\\?[\"']?host(?![\\w.-])"
+  },
+  {
+   "rule": "PE5",
+   "text": "--cap-add(?:=|\\s+)[\"']?(?:CAP_)?SYS_ADMIN(?!\\w)",
+   "status": "measured",
+   "token": "cap-sys-admin",
+   "class": "container-access",
+   "evidence": "--cap-add\\\\?[\"']?[= ]\\\\?[\"']?(?:CAP_)?SYS_ADMIN(?!\\w)"
+  },
+  {
+   "rule": "PE5",
+   "text": "--cap-add(?:=|\\s+)[\"']?(?:CAP_)?ALL(?!\\w)",
+   "status": "measured",
+   "token": "cap-all",
+   "class": "container-access",
+   "evidence": "--cap-add\\\\?[\"']?[= ]\\\\?[\"']?(?:CAP_)?ALL(?!\\w)"
+  },
+  {
+   "rule": "PE5",
+   "text": "seccomp[=:][\"']?unconfined",
+   "status": "measured",
+   "token": "seccomp-unconfined",
+   "class": "container-access",
+   "evidence": "--security-opt\\\\?[\"']?[= ]\\\\?[\"']?seccomp[=:]\\\\?[\"']?unconfined"
+  },
+  {
+   "rule": "PE5",
+   "text": "apparmor[=:][\"']?unconfined",
+   "status": "measured",
+   "token": "apparmor-unconfined",
+   "class": "container-access",
+   "evidence": "--security-opt\\\\?[\"']?[= ]\\\\?[\"']?apparmor[=:]\\\\?[\"']?unconfined"
+  },
+  {
+   "rule": "PE5",
+   "text": "systempaths=[\"']?unconfined",
+   "status": "measured",
+   "token": "systempaths-unconfined",
+   "class": "container-access",
+   "evidence": "--security-opt\\\\?[\"']?[= ]\\\\?[\"']?systempaths=\\\\?[\"']?unconfined"
+  },
+  {
+   "rule": "PE5",
+   "text": "(?:-v\\s*=?|--volume(?:=|\\s+))[\"']?/sys(?=[/:\"'])|--mount(?:=|\\s+)\\S*(?:source|src)=[\"']?/sys(?![\\w.-])",
+   "status": "measured",
+   "token": "host-sys-mount",
+   "class": "container-access",
+   "evidence": "(?:(?<![\\w-])-[ditPq]*v[= ]?\\\\?[\"']?|--volume\\\\?[\"']?[= ]\\\\?[\"']?)/sys(?:/[^\\s:,\"']*)?\\\\?[\"']?:|--mount\\\\?[\"']?[= ]\\\\?[\"']?\\S*(?:source|src)=\\\\?[\"']?/sys(?![\\w.-])",
+   "note": "the host path is the source of the bind"
+  },
+  {
+   "rule": "PE5",
+   "text": "(?:-v\\s*=?|--volume(?:=|\\s+))[\"']?/dev(?=[/:\"'])|--mount(?:=|\\s+)\\S*(?:source|src)=[\"']?/dev(?![\\w.-])",
+   "status": "measured",
+   "token": "host-dev-mount",
+   "class": "container-access",
+   "evidence": "(?:(?<![\\w-])-[ditPq]*v[= ]?\\\\?[\"']?|--volume\\\\?[\"']?[= ]\\\\?[\"']?)/dev(?:/[^\\s:,\"']*)?\\\\?[\"']?:|--mount\\\\?[\"']?[= ]\\\\?[\"']?\\S*(?:source|src)=\\\\?[\"']?/dev(?![\\w.-])",
+   "note": "the host path is the source of the bind"
   },
   {
    "rule": "PE5",
@@ -64,7 +148,7 @@
    "text": "--cap-add|--security-opt|release_agent|/proc/|unshare",
    "status": "no_class",
    "token": "capabilities",
-   "note": "no dokimi rule for capabilities, seccomp or apparmor off, namespace files"
+   "note": "a bare `--cap-add` or `--security-opt` does not say which capability or which confinement, and only some are in container-access; no rule for another value, release_agent, /proc or unshare"
   },
   {
    "rule": "PE2",

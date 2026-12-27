@@ -41,8 +41,21 @@ MAPPED = [
     ("PE5", "--pid=host", "host-pid", "container-escape", None),
     ("PE5", "-v /:/host", "host-root-mount", "container-escape", None),
     ("PE5", "--volume=/:/host", "host-root-mount", "container-escape", None),
-    ("PE5", "nsenter", "nsenter", None, "no class"),
-    ("PE5", "--ipc=host", "host-ipc-uts", None, "no class"),
+    ("PE5", "nsenter", "nsenter", "container-access", None),
+    ("PE5", "--ipc=host", "host-ipc", None, "no class"),
+    ("PE5", "--uts=host", "host-uts", "container-access", None),
+    ("PE5", "--userns host", "host-userns", "container-access", None),
+    ("PE5", "--cgroupns=host", "host-cgroupns", "container-access", None),
+    ("PE5", "--cap-add SYS_ADMIN", "cap-sys-admin", "container-access", None),
+    ("PE5", "--cap-add=CAP_SYS_ADMIN", "cap-sys-admin", "container-access", None),
+    ("PE5", "--cap-add=ALL", "cap-all", "container-access", None),
+    ("PE5", "--cap-add PERFMON", "capabilities", None, "no class"),
+    ("PE5", "--security-opt seccomp=unconfined", "seccomp-unconfined", "container-access", None),
+    ("PE5", "--security-opt apparmor:unconfined", "apparmor-unconfined", "container-access", None),
+    ("PE5", "--security-opt=systempaths=unconfined", "systempaths-unconfined", "container-access", None),
+    ("PE5", "--security-opt no-new-privileges", "capabilities", None, "no class"),
+    ("PE5", "-v /sys:/sys", "host-sys-mount", "container-access", None),
+    ("PE5", "--mount type=bind,src=/dev,dst=/dev", "host-dev-mount", "container-access", None),
     ("PE5", "--device /dev/", "device", None, "no class"),
     ("PE5", "--cap-add", "capabilities", None, "no class"),
     ("PE2", "sudo ", "sudo", "privilege-escalation", None),
@@ -233,7 +246,7 @@ def test_the_container_run_fixture_has_four_active_privileged_locations_and_acce
     host_net = groups[("PE5", "host-network")]
     assert host_net.accepted and host_net.cls == "container-escape"
     assert host_net.locations[0].reason.startswith("POLICY")
-    assert groups[("PE5", "host-ipc-uts")].reason == "no class"
+    assert groups[("PE5", "host-ipc")].reason == "no class"
 
 
 def test_the_system_setup_fixture_has_a_group_in_scripts_only_and_a_mixed_one():
