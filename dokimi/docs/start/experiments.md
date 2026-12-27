@@ -116,7 +116,11 @@ answer reports no price, so a web scan under `--max-usd` is refused before
 its first call (exit 3): cap it with `--max-calls`, or scan `--mode training`.
 A CLI-login provider has no price either; `--max-usd` on one is exit 2.
 Live JSON counts model and web calls. `cost.priced: false` means some pricing
-is unavailable and `cost.spent_usd` is the known subtotal. Exit 0 means the
+is unavailable and `cost.spent_usd` is the known subtotal. `cost.by_role` splits
+those figures between `choice-answer` (the answers and web searches) and
+`choice-judge`, with each role's prompt and reply token counts. A role that made
+no call has no row, and a token count is null when no paid call of the role
+reported one. Exit 0 means the
 requested modes have usable results, 2 means invalid input, and 3 means a
 requested mode is inconclusive or was not run.
 

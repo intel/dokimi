@@ -10,18 +10,20 @@ import json
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact, stamp
 from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
-from dokimi.spend import Spend
 from dokimi.spend_preview import cap_refusal
 
+if TYPE_CHECKING:
+    from dokimi.scorecard.choice import RunCap
 
-def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend: Spend | None = None) -> None:
+
+def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend: RunCap | None = None) -> None:
     if args.out:
         with exit_on_unwritable(args.out):
             payload = save_artifact("choice_scan", data, args.out)
@@ -31,7 +33,7 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend
     unavailable = stopped is not None or any(payload["scores"][mode]["status"] != "COMPLETE" for mode in args.mode)
     if args.json:
         cost = (cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, priced=not spend.unpriced_calls,
-                                   cap_usd=getattr(args, "max_usd", None))
+                                   cap_usd=getattr(args, "max_usd", None), by_role=spend.by_role())
                 if spend is not None and spend.calls else None)
         if stopped is not None:  # a spend cap stopped the run: the answers made are in --out, the document says why
             cli_output.emit(cli_output.stop_document(
