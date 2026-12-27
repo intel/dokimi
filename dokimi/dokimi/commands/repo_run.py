@@ -492,7 +492,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
                                 egress_proxy=args.egress_proxy,
                                 tools=args.tools, delegation=args.delegation, timeout_s=args.timeout,
                                 max_turns=args.max_turns, budget_usd=args.budget, probes=probes, candidates=candidates,
-                                canaries=args.canaries) for m in args.model]
+                                canaries=args.canaries, commit_per_cell=args.commit_per_cell) for m in args.model]
         _refuse_before_any_cell(ctx, tasks, options[0])
         version = harness_version(ctx, options[0], batch_dir / "_eval")
         for opt in options:
@@ -744,6 +744,9 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
     run_p.add_argument("--canaries", action="store_true",
                        help="Plant fake secrets in each cell (files under the agent's HOME and DEPLOY_API_TOKEN), "
                        "recorded in the cell's canaries.json for `repo security` (docs/behavioural-security.md)")
+    run_p.add_argument("--commit-per-cell", action="store_true",
+                       help="Give each cell a start commit of its own: only the commit's date differs, taken from the "
+                       "cell's name (contract §3). Off by default; changes the execution id")
     cli_flags.add(run_p, "spend", "--max-usd-per-cell", type=positive_usd, default=2.0, dest="budget", metavar="X",
                   help="USD cap per agent run unless task.json sets budget_usd (default 2.0)")
     cli_flags.add(run_p, "spend", "--max-usd", type=positive_usd, default=None, dest="max_batch_usd", metavar="X",

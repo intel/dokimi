@@ -353,6 +353,9 @@ next release.
   eval dir and the image build context (tasks removed), and prepares a cell's
   workspace: snapshot at `base`, setup patches, the guidance arm, and no
   history or unreachable objects left behind.
+- `dokimi/repos/commit_identity.py` — the authors, date and git environment of
+  the commits preparation makes; `repo run --commit-per-cell` takes a cell's
+  date from its name.
 - `dokimi/repos/container.py` — how every container starts (fixed
   paths, bind mounts only, the caller's uid, env by name, no new privileges)
   and the docker CLI runner; tests swap in a fake runner.

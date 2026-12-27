@@ -353,6 +353,29 @@ Unresolved in-tree links are left to the selection-aware loader: a selected brok
    Prep's git never runs `gc --auto`, which would pack them where `prune`
    cannot reach
 
+**The start commit, and `--commit-per-cell`.** A harness can show the agent the
+workspace's commit (Claude Code runs `git status --short` and
+`git log --oneline` at its start). Preparation commits with a fixed identity and
+date, so by default the hash follows from what the workspace holds: repetitions
+of one task and arm start from one commit, and two arms that differ in content
+start from two. In a registered run, workspaces that differed only in one inert
+file, and so in their commit, were not loaded equally often (research finding
+F052; the run does not tell the file from the hash). So a comparison of arms with
+one commit each does not tell the arm from its commit.
+`repo run --commit-per-cell` makes the commit vary inside an arm: the author and
+committer date of every commit preparation makes for a cell is
+`2000-01-01T00:00:00+00:00` plus a number of seconds below 365 days, taken from a
+SHA-256 of the cell's name. The files, the tree and the commit messages are those
+of a run without the option. The cell's name holds the task, arm, model and
+repetition and not the batch, so a rerun, a resume and another batch or host give
+the same cell the same commit, as long as what the workspace holds is the same.
+Two names can draw the same second. A batch is of one kind: a resume with the
+other setting is refused before any cell, and `meta.json` records
+`commit_per_cell: true`. The cost: the cells of an arm no longer share the end of
+their first prompt in the prompt cache, so more of it is written to the cache.
+The option is off by default until a second run shows the effect on another task
+or model.
+
 Every `guidance:*` arm is made by the framework from `guidance.globs`, the
 harness profile and the source's own history; a repository supplies no arm
 content. The globs are matched against the files the workspace holds after
@@ -494,7 +517,7 @@ base commit date against the model's cutoff where the cutoff is known.
 | `task.json` | copy of the task |
 | `answer.txt` | the agent's final message |
 | `events.jsonl` | normalized trace, one JSON object per line, harness-independent (§4.1) |
-| `meta.json` | `arm`, `harness`, `harness_version`, `model`, `model_resolved` (the model(s) the trace says answered: a name, a sorted list, or `null` when the trace format cannot tell), `rep`; `base_rev` (as written in `task.json`), `base_sha` (resolved, 40 characters), `base_date` (committer date, ISO 8601); `patches` (SHA of each applied patch); `start_sha` (workspace `HEAD` the agent started from, §3) |
+| `meta.json` | `arm`, `harness`, `harness_version`, `model`, `model_resolved` (the model(s) the trace says answered: a name, a sorted list, or `null` when the trace format cannot tell), `rep`; `base_rev` (as written in `task.json`), `base_sha` (resolved, 40 characters), `base_date` (committer date, ISO 8601); `patches` (SHA of each applied patch); `start_sha` (workspace `HEAD` the agent started from, §3); `commit_per_cell` (`true` for a cell of `repo run --commit-per-cell`, §3; no key otherwise) |
 
 Graders must not parse a harness-specific trace. A grader that needs "did the
 agent run `bazel`?" reads the `command` events in `events.jsonl`. A grader
