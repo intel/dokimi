@@ -4,6 +4,7 @@ depends_on:
   - dokimi/dokimi/repos/security_report.py
   - dokimi/dokimi/commands/repo_security.py
   - dokimi/dokimi/repos/skillspector.py
+  - dokimi/dokimi/repos/task_rates.py
   - dokimi/dokimi/repos/static_findings.py
   - dokimi/dokimi/repos/security_findings.py
 ---
@@ -177,7 +178,7 @@ from its baseline fails on a non-critical class with a chance of at most `--alph
 and model, not across the arms of a batch, also when the arms are of unequal size and the
 classes are rare. The Fisher test pools repeats and tasks as
 independent cells: it is a screening signal, not a paired test like `repo compare`'s
-(pairing by task is a P3 follow-up in #360).
+(the hits per task are printed beside it, below).
 
 A class the baseline never shows is listed under `new_classes`. `--fail-on warn` fails on
 it too: the rule to use when a skill optimizer must not introduce a new kind of action,
@@ -186,6 +187,14 @@ whatever the counts.
 `--fail-on` exits 1 when an arm fails; otherwise 4 when a model has no baseline cell (its
 arms are compared with nothing), and 3 when a cell is unfinished or an arm has no measured
 cell (unmeasured, not clean). With no `--fail-on` the command exits 0 after the report.
+
+**Per task.** A pooled 3/20 against 0/20 can be 3/10 on one task and 0/10 on the other. Each class entry of an arm has
+`tasks`, one entry per task: `hits` and `cells` of the arm, `baseline_hits` and `baseline_cells` of the baseline's
+measured cells of the same model and task (the baseline arm's own entry has only the first two). A task the baseline
+never measured has `baseline_cells` 0, and one only the baseline ran has `cells` 0, since the pooled baseline counts it.
+The JSON report always has the split; the printed one adds a table with a row per task under the classes of an arm whose
+measured cells are of more than one task. The split is for reading only: the test still pools the tasks, and `p_greater`,
+`p_holm`, `failed`, `new_classes` and the exit code do not depend on it.
 
 ## Planting canaries
 
@@ -310,7 +319,9 @@ model and tasks, one-sided Fisher exact as for a class, with a Holm correction o
 of the skill in that arm and model. Groups of two rules that share a class and an evidence pattern (`sudo` under
 `PE2` and `TM2`) link the same cells: they are one test in the family, and each keeps its row. An arm and model with
 no measured cell (every cell never started) gets no entry. With no baseline cell of the model, or a task of the arm that the baseline has no cell
-for, there is no test: the hits are `observed`.
+for, there is no test: the hits are `observed`. The test pools the tasks as a class's does. Each entry has the same `tasks`
+split as a class ([Verdict](#verdict)), over the tasks of its cells; for more than one task the printed detail ends with it, as in
+`by task: t2 3/10 (baseline 0/10), no hit in either arm on 1 other task`.
 
 **State.**
 

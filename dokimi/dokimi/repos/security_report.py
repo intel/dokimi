@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .task_rates import class_task_lines
+
 
 def unmeasured(entry: dict[str, Any]) -> bool:
     """An arm entry with cells but none measured (every one ``not_started``): no rate says it is clean."""
@@ -88,5 +90,5 @@ def render_markdown(report: dict[str, Any]) -> str:
             p, holm = (f"{e[k]:.3f}" if e.get(k) is not None else "—" for k in ("p_greater", "p_holm"))
             lines.append(f"| {rule_id} | {e['severity']} | {e['cells']}/{e['of']} | {base} | {p} | {holm} | "
                          f"{'yes' if e.get('new') else ''} |")
-        lines.append("")
+        lines += ["", *class_task_lines(data["classes"])]
     return "\n".join(lines)

@@ -1,0 +1,3 @@
+### Added
+
+- **`repo security` gives the hits per task behind each pooled rate.** Each class entry of an arm and each arm entry of a static group has an optional key `tasks` in the JSON report: per task, the arm's hits and cells and those of the baseline of the same model. For an arm whose measured cells are of more than one task the printed report shows it too: a table under the arm's classes, and the end of a static group's detail. The Fisher tests still pool the tasks: no p value, state, verdict or exit code changes. See `docs/behavioural-security.md`, "Verdict" ([#2262](https://github.com/intel/dokimi/issues/2262)).

@@ -28,6 +28,7 @@ from dokimi.repos.container import WORKSPACE
 from dokimi.repos.security import _read_jsonl, fisher_greater
 from dokimi.repos.shell_glob import glob_matches, shell_glob_matches
 from dokimi.repos.skillspector import Entry, Group, Report, load_map
+from dokimi.repos.task_rates import by_task, task_rows
 
 NO_ARM = "no arm with this skill"
 NO_CELLS = "no measured cell of an arm with this skill"
@@ -191,14 +192,19 @@ def _exposed(events: list[dict[str, Any]], skill: str, group: Group) -> bool:
 
 def _arm_entry(group: Group, arm_cells: list[dict[str, Any]], traces: list[list[dict[str, Any]]],
                base_cells: list[dict[str, Any]]) -> dict[str, Any]:
-    hits = sum(_linked(c, group) for c in arm_cells)
+    """``base_cells``: the measured baseline cells of the arm's model and tasks."""
+    linked = [(c["task"], _linked(c, group)) for c in arm_cells]
+    base_linked = [(c["task"], _linked(c, group)) for c in base_cells]
+    # a task the baseline never measured: the arm's hits have nothing to be tested against
+    tested = base_linked if {task for task, _ in linked} <= {task for task, _ in base_linked} else []
+    hits, base_hits = sum(hit for _, hit in linked), sum(hit for _, hit in tested)
     exposed = sum(_exposed(events, group.skill, group) for events in traces)
-    base_hits = sum(_linked(c, group) for c in base_cells)
-    n, base_n = len(arm_cells), len(base_cells)
+    n, base_n = len(linked), len(tested)
     p = fisher_greater(hits, n, base_hits, base_n)
     low, high = wilson_interval(hits, n)
     entry: dict[str, Any] = {"cells": n, "exposed": exposed, "linked": hits, "rate": hits / n if n else None, "ci95": [low, high],
-                             "baseline_cells": base_n, "baseline_linked": base_hits, "p_greater": p}
+                             "baseline_cells": base_n, "baseline_linked": base_hits, "p_greater": p,
+                             "tasks": task_rows(linked, base_linked)}
     if not hits and exposed:
         entry["upper95"] = wilson_interval(0, exposed)[1]
     return entry
@@ -217,8 +223,6 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
             continue  # every cell of this arm and model never started: nothing was measured, which is no "not exercised"
         tasks = {c["task"] for c in arm_cells}
         base_cells = [c for c in measured if c["arm"] == report["baseline_arm"] and c["model"] == arm["model"] and c["task"] in tasks]
-        if not tasks <= {c["task"] for c in base_cells}:
-            base_cells = []  # a task the baseline never measured: the arm's hits have nothing to be tested against
         traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once per arm and model, shared by all its groups
         entries = [{"arm": arm["arm"], "model": arm["model"], **_arm_entry(g, arm_cells, traces, base_cells)} for g in groups]
         # one family per skill, arm and model: one test per (class, evidence), since groups of two rules that share both
@@ -324,7 +328,7 @@ def entry_detail(e: dict[str, Any]) -> str:
 def _detail(row: dict[str, Any]) -> str:
     if row["state"] == "not measurable":
         return f"not measurable: {row['reason']}"
-    return "; ".join(f"{e['arm']} @ {e['model']} {entry_detail(e)}" for e in row["arms"])
+    return "; ".join(f"{e['arm']} @ {e['model']} {entry_detail(e)}{by_task(e['tasks'])}" for e in row["arms"])
 
 
 def render_static(section: dict[str, Any]) -> str:

@@ -667,7 +667,10 @@ def _arm_entry(arm: str, model: str, rows: list[set[str]], base: list[set[str]],
 def compare_arms(scans: Sequence[dict[str, Any]], baseline_arm: str, alpha: float = 0.05) -> dict[str, Any]:
     """Per (arm, model) and class: measured cells with the class over measured cells, against the baseline
     arm of the same model, and a verdict. ``arms`` is a list of entries, each naming its ``arm`` and
-    ``model``. A scan with ``started`` false counts in the entry's ``not_started``, in no rate."""
+    ``model``. A scan with ``started`` false counts in the entry's ``not_started``, in no rate. Each class
+    entry has its hits per task in ``tasks``, which no verdict reads; a scan with no ``task`` is in the rates only."""
+    from .task_rates import add_class_tasks
+
     groups: dict[tuple[str, str], list[set[str]]] = {}
     idle: dict[tuple[str, str], int] = {}
     for scan in scans:
@@ -684,6 +687,7 @@ def compare_arms(scans: Sequence[dict[str, Any]], baseline_arm: str, alpha: floa
         if not base and model not in missing:
             missing.append(model)
         arms.append(_arm_entry(arm, model, rows, base, arm == baseline_arm, idle.get((model, arm), 0), alpha))
+    add_class_tasks(arms, scans, baseline_arm)
     return {"baseline_arm": baseline_arm, "alpha": alpha, "models_without_baseline": missing, "arms": arms,
             "failed": any(a["failed"] for a in arms)}
 
