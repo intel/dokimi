@@ -85,6 +85,9 @@ these fields. Relative source paths are relative to the specification.
   URL credentials replaced by `***` and the run's temporary workspace path by
   `<workspace>`. A run that printed nothing has no `log_tail`. The text output
   prints the kept lines under the row.
+  The Python environment, the home directory and the working directory are made
+  in the system's temporary directory, which `TMPDIR` moves, so an install needs
+  its room there.
 - `retirements` lists the `package`, `module`, `final_version`, `successor`,
   `readme` and `docs` for each retirement. The check uses PyPI's Simple API
   project status, the opening text on both pages and a clean import of the
@@ -123,5 +126,8 @@ these fields. Relative source paths are relative to the specification.
 Exit 0 means all four checks pass, 1 means a failed check, 2 means invalid
 input, and 3 means some required evidence was inconclusive and no check
 failed. Unavailable evidence, an unsuccessful hardware preflight, or an
-execution timeout leaves an inconclusive record. Once the documented
+execution timeout leaves an inconclusive record. So does an install or
+retirement step (the documented install, the final release install or its import)
+that fails with an environment failure in its output: a network or disk error, or
+a missing GPU or Docker. Once the documented
 quickstart begins, a nonzero exit is recorded as a failed check.

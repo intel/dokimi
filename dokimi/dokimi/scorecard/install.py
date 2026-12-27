@@ -36,7 +36,7 @@ from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
 from .install_golden import field_errors as golden_field_errors
 from .install_golden import matches, slow_reason, unsupported
-from .run_output import joined, log_tail
+from .run_output import GPU_OR_DOCKER_ERROR, NETWORK_OR_DISK_ERROR, joined, log_tail
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -49,12 +49,6 @@ _CHANNEL_ID = re.compile(r"[A-Za-z0-9_.-]+")
 # Names a package manager or index needs from the host: the conda root and caches, uv's cache.
 _TOOL_ENV = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "MAMBA_ROOT_PREFIX", "CONDA_PKGS_DIRS",
              "CONDARC", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "PIP_CACHE_DIR")
-_ENV_ERROR = re.compile(
-    r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken|reset)|certificate verify failed|"
-    r"temporary failure in name resolution|could not resolve host|network is unreachable|failed to resolve|"
-    r"no space left on device|disk quota exceeded|http (?:000|5\d\d)",
-    re.I,
-)
 
 
 # ----------------------------------------------------------------------------- manifest
@@ -673,8 +667,10 @@ def run_profile(manifest: dict[str, Any], profile: dict[str, Any], *, os_name: s
 
 
 def _install_failure(log: str) -> dict[str, Any]:
-    if _ENV_ERROR.search(log):
+    if NETWORK_OR_DISK_ERROR.search(log):
         return {"status": "INCONCLUSIVE", "reason": "install hit a network or disk error", "log_tail": log_tail(log)}
+    if GPU_OR_DOCKER_ERROR.search(log):
+        return {"status": "INCONCLUSIVE", "reason": "install needs a GPU or Docker that is missing", "log_tail": log_tail(log)}
     return {"status": "FAIL", "reason": "install through the channel failed", "log_tail": log_tail(log)}
 
 
@@ -693,7 +689,7 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
     output = joined(done.stdout, done.stderr)
     if found is None:
         return {"status": "INCONCLUSIVE", "reason": slow_reason(str(golden["success"])), "log_tail": log_tail(output)}
-    if _ENV_ERROR.search(output):
+    if NETWORK_OR_DISK_ERROR.search(output):
         return {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error", "log_tail": log_tail(output)}
     if done.timed_out:
         reason = "golden path timed out"

@@ -1,10 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The end of a run's output, as `eval install` and `release check` keep it in a row's `log_tail`."""
+"""What `eval install` and `release check` read in a run's output: an environment failure, and the `log_tail` a row keeps."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from dokimi.harnesses.network_policy import redact as redact_url_credentials
@@ -13,6 +14,37 @@ TAIL_LINES = 15
 LINE_LIMIT = 500
 LINE_CUT = " [line cut at 500 characters]"
 WORKSPACE = "<workspace>"
+# Keep each one narrow: a match turns a failed step INCONCLUSIVE, which would hide a product's own failure.
+NETWORK_OR_DISK_WORDS = (
+    r"proxy\s*error",
+    r"connecttimeout",
+    r"connection refused",
+    r"connection timed out",
+    r"connection broken",
+    r"connection reset",
+    r"certificate verify failed",
+    r"temporary failure in name resolution",
+    r"could not resolve host",
+    r"failed to resolve",
+    r"network is unreachable",
+    r"failed to connect to [^\n]*\d after \d+ ms: could not connect to server",  # libcurl, as micromamba prints it
+    r"download error \(28\) timeout was reached",  # micromamba
+    r"no space left on device",
+    r"disk quota exceeded",
+    r"http 000",
+    r"http 5\d\d",
+)
+# Apart, since a golden path that fails because the product finds no GPU is the product's failure.
+GPU_OR_DOCKER_WORDS = (
+    r"(?:missing|no) (?:available |required )?(?:gpu|docker)",
+    r"no cuda-capable device",
+    r"cannot connect to the docker daemon",
+    r"(?:gpu|docker) (?:is )?not available",
+)
+NETWORK_OR_DISK_ERROR = re.compile("|".join(NETWORK_OR_DISK_WORDS), re.I)
+GPU_OR_DOCKER_ERROR = re.compile("|".join(GPU_OR_DOCKER_WORDS), re.I)
+# What an install or retirement step is judged by.
+ENVIRONMENT_ERROR = re.compile("|".join(NETWORK_OR_DISK_WORDS + GPU_OR_DOCKER_WORDS), re.I)
 
 
 def joined(*streams: str) -> str:
