@@ -66,6 +66,7 @@ from dokimi.records import ASK, Answer, Record, RecordError, RecordLike, Run, ar
 from dokimi.records import record as as_record
 from dokimi.records import records as as_records
 from dokimi.eval.stats import adjust_pvalues, mean_ci
+from dokimi.eval.unit_interval import share_delta_ci
 from dokimi.files import InputError
 from dokimi.digest import digest_text
 
@@ -125,6 +126,20 @@ class Measure:
         return (f"{name or self.name} ({self.kind}): {self.unscored} of {self.asked} answers unscored, "
                 f"first error: {self.first_error}")
 
+    def _interval(self, pairs: Sequence[Tuple[float, float]]) -> Dict[str, Any]:
+        """The mean of ``score - baseline`` with its 95% interval, by what the scores are.
+
+        Pairwise verdicts (one of -1, 0, 1 against a baseline of 0) are pairs won and lost, and coverages are shares: both
+        take :func:`~dokimi.eval.unit_interval.share_delta_ci`, open when no question changed. A 0-100 score, or a
+        file's value outside those ranges, takes :func:`~dokimi.eval.stats.mean_ci`.
+        """
+        deltas = [v - b for v, b in pairs]
+        if self.kind == "pairwise" and all(d in (-1, 0, 1) for d in deltas):
+            return share_delta_ci([float(d > 0) for d in deltas], [float(d < 0) for d in deltas])
+        if self.kind == "coverage" and all(0 <= x <= 1 for pair in pairs for x in pair):
+            return share_delta_ci([v for v, _ in pairs], [b for _, b in pairs])
+        return mean_ci(deltas)
+
     def versus(self, arm: str, baseline: str) -> Dict[str, Any]:
         pairs = [
             (v, b) for (q, a), v in self.scores.items()
@@ -132,7 +147,7 @@ class Measure:
         ]
         wins = sum(1 for v, b in pairs if v > b)
         losses = sum(1 for v, b in pairs if v < b)
-        delta = mean_ci([v - b for v, b in pairs])
+        delta = self._interval(pairs)
         p = exact_binomial_two_sided(wins, wins + losses)
         return {
             "measure": self.name, "kind": self.kind, "gate": self.gate, "n": len(pairs), "delta": delta,
@@ -527,7 +542,8 @@ class CrossJudgeReport:
             for i, row in enumerate(r["rows"]):
                 d = row["delta"]
                 fmt = "{:+.3f}" if row["kind"] in ("coverage", "pairwise") else "{:+.1f}"
-                ci = "" if d["lo"] is None else f"[{fmt.format(d['lo'])}, {fmt.format(d['hi'])}]"
+                ends = "open" if d["lo"] is None else f"{fmt.format(d['lo'])}, {fmt.format(d['hi'])}"
+                ci = f"[{ends}]" if row["n"] else ""
                 p = "" if row["p_sign"] is None else f"{row['p_sign']:.3g}"
                 if not row["votes"]:
                     ph = "does not vote"

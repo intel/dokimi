@@ -248,9 +248,11 @@ def draw_sign_test(p: Params, seed: int) -> bool:
 # ── rates: Wilson, the clustered interval, the mean ────────────────────────────────────────────────────────────────
 
 def task_beta_rates(rng: random.Random, k: int, mu: float, rho: float) -> list[float]:
-    """``k`` task rates of mean ``mu`` and intraclass correlation ``rho`` (Beta), or ``mu`` each at ``rho`` 0."""
+    """``k`` task rates of mean ``mu`` and intraclass correlation ``rho`` (Beta), ``mu`` each at 0, 1 or 0 each at 1."""
     if rho <= 0:
         return [mu] * k
+    if rho >= 1:
+        return [float(rng.random() < mu) for _ in range(k)]
     s = (1 - rho) / rho
     return [rng.betavariate(mu * s, (1 - mu) * s) for _ in range(k)]
 

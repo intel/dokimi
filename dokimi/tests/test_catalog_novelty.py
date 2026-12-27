@@ -974,7 +974,7 @@ def test_the_guide_puts_the_sweep_shares_on_the_line_the_summary_prints_them():
          "tokens": 100, "n_paired": 4},
         {"key": "b", "name": "b", "status": "partial", "usd": 0.125},
     ]
-    lines = summary_lines(summarize(rows, None, resamples=50))
+    lines = summary_lines(summarize(rows))
     assert lines[0].startswith("# novelty sweep:") and lines[1].startswith("already known by the model:")
     text = (Path(__file__).resolve().parent.parent / "docs" / "skill-novelty.md").read_text()
     bullet = re.search(r"- \*\*Summary\.\*\*(.*?)\n- \*\*", text, re.S).group(1)
