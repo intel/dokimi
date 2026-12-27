@@ -8,11 +8,12 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from ...artifacts import SCHEMA_VERSIONS
 from . import comments, namespaces
+from .doc_files import is_doc
 
 
 def lexical(path: str) -> str:
@@ -24,6 +25,12 @@ def is_own_file(path: str, manifest_paths: frozenset[str]) -> bool:
     """``.dokimi/`` (``scan.toml``, a committed baseline), ``.github/dokimi/scan.toml`` alone and the files the manifest
     was read from, as :func:`lexical` spells them."""
     return path.startswith(".dokimi/") or path == ".github/dokimi/scan.toml" or path in manifest_paths
+
+
+def code_files(files: Iterable[str], guidance: Iterable[str], manifest_paths: Iterable[str]) -> list[str]:
+    """The files of ``files`` the identifier check reads: no doc, no guidance file, none of dokimi's own."""
+    own, prose = frozenset(lexical(p) for p in manifest_paths), frozenset(guidance)
+    return [f for f in files if not is_doc(f) and f not in prose and not is_own_file(f, own)]
 
 
 def is_scan_report(text: str) -> bool:
@@ -47,20 +54,36 @@ def _word_pattern(text: str) -> str:
     return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
 
 
+def _first_lines(notes: Iterable[tuple[int, str]], pattern: str) -> dict[str, int]:
+    """Each word of the ``(line, comment)`` pairs ``notes`` and the line of the first that holds it."""
+    placed: dict[str, int] = {}
+    for line, note in notes:
+        for word in re.findall(pattern, note):
+            placed.setdefault(word, line)
+    return placed
+
+
+def comment_words(path: str, text: str) -> dict[str, int]:
+    """The words the comments of one file hold, as :func:`corpus_words` reads them, each with its first line."""
+    return {} if is_scan_report(text) else _first_lines(comments.split(path, text)[1], _word_pattern(text))
+
+
 @dataclass
 class CorpusWords:
     """The words of the corpus: ``every`` one, and for each word only comments hold the ``(file, line)`` of the first
-    such comment (#1863); and the ``namespaces`` (scopes: namespaces, types, Rust modules) its code declares (#2106)."""
+    such comment (#1863); the ``namespaces`` (scopes: namespaces, types, Rust modules) its code declares (#2106); and for each
+    word of the code, comments left out, the files that hold it (``holders``), in the order they were read (#2133)."""
 
     every: set[str]
     in_comment: dict[str, tuple[str, int]]
     namespaces: frozenset[str]
+    holders: dict[str, Sequence[str]]
 
 
 def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
     """The words of the ``(path, text)`` files for the identifier check, read a file at a time; a scan report has none.
     A comment is read by the file's suffix (:func:`comments.split`), and declares no namespace."""
-    code: set[str] = set()
+    holders: dict[str, Sequence[str]] = {}
     placed: dict[str, tuple[str, int]] = {}
     spaces: set[str] = set()
     for path, text in files:
@@ -68,9 +91,19 @@ def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
             continue
         pattern = _word_pattern(text)
         rest, notes = comments.split(path, text)
-        code.update(re.findall(pattern, rest))
+        _hold(holders, path, set(re.findall(pattern, rest)))
         spaces.update(namespaces.declared(path, rest))
-        for line, note in notes:
-            for word in re.findall(pattern, note):
-                placed.setdefault(word, (path, line))
-    return CorpusWords(code | placed.keys(), {w: at for w, at in placed.items() if w not in code}, frozenset(spaces))
+        for word, line in _first_lines(notes, pattern).items():
+            placed.setdefault(word, (path, line))
+    return CorpusWords(holders.keys() | placed.keys(), {w: at for w, at in placed.items() if w not in holders}, frozenset(spaces), holders)
+
+
+def _hold(holders: dict[str, Sequence[str]], path: str, words: set[str]) -> None:
+    """Add ``path`` to the files of each of ``words``. Most words have one file: they share one tuple, and only a second file makes a list."""
+    alone = (path,)
+    for word in words:
+        held = holders.setdefault(word, alone)
+        if isinstance(held, list):
+            held.append(path)
+        elif held is not alone:
+            holders[word] = [*held, path]

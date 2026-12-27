@@ -43,6 +43,7 @@ from ..static import status_class
 from . import dotted_names
 from .config_settings import CONFIG_PATH, Ignore, ScanConfig
 from .config_settings import CONFIG_PATHS, STRAY_CONFIG_DIRS, STRAY_CONFIG_NAMES, STRAY_CONFIG_PATHS, Unscanned, load_config, parse_config  # noqa: F401 - re-exported: importers read the settings from here
+from .cxx_members import OF_TYPE
 from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
 from .settings_drift import settings_drift
@@ -145,9 +146,10 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs
     """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file or a directory of the tree)
     or ``ok_builtin`` (a Python builtin, or a C API name the CPython headers declare); whether it did."""
     text = str(claim.get("claim"))
-    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in text or ("::" in text and "*" not in text):
+    member = "::" in text and ("*" not in text or OF_TYPE in str(claim.get("why")))  # no file stem is a member of a type
+    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in text or member:
         # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`, nor a directory
-        # `sycl::onemkl_gemv` the name `sycl::onemkl_gemv`; a qualified wildcard (`ns::bench_*`) is matched on its last segment
+        # `sycl::onemkl_gemv` the name `sycl::onemkl_gemv`; a namespace's wildcard (`ns::bench_*`) is matched on its last segment
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
     name = str(claim.get("claim"))
     if stem := stems.get(name):

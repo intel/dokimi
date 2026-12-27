@@ -25,14 +25,15 @@ from . import bare_names, branches, braces, dotted_names, generated, named_eleme
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import note_of, noted, recorded
-from .doc_files import is_doc
+from .dotted_wildcards import check as check_dotted_wildcard
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .glob_claims import _FILLS, _fill, anywhere as glob_anywhere, glob_regex, matches as glob_matches, verdict as glob_verdict
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
-from .own_files import CorpusWords, corpus_words, is_own_file, lexical
+from .line_wildcards import name_files
+from .own_files import CorpusWords, code_files, corpus_words
 from .references import check_references, links_outside_text, read_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 from ..instruction_rules import paths_from_root
@@ -99,7 +100,6 @@ class Scan:
         self.by_name: dict[str, list[str]] = {}  # basename -> files and directories
         for x in sorted(self.file_set | (self.dir_set - {"."})):
             self.by_name.setdefault(posixpath.basename(x), []).append(x)
-        self._words: CorpusWords | None = None
         self._cache: dict[str, Any] = {}  # adapter facts
         self._own_slug, self._own_link = own_repo.patterns(self.repo_url)
         self._cd: list[str] | None = None  # directories a shell fence has `cd`-ed to; [] when not in the tree
@@ -129,12 +129,11 @@ class Scan:
 
     def corpus(self) -> CorpusWords:
         """Every word in tracked non-doc text files (``every``, comments included) and where a word only a comment holds is (#1863)."""
-        if self._words is None:
-            own = frozenset(lexical(p) for p in self.manifest_paths)
-            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
+        def load() -> CorpusWords:
+            corpus = code_files(self.files, self.guidance, self.manifest_paths)
             self.preload(corpus)
-            self._words = corpus_words((f, self._texts.get(f, "")) for f in corpus)
-        return self._words
+            return corpus_words((f, self._texts.get(f, "")) for f in corpus)
+        return self.cached("corpus", load)
 
     def cached(self, key: str, make: Any = None) -> Any:
         if key not in self._cache:
@@ -494,7 +493,7 @@ class Scan:
             return
         if braces.pathlike(span) or span in ROOT_FILES:
             strong_names.path_claim(self, file, line, span, ctx, under, near)
-        elif not dotted_names.check(self, file, line, span, ctx):
+        elif not (dotted_names.check(self, file, line, span, ctx) or check_dotted_wildcard(self, file, line, span, ctx)):
             check_identifier(self, file, line, span, ctx)
 
     def check_command(self, file: str, line: int, text: str, ctx: str, listed: bool = False) -> None:
@@ -578,6 +577,7 @@ class Scan:
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
             self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
+        name_files(self, file)
         named_elements.check(self, file, pieces, ancestors(file))
         for fence in pieces.fences:
             self.check_fence(file, fence)

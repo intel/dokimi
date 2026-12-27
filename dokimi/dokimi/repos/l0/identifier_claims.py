@@ -10,8 +10,9 @@ import re
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
 
-from . import braces
+from . import braces, cxx_members
 from .identifiers import is_identifier
+from .own_files import CorpusWords
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -48,8 +49,11 @@ def call_head(span: str) -> str:
 def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
     """(status, why) of the token ``tok`` of ``name``: ``ok`` when a tracked non-doc file has it (``ok_comment`` when only in
     a comment, #1863), else ``unresolved`` (``name`` ALL_CAPS) or ``fail``. A ``fail`` of an ``a::b`` name whose first
-    segment no tracked C or C++ file declares a namespace is ``unresolved``: likely a name of another library (#2106)."""
+    segment no tracked C or C++ file declares a namespace or type is ``unresolved``: likely a name of another library (#2106).
+    A word of the code is looked up in the type its ``a::b`` name gives, when the tree declares one (:mod:`.cxx_members`)."""
     if tok in scan.corpus().every:
+        if member := cxx_members.verdict(scan, name, lambda words: tok if tok in words else None):
+            return member
         if place := scan.corpus().in_comment.get(tok):
             return "ok_comment", f"`{tok}` found only in a comment, {place[0]}:{place[1]}"
         return "ok", f"`{tok}` found in tracked non-doc files"
@@ -58,7 +62,7 @@ def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
     why = f"`{tok}` not found in tracked non-doc files"
     head = name.split("::")[0]
     if "::" in name and head not in scan.corpus().namespaces:
-        return "unresolved", f"{why}; `{head}` is no namespace the tracked C/C++ files declare, so it is likely a name of another library"
+        return "unresolved", f"{why}; `{head}` is no namespace or type the tracked C/C++ files declare, so it is likely a name of another library"
     return "fail", why
 
 
@@ -71,7 +75,7 @@ def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> N
     if is_identifier(span) and span not in CONVENTION_WORDS:
         scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
     elif _is_wildcard_name(span):
-        scan.add(file, line, "identifier", span, *_wildcard_verdict(scan, span), ctx)
+        scan.add(file, line, "identifier", span, *wildcard_verdict(scan, span), ctx)
 
 
 def _is_word_char(ch: str) -> bool:
@@ -114,27 +118,47 @@ def _wildcard_match(pieces: list[str], word: str) -> bool:
     return pos <= tail
 
 
-def first_wildcard_match(pattern: str, words: Collection[str]) -> str | None:
-    """The first word of ``words`` in sorted order that the last ``::`` segment of ``pattern`` matches (corpus words
+def wildcard_matches(pattern: str, words: Collection[str]) -> list[str]:
+    """The words of ``words`` that the last ``::`` segment of ``pattern`` matches (corpus words
     split at ``::``, so a qualified pattern is judged by its last segment); a segment with no ``*`` is looked up whole."""
     last = pattern.split("::")[-1]
     pieces = last.split("*")
     if len(pieces) == 1:
-        return last if last in words else None
-    return min((w for w in words if _wildcard_match(pieces, w)), default=None)
+        return [last] if last in words else []
+    return [w for w in words if _wildcard_match(pieces, w)]
 
 
-def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
-    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it, else
+def first_wildcard_match(pattern: str, words: Collection[str]) -> str | None:
+    """The first of :func:`wildcard_matches` in sorted order."""
+    return min(wildcard_matches(pattern, words), default=None)
+
+
+def word_place(words: CorpusWords, word: str) -> str:
+    """The first file whose code holds ``word``, else the first comment that does (``a comment, a.py:3``)."""
+    if held := words.holders.get(word):
+        return held[0]
+    path, line = words.in_comment[word]
+    return f"a comment, {path}:{line}"
+
+
+def _pointee(pattern: str, words: Collection[str]) -> str | None:
+    """The word of ``words`` that ``pattern``, read as a C pointer (a lone trailing ``*`` after a letter or digit), points to."""
+    name = pattern[:-1].split("::")[-1]
+    return name if pattern.count("*") == 1 and pattern.endswith("*") and name[-1:].isalnum() and name in words else None
+
+
+def wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
+    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it and its file, else
     ``unresolved`` (ALL_CAPS once each ``*`` is ``A``) or ``fail``. A lone trailing ``*`` after a letter or digit
     (``my_struct_t*``) is also read as a C pointer: ``ok`` when the name without it is a word."""
+    if member := cxx_members.verdict(scan, pattern, lambda words: first_wildcard_match(pattern, words) or _pointee(pattern, words)):
+        return member
     every = scan.corpus().every
     found = first_wildcard_match(pattern, every)
-    if found is None and pattern.count("*") == 1 and pattern.endswith("*") and pattern[-2:-1].isalnum() \
-            and pattern[:-1].split("::")[-1] in every:
-        return "ok", f"`{pattern}` reads as a pointer to `{pattern[:-1].split('::')[-1]}`, found in tracked non-doc files"
+    if found is None and (pointee := _pointee(pattern, every)):
+        return "ok", f"`{pattern}` reads as a pointer to `{pointee}`, found in tracked non-doc files"
     if found is not None:
-        return "ok", f"`{pattern}` matches `{found}` in tracked non-doc files"
+        return "ok", f"`{pattern}` matches `{found}` in {word_place(scan.corpus(), found)}"
     if _ALLCAPS.match(pattern.replace("*", "A")):
         return "unresolved", f"`{pattern}` matches no word of the tracked non-doc files; it may be read outside this tree"
     return "fail", f"`{pattern}` not found in tracked non-doc files (no word matches it)"

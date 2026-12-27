@@ -96,7 +96,7 @@ def test_a_wildcard_name_is_ok_while_a_word_matches_and_fails_the_baseline_once_
     root = tmp_path / "repo"
     exit_code, claims = _run(root, files, "--out", str(base), capsys=capsys)
     assert [(c["line"], c["claim"], c["status"], c["why"]) for c in claims] == [
-        (3, "time_*", "ok", "`time_*` matches `time_fft` in tracked non-doc files")]
+        (3, "time_*", "ok", "`time_*` matches `time_fft` in benchmarks/bench.py")]
     assert exit_code == 0
     renamed = {**files, "benchmarks/bench.py": BENCH.format(name="track_fft")}
     exit_code, claims = _run(root, renamed, "--fail-on", "fail", "--baseline", str(base), capsys=capsys)
@@ -110,7 +110,7 @@ def test_a_wildcard_name_names_the_first_match_in_sorted_order_and_needs_a_chara
              "pkg/a.py": "time_zeta = time_beta = 1\n_impl = 2\n"}
     claims = _run(tmp_path, files, capsys=capsys)[1]
     assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
-        ("time_*", "ok", "`time_*` matches `time_beta` in tracked non-doc files"),
+        ("time_*", "ok", "`time_*` matches `time_beta` in pkg/a.py"),
         ("*_impl", "fail", "`*_impl` not found in tracked non-doc files (no word matches it)")]
 
 
@@ -119,7 +119,7 @@ def test_a_qualified_wildcard_name_is_judged_by_its_last_segment_and_keeps_its_t
              "src/a.cpp": "ns::FooBar x;\n"}
     claims = _run(tmp_path, files, capsys=capsys)[1]
     assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
-        ("ns::Foo*", "ok", "`ns::Foo*` matches `FooBar` in tracked non-doc files"),
+        ("ns::Foo*", "ok", "`ns::Foo*` matches `FooBar` in src/a.cpp"),
         ("ns::Baz*", "fail", "`ns::Baz*` not found in tracked non-doc files (no word matches it)")]
 
 
@@ -128,7 +128,7 @@ def test_a_wildcard_in_the_namespace_looks_the_plain_last_segment_up_whole(tmp_p
              "src/a.cpp": "Foo x;\nFooBar y;\n"}
     claims = _run(tmp_path, files, capsys=capsys)[1]
     assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
-        ("ns*::Foo", "ok", "`ns*::Foo` matches `Foo` in tracked non-doc files"),
+        ("ns*::Foo", "ok", "`ns*::Foo` matches `Foo` in src/a.cpp"),
         ("ns*::Gone", "fail", "`ns*::Gone` not found in tracked non-doc files (no word matches it)")]
 
 

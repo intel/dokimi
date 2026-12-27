@@ -30,7 +30,7 @@ BASE = {
 FAIL = 'identifiers = "fail"\n'
 AGENTS = ("# AGENTS.md\n\n- Keep the arguments alive with `toy::keep_alive`, not with a `sycl::handler::host_task`.\n"
           "- `std::launder` is not needed in this code.\n- A typo in a name of this tree, `toy::keep_alvie`, should fail.\n")
-NOTE = "; `{}` is no namespace the tracked C/C++ files declare, so it is likely a name of another library"
+NOTE = "; `{}` is no namespace or type the tracked C/C++ files declare, so it is likely a name of another library"
 
 
 def _scan(capsys, root: Path, files: dict[str, str]) -> tuple[int, dict[str, Any]]:
