@@ -153,6 +153,9 @@ def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, c
     assert [row["status"] for row in card["actions"][:6]] == ["FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "PASS", "PASS"]
     assert load_artifact("agent_run", out / "agent-run.json")["pilot_usage"][0]["usage"] == 10.0
     assert load_artifact("choice_scan", out / "choice-scan.json")["scores"]["web"]["status"] == "NOT RUN"
+    scan_row = card["actions"][7]
+    assert (scan_row["status"], scan_row["record"]) == ("NOT RUN", "choice-scan.json")
+    assert scan_row["measurement"] == "Web scan not run; training-only scan: Choice 6.1, 10/10 answers"
 
 
 def test_unmeasured_false_success_rate_keeps_action_six_open():
@@ -305,6 +308,100 @@ def test_incomplete_modes_do_not_contribute_choice(tmp_path, status, action):
     assert card["choice"] is None
     assert card["choice_modes"] == {"training": None, "web": None}
     assert card["actions"][7]["status"] == action
+
+
+def _training(answered, unanswered=0, *, component=None, status="INCONCLUSIVE"):
+    rank = [True] + [False] * (answered - 1)  # Choice 10 for the first answer, 8 for each other one
+    rows = [{"id": f"t{i}", "question": "fit", "component": component, "mode": "training", "status": "COMPLETE",
+             "checks": {"recall": True, "rank": first, "current": True, "no_retired": True}}
+            for i, first in enumerate(rank[:answered])]
+    rows += [{"id": f"u{i}", "question": "fit", "component": component, "mode": "training", "status": status}
+             for i in range(unanswered)]
+    return report("Example", rows, 1, {})
+
+
+def _action_eight(card):
+    [line] = [line for line in markdown(card).splitlines() if line.startswith("| 8. ")]
+    return card["actions"][7], line
+
+
+@pytest.mark.parametrize(("answered", "unanswered", "said"), [
+    (3, 1, "Choice 8.7, 3/4 answers"),
+    (1, 2, "no Choice value, 1/3 answers"),
+    (0, 2, "no Choice value, 0/2 answers"),
+])
+def test_training_only_scan_shows_on_action_eight(tmp_path, answered, unanswered, said):
+    path = tmp_path / "choice.json"
+    save_artifact("choice_scan", _training(answered, unanswered), path)
+
+    card = build(_ready(Evidence(load_artifact("choice_scan", path), "choice.json")))
+    row, line = _action_eight(card)
+
+    measurement = f"Web scan not run; training-only scan: {said}"
+    assert (row["status"], row["measurement"], row["record"]) == ("NOT RUN", measurement, "choice.json")
+    assert line == f"| 8. Watch the visibility scans | {measurement} | NOT RUN | [Evidence](choice.json) |"
+    assert card["choice"] is None and card["badge"].endswith("Choice NOT RUN")
+    assert {other["measurement"] for other in card["actions"][8:]} == {"No evidence supplied"}
+
+
+def test_training_score_without_a_value_is_not_given_one():
+    scan = _training(3)
+    scan["scores"]["training"]["choice"] = None
+
+    row, _ = _action_eight(build(_ready(Evidence(scan, "choice.json"))))
+
+    assert row["measurement"] == "Web scan not run; training-only scan: no Choice value, 3/3 answers"
+
+
+def test_training_only_scan_shows_on_the_cards_of_the_components_it_covers():
+    ready = _ready(Evidence(_training(3, component="fit"), "choice.json"))
+
+    covered, _ = _action_eight(build(replace(ready, component="fit")))
+    other, _ = _action_eight(build(replace(ready, component="serve")))
+
+    assert covered["measurement"] == "Web scan not run; training-only scan: Choice 8.7, 3/3 answers"
+    assert covered["record"] == "choice.json"
+    assert (other["measurement"], other["record"]) == ("No evidence supplied", None)
+
+
+@pytest.mark.parametrize("counts", [{}, {"answers": 3}, {"planned": 3}])
+def test_component_score_without_both_counts_leaves_them_out(counts):
+    scan = {**_training(3), "components": {"fit": {"training": {"status": "COMPLETE", "choice": 5.2, **counts}}}}
+
+    row, _ = _action_eight(build(replace(_ready(Evidence(scan, "choice.json")), component="fit")))
+
+    assert row["measurement"] == "Web scan not run; training-only scan: Choice 5.2"
+
+
+def test_scan_with_neither_mode_run_supplies_no_action_eight_evidence():
+    row, _ = _action_eight(build(_ready(Evidence(_training(0, 2, status="NOT RUN"), "choice.json"))))
+
+    assert (row["status"], row["measurement"], row["record"]) == ("NOT RUN", "No evidence supplied", None)
+
+
+@pytest.mark.parametrize(("web_status", "status", "measurement"), [
+    ("COMPLETE", "PASS", "1/1 web answers"),
+    ("INCONCLUSIVE", "OPEN", "Web scan evidence is incomplete"),
+])
+def test_web_scan_keeps_action_eight_when_training_ran_too(web_status, status, measurement):
+    scan = _search(True)
+    scan["scores"]["training"] = _training(3)["scores"]["training"]
+    scan["scores"]["web"]["status"] = web_status
+
+    row, _ = _action_eight(build(_ready(Evidence(scan, "choice.json"))))
+
+    assert (row["status"], row["measurement"]) == (status, measurement)
+
+
+def test_blocking_finding_on_an_unrun_action_eight_keeps_the_scan_record():
+    finding = {"id": "F-1", "type": "content", "severity": "blocker", "status": "new", "action": 8, "symptom": "Unseen"}
+    findings = Evidence({"product": "Example", "profile": "Linux wheel", "findings": [finding]}, "findings.json")
+    ready = replace(_ready(Evidence(_training(3), "choice.json")), findings=findings)
+
+    row, line = _action_eight(build(ready))
+
+    assert (row["status"], row["measurement"], row["record"]) == ("FAIL", "Unseen", "choice.json")
+    assert line.endswith("| [Evidence](choice.json) · [F-1](findings.md#F-1) |")
 
 
 @pytest.mark.parametrize(("product", "owner_sources", "citations", "expected"), [
