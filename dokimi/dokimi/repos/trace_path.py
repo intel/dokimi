@@ -7,7 +7,7 @@ Every event of the normalized trace (:mod:`dokimi.repos.events`) becomes zero or
 
 * a ``command`` is split at its unquoted ``&&``, ``||``, ``;``, ``|`` and newlines (:func:`split_script`);
   each part gets one phase label (``inspect``, ``checkout``, ``install``, ``test``, ``build``, ``run``,
-  ``author``, ``inspect``, ``other``); noise (``echo``, ``cd``, ``export``, loop keywords) gets none. A
+  ``author``, ``other``); noise (``echo``, ``cd``, ``export``, loop keywords) gets none. A
   heredoc body is not read, only its head; a pure file read (``cat``, ``sed -n``, ``head``) gets no label,
   its ``read`` event carries the step.
 * a ``read`` is ``read``; an ``edit`` is ``author``;
@@ -209,6 +209,9 @@ def _node_print_operand(program: str, word: str, following: list[str]) -> bool:
 
 def _executable_phase(program: str, args: list[str], command: str, writes: bool) -> str | None:
     """The phase of a known executable, if this command view supplies one."""
+    if program == "git":
+        args = _git_args(args)
+        command = shlex.join([program, *args])
     if program in INSPECT_HEADS or (program == "command" and args[:1] == ["-v"]):
         return "author" if writes else "inspect"
     if PYTHON.fullmatch(program) and args:
@@ -247,9 +250,7 @@ def phase_of(part: str, *, writes: bool | None = None) -> str | None:
 
     for argv in command_words(words):
         program, args = argv[0], argv[1:]
-        if program == "git":
-            args = _git_args(args)
-        command = shlex.join([program, *args])
+        command = shlex.join(argv)
         if program in NOISE:
             return "author" if writes else None
         if program == "sed" and sed_writes(command):

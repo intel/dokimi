@@ -28,7 +28,9 @@ body is not read, only its head. `bash -c '...'` counts as the command it runs. 
 stage is its own command, and a later stage counts only when it does real work (`cat log | pytest` is a `test`). A
 later filter (`grep`, `sort`) adds nothing; a later writer (`xargs rm`, `patch`) is `author`, but a `tee` after a stage
 that did real work (`pytest | tee log`) logs it and adds nothing, as a redirect after a command does not. Probes,
-denied calls and subagent events are left out.
+denied calls and subagent events are left out. Shell function definitions contribute no steps. The labeller
+classifies a function call by its name and does not expand the function body, so a test run only inside that
+body can be absent from the graph.
 
 The labeller recognizes test commands such as `mvn -q test`, `npm run test:unit`, `yarn jest`, `bundle exec rspec`,
 `coverage run -m pytest`, `python -m tox`, `npx jest`, and `npx vitest`, as well as tests launched through `poetry run`.
@@ -73,4 +75,6 @@ With the default `--require test`, testing is required for a task when every pas
 contains a test step. The gate measures required-step and required-order retention across the paired tasks,
 using the configured margins. Check the per-run paths to see which runs tested.
 
-Exit status is 1 when a candidate is rejected.
+Exit status is 1 when a candidate is rejected. The command exits 2 without a verdict for invalid inputs,
+including a task the candidate ran whose baseline runs all fall below `--pass-at`, fewer than two paired
+tasks, or using the `none` control arm as the baseline or candidate.
