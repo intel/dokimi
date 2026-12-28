@@ -145,6 +145,17 @@ def test_end_to_end_artifact_validates_and_reports_added_knowledge(tmp_path):
     assert set(artifact["controls"]["reversal_resisted_by_arm"]) == {"no_artifact", "full"}
 
 
+def test_knowledge_kind_report_ends_the_edit_guidance_sentence(tmp_path):
+    artifact = _analyze(tmp_path).artifact
+    artifact["by_knowledge_kind"]["strict"]["by_kind"] = {
+        "contract": {"k0": 0, "added": 4, "degraded": 0, "n_paired": 4},
+    }
+
+    markdown = render_novelty_markdown(artifact)
+
+    assert "Check proposed edits on representative tasks." in markdown
+
+
 def test_the_probe_budget_reports_what_the_fidelity_check_threw_away(tmp_path):
     result = _analyze(tmp_path)
     probes = result.artifact["probes"]

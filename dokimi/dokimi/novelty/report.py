@@ -498,8 +498,8 @@ def _render_knowledge_kinds(artifact: dict) -> list[str]:
     lines.append(
         "Tag slices overlap and must not be summed. In the study public material was "
         "known about twice as often as this-stack contracts and the artifact's "
-        "contribution ran the other way. Check proposed edits on representative tasks "
-        "and the exact flag, threshold or ordering is the last. Two caveats: the judge is "
+        "contribution ran the other way. Check proposed edits on representative tasks. "
+        "Two caveats: the judge is "
         "least reliable on `motif` and `edge` atoms (κ 0.558 / 0.605 against 0.714 on "
         "`proposition`), which shrinks differences rather than inventing them; and the "
         "`motif`-vs-`contract` boundary is the least reproducible part of the vocabulary "
