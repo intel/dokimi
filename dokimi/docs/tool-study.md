@@ -513,8 +513,9 @@ the required literal reply. Check all four grades before editing a label.
 - Omit dispatch for unknown evidence, use null for observed absence, and record
   an object for an actual request. A valid dispatch requires an eligible
   requested ID, an eligible resolved ID and acceptance. Rejections and known
-  wrong routes fail. Missing evidence otherwise stays unknown, including no
-  request. Acceptance alone measures the recipient's response. Keep child
+  wrong routes fail. Observed absence passes the dispatch grade for a no-match
+  task. Observed absence on a task with eligible IDs and missing evidence stay
+  unknown. Acceptance alone measures the recipient's response. Keep child
   activity in its own trace. Supply passed only from an independent checker.
 - Supply inclusive input_tokens, output_tokens, turns, elapsed seconds and
   cost_usd once per case. Avoid adding child costs to inclusive parent totals.

@@ -89,8 +89,8 @@ def _selection(row: dict) -> bool | None:
 
 def _dispatch(row: dict) -> bool | None:
     event = row.get("dispatch")
-    if not event:
-        return None
+    if event is None:
+        return True if "dispatch" in row and not row["eligible"] else None
     if event["requested"] not in row["eligible"] or event["accepted"] is False:
         return False
     if event["resolved"] is None:

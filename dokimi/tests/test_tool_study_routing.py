@@ -30,7 +30,7 @@ def test_declined_handoff_and_free_text_abstention(capsys):
     scores = data["models"]["test"]
     assert scores == data["all"]
     assert scores["selection"] == {"correct": 2, "incorrect": 0, "unknown": 0, "rate": 1}
-    assert scores["dispatch"] == {"correct": 0, "incorrect": 1, "unknown": 1, "rate": 0}
+    assert scores["dispatch"] == {"correct": 1, "incorrect": 1, "unknown": 0, "rate": 0.5}
     assert scores["acceptance"]["incorrect"] == scores["dispatches"] == scores["no_dispatch"] == 1
     assert scores["passed"] == {"correct": 0, "incorrect": 1, "unknown": 1, "rate": 0}
     assert scores["format_ok"]["rate"] == 0.5
@@ -75,7 +75,7 @@ def test_multi_target_and_retrieval_misses(tmp_path, study):
 def test_dispatch_resolution(tmp_path, study, resolved, accepted, expected):
     study["rows"][0]["dispatch"].update(resolved=resolved, accepted=accepted)
     scores = report(_write(tmp_path, study), None)["all"]
-    assert scores["dispatch"]["rate"] == expected
+    assert scores["dispatch"]["rate"] == (1 if expected is None else (1 + expected) / 2)
     assert scores["passed"]["rate"] == 0
 
 
@@ -179,3 +179,14 @@ def test_decline_with_matching_specialist_and_unpaired_grade(tmp_path, study):
     study["protocol"] = "other"
     with pytest.raises(InputError, match="protocol"):
         report(_write(tmp_path, study), str(SAMPLE))
+
+
+def test_comparison_detects_new_unwanted_dispatch(tmp_path, study):
+    study["rows"][1]["dispatch"] = {"requested": "plan", "resolved": "plan", "accepted": True}
+    path = _write(tmp_path, study)
+    case = ("unrelated", "test", 1)
+    result = report(path, str(SAMPLE))
+    assert result["all"]["unwanted_dispatches"] == 1
+    assert result["comparison"]["dispatch"]["losses"] == [case]
+    assert case not in result["comparison"]["dispatch"]["unknown"]
+    assert report(str(SAMPLE), path)["comparison"]["dispatch"]["gains"] == [case]
