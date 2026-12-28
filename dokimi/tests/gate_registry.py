@@ -38,6 +38,7 @@ from dokimi.gate.critical_bands import _BAND_KEYS, check_critical_bands
 from dokimi.gate.novelty_gate import evaluate_novelty
 from dokimi.gate.regression import detect_regressions
 from dokimi.gate.score_gate import check_gate
+from dokimi.gate.trace_gate import _floor_check as trace_floor_check
 from dokimi.gate.trust_gate import evaluate_trust
 from dokimi.gate.verdict import Verdict
 from dokimi.harnesses.benchflow import parse_result
@@ -602,6 +603,9 @@ def _entries() -> list[Entry]:
               lambda value, _: _panel_exit((3, int(value))), 2, 1, None, value_side=False),
         Entry("panel.dead_panelist", "dokimi.commands.lost_calls.panel_lost_exit (a panelist with no valid vote)", "floor",
               lambda value, _: _panel_exit(tuple(3 if q < value else 2 for q in range(2))), 1, 0, None, value_side=False),
+        Entry("trace_gate.margin_floor", "dokimi.gate.trace_gate._floor_check (reward, step and order margins)",
+              "floor", lambda value, floor: "pass" if trace_floor_check((value, value, value), floor)["ok"] else "fail",
+              0.0, -0.1, 0.0, infinity={"value:+inf": "+inf meets a floor", "threshold:-inf": "-inf is no floor"}),
         Entry("verifier_reward.reward_file", "dokimi.harnesses.verifier_reward.reward_in_file (reward of 1.0)", "floor",
               _reward_file, 1.0, 0.0, None, refuses=(ValueError,)),
     ]

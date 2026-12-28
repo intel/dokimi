@@ -62,9 +62,9 @@ A pair of required steps is a required order when every passing baseline run has
 The gate pairs runs by task and bootstraps the differences across tasks. All four checks use the 95%
 confidence intervals.
 
-- reward change has a lower bound above the negative of `--margin` (0.10).
-- required-step retention has a lower bound above the negative of `--must-margin` (0.05).
-- required-order retention has a lower bound above the same negative margin.
+- reward change has a lower bound at or above the negative of `--margin` (0.10).
+- required-step retention has a lower bound at or above the negative of `--must-margin` (0.05).
+- required-order retention has a lower bound at or above the same negative margin.
 - excess (non-required labels on the path) has an upper bound below zero.
 
 With the default `--require test`, testing is required for a task when every passing baseline run for that task

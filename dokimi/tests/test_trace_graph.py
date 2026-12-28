@@ -207,6 +207,18 @@ def test_shorter_path_that_keeps_required_steps_is_accepted():
     assert res["checks"]["required_steps"]["ok"]
 
 
+@pytest.mark.parametrize(("margin", "must_margin"), [(0.0, 0.05), (0.10, 0.0), (0.0, 0.0)])
+def test_zero_margins_allow_unchanged_reward_and_required_steps(margin, must_margin):
+    rows = [
+        _run(task, arm, 1.0, path)
+        for task in ("a", "b")
+        for arm, path in (("v0", ["inspect", "test"]), ("v1", ["test"]))
+    ]
+    result = gate(rows, "v0", "v1", margin=margin, must_margin=must_margin,
+                  always=frozenset({"test"}), n_resamples=200)
+    assert result["accept"]
+
+
 def test_candidate_that_drops_the_test_step_and_fails_is_rejected():
     base = ["author", "test"]
     cand = ["author"]

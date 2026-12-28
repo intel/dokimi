@@ -215,6 +215,6 @@ def _print_gate(res: dict[str, Any]) -> None:
                   f"CI [{check['ci'][0]:+.3f}, {check['ci'][1]:+.3f}] (need < 0)")
         else:
             print(f"  {mark} {name:16} delta {check['delta']:+.3f} CI [{check['ci'][0]:+.3f}, "
-                  f"{check['ci'][1]:+.3f}] (lower bound > {check['floor']:+.2f})")
+                  f"{check['ci'][1]:+.3f}] (lower bound >= {check['floor']:+.2f})")
     hops = res["deltas"]["hops"]
     print(f"  info hops delta {hops['mean']:+.3f} CI [{hops['ci'][0]:+.3f}, {hops['ci'][1]:+.3f}]")

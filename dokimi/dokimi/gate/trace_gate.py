@@ -178,4 +178,4 @@ def gate(trials: Iterable[dict[str, Any]], baseline: str, candidate: str, *, mar
 
 def _floor_check(stat: tuple[float, float, float], floor: float) -> dict[str, Any]:
     mean, lo, hi = stat
-    return {"ok": lo > floor, "delta": mean, "ci": [lo, hi], "floor": floor}
+    return {"ok": lo >= floor, "delta": mean, "ci": [lo, hi], "floor": floor}
