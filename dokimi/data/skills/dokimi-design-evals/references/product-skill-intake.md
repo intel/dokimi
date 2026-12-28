@@ -43,8 +43,10 @@ its example values. Keep the field labels when editing an existing brief.
 - **Scope and confirmation** records the product and owner, intended users and
   recurring task, observable success and failure, supported versions and
   prerequisites, limits, permissions, and what would justify releasing the
-  skill. Include the owner-confirmed scope and date, current state and next
-  question.
+  skill. Include exactly one `- Improvement target:` field, the owner-confirmed
+  scope and date, current state and next question.
+- **Product baseline** records the replay without a skill, including the build,
+  expected and actual results, independent check and control.
 - **Source register** links evidence to the particular claims it supports.
 
   | Source ID | Owner or authority | Link or path and section | Version, commit, or date | Supported claim | Allowed use or unresolved conflict |
