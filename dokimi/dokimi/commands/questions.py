@@ -359,6 +359,7 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
         sim_threshold=args.sim_threshold,
         gap_filler=gap_filler,
     )
+    questions_rundir.refuse_shared_ids(refiner, raw, args.questions)
     def _validate_before_fill(cleaned: list) -> None:
         # The set the gap filler extends must already be valid, so a set that would be refused
         # at save time fails here, before any paid model call.

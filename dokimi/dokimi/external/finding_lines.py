@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import lru_cache
 from typing import Optional
 
-from .skill_markdown import _DEFINITION_RE, fenced_view
+from .skill_markdown import _DEFINITION_RE, link_view
 
 _QUOTED_START = re.compile(r"""^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
 
@@ -67,15 +68,21 @@ def view_line(view: list[tuple[int, str]], *needles: "str | tuple[str, ...]") ->
 
 
 def body_view(text: str) -> list[tuple[int, str]]:
-    """The body lines the check reads (:func:`fenced_view`: no fenced code, no quote markers), each with its 1-based
-    line in ``text``, or 0 for the blank line the view puts where a block or a quote ends."""
+    """The body lines the check reads (:func:`link_view`: no code block, no raw HTML, no quote markers), each with its
+    1-based line in ``text``, or 0 for the blank line the view puts where a block or a quote ends."""
+    return list(_body_view(text))
+
+
+@lru_cache(maxsize=1)  # mutation-ok[bump-int]: the size bounds the cache, it changes no view
+def _body_view(text: str) -> tuple[tuple[int, str], ...]:
+    """:func:`body_view`, kept for the next finding of the same text: each one looks up its line."""
     lines = _lines(text)
     end = _frontmatter_end(lines)
     first = 0 if end is None else end + 1
     numbers: list[int] = []  # the file line of each piece ``str.splitlines`` makes of the body
     for number, line in enumerate(lines[first:], start=first + 1):
         numbers += [number] * len((line + "\n").splitlines())
-    return [(numbers[index] if index >= 0 else 0, line) for index, line in fenced_view("\n".join(lines[first:]))]
+    return tuple((numbers[index] if index >= 0 else 0, line) for index, line in link_view("\n".join(lines[first:])))
 
 
 def link_line(text: str, raw: str) -> Optional[int]:
@@ -83,7 +90,7 @@ def link_line(text: str, raw: str) -> Optional[int]:
 
     An inline ``(raw)``, ``( raw )``, ``(raw "title")`` or ``(<raw>)`` and a reference ``]: raw`` all count, but
     a destination that only starts with ``raw`` (``]: raw.bak``) does not. Only the lines the check reads are
-    searched: fenced code is skipped and blockquote markers are dropped (a link does not continue into or out of a
+    searched (:func:`body_view`): code blocks and raw HTML are skipped and blockquote markers are dropped (a link does not continue into or out of a
     quote). The destination may be on the line after its opener, never past a blank line (the destination's line is
     returned), and an inline link counts only when its ``)`` comes before the paragraph ends, as the check reads it;
     a line that merely contains ``raw`` is the fallback when no link form matches.

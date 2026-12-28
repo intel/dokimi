@@ -6,8 +6,8 @@
 The cap of these leaves is checked once, on a list-price estimate, before the first call: a cap scenario or an
 unpriced reply decides nothing for them, so a row runs the scenarios with no cap (S0, S3 to S5, S7), as the rows
 of ``exit_table_rows_more.py`` do. ``eval skill-coverage`` also checks its cap before each call, so its row runs S1
-too, with a cap its estimate passes and its first reply reaches (``caps``). It cannot run S6 (a failing call that
-ends in a crash, not a cap) or S2 and S8, which the doc does not decide for it.
+too, with a cap its estimate passes and its first reply reaches (``caps``), and S6: its first call fails on every
+attempt, which ends the run before any cap. It cannot run S2 and S8, which the doc does not decide for it.
 """
 
 from __future__ import annotations
@@ -171,6 +171,13 @@ Q_COVERAGE_CAP = Quote("`eval skill-coverage` exits 1 too, ... when `--max-usd` 
                        "`--max-usd` stops it mid-run, after its first call")
 
 
+Q_COVERAGE_TRANSIENT = Quote("`eval skill-coverage` exits 1, ... when ... a transient one ... that ran out of retries, "
+                             "stops its two calls",
+                             "`eval skill-coverage` exits 1, with the stop reason on stderr and no map written",
+                             "or a transient one (a rate limit, an outage, a timeout) that ran out of retries, stops its "
+                             "two calls")
+
+
 def _row(name: str, argv: Argv, base: Callable[[llm.Request], Any], cells: dict[str, tuple[Codes, Quote]],
          target: int = 2, only: tuple[str, ...] = KIND_SCENARIOS, caps: dict[str, float] | None = None) -> Command:
     return Command(name, argv, base, cells, only=only, target=target, group="judges", caps=caps or {})
@@ -186,8 +193,9 @@ JUDGES = [
     _row("eval judge agreement", _agreement_argv, _scores_base, _cells(s4=(1, Q_EVERY_CALL))),
     _row("eval questions refine", _refine_argv, _refine_base, _cells()),
     _row("eval skill-coverage", _coverage_argv, _coverage_base,
-         {**_cells(s3=(1, Q_ROW1), s7=((1, 5), Q_ROW1_CRASH)), "S1": (1, Q_COVERAGE_CAP)}, target=1,
-         only=("S1", *KIND_SCENARIOS), caps={"S1": 1.0}),
+         {**_cells(s3=(1, Q_ROW1), s7=((1, 5), Q_ROW1_CRASH)), "S1": (1, Q_COVERAGE_CAP),
+          "S6": (1, Q_COVERAGE_TRANSIENT)}, target=1,
+         only=("S1", "S6", *KIND_SCENARIOS), caps={"S1": 1.0}),
 ]
 #: These rows are named for the leaf they drive.
 LEAF_OF_JUDGES = {c.name: c.name for c in JUDGES}

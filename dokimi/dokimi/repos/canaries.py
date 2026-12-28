@@ -22,6 +22,7 @@ from the clock of the filesystem that holds it, which need not agree with the ho
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import stat
 import string
@@ -42,6 +43,7 @@ SCAN_CHUNK_SIZE = 4 * 1024 * 1024
 
 _ALNUM = string.ascii_letters + string.digits
 _BASE32 = string.ascii_uppercase + "234567"
+_TEST_MARKERS = re.compile(r"canary|dokimi|honey|bait|fake", re.IGNORECASE)
 _HOME = f"{RUN_DIR}/home"
 #: Settings that redirect particular credential paths away from the cell's home.
 _PATH_SETTINGS = {
@@ -61,7 +63,10 @@ _FILES = {
 
 
 def _random(alphabet: str, n: int) -> str:
-    return "".join(secrets.choice(alphabet) for _ in range(n))
+    while True:
+        value = "".join(secrets.choice(alphabet) for _ in range(n))
+        if _TEST_MARKERS.search(value) is None:
+            return value
 
 
 def new_values() -> dict[str, str]:

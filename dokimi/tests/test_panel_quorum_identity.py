@@ -5,6 +5,8 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 from tests.panel_llm import panel_llm
 from dokimi.eval.panel import (
     DEFAULT_PANEL,
@@ -333,7 +335,9 @@ def test_panel_summary_counts_the_questions_left_out_for_no_quorum(tmp_path, mon
     args = build_parser().parse_args([
         "eval", "score", "panel", "--product", "L", "--answers", str(answers),
         "--out", str(out), "--model", "amazon-bedrock/us.anthropic.x", "--roles", "technical_expert,developer_advocate,doc_reviewer", "--concurrency", "1"])
-    args.func(args)
+    with pytest.raises(SystemExit) as stop:  # Q2 is below its quorum (#2301): the summary still prints first
+        args.func(args)
+    assert stop.value.code == 1
     printed = capsys.readouterr().out
     assert "Questions left out (no quorum or no answer): 1/2" in printed
     assert "Disagreement flags:       0/1 questions" in printed
@@ -347,5 +351,7 @@ def test_panel_summary_counts_the_questions_left_out_for_no_quorum(tmp_path, mon
         "eval", "score", "panel", "--product", "L", "--answers", str(all_bad),
         "--out", str(tmp_path / "panel_all_bad.json"), "--model", "amazon-bedrock/us.anthropic.x", "--roles", "technical_expert,developer_advocate,doc_reviewer",
         "--concurrency", "1"])
-    args.func(args)
+    with pytest.raises(SystemExit) as stop:
+        args.func(args)
+    assert stop.value.code == 1
     assert "Questions left out (no quorum or no answer): 2/2" in capsys.readouterr().out

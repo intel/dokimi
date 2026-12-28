@@ -28,7 +28,8 @@ def batch_document(args: argparse.Namespace, batch_dir: Path, summary: dict[str,
     started = bool(summary and (summary["ran"] or summary["skipped"]))  # some cell has a result
     cost = _cost(args, batch_dir, summary)
     common: dict[str, Any] = {"run_id": cli_output.current_run_id(), "cost": cost, "data": summary,
-                              "artifacts": {"batch_dir": str(batch_dir)}, "summary": _counts(args, summary)}
+                              "artifacts": {"batch_dir": str(batch_dir)} if batch_dir.is_dir() else {},
+                              "summary": _counts(args, summary)}
     if code == 0:  # every cell ran or was already done; the cells' grades are in data
         return cli_output.envelope(KIND, status="complete", verdict="pass", **common)
     if code == EXIT_INCONCLUSIVE:  # the batch budget alone left cells not started; the finished cells keep results
