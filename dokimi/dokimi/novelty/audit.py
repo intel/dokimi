@@ -43,6 +43,11 @@ def _records(document: dict, key: str, *text_fields: str) -> list[dict]:
     for field in text_fields:
         if any(not isinstance(row.get(field), str) for row in value):
             raise ValueError(f"{key}.{field} must be a string")
+    if "id" in text_fields:
+        counts = Counter(row["id"] for row in value)
+        for identifier, count in counts.items():
+            if count > 1:
+                raise ValueError(f"{key} has duplicate id {identifier!r}")
     return value
 
 
