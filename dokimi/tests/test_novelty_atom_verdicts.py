@@ -17,6 +17,7 @@ import pytest
 
 from dokimi.commands.novelty_view_inputs import load_atom_verdicts
 from dokimi.novelty import client as client_mod
+from dokimi.novelty.atom_verdicts import analysis_digest
 from dokimi.novelty.atoms import load_atoms_record
 from dokimi.files import InputError
 from tests.test_novelty_analyze import _scripted
@@ -179,6 +180,23 @@ def test_analyze_saves_the_atoms_it_probed_so_view_needs_no_second_extraction(
     outcomes, categories = load_atom_verdicts(
         str(out_dir / "novelty.atom_verdicts.json"), _load(out_dir / "novelty.json"), atoms, record)
     assert outcomes and categories
+
+
+def test_view_replays_lenient_attribution_when_the_scoring_field_is_absent(tmp_path, skill, mixed_models):
+    out_dir = _analyze(tmp_path, skill)
+    artifact = _load(out_dir / "novelty.json")
+    del artifact["run_config"]["attribution_scoring"]
+    sidecar_path = out_dir / "novelty.atom_verdicts.json"
+    sidecar = _load(sidecar_path)
+    sidecar["analysis_digest"] = analysis_digest(artifact)
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+    atoms, _, record = load_atoms_record(out_dir / "novelty.atoms.json")
+    gated = _rows(out_dir)[GATED]
+    assert gated["outcome"]["lenient"] != gated["outcome"]["strict"]
+
+    outcomes, _ = load_atom_verdicts(str(sidecar_path), artifact, atoms, record)
+
+    assert outcomes[gated["id"]] == gated["outcome"]["lenient"]
 
 
 def test_a_capped_run_pins_the_sampled_atoms_in_the_atoms_file(tmp_path, skill, mixed_models):
