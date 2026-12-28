@@ -198,6 +198,11 @@ def test_public_names_and_caller_replay(tmp_path, capsys):
     assert result["broken"] == 2
     assert [c["result"] for c in result["cases"]] == ["preserved", "missing", "redirected"]
     assert result["cases"][-1]["actual"] == "b"
+    (tmp_path / "after").write_text(json.dumps(arm("new", [True])))
+    doc = invoke(capsys, *args, "--callers", tmp_path / "before", tmp_path / "after", code=1)
+    assert doc["data"]["callers"]["candidate"]["successes"] == 1
+    assert doc["data"]["broken"] == 2
+    (tmp_path / "after").write_text(json.dumps(after))
     (tmp_path / "new").write_text(json.dumps(old))
     doc = invoke(capsys, *args, "--callers", tmp_path / "before", tmp_path / "after", code=1)
     assert doc["data"]["callers"]["losses"] == [["0", "test", 1]]
