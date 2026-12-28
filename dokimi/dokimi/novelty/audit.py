@@ -13,6 +13,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from dokimi.digest import json_hex
+
 from .measure import ERRORED, LENIENT_CORRECT, STRICT_CORRECT, VERDICTS
 from .probes import anchors
 
@@ -66,7 +68,10 @@ def review_items(atoms: dict, probes: dict) -> list[ReviewItem]:
     """Join saved probe runs to the answer key used for extraction."""
     _check_answer_key(atoms, probes)
     spans = {s["id"]: s["text"] for s in _records(atoms, "spans", "id", "text")}
-    keys = {a["id"]: a for a in _records(atoms, "atoms", "id", "answer")}
+    atom_rows = _records(atoms, "atoms", "id", "answer")
+    if "answer_key_sha256" in probes and probes["answer_key_sha256"] != json_hex(atom_rows):
+        raise ValueError("probe was graded with a different answer key")
+    keys = {a["id"]: a for a in atom_rows}
     runs = _records(probes, "runs", "atom_id", "probe_kind", "arm", "question", "response", "verdict")
     items = []
     for row in runs:

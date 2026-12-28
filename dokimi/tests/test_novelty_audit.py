@@ -7,6 +7,7 @@ import json
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.digest import json_hex
 from dokimi.files import InputError
 from dokimi.novelty.audit import calibration, read_labels, review_items, worksheet
 
@@ -102,6 +103,16 @@ def test_review_rejects_invalid_bundle_and_row_fields():
     atoms["bundle"] = bundle
     probes["runs"][0]["response"] = 3
     with pytest.raises(ValueError, match=r"runs\.response must be a string"):
+        review_items(atoms, probes)
+
+
+def test_audit_rejects_a_changed_answer_key_at_the_same_source_revision():
+    atoms, probes = sample()
+    probes["answer_key_sha256"] = json_hex(atoms["atoms"])
+    assert len(review_items(atoms, probes)) == 2
+
+    atoms["atoms"][0]["answer"] = "use 8"
+    with pytest.raises(ValueError, match="different answer key"):
         review_items(atoms, probes)
 
 
