@@ -37,7 +37,7 @@ class Rule:
     globs: tuple[str, ...] = ()  # the files the rule matches, as manifest globs; none for a local-private rule
     skill_reference: bool = False  # the file belongs to the skill whose SKILL.md is above it; its directory is that skill's
     excluded_names: tuple[str, ...] = ()  # base names the globs match but the rule does not: a glob cannot exclude one
-    paths_from_root: bool = False  # the harness reads a relative path in the file from the root, not from the file's directory
+    paths_from_root: bool = False  # a relative path in the file is tried at the root only: it applies repo-wide from a harness's directory
 
 
 @dataclass
@@ -138,13 +138,14 @@ RULES: tuple[Rule, ...] = (
     Rule(_either("AGENTS.override.md"), ("codex",), "root", "always", directory=_parent,
          nested=("path-specific", "path-scoped"), globs=("**/AGENTS.override.md",)),
     Rule(_named("CLAUDE.md"), ("claude-code", "github-copilot"), "root", "always", globs=("CLAUDE.md",)),
-    Rule(_named(".claude/CLAUDE.md"), ("claude-code",), "root", "always", globs=(".claude/CLAUDE.md",)),
+    Rule(_named(".claude/CLAUDE.md"), ("claude-code",), "root", "always", globs=(".claude/CLAUDE.md",),
+         paths_from_root=True),
     Rule(_nested("CLAUDE.md", but=(".claude/CLAUDE.md",)), ("claude-code",), "path-specific", "path-scoped",
          directory=_parent, globs=("*/**/CLAUDE.md",)),
     Rule(_either("CLAUDE.local.md"), ("claude-code",), "local-private", "always", directory=_parent,
          local_private=True, notes=("personal file; a session of someone else does not see it",)),
     Rule(_under(".claude/rules/", r"\.md$"), ("claude-code",), "unknown", "unknown",
-         notes=("activation depends on the rule's frontmatter",), globs=(".claude/rules/**/*.md",)),
+         notes=("activation depends on the rule's frontmatter",), globs=(".claude/rules/**/*.md",), paths_from_root=True),
     Rule(_under(".claude/skills/", r"(^|/)SKILL\.md$"), ("claude-code",), "capability", "on-demand",
          directory=_parent, globs=(".claude/skills/**/SKILL.md",)),
     Rule(lambda p: re.match(r"^\.(codex|agents)/skills/(.+/)?SKILL\.md$", p) is not None, ("codex",),
@@ -163,7 +164,7 @@ RULES: tuple[Rule, ...] = (
     Rule(_under(".github/agents/", r"\.agent\.md$"), ("github-copilot",), "capability", "manual",
          directory=_parent, globs=(".github/agents/**/*.agent.md",)),
     Rule(_under(".cursor/rules/", r"\.mdc$"), ("cursor",), "unknown", "unknown",
-         notes=("activation depends on the rule's frontmatter",), globs=(".cursor/rules/**/*.mdc",)),
+         notes=("activation depends on the rule's frontmatter",), globs=(".cursor/rules/**/*.mdc",), paths_from_root=True),
     # Cursor's rules docs (cursor.com/docs/context/rules, read 2026-10-23) place rules in the root
     # .cursor/rules only, and nested AGENTS.md: one below the root is listed, its scope not known.
     Rule(_nested_cursor_rule, ("cursor",), "unknown", "unknown", directory=_cursor_dir,
@@ -174,18 +175,18 @@ RULES: tuple[Rule, ...] = (
     Rule(_nested("GEMINI.md"), ("gemini",), "path-specific", "path-scoped", directory=_parent,
          globs=("*/**/GEMINI.md",)),
     Rule(_under(".windsurf/rules/", r"\.md$"), ("windsurf",), "unknown", "unknown",
-         globs=(".windsurf/rules/**/*.md",)),
+         globs=(".windsurf/rules/**/*.md",), paths_from_root=True),
     Rule(_named(".windsurfrules"), ("windsurf", "cline"), "legacy", "always", legacy=True,
          globs=(".windsurfrules",)),
     Rule(_under(".clinerules/", r"\.(md|txt)$"), ("cline",), "root", "unknown",
-         globs=(".clinerules/**/*.md", ".clinerules/**/*.txt")),
+         globs=(".clinerules/**/*.md", ".clinerules/**/*.txt"), paths_from_root=True),
     Rule(_named(".clinerules"), ("cline",), "legacy", "always", legacy=True, globs=(".clinerules",)),
     Rule(_under(".roo/rules/", r"\.(md|txt)$"), ("roo-code",), "root", "always",
-         globs=(".roo/rules/**/*.md", ".roo/rules/**/*.txt")),
+         globs=(".roo/rules/**/*.md", ".roo/rules/**/*.txt"), paths_from_root=True),
     Rule(lambda p: re.match(r"^\.roo/rules-[^/]+/.+\.(md|txt)$", p) is not None, ("roo-code",), "mode-specific",
          "mode-scoped", directory=_parent, mode=_roo_mode,
          globs=(".roo/rules-?*/?*.md", ".roo/rules-?*/?*/**/*.md", ".roo/rules-?*/?*.txt",
-                ".roo/rules-?*/?*/**/*.txt")),
+                ".roo/rules-?*/?*/**/*.txt"), paths_from_root=True),
     Rule(_named(".roorules"), ("roo-code",), "legacy", "always", legacy=True, globs=(".roorules",)),
     Rule(lambda p: re.match(r"^\.roorules-[^/]+$", p) is not None, ("roo-code",), "mode-specific", "mode-scoped",
          mode=_roo_mode, legacy=True, globs=(".roorules-?*",)),
@@ -194,8 +195,8 @@ RULES: tuple[Rule, ...] = (
 
 
 def paths_from_root(path: str) -> bool:
-    """Whether a relative path in the instruction file ``path`` is read from the root only: a rule of :data:`RULES` that
-    matches it says so (the Copilot instructions, which apply to the whole repository from ``.github/``)."""
+    """Whether a relative path in the instruction file ``path`` is tried at the root only: a matching rule of
+    :data:`RULES` says so (a file that applies to the whole repository from a harness's directory)."""
     return any(rule.paths_from_root and rule.match(path) for rule in RULES)
 
 

@@ -29,7 +29,9 @@ references:
   paths. Precedence: the value declared here, else `explore run --repo-root
   <dir>`, else this checkout. Declare it, or pass `--repo-root`, whenever the
   task is about a tree other than `dokimi/` — a task that omits both
-  scores against this repository.
+  scores against this repository. `explore run` exits 2 before any arm runs when
+  `--repo-root` or a selected task's `repo_root:` is empty or not a directory it
+  can list and enter.
 
 ## Running
 

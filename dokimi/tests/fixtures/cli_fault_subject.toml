@@ -1,0 +1,12 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+[subject]
+id = "x"
+kind = "doc-source"
+ref = "local:docs"
+
+[suite]
+products = ["x"]
+questions = ["missing.json"]
+tasks = ["t"]

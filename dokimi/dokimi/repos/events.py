@@ -128,7 +128,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
             continue
         try:
             rec = json.loads(line)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or a number past the digit limit
             out.dropped_lines += 1
             out.errors.append(f"line {n}: not JSON")
             continue

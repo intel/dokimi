@@ -24,10 +24,12 @@ Every task runs in ``<run_dir>/workspace``, made from the task's ``base``:
    reach them), and a pack that is there anyway is rewritten first
 
 Commits are made with a fixed identity and date and with the user's git
-configuration ignored, so repetitions of one task start from the same
-``start_sha``. The eval tree's ``eval_dir`` is exported once per batch to a
-directory outside every workspace (``{eval_dir}``), and the image build context
-is the eval tree minus the tasks directory.
+configuration ignored, so repetitions of one task and arm start from the same
+``start_sha``; with ``commit_per_cell`` each cell's commits take a date from its
+name (:mod:`.commit_identity`), so the same tree is another commit. The eval
+tree's ``eval_dir`` is exported once per batch to a directory outside every
+workspace (``{eval_dir}``), and the image build context is the eval tree minus
+the tasks directory.
 
 An arm that brings content (another revision's guidance, a patch) writes files
 into the workspace, as a checkout would: no object of the source's git dir is
@@ -53,6 +55,7 @@ from dokimi.process_io import exact_path_text
 
 from .arms import ArmError, Skill, resolve_skills, tree_sha256
 from .bases import _patch_paths
+from .commit_identity import FIXED_DATE, REVIEW_AUTHOR, SNAPSHOT_AUTHOR, _git_env, cell_date
 from .errors import PrepError
 from .export_skips import refuse_skipped
 from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_format  # noqa: F401
@@ -65,7 +68,7 @@ from .overlay_paths import check_removable, overlay_targets, path_hits, supplies
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
-                     isolated_git_env, resolve_rev)
+                     resolve_rev)
 from .task_files import read_task_json, resolve_task_paths
 from .uptake import MCP_CONFIG, base_servers, mcp_servers
 from .useful_spec import Useful, parse_useful
@@ -79,9 +82,6 @@ ARM_FORMS = (*ARMS, f"{REV_ARM}<rev>", f"{PATCH_ARM}<file>", f"{FORMAT_ARM}<{'|'
              "skill:<dir>", "skill-catalog:<dir>")
 SKILL_JOIN = COMBINE  # the one '+' of treatments/specs.py
 _SKILL_PREFIXES = ("skill:", "skill-catalog:")
-SNAPSHOT_AUTHOR = ("dokimi", "dokimi@example.invalid")
-REVIEW_AUTHOR = ("Contributor", "contributor@example.invalid")
-FIXED_DATE = "2000-01-01T00:00:00+00:00"
 _GIT_TIMEOUT_S = 1800
 # No leading "-" (never read as a git option) and no "," (the --arm separator); "/" is allowed
 # (origin/main), as the arm is renamed to the SHA it resolves to.
@@ -365,12 +365,12 @@ def _apply_setup_patches(ws: Path, env: Any, task: Task) -> list[dict[str, str]]
     return patches
 
 
-def _apply_review_patch(ws: Path, task: Task, patches: list[dict[str, str]]) -> None:
+def _apply_review_patch(ws: Path, task: Task, patches: list[dict[str, str]], date: str) -> None:
     """Apply the task's ``review_patch`` as a commit on ``ws`` (step 7) and append its record to ``patches``."""
     if not task.review_patch:
         return
     path = _task_file(task, task.review_patch)
-    review_env = _git_env(REVIEW_AUTHOR)
+    review_env = _git_env(REVIEW_AUTHOR, date)
     try:
         _git(ws, review_env, "am", "-q", "--no-gpg-sign", str(path))
     except PrepError as exc:
@@ -383,7 +383,7 @@ def _apply_review_patch(ws: Path, task: Task, patches: list[dict[str, str]]) -> 
 
 def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: str, run_dir: Path,
                       profile: HarnessProfile | None = None, content_dir: Path | None = None,
-                      base_git_dir: Path | None = None) -> dict[str, Any]:
+                      base_git_dir: Path | None = None, commit_per_cell: bool = False) -> dict[str, Any]:
     """Steps 1-7 into ``run_dir/workspace``; returns the ``meta.json`` fields prep owns.
 
     The base is checked out from ``base_git_dir`` (default ``git_dir``): a suite task's base is in another
@@ -391,7 +391,7 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
 
     ``arm`` is an :class:`Arm` (``repo run`` parses and pins each once per batch) or an arm
     string, parsed and pinned here. ``content_dir`` (the exported ``{eval_dir}``) is where
-    relative skill paths of the arm are found.
+    relative skill paths of the arm are found. ``commit_per_cell`` dates the commits from ``run_dir``'s name.
     """
     arm = pin_arm(parse_arm(arm), git_dir)
     try:
@@ -422,7 +422,8 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
     ws.mkdir(parents=True)
     checkout_tree(base_dir, base_sha, ws)                                                   # 1
     shutil.rmtree(ws / manifest.run_paths()[0], ignore_errors=True)                          # 2
-    env = _git_env(SNAPSHOT_AUTHOR)
+    date = cell_date(run_dir.name) if commit_per_cell else FIXED_DATE
+    env = _git_env(SNAPSHOT_AUTHOR, date)
     _git(ws, env, "init", "-q")                                                               # 3
     _git(ws, env, "add", "-A")
     _git(ws, env, "commit", "-q", "--no-gpg-sign", "--allow-empty", "--no-verify", "-m", "snapshot")
@@ -434,13 +435,14 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
     installed = _install_skills(ws, task, skills)  # the catalog's skills; a guidance:as-skill skill is in arm_meta
     _git(ws, env, "add", "-A")                                                                # 6
     _git(ws, env, "commit", "-q", "--no-gpg-sign", "--no-verify", "--amend", "--allow-empty", "-m", "snapshot")
-    _apply_review_patch(ws, task, patches)                                                    # 7
+    _apply_review_patch(ws, task, patches, date)                                              # 7
     record_imports(arm_meta, ws, arm_files, profile, lambda: _workspace_files(ws, env))  # as the agent gets it
     _forget(ws, env)                                                                          # 8
     start_sha = _git(ws, env, "rev-parse", "HEAD").strip()
     meta: dict[str, Any] = {
         "task": task.id, "arm": str(arm), "base_rev": task.base, "base_sha": base_sha, "base_date": base_date,
         "patches": patches, "start_sha": start_sha, "arm_files": arm_files, **arm_meta,
+        **({"commit_per_cell": True} if commit_per_cell else {}),
     }
     if installed:
         meta["skills"] = installed
@@ -738,13 +740,6 @@ def _has_object(git_dir: Path, rev: str) -> bool:
     if proc.timed_out:  # a hang is not an answer: "absent" would trigger a fetch or a wrong "not in tree"
         raise PrepError(f"git cat-file: timed out after {_GIT_TIMEOUT_S} seconds")
     return proc.ok
-
-
-def _git_env(author: tuple[str, str]) -> dict[str, str]:
-    """git with no user or system configuration (:func:`~.source.isolated_git_env`) and a fixed identity and date."""
-    name, email = author
-    return {**isolated_git_env(), "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
-            "GIT_COMMITTER_EMAIL": email, "GIT_AUTHOR_DATE": FIXED_DATE, "GIT_COMMITTER_DATE": FIXED_DATE}
 
 
 def _git(ws: Path, env: dict[str, str], *args: str, check: bool = True) -> str:

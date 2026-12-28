@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from dokimi.files import InputError
 from dokimi.repos import selfcheck
 from dokimi.repos.container import ContainerError
 from dokimi.repos.graders import hidden_tests, main
@@ -252,15 +253,15 @@ def test_a_line_naming_a_hidden_test_by_a_shorter_path_is_dropped():
     assert prompt.dropped["test_lines"] == 3 and prompt.text.split("\n\n")[1] == "mytest_a.py stays"
 
 
-def test_a_prompt_file_replaces_the_instruction_and_an_empty_one_exits_1(toy, tmp_path, capsys):
+def test_a_prompt_file_replaces_the_instruction_and_an_empty_one_is_refused(toy, tmp_path):
     out, instr = tmp_path / "tasks", tmp_path / "instr.txt"
     instr.write_text("Do it with no new dependency.\n", encoding="utf-8")
     _authoring(toy["root"], [_pr1(toy)], out, "--prompt-file", str(instr))
     assert _task(out, 1)["prompt"].endswith("\n\nDo it with no new dependency.")
     instr.write_text("  \n", encoding="utf-8")
-    with pytest.raises(SystemExit) as exc:
+    with pytest.raises(InputError) as exc:
         _authoring(toy["root"], [_pr1(toy)], tmp_path / "other", "--prompt-file", str(instr))
-    assert exc.value.code == 1 and f"✗ the prompt file {instr} is empty" in capsys.readouterr().err
+    assert str(exc.value) == f"the prompt file {instr} is empty"
 
 
 @pytest.mark.parametrize(("created", "public"), [("2026-10-01T09:00:00+02:00", True), ("2026-10-01T09:00:00", False),

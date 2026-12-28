@@ -190,6 +190,8 @@ class JudgeVote:
     #: `unread_claims` index, can be traced to the figure behind it.
     numeric_claims: Optional[List[Any]] = None
     unsupported_seed: Optional[int] = None
+    #: The index in ``JudgePanel.judges`` of the panelist that cast it; not saved in any artifact.
+    panelist: Optional[int] = None
 
 
 @dataclass
@@ -286,6 +288,8 @@ class JudgePanel:
         self.concurrency = concurrency
         # Every panelist's calls, tokens and dollars: the panel's judge_metrics, as a single judge's.
         self.usage = GraderUsage()
+        #: The last batch's verdicts, one list per question that made a judge call: what its exit code reads.
+        self.judged: List[List[PanelVerdict]] = []
 
     @property
     def model(self) -> str:
@@ -470,11 +474,11 @@ class JudgePanel:
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
             futures = {
                 pool.submit(self._call_judge, cfg, question, answer, library_name, context,
-                            ground_truth, expected_outcome): cfg
-                for cfg in self.judges
+                            ground_truth, expected_outcome): index
+                for index, cfg in enumerate(self.judges)
             }
             for future in as_completed(futures):
-                votes.append(future.result())
+                votes.append(replace(future.result(), panelist=futures[future]))
         # The ask prompt carries no ground truth, so an ask verdict is never grounded.
         grounded = bool(ground_truth) and expected_outcome != ASK
         return self._aggregate(votes, grounded=grounded, expected_outcome=expected_outcome)
@@ -524,6 +528,7 @@ class JudgePanel:
         if limit:
             answers = answers[:limit]
         self.usage.reset()  # the artifact's judge_metrics are this batch's, not every earlier one's too
+        self.judged = []
         results = []
         n = len(answers)
         recs = records(answers, source="answers", kind="answers")
@@ -536,6 +541,8 @@ class JudgePanel:
                                               rec.ground_truth, rec.expected_outcome)
             without_v = self._score_answer_entry(rec.answer(BASELINE), question, library_name,
                                                  rec.ground_truth, rec.expected_outcome)
+            if verdicts := [v for v in (with_v, without_v) if v is not None]:
+                self.judged.append(verdicts)
             delta = None
             if (with_v and with_v.mean_aggregate is not None
                     and without_v and without_v.mean_aggregate is not None):

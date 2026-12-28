@@ -18,12 +18,13 @@ from typing import Any, Dict, List, Optional, Sequence
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 from dokimi.records import (ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
-                            is_single_condition, records)
+                            is_single_condition)
 from dokimi.report import fmt
 from dokimi.report.eval_io import (
     answers_for_sidecar,
     answers_from_items,
     difficulty,
+    eval_records,
     load_eval,
     sidecar_question_text,
     write_qa_json,
@@ -195,7 +196,7 @@ def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] 
     ``answers_path`` (a run's answers; ``""``: a run with none to take) in place of the answers file next
     to ``eval_path``."""
     data = load_eval(eval_path)
-    all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    all_evals = eval_records(data, eval_path)
     evals = [e for e in all_evals if e.expected_outcome != ASK]
     asks = [e for e in all_evals if e.expected_outcome == ASK]
     held = held_conditions(all_evals)

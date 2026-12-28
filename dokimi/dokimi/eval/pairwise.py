@@ -61,6 +61,7 @@ from dokimi.llm import ATTEMPTS, Unparseable
 from dokimi.judged import judged_reply
 from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
+from dokimi.question_ids import refuse_repeats
 from dokimi.records import RecordLike, arm_answers, records as as_records
 
 PAIRWISE_PROMPT = """You are comparing two answers to the same technical question about __LIBRARY_NAME__.
@@ -268,14 +269,17 @@ def pairwise_jobs(
     *,
     baseline_arm: str = "baseline",
     arms: Optional[Sequence[str]] = None,
+    source: str = "<input>",
 ) -> List[Tuple[str, Union[str, int], str, str, str]]:
     """The (arm, question_id, question, answer, baseline answer) comparisons to judge.
 
     Pure: no judge call. Raises :class:`EmptyQuestionError` for a record that
     would be compared and has no question text; a record that would be skipped
-    anyway (no baseline answer, no other arm) is not refused.
+    anyway (no baseline answer, no other arm) is not refused. Two records that
+    would be compared for one id and arm are an :class:`InputError` naming *source*.
     """
     jobs: List[Tuple[str, Union[str, int], str, str, str]] = []
+    compared: List[Tuple[int, Union[str, int], Tuple[str]]] = []
     for i, rec in enumerate(as_records(records, source="answers", kind="answers")):
         by_arm = arm_answers(rec)
         base_answer = by_arm.get(baseline_arm)
@@ -286,6 +290,8 @@ def pairwise_jobs(
             if arm != baseline_arm and a.text and (arms is None or arm in arms):
                 require_judgeable_outcome([rec.raw], "pairwise", start=i)
                 jobs.append((arm, rec.question_id, require_question_text(rec.raw, i), a.text, base))
+                compared.append((i, rec.question_id, (f"arm {arm!r}",)))
+    refuse_repeats(compared, where=f"--answers {source}")
     return jobs
 
 
