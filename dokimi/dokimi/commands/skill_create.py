@@ -37,8 +37,11 @@ HANDOFF = (
     "Ask before any paid calls."
 )
 
-_TARGET_LABEL = re.compile(r"^[ \t]*(?:[-+*][ \t]+)?(?:\*\*|__)?improvement[ \t]+target(?=[ \t]*(?::|\*\*|__|$))",
-                           re.IGNORECASE)
+_TARGET_LABEL = re.compile(
+    r"^(?:[ \t]*(?:[-+*]|[0-9]+[.)])[ \t]+)?(?:\*{1,2}|_{1,2}|`)?"
+    r"improvement[ \t]+target(?=[ \t]*(?::|\*|_|`|$))",
+    re.IGNORECASE,
+)
 
 
 def improvement_target(lines: list[str]) -> str:
@@ -116,7 +119,7 @@ def _agent_answer() -> str:
     if sys.stdin is None:
         raise InputError("No stdin for --answer-for. Pipe one sanitized line.")
     try:
-        lines = sys.stdin.read().splitlines()
+        lines = sys.stdin.read().splitlines()  # lines-ok: rejects line breaks in a stdin answer
     except (OSError, ValueError) as exc:
         raise InputError("Cannot read stdin for --answer-for. Pipe one sanitized line.") from exc
     if len(lines) != 1 or not lines[0].strip():

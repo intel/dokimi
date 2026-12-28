@@ -379,7 +379,9 @@ def test_invalid_target_stops_without_suggesting_a_skill(workspace, value):
 
 
 @pytest.mark.parametrize("field", ["- Improvement Target: cli", "- **Improvement target:** cli",
-                                    "  - Improvement target: cli", "* Improvement target: cli"])
+                                    "  - Improvement target: cli", "* Improvement target: cli",
+                                    "- *Improvement target:* cli", "- `Improvement target`: cli",
+                                    "1. Improvement target: cli"])
 def test_malformed_target_field_does_not_choose_the_legacy_skill_path(workspace, field):
     _finish_interview(workspace, target=None)
     brief = workspace / "brief.md"

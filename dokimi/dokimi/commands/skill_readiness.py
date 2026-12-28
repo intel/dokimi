@@ -467,7 +467,7 @@ def _markdown_issues(path: Path, root: Path, check: Callable[[str], Iterable[str
 
 def _target_issue(brief: str) -> str | None:
     try:
-        target = improvement_target(brief.splitlines())
+        target = improvement_target(lines(brief))
     except ValueError as exc:
         return str(exc)
     if not target:
