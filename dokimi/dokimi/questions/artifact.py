@@ -46,6 +46,7 @@ from dokimi.artifacts import (
     shared_question_ids,
 )
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
+from dokimi.question_ids import rows_of
 from dokimi.questions.normalizer import canonical_question, record_id
 from dokimi.records import question_id
 from dokimi.files import InputError, read_json_input
@@ -221,9 +222,10 @@ def _refuse_shared_ids(path: Path, artifact: dict) -> None:
     """Raise when two records share an id (:func:`~dokimi.artifacts.shared_question_ids`)."""
     dupes = shared_question_ids(artifact)
     if dupes:
+        at = rows_of((q.get("id") for q in artifact["questions"]), dupes[0])
         raise ArtifactValidationError(
-            f"duplicate question ids in {path}: {listed_ids(dupes)}; give each record "
-            f"an id of its own (or `question_id` in a v1 set), or drop the repeated record")
+            f"duplicate question ids in {path}: {listed_ids(dupes)}; {dupes[0]!r} is the id of questions {at}; give each "
+            f"record an id of its own (or `question_id` in a v1 set), or drop the repeated record")
 
 
 def _warn_provenance(path: Path, records: list) -> None:

@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import mean
 
 from dokimi import records
-from dokimi.artifacts import save_artifact
+from dokimi.artifacts import ArtifactValidationError, save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.digest import digest_text, tree_digest
 from dokimi.eval import leakgate
@@ -26,7 +26,10 @@ from dokimi.spend import Spend
 
 
 def load_examples(path: Path, flag: str) -> dict[str, dict]:
-    questions = load_questions(path, flag=flag).questions
+    try:
+        questions = load_questions(path, flag=flag).questions
+    except ArtifactValidationError as exc:
+        raise InputError(f"{flag}: {exc}") from exc
     examples: dict[str, dict] = {}
     for index, question in enumerate(questions):
         identifier = str(records.question_id(question))

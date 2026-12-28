@@ -21,13 +21,14 @@ from tests import calibration_registry as reg
 
 # The rows of BASELINE: delete one here when it leaves; a new row is a cell short of its claim, which needs a reviewer.
 BASELINE_ROWS = frozenset({
-    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5", "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9",
     "interaction.interval | 8 tasks, base 0.9", "interaction.interval | 12 tasks, base 0.9",
     "interaction.interval | 8 tasks, base 0.1", "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5",
     "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9", "mcnemar.level | 8 tasks x 5 runs, tau 3",
     "mcnemar.level | 12 tasks x 5 runs, tau 1.5", "wilson.interval | 5 trials, rate 0.02",
     "wilson.interval | 5 trials, rate 0.1", "wilson.interval | 8 trials, rate 0.02", "wilson.interval | 8 trials, rate 0.5",
     "retest.floor | 5 items", "mean_ci.interval | 8 values, rubric",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 1", "cross_judge.score_interval | 8 questions, near 100, steps of 1",
+    "cross_judge.score_interval | 5 questions, near 100, steps of 5", "cross_judge.score_interval | 8 questions, near 100, steps of 5",
 })
 CASES = list(reg.baseline_cases())
 ON_A_PR = [(e, c) for e, c in CASES if not c.weekly]

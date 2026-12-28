@@ -45,7 +45,10 @@ def register_status(skill_sub) -> None:
     parser = skill_sub.add_parser("status", help="Show local authoring progress and the next step")
     parser.add_argument("name", metavar="NAME", help="Skill name used to create the workspace")
     parser.add_argument("--root", required=True, type=Path, metavar="WORKSPACE", help="Skill authoring workspace")
-    parser.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
+    output.add_argument("--readiness", action="store_true",
+                        help="Check the skill, evals and brief before paid evaluation (exit 1 on blockers)")
     parser.set_defaults(func=cmd_skill_status, emits_cli_output=True, cli_kind="skill status")
 
 
@@ -190,40 +193,32 @@ def _progress(name: str, root: Path, paths: dict[str, Path]) -> Progress:
     if problem is not None:
         return _need("author_evals", problem, _EVALS_MESSAGES[problem],
                      "Write or repair the development cases and their observable criteria in evals.json.")
+    readiness = ["dokimi", "skill", "status", name, "--root", str(root), "--readiness"]
     problem = _questions(paths["questions"], root, expected)
     if problem is not None:
         if paths["questions"].is_symlink():
             return _need("import_questions", "questions_symlink", "questions.json is a symbolic link.",
                          "Move the link aside before importing into a regular workspace file.")
         return _need("import_questions", problem, _QUESTIONS_MESSAGES[problem],
-                     "Import the current evals, then run the leak scan.",
+                     "Check local readiness, import the current evals, then run the leak scan.", readiness,
                      ["dokimi", "eval", "import", str(paths["evals"]), "--out", str(paths["questions"])])
     leak = ["dokimi", "eval", "leak", str(paths["skill"].parent), str(paths["questions"])]
     if any(key.startswith("pilot") for key in paths):
         if not _scored(paths.get("pilot_reference")):
             return _need("local_checks", "pilot_unscored", "The saved pilot has no scored results.",
-                         "Inspect the saved answers and run status, then use skill pilot with a fresh output "
-                         "directory. Ask the owner to approve the inputs, models and budget before executing it.",
-                         check, leak, ["dokimi", "skill", "pilot", "--help"])
+                         "Check local readiness, inspect the saved answers and run status, then use skill pilot "
+                         "with a fresh output directory. Ask the owner to approve the inputs, models and budget "
+                         "before executing it.",
+                         readiness, check, leak, ["dokimi", "skill", "pilot", "--help"])
         return Progress("review_pilot", "Review the saved pilot alongside the current skill and questions. "
                         "Verify the tested revision and inspect paired answers, criteria, errors and cost. "
                         "Record the owner decision after independent validation.", commands=[check, leak])
-    return Progress("local_checks", "Run the strict skill check and leak scan. Resolve findings, then use "
+    return Progress("local_checks", "Check local readiness, run the strict skill check and leak scan. Resolve findings, then use "
                     "skill pilot to plan a paired comparison. Ask the owner to approve the inputs, models and "
-                    "budget before executing it.", commands=[check, leak, ["dokimi", "skill", "pilot", "--help"]])
+                    "budget before executing it.", commands=[readiness, check, leak, ["dokimi", "skill", "pilot", "--help"]])
 
 
-def cmd_skill_status(args: argparse.Namespace) -> None:
-    """Report the earliest authoring step with a local blocker."""
-    name, root = args.name, args.root
-    validate_name(name)
-    if str(root).startswith("-"):
-        root = root.absolute()
-    try:
-        with os.scandir(root):
-            pass
-    except OSError as exc:
-        raise InputError(f"Cannot open workspace at {root}. Check --root. {exc}") from exc
+def _workspace_paths(root: Path, name: str) -> dict[str, Path]:
     paths = {
         "authoring": root / "AUTHORING.md",
         "brief": root / "brief.md",
@@ -240,6 +235,35 @@ def cmd_skill_status(args: argparse.Namespace) -> None:
     ):
         if key not in paths and _regular(root / relative, root):
             paths[key] = root / relative
+    return paths
+
+
+def _run_readiness(root: Path, name: str) -> None:
+    from dokimi.commands.skill_readiness import run
+
+    try:
+        resolved = root.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InputError(f"Cannot resolve workspace at {root}. Check --root. {exc}") from exc
+    if result := run(resolved, name):
+        raise SystemExit(result)
+
+
+def cmd_skill_status(args: argparse.Namespace) -> None:
+    """Report the earliest authoring step with a local blocker."""
+    name, root = args.name, args.root
+    validate_name(name)
+    if str(root).startswith("-"):
+        root = root.absolute()
+    try:
+        with os.scandir(root):
+            pass
+    except OSError as exc:
+        raise InputError(f"Cannot open workspace at {root}. Check --root. {exc}") from exc
+    if args.readiness:
+        _run_readiness(root, name)
+        return
+    paths = _workspace_paths(root, name)
     progress = _progress(name, root, paths)
     artifacts = {key: str(path) for key, path in paths.items()}
     if args.json:

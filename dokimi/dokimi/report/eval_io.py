@@ -12,7 +12,8 @@ import re
 from typing import Any
 
 from dokimi.artifacts import save_artifact
-from dokimi.records import Record, RecordError, record
+from dokimi.question_ids import refuse_repeats, repeats
+from dokimi.records import EXPECTED_OUTCOMES, Record, RecordError, record, records
 
 
 def difficulty(e: Record, default):
@@ -31,27 +32,42 @@ def answers_by_id(answers_path: str) -> dict[str, Record]:
 
     try:
         data = json.loads(Path(answers_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         return {}
     items = data.get("answers") if isinstance(data, dict) else data
     return answers_from_items(items, source=answers_path)
 
 
 def answers_from_items(items: Any, *, source: str) -> dict[str, Record]:
-    """Answers given in a list (an answers file's, or an arms artifact's own), by question key."""
+    """Answers given in a list (an answers file's, or an arms artifact's own), by question key.
+
+    An id two records hold has no answer, with a warning naming the rows: neither is known to be the eval row's.
+    """
     import sys
 
     if not isinstance(items, list):
         return {}
-    out: dict[str, Record] = {}
+    read: list[tuple[int, Record]] = []
     for i, item in enumerate(items):
         try:
-            rec = record(item, source=f"{source} answers", index=i, kind="answers")
+            read.append((i, record(item, source=f"{source} answers", index=i, kind="answers")))
         except RecordError as exc:
             print(f"⚠ {exc}; its answers are left out of the Q&A sidecar", file=sys.stderr)
-            continue
-        out.setdefault(rec.key, rec)
+    out = {rec.key: rec for _, rec in read}
+    for repeat in repeats((i, rec.question_id, ("",)) for i, rec in read):
+        print(f"⚠ {source} answers: {repeat}; no answer for it in the Q&A sidecar", file=sys.stderr)
+        del out[repeat.qid]
     return out
+
+
+def eval_records(data: dict, eval_path: str) -> list[Record]:
+    """The evaluations of *data*, refused when two answer rows, or two ask rows, share an id: each row is counted,
+    and one id's answers go to both in the Q&A sidecar (docs/benchmarking-and-comparison.md)."""
+    all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    for outcome in EXPECTED_OUTCOMES:
+        refuse_repeats(((i, e.question_id, ("",)) for i, e in enumerate(all_evals) if e.expected_outcome == outcome),
+                       where=f"--eval {eval_path} evaluations")
+    return all_evals
 
 
 def load_eval(eval_path: str) -> dict:

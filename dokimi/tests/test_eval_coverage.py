@@ -203,6 +203,7 @@ def test_an_unusable_reply_keeps_the_other_mappings_and_a_rerun_pays_only_for_it
     result = _run(capsys, str(skill), "--graph", str(graph))
     assert result.returncode == 1  # a mapper failure the run went past: exit 1, the rerun is the fix
     assert "could not be mapped" in result.stderr and "'css'" in result.stderr
+    assert "Partial:" in result.stdout and "1 eval(s)" in result.stdout
     kept = json.loads((tmp_path / "coverage-map.json").read_text())["entries"]
     assert {e["id"] for e in kept} == {"save", "big-file", "plot"}  # the paid rows survive the refusal
 
@@ -302,7 +303,7 @@ def test_covered_nodes_refuses_an_unmapped_eval(tmp_path, monkeypatch, capsys):
     _stub(monkeypatch)
     graph_path = _graph(tmp_path)
     skill = _skill(tmp_path)
-    rows = read_eval_rows(skill)
+    rows = read_eval_rows(skill, graph_path=graph_path)
     with pytest.raises(InputError, match="not mapped to this graph"):
         covered_nodes(load_graph(graph_path), rows, tmp_path / "coverage-map.json")
     _run(capsys, str(skill), "--graph", str(graph_path))
@@ -965,3 +966,29 @@ def test_a_run_wide_error_json_is_partial_with_no_budget_limit(tmp_path, monkeyp
     assert document["status"] == "partial" and document["limits"] == []
     assert document["data"]["mapper"]["stopped"] == "permanent_error"
     assert document["data"]["mapper"]["unmapped"] == len(ROWS)  # the first refusal stops the run: no row is sent
+
+
+def test_an_evals_file_without_an_evals_key_is_named_not_counted_as_zero(tmp_path, monkeypatch, capsys):
+    prompts = _stub(monkeypatch)
+    graph, root = _graph(tmp_path), tmp_path / "tasks"
+    root.mkdir()
+    (root / "evals.json").write_text(json.dumps({"cases": ROWS}))
+    alone = _run(capsys, str(root), "--graph", str(graph))
+    assert alone.returncode == 2 and prompts == []
+    assert 'has no "evals" list (top-level keys: \'cases\')' in alone.stderr
+
+    (root / "t1").mkdir()
+    (root / "t1" / "task.toml").write_text("")
+    (root / "t1" / "instruction.md").write_text("save a dpnp array")
+    mixed = _run(capsys, str(root), "--graph", str(graph))
+    assert mixed.returncode == 0 and "Warning: " in mixed.stderr and "'cases'" in mixed.stderr
+
+    (root / "evals.json").write_text(json.dumps({"evals": []}))
+    assert "Warning" not in _run(capsys, str(root), "--graph", str(graph)).stderr
+
+
+def test_the_report_calls_its_gaps_hints_and_names_the_graph_noise(tmp_path, monkeypatch, capsys):
+    _stub(monkeypatch)
+    text = _run(capsys, str(_skill(tmp_path)), "--graph", str(_graph(tmp_path))).stdout
+    assert "moved weighted coverage by about 0.08" in text
+    assert "hints to check by hand, not confirmed gaps" in text

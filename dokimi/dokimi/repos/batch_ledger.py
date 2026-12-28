@@ -35,6 +35,7 @@ from typing import Any
 
 from dokimi.atomic_write import write_text_atomic
 from dokimi.digest_entries import children_holding, unlistable_message
+from dokimi.files import InputError, read_json_input
 from .arms import resolve_skills, slug, tree_sha256
 from .bases import NOT_UTF8
 from .errors import PrepError
@@ -170,13 +171,15 @@ def reused_result(cell_dir: Path, execution: dict[str, str], force: bool) -> dic
     return done
 
 
-def check_batch_executions(batch_dir: Path, wanted: set[str], replacing: set[str] | None = None) -> None:
+def check_batch_executions(batch_dir: Path, wanted: set[str], replacing: set[str] | None = None,
+                           commit_per_cell: bool = False) -> None:
     """Refuse, before anything runs, a batch dir whose finished cells ran with another execution than ``wanted``.
 
     ``replacing`` (the cells of a ``--force`` run) are skipped: ``--force`` rewrites those, but not the others,
     which would stay in the report next to the new ones. A cell whose result cannot be read has no execution
-    to compare; a cell of this run's plan reports it when it runs, so it is not an error here."""
-    found: set[str] = set()
+    to compare; a cell of this run's plan reports it when it runs, so it is not an error here.
+    ``commit_per_cell`` is this run's setting: the refusal names it when a refused cell ran with the other one."""
+    found: dict[str, list[Path]] = {}
     try:
         results = children_holding(batch_dir, "*", "result.json",
                                    checked=lambda cell: replacing is None or cell not in replacing)
@@ -192,13 +195,29 @@ def check_batch_executions(batch_dir: Path, wanted: set[str], replacing: set[str
             # No execution to compare. A cell of this run's plan reports it when it runs; one outside the plan
             # is not read again.
             continue
-        found.add(ran["id"] if isinstance(ran.get("id"), str) else "unrecorded")
-    other = found - wanted
+        found.setdefault(ran["id"] if isinstance(ran.get("id"), str) else "unrecorded", []).append(path.parent)
+    other = found.keys() - wanted
     if other:
         raise ExecutionMismatch(
             f"{batch_dir} holds cells of another execution ({', '.join(sorted(other))}) than this run "
             f"({', '.join(sorted(wanted))}); use another --name, or --force to replace them"
-            + (" (--force replaces only the cells of this run's plan)" if replacing is not None else ""))
+            + (" (--force replaces only the cells of this run's plan)" if replacing is not None else "")
+            + _commit_setting_note([cell for i in other for cell in found[i]], commit_per_cell))
+
+
+def _commit_setting_note(cells: list[Path], commit_per_cell: bool) -> str:
+    """The end of the refusal when a refused cell's ``meta.json`` records the other ``--commit-per-cell`` setting
+    (no key: off). A ``meta.json`` that cannot be read or has another shape says nothing."""
+    for cell in cells:
+        try:
+            meta = read_json_input(cell / "meta.json")
+        except InputError:
+            continue
+        recorded = meta.get("commit_per_cell", False) if isinstance(meta, dict) else None
+        if isinstance(recorded, bool) and recorded != commit_per_cell:
+            return ("; the batch holds a cell run with the other --commit-per-cell setting "
+                    "(docs/repo-evaluation-contract.md §3, --commit-per-cell)")
+    return ""
 
 
 def record_plan(batch_dir: Path, names: Iterable[str]) -> None:

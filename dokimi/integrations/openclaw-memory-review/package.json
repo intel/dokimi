@@ -1,6 +1,6 @@
 {
   "name": "dokimi-memory-review",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Review a daily OpenClaw note against durable memory with Dokimi",
   "license": "Apache-2.0",
   "type": "module",

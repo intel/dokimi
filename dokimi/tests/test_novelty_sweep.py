@@ -172,22 +172,21 @@ def test_a_row_with_a_failed_call_is_run_again_and_a_row_written_before_the_fiel
 def test_summarize_and_its_lines_count_the_measured_skills_with_a_failed_call():
     rows = [_ok("a", 0.2), _ok("b", 0.4, failed_calls="1 retention call(s) failed (last error: boom)")]
     rows[1]["skill_sha256"] = "d2"
-    summary = summarize(rows, resamples=200)
+    summary = summarize(rows)
     assert summary["failed_calls"] == 1 and summary["counts"] == {"ok": 2, "partial": 0, "error": 0}
     assert summary_lines(summary)[0].startswith("# novelty sweep: 2 measured (1 with a failed model call), 0 partial")
-    assert "failed_calls" not in summarize([_ok("a", 0.2)], resamples=200)
+    assert "failed_calls" not in summarize([_ok("a", 0.2)])
 
 
-def test_group_stats_gives_the_new_share_a_t_interval_and_flips_it_for_the_known_share():
+def test_group_stats_gives_the_new_share_an_interval_and_flips_it_for_the_known_share():
     rows = [_ok("a", 0.2), _ok("b", 0.4), _ok("c", 0.6)]
-    stats = group_stats(rows, resamples=300)
+    stats = group_stats(rows)
     assert stats["n"] == 3
     assert stats["new_lenient"]["mean"] == pytest.approx(0.4, abs=1e-3)
-    # Three skills: the interval is wider than their range 0.2-0.6, and the lower end is clipped at 0.
-    assert stats["new_lenient"]["method"] == "student_t"
-    assert (stats["new_lenient"]["lo"], stats["new_lenient"]["hi"]) == (0.0, pytest.approx(0.8968, abs=1e-4))
-    assert (stats["new_strict"]["lo"], stats["new_strict"]["hi"]) == (pytest.approx(0.0032, abs=1e-4),
-                                                                      pytest.approx(0.9968, abs=1e-4))
+    # Three skills: the interval is wider than their range 0.2-0.6.
+    assert stats["new_lenient"]["method"] == "clopper_pearson"
+    assert (stats["new_lenient"]["lo"], stats["new_lenient"]["hi"]) == (0.0176, 0.931)
+    assert (stats["new_strict"]["lo"], stats["new_strict"]["hi"]) == (0.0387, 0.9613)
     known, new = stats["known_lenient"], stats["new_lenient"]
     assert known["mean"] == pytest.approx(1 - new["mean"], abs=1e-3)
     assert known["lo"] == pytest.approx(1 - new["hi"], abs=1e-3)
@@ -203,7 +202,7 @@ def test_group_stats_has_no_strict_interval_when_no_row_has_a_strict_share():
 
 def test_summarize_counts_every_status_but_measures_only_ok_rows():
     rows = [_ok("a", 0.2, usd=0.3), _row("b", "partial", usd=0.1), _row("c", "error", usd=0.0)]
-    summary = summarize(rows, resamples=200)
+    summary = summarize(rows)
     assert summary["counts"] == {"ok": 1, "partial": 1, "error": 1}
     assert summary["usd"] == pytest.approx(0.4)
     assert summary["overall"]["n"] == 1
@@ -213,7 +212,7 @@ def test_summarize_counts_every_status_but_measures_only_ok_rows():
 def test_summarize_measures_a_skill_moved_to_another_directory_once_and_keeps_its_spend():
     rows = [_ok("old/deploy", 0.2, usd=0.3, name="deploy"), _ok("review", 0.6, usd=0.2, digest="d3"),
             _ok("new/deploy", 0.4, usd=0.3, name="deploy"), _ok("other/deploy", 0.5, name="deploy", digest="d2")]
-    summary = summarize(rows, resamples=200)
+    summary = summarize(rows)
     assert summary["counts"]["ok"] == 3
     assert summary["overall"]["n"] == 3
     assert summary["overall"]["new_lenient"]["mean"] == pytest.approx(0.5)  # 0.6, 0.4 (the last), 0.5
@@ -223,7 +222,7 @@ def test_summarize_measures_a_skill_moved_to_another_directory_once_and_keeps_it
 
 def test_summarize_counts_an_identical_bundle_once_under_a_new_name_and_keeps_both_spend_records():
     rows = [_ok("old/deploy", 0.2, usd=0.3, name="deploy"), _ok("new/deployer", 0.4, usd=0.3, name="deployer")]
-    summary = summarize(rows, resamples=200)
+    summary = summarize(rows)
     assert summary["counts"]["ok"] == 1
     assert summary["overall"]["n"] == 1
     assert summary["overall"]["new_lenient"]["mean"] == pytest.approx(0.4)  # the last row
@@ -234,25 +233,25 @@ def test_summarize_counts_an_identical_bundle_once_under_a_new_name_and_keeps_bo
 
 def test_summarize_counts_each_ok_row_without_a_digest_on_its_own():
     rows = [dict(_ok("a", 0.2, name="same"), skill_sha256=None), dict(_ok("b", 0.4, name="same"), skill_sha256=None)]
-    assert summarize(rows, resamples=50)["overall"]["n"] == 2
+    assert summarize(rows)["overall"]["n"] == 2
 
 
 def test_summarize_splits_the_measure_by_stratum_and_names_the_unassigned():
     rows = [_ok("ops/deploy", 0.2, digest="d4"), _ok("review", 0.6, digest="d5"), _ok("misc", 0.5, digest="d6")]
-    summary = summarize(rows, {"ops/deploy": "ops", "review": "dev"}, resamples=200)
+    summary = summarize(rows, {"ops/deploy": "ops", "review": "dev"})
     assert set(summary["strata"]) == {"dev", "ops", UNASSIGNED}
     assert summary["strata"]["dev"]["n"] == 1
     assert summary["strata"]["dev"]["new_lenient"]["mean"] == pytest.approx(0.6)
 
 
 def test_summary_lines_say_when_nothing_was_measured():
-    lines = summary_lines(summarize([_row("a", "error")], resamples=50))
+    lines = summary_lines(summarize([_row("a", "error")]))
     assert lines[0].startswith("# novelty sweep: 0 measured, 0 partial, 1 error")
     assert lines[1] == "no skill was measured: no share to report"
 
 
 def test_summary_lines_lead_with_the_already_known_share():
-    lines = summary_lines(summarize([_ok("a", 0.34)], resamples=50))
+    lines = summary_lines(summarize([_ok("a", 0.34)]))
     assert lines[1].startswith("already known by the model: 0.66 [")
     assert "new to it: 0.34" in lines[1]
 
@@ -269,7 +268,7 @@ def test_resumable_never_keeps_a_row_whose_directory_could_not_be_digested():
 
 def test_ranking_orders_by_new_share_before_size():
     rows = [_ok("short", 0.2, tokens=500, digest="short"), _ok("long", 0.6, tokens=5000, digest="long")]
-    ranked = summarize(rows, resamples=50)["ranking"]
+    ranked = summarize(rows)["ranking"]
     assert [(r["key"], r["new_lenient"], r["tokens"]) for r in ranked] == [
         ("long", 0.6, 5000), ("short", 0.2, 500),
     ]
@@ -279,7 +278,7 @@ def test_ranking_orders_by_new_share_before_size():
 def test_ranking_breaks_new_share_ties_by_size_then_key():
     rows = [_ok("large", 0.5, tokens=5000, digest="large"), _ok("z", 0.5, tokens=500, digest="z"),
             _ok("small", 0.5, tokens=500, digest="small")]
-    assert [row["key"] for row in summarize(rows, resamples=50)["ranking"]] == ["small", "z", "large"]
+    assert [row["key"] for row in summarize(rows)["ranking"]] == ["small", "z", "large"]
 
 
 def test_ranking_orders_close_shares_before_breaking_size_ties():
@@ -288,7 +287,7 @@ def test_ranking_orders_close_shares_before_breaking_size_ties():
         _ok("medium", new_share(0.3999999), tokens=1500, digest="medium"),
         _ok("large", new_share(0.399999), tokens=5000, digest="large"),
     ]
-    assert [(row["key"], row["new_lenient"]) for row in summarize(rows, resamples=50)["ranking"]] == [
+    assert [(row["key"], row["new_lenient"]) for row in summarize(rows)["ranking"]] == [
         ("large", 0.600001), ("small", 0.6), ("medium", 0.6),
     ]
 
@@ -297,12 +296,12 @@ def test_ranking_leaves_out_rows_that_are_not_measured_or_have_no_size():
     rows = [_ok("a", 0.2, tokens=800, digest="a"), _ok("sizeless", 0.9, tokens=None, digest="sizeless"),
             _ok("zero-size", 0.9, tokens=0, digest="zero-size"), _row("b", "partial"),
             _row("c", "error")]
-    assert [r["key"] for r in summarize(rows, resamples=50)["ranking"]] == ["a"]
+    assert [r["key"] for r in summarize(rows)["ranking"]] == ["a"]
 
 
 def test_summary_lines_list_the_ranking_after_the_stratum_table():
     rows = [_ok("a", 0.2, tokens=800, digest="a"), _ok("b", 0.6, tokens=3000, digest="b")]
-    lines = summary_lines(summarize(rows, strata={"a": "ops", "b": "dev"}, resamples=50))
+    lines = summary_lines(summarize(rows, strata={"a": "ops", "b": "dev"}))
     table = next(i for i, line in enumerate(lines) if line.startswith("stratum"))
     head = next(i for i, line in enumerate(lines) if line.startswith("ranking by new share"))
     assert table < head
@@ -312,7 +311,7 @@ def test_summary_lines_list_the_ranking_after_the_stratum_table():
 
 def test_summary_lines_show_only_the_top_ten_measured_skills():
     rows = [_ok(f"skill-{i:02}", i / 20, digest=f"digest-{i}") for i in range(1, 13)]
-    summary = summarize(rows, resamples=50)
+    summary = summarize(rows)
     lines = summary_lines(summary)
     head = lines.index("ranking by new share (top 10 of 12):")
     assert [line.strip().split(":")[0] for line in lines[head + 1:]] == [
@@ -325,19 +324,19 @@ def test_ranking_lists_a_skill_once_from_its_latest_ok_row():
     """Two sweeps into one JSONL measure `a` twice: the ranking has one entry for it, the later one,
     and a skill edited between the sweeps (two digests, one key) is counted twice in the overall figures."""
     rows = [_ok("a", 0.2, tokens=800, digest="a"), _ok("b", 0.6, tokens=3000, digest="b"), _ok("a", 0.5, tokens=800, digest="a2")]
-    summary = summarize(rows, resamples=50)
+    summary = summarize(rows)
     assert [(r["key"], r["new_lenient"]) for r in summary["ranking"]] == [("b", 0.6), ("a", 0.5)]
     assert summary["overall"]["n"] == 3
 
 
 def test_ranking_never_ranks_a_renamed_skill_from_its_measurement_before_an_edit():
     rows = [_ok("a", 0.9, digest="d1"), _ok("a", 0.2, digest="d2"), _ok("b", 0.2, digest="d2")]
-    assert [(r["key"], r["new_lenient"]) for r in summarize(rows, resamples=50)["ranking"]] == [("b", 0.2)]
+    assert [(r["key"], r["new_lenient"]) for r in summarize(rows)["ranking"]] == [("b", 0.2)]
 
 
 def test_ranking_keeps_an_earlier_ok_row_past_a_later_error():
     rows = [_ok("a", 0.5, tokens=800, digest="a"), _row("a", "error")]
-    assert [(r["key"], r["new_lenient"]) for r in summarize(rows, resamples=50)["ranking"]] == [("a", 0.5)]
+    assert [(r["key"], r["new_lenient"]) for r in summarize(rows)["ranking"]] == [("a", 0.5)]
 
 
 @pytest.mark.parametrize("bad", [

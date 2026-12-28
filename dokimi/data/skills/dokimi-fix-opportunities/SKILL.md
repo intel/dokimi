@@ -50,6 +50,9 @@ source repository or input.
      --skillopt-python "$SKILLOPT_PYTHON" --model "$OPTIMIZER" --out-dir "$DRAFT_DIR"
    ```
 
+   For a pilot with failed reference verdicts, also pass the pilot's matching
+   `questions.json` with `--training-questions`.
+
    Use training evidence only. When the user supplies a held-out question
    set and allows model calls for evaluation, add `--holdout-questions`,
    `--product`, `--answerer`, and `--judge` for the frozen comparison.

@@ -90,7 +90,9 @@ def load_queries_with_acceptable(path: str) -> tuple[dict[str, list[str]], Accep
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"),
                           object_pairs_hook=_no_repeated_key(path))
-    except json.JSONDecodeError as exc:
+    except (RoutingInputError, UnicodeDecodeError):  # the repeated key and "cannot read" keep their own messages
+        raise
+    except ValueError as exc:  # not JSON, or a number past the digit limit
         raise RoutingInputError(f"{path}: not JSON: {exc}") from None
     except RecursionError:
         raise RoutingInputError(f"{path}: nested too deeply to read") from None

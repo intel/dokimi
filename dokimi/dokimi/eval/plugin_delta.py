@@ -13,29 +13,34 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from dokimi.records import ASK, Record, RecordError, breadth_notes, profile_prompt_digests, records
+from dokimi.files import InputError
+from dokimi.question_ids import refuse_repeats
+from dokimi.records import ASK, Record, breadth_notes, profile_prompt_digests, records
 
 
 class PluginDeltaError(ValueError):
     """Raised when two artifacts are not a valid plugin-effect pair."""
 
 
-def compare_plugin_runs(control: Dict[str, Any], plugin: Dict[str, Any]) -> Dict[str, Any]:
+def compare_plugin_runs(control: Dict[str, Any], plugin: Dict[str, Any], *,
+                        names: tuple[str, str] = ("baseline", "plugin")) -> Dict[str, Any]:
     """Return a plugin-effect artifact for two paired ``arms.v1`` artifacts.
 
     ``control`` is normally the no-plugin run (``plugin_set: none``), and
     ``plugin`` is the run with the runtime plugin enabled. The function refuses to
     compare artifacts that differ on any axis that would confound the plugin
-    effect.
+    effect. It also refuses two answer evaluations of one id in either artifact, named by *names*.
     """
 
     try:
+        _refuse_repeated_scores(control, names[0])
+        _refuse_repeated_scores(plugin, names[1])
         warnings = _validate_pair(control, plugin)
         arms = list(control.get("arms") or [])
         score_rows = _score_deltas(control, plugin, arms)
         cost_rows = _cost_deltas(control, plugin, arms)
         text_rows = _answer_text_deltas(control, plugin, arms)
-    except RecordError as exc:
+    except InputError as exc:
         raise PluginDeltaError(str(exc)) from exc
     return {
         "schema_version": "plugin_delta.v1",
@@ -222,6 +227,12 @@ def _validate_profiles(control: list[Record], plugin: list[Record], arms: list[s
 def _section(artifact: Dict[str, Any], section: str) -> list[Record]:
     """The ``answers`` or ``evaluations`` records of one artifact."""
     return records(artifact.get(section, []), source=section, kind=section)
+
+
+def _refuse_repeated_scores(artifact: Dict[str, Any], name: str) -> None:
+    """:func:`_score_deltas` keeps one answer evaluation per id, so two of one id are refused."""
+    rows = enumerate(_section(artifact, "evaluations"))
+    refuse_repeats(((i, r.question_id, ("",)) for i, r in rows if r.expected_outcome != ASK), where=name)
 
 
 def _score_deltas(control: Dict[str, Any], plugin: Dict[str, Any], arms: list[str]) -> dict[str, Any]:

@@ -114,6 +114,40 @@ def test_a_bad_cache_dir_flag_is_still_named_when_the_variable_is_set(tmp_path, 
     assert exc.code == 2 and f"--cache-dir {bad} is not a directory" in err and "$DOKIMI_REPO_CACHE" not in err
 
 
+@pytest.mark.parametrize("where", ["variable", "flag"])
+@pytest.mark.parametrize("child", [False, True])
+@pytest.mark.parametrize("prefix", ["", "missing/..", "alias/.."])
+def test_repo_fetch_refuses_a_dangling_cache_link(where, child, prefix, tmp_path, monkeypatch, capsys):
+    link = tmp_path / "cache-link"
+    target = tmp_path / "missing-target"
+    try:
+        if prefix == "alias/..":
+            nested = tmp_path / "nested"
+            deeper = nested / "deeper"
+            deeper.mkdir(parents=True)
+            (tmp_path / "alias").symlink_to(deeper, target_is_directory=True)
+            link = nested / link.name
+            target = nested / target.name
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks need privileges here")
+    cache = tmp_path / prefix / link.name
+    if child:
+        cache /= "child"
+    argv = _commands(tmp_path)["fetch"]
+    label = "$DOKIMI_REPO_CACHE" if where == "variable" else "--cache-dir"
+    if where == "variable":
+        monkeypatch.setenv("DOKIMI_REPO_CACHE", str(cache))
+    else:
+        argv += [label, str(cache)]
+    _argv(monkeypatch, *argv)
+    with refusal() as exc:
+        cli.main()
+    err = capsys.readouterr().err
+    assert exc.code == 2 and f"{label} {cache}" in err and f"{link} is a dangling symbolic link" in err
+    assert link.is_symlink() and not target.exists()
+
+
 def test_cache_dir_returns_a_good_variable_and_an_empty_one_counts_as_unset(tmp_path, monkeypatch):
     args = argparse.Namespace(cache_dir=None)
     monkeypatch.setenv("DOKIMI_REPO_CACHE", "")
@@ -124,3 +158,6 @@ def test_cache_dir_returns_a_good_variable_and_an_empty_one_counts_as_unset(tmp_
     monkeypatch.setenv("DOKIMI_REPO_CACHE", str(tmp_path / "new" / "deeper"))
     assert cache_dir_from_args(args) == tmp_path / "new" / "deeper"
     assert not (tmp_path / "new").exists()
+    monkeypatch.setenv("DOKIMI_REPO_CACHE", str(tmp_path / "missing" / ".." / "new" / "deeper"))
+    assert cache_dir_from_args(args) == tmp_path / "new" / "deeper"
+    assert not (tmp_path / "missing").exists()

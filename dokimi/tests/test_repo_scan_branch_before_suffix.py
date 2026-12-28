@@ -47,7 +47,7 @@ def test_a_configured_branch_is_ok_though_a_directory_below_the_root_has_its_nam
 @pytest.mark.parametrize(("claim", "files", "why"), [
     # no branch rule names `feature/*`; a hook file the scan cannot read adds no note to a suffix match
     ("feature/*", {".pre-commit-config.yaml": HOOK.format(args="--pattern, release/.*") + "\0", "docs/feature/a.md": ""},
-     SUFFIX + "e.g. docs/feature/a.md"),
+     SUFFIX + "1 match(es), e.g. docs/feature/a.md"),
     # `tools/` at the root makes `tools/old/x` a path, though the hook's pattern names it and `pkg/tools/old/x` ends it
     ("tools/old/x", {".pre-commit-config.yaml": HOOK.format(args="-p, 'tools/.*'"), "tools/keep/a": "", "pkg/tools/old/x": ""},
      SUFFIX + "1 match(es), e.g. pkg/tools/old/x"),
