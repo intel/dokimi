@@ -224,12 +224,13 @@ def test_retry_invalid_verdict_and_refuse_changed_run_or_other_writer(review_inp
 
 
 def test_question_cli_exports_decisions_and_keeps_costs_when_one_judge_fails(
-        question_inputs, tmp_path, monkeypatch, capsys):
+        question_inputs, tmp_path, monkeypatch, capsys, caplog):
     out, decisions = tmp_path / 'out.json', tmp_path / 'decisions.jsonl'
     adapter = llm.FakeAdapter(llm.Reply(QUESTION_VERDICT, UsageRecord(cost_usd=.01)), RuntimeError(SECRET))
     with llm.use_adapter(adapter):
         assert question_cli(monkeypatch, question_inputs, out, '--export-decisions', decisions) == 1
     captured = capsys.readouterr()
+    assert 'Visibility judge request failed: RuntimeError' in caplog.text and SECRET not in caplog.text
     report = json.loads(captured.out)
     assert SECRET not in captured.out + captured.err
     assert report['cost']['calls'] == 2 and report['cost']['spent_usd'] == .01 and not report['cost']['priced']

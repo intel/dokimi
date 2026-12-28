@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -34,6 +35,7 @@ from dokimi.visibility_score import fingerprint
 _VERSION = 'visibility_review_checkpoint.v1'
 _SELECTION = 'hash-ranked/v1'
 _MAX_TOKENS = REVIEW_REPLY_TOKENS
+logger = logging.getLogger(__name__)
 Trial = tuple[str, str, Callable[[str], dict[str, Any]]]
 Verdicts = dict[str, tuple[dict[str, Any], dict[str, Any] | None]]
 ReviewInputs = tuple[dict[str, Any], dict[str, Any]]
@@ -187,6 +189,7 @@ def _attempt(client: LLM, trial: Trial) -> tuple[dict[str, Any], UsageRecord | N
     try:
         response = client.chat([{'role': 'user', 'content': trial[1]}])
     except Exception as exc:  # noqa: BLE001 - keep provider details out of the checkpoint and output
+        logger.warning('Visibility judge request failed: %s', type(exc).__name__)
         usage = getattr(exc, 'usage', None)
         return {'error': 'provider_failure'}, usage if isinstance(usage, UsageRecord) else None
     try:
@@ -370,11 +373,11 @@ def review_questions(args: argparse.Namespace) -> None:
                              cost=cli_output.cost_from_spend(spend, cap_usd=args.max_usd))
     else:
         print(f"Question review {summary['status']}. Reviewed {summary['reviewed']} questions.")
+        if summary['ineligible_matches']:
+            print(f"Ineligible matches excluded from coverage: {summary['ineligible_matches']}.")
     if summary['errors']:
         raise SystemExit(EXIT_FAILURE)
     if summary['disputed']:
-        if summary['ineligible_matches']:
-            print(f"Ineligible matches excluded from coverage: {summary['ineligible_matches']}.")
         raise SystemExit(EXIT_INCONCLUSIVE)
 
 
