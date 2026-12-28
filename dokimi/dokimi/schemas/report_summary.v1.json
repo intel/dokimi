@@ -30,7 +30,7 @@
           "summary": {"type": "object", "description": "The scalar values of the document's `summary`, nested keys joined by `.`."},
           "dokimi_commit": {"type": "string", "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The commit of the dokimi that wrote the document (its `summary.dokimi_commit`); absent when the document names none."},
           "counts": {"type": "string", "description": "Only for a `repo scan` document whose `data.counts` holds its claim counts: `claims: <total> (ok <n>, unresolved <n>, fail <n>)`, with `(<n> ignored)` after the unresolved count when there are ignored claims. The annotations print it as a notice."},
-          "baseline": {"type": "string", "description": "Only for a `repo scan` document whose `data.baseline` is present (a `--baseline` scan): `<new> new fail, <known> known, <fixed> fixed`, then `, <n> demoted` when its `demoted` is above 0."},
+          "baseline": {"type": "string", "description": "Only for a `repo scan` document whose `data.baseline` is present (a `--baseline` scan): `<new> new fail, <known> known, <fixed> fixed`, then `, <n> demoted` when its `demoted` is above 0 and `, <n> no longer scanned` when its `no_longer_scanned` is above 0."},
           "by_name": {
             "type": "array",
             "description": "Only for a `repo scan` document that has such claims: its `ok_basename` and `ok_suffix` claims, which the gate cannot protect. `matched` is the file the name resolved to (the `e.g.` of the claim's `why`).",

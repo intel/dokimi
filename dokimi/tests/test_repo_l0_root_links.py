@@ -58,7 +58,7 @@ def test_a_glob_with_a_trailing_slash_matches_only_a_directory(tmp_path, link, h
     if link:  # `pkg/f*/` ends the longer path `src/pkg/...`
         suffix = ("unresolved", "glob pkg/f* matches nothing in the tree; a build may create it")
         assert got[("AGENTS.md", "pkg/f*/")] == (suffix if len(held) == 1 else ("ok_suffix", "below a directory "
-                                                 "the text does not name; e.g. src/pkg/fdir"))
+                                                 "the text does not name; 1 match(es), e.g. src/pkg/fdir"))
 
 
 @pytest.mark.parametrize("held, want", [

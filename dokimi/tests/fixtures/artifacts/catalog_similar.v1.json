@@ -10,6 +10,7 @@
     "trigger_min": 0.1,
     "cosine_strong": 0.5,
     "mutual": true,
+    "link_min": 0.25,
     "trigger_max_df": 0.01
   },
   "counts": {

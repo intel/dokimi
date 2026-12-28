@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""One short report for the seven gardening checks, written for someone who has never seen them.
+"""One short report for the eight gardening checks, written for someone who has never seen them.
 
 Each check (``scripts/check_tree_walks.py`` and the others that use ``scripts/ratchet_common.py``) writes
 ``<check>.json`` into the directory named by ``RATCHET_RESULTS`` and still fails its own step on a new problem.
@@ -74,6 +74,13 @@ CHECKS = {
         "the first two and takes the others as a count.",
         "Read the count with `harnesses/claude_json._count`, which returns `None` for a value that is not a finite "
         "number of 0 or more. If the value is not read from a document, end the line with `# count-ok: <reason>`."),
+    "line_splits": (
+        "Lines counted differently from the Markdown parser",
+        "a module that reads Markdown line numbers splits lines with str.splitlines()",
+        "`str.splitlines()` also ends a line at a form feed, U+2028 and a few other characters where Markdown does not, "
+        "so a line number taken from it points at the wrong line after one of those.",
+        "Split with `dokimi.markdown_blocks.lines`. If the line numbers never meet Markdown's, end the line with "
+        "`# lines-ok: <reason>`."),
 }
 # a problem with the baseline file itself, by its kind (ratchet_common.BASELINE_KINDS)
 _LIST = "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`)"

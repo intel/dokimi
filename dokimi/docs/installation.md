@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Install Dokimi from PyPI with Python 3.11 or newer. The steps below install the published package into a virtual environment and verify that the CLI starts.
 
-**Creating a product skill?** [Use the source setup and example](start/product-skill.md#set-up-dokimi) for the current workflow and the offline pilot script.
+**Creating a product skill?** [Use the source setup and example](start/product-skill.md#set-up-dokimi) for the current workflow and the offline pilot command.
 
 ## Linux
 

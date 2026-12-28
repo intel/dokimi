@@ -4,6 +4,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,7 @@ from dokimi.artifacts import validate_artifact
 from dokimi.commands import opportunities as cmd
 from dokimi.files import InputError
 
+FIXTURES = Path(__file__).parent / "fixtures" / "artifacts"
 STATIC = {"schema": "repo_static.v1", "claims": [
     {"file": "AGENTS.md", "line": 9, "status": "fail_missing_path"},
     {"file": "AGENTS.md", "line": 3, "status": "ok"},
@@ -69,12 +71,15 @@ def test_malformed_json_is_an_input_error(tmp_path):
 
 
 def test_build_reads_catalog_and_judge_validity_files(tmp_path):
+    catalog = json.loads((FIXTURES / "catalog_eval.v1.json").read_text(encoding="utf-8"))
+    catalog["skills"][0]["checks"] = {"status": "fail", "findings": [
+        {"level": "error", "code": "c", "message": "m", "path": "s"}]}
     cat = tmp_path / "cat.json"
-    cat.write_text(json.dumps({"schema_version": "catalog_eval.v1", "skills": [{"path": "s", "checks": {
-        "findings": [{"level": "error", "code": "c", "message": "m", "path": "s"}]}}]}), encoding="utf-8")
+    cat.write_text(json.dumps(catalog), encoding="utf-8")
+    validity = json.loads((FIXTURES / "judge_validity.v1.json").read_text(encoding="utf-8"))
+    validity["summary"].update(judge="j", passed=False)
     jv = tmp_path / "jv.json"
-    jv.write_text(json.dumps({"schema_version": "judge_validity.v1",
-                              "summary": {"judge": "j", "passed": False}}), encoding="utf-8")
+    jv.write_text(json.dumps(validity), encoding="utf-8")
     doc = cmd.build([str(cat), str(jv)])
     assert [i["kind"] for i in doc["inputs"]] == ["catalog_eval", "judge_validity"]
     assert {i["kind"] for i in doc["items"]} == {"catalog-check", "judge-validity"}

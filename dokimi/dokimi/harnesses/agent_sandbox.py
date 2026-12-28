@@ -588,7 +588,7 @@ def parse_probe_output(stdout: str) -> dict[str, str]:
         if line.startswith("{"):
             try:
                 data = json.loads(line)
-            except json.JSONDecodeError:
+            except ValueError:  # not JSON, or a number past the digit limit
                 continue
             result = {k: str(data.get(k, "untested")) for k in LEAK_CLASSES}
             if data.get("env_leaked"):  # names only, so a reader can tell which ones

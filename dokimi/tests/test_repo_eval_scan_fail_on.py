@@ -6,7 +6,8 @@
 Empty (the default) keeps the scan report only. `fail` passes `--fail-on fail`. Any other value is refused
 before dokimi runs. The value reaches the step through `env:`, never by interpolation into `run:`.
 `scan-baseline: base` (#1878) scans the base of a pull request first and gives the head scan that report. On a push
-(#2103) it scans `github.event.before` and gates the head both without and with that report.
+(#2103) it scans `github.event.before` and gates the head both without and with that report. In a merge queue (#2071) it
+scans the merge group's parent, `merge_group.base_sha`, when that is `HEAD^1`, and gates the head once, with that report.
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ def _scan_step() -> dict:
 
 def _run_step(tmp_path: Path, scan_fail_on: str, scan_status: int = 0, scan_baseline: str = "",
               event: str = "push", base_status: int = 0, before: str = "",
-              unbased_status: int | None = None, scan_online: str = "") -> tuple[subprocess.CompletedProcess, list[str]]:
+              unbased_status: int | None = None, scan_online: str = "",
+              queue_base: str = "") -> tuple[subprocess.CompletedProcess, list[str]]:
     """Runs the step's script as the runner does, against a fake `dokimi` that records each call. The scan of the
     base (`.@<sha>`) exits `base_status`, the scan of the checkout `scan_status`; with `unbased_status`, a scan of the
     checkout without `--baseline` exits that instead."""
@@ -61,7 +63,8 @@ def _run_step(tmp_path: Path, scan_fail_on: str, scan_status: int = 0, scan_base
            "SCAN_STATUS": str(scan_status), "RUNNER_TEMP": str(tmp_path),
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
            "BASE_STATUS": str(base_status), "MANIFEST": MANIFEST, "SCAN_FAIL_ON": scan_fail_on,
-           "SCAN_BASELINE": scan_baseline, "SCAN_ONLINE": scan_online, "EVENT": event, "BEFORE": before}
+           "SCAN_BASELINE": scan_baseline, "SCAN_ONLINE": scan_online, "EVENT": event, "BEFORE": before,
+           "QUEUE_BASE": queue_base}
     if unbased_status is not None:
         env["UNBASED_STATUS"] = str(unbased_status)
     work = tmp_path / "work"  # the checkout: not RUNNER_TEMP
@@ -187,11 +190,12 @@ def test_the_baseline_value_reaches_the_step_through_env_and_the_checkout_depth_
     assert _scan_step()["env"]["SCAN_BASELINE"] == "${{ inputs.scan-baseline }}"
     assert _scan_step()["env"]["EVENT"] == "${{ github.event_name }}"
     assert _scan_step()["env"]["BEFORE"] == "${{ github.event.before }}"
+    assert _scan_step()["env"].get("QUEUE_BASE") == "${{ github.event.merge_group.base_sha }}"
     assert "${{" not in _scan_step()["run"]
     text = REPO_EVAL.read_text(encoding="utf-8")
-    # the step's env, and the checkout's fetch-depth twice: its pull_request chain and its push chain
-    assert text.count("inputs.scan-baseline") == 3
-    assert steps[0]["with"]["fetch-depth"].count("inputs.scan-baseline") == 2
+    # the step's env, and the checkout's fetch-depth three times: its pull_request, push and merge_group chains
+    assert text.count("inputs.scan-baseline") == 4
+    assert steps[0]["with"]["fetch-depth"].count("inputs.scan-baseline") == 3
 
 
 def _expression_value(expr: str, names: dict[str, str]) -> int | bool | str:
@@ -217,8 +221,8 @@ def _expression_value(expr: str, names: dict[str, str]) -> int | bool | str:
 
 @pytest.mark.parametrize(("baseline", "event", "depth"), [
     ("base", "pull_request", 2), ("base", "push", "0"), ("base", "workflow_dispatch", 1), ("base", "schedule", 1),
-    ("base", "merge_group", 1), ("", "pull_request", 1), ("", "push", 1), ("head", "pull_request", 1),
-    ("head", "push", 1)])
+    ("base", "merge_group", 2), ("", "pull_request", 1), ("", "push", 1), ("", "merge_group", 1),
+    ("head", "pull_request", 1), ("head", "push", 1), ("head", "merge_group", 1)])
 def test_the_checkout_is_two_deep_for_base_on_a_pull_request_and_whole_for_base_on_a_push(
         baseline: str, event: str, depth: int | str) -> None:
     expr = _workflow()["jobs"]["scan"]["steps"][0]["with"]["fetch-depth"]
@@ -253,7 +257,7 @@ def test_base_with_a_gate_gives_the_head_scan_both_flags_and_the_base_scan_neith
     assert "--fail-on fail" in head_scan and f"--baseline {tmp_path}/repo-baseline.json" in head_scan
 
 
-@pytest.mark.parametrize("event", ["workflow_dispatch", "schedule", "merge_group"])
+@pytest.mark.parametrize("event", ["workflow_dispatch", "schedule"])
 def test_base_changes_nothing_on_another_event(tmp_path: Path, event: str) -> None:
     _merge_repo(tmp_path / "work", base_has_manifest=True)
     result, calls = _run_step(tmp_path, "fail", scan_baseline="base", event=event)
@@ -398,6 +402,70 @@ def test_a_failed_scan_of_the_commit_before_a_push_is_a_warning_and_one_head_sca
     assert _scans(calls)[1:] == [_head_scan(tmp_path, "--fail-on fail")]
 
 
+def _queue_repo(work: Path) -> tuple[str, str]:
+    """Two commits on the tip of `main`, HEAD detached at the second; returns the tip and the first commit. In a squash
+    queue the first is the group ahead of HEAD's; in a rebase queue both are one pull request's."""
+    tip = _push_repo(work)
+    first = _git(work, "rev-parse", "HEAD")
+    _git(work, "checkout", "-q", "--detach")
+    _git(work, "branch", "-f", "main", tip)
+    _git(work, "commit", "-q", "--allow-empty", "-m", "second")
+    return tip, first
+
+
+@pytest.mark.parametrize("queue", ["squash, first group", "squash, second group", "merge"])
+def test_base_in_a_merge_queue_scans_the_groups_parent_and_gates_the_head_once_with_that_report(
+        tmp_path: Path, queue: str) -> None:
+    work = tmp_path / "work"
+    if queue == "merge":
+        parent = _merge_repo(work, base_has_manifest=True)
+    else:
+        parent = _push_repo(work) if queue == "squash, first group" else _queue_repo(work)[1]
+    result, calls = _run_step(tmp_path, "fail", scan_baseline="base", event="merge_group", queue_base=parent)
+    assert result.returncode == 0, result.stderr
+    assert _scans(calls) == [
+        f"repo scan .@{parent} --manifest {MANIFEST} --out {tmp_path}/repo-baseline.json",
+        _head_scan(tmp_path, "--fail-on fail", f"--baseline {tmp_path}/repo-baseline.json")]
+    assert result.stdout.splitlines() == [f"scan-baseline: base commit {parent}, merge_group.base_sha {parent}"]
+
+
+@pytest.mark.parametrize("case", ["rebase", "empty base_sha", "no parent", "no manifest"])
+def test_a_merge_group_without_a_usable_parent_says_why_and_scans_the_head_once_without_a_baseline(
+        tmp_path: Path, case: str) -> None:
+    work = tmp_path / "work"
+    if case == "rebase":
+        base_sha, previous = _queue_repo(work)
+        said = (f"::warning title=scan-baseline::the first parent of the merge group's head, {previous}, is not "
+                f"merge_group.base_sha, {base_sha} (a rebase queue with several commits)")
+    elif case == "no parent":
+        base_sha = _push_repo(work)
+        _git(work, "checkout", "-q", "--detach", base_sha)
+        said = "::warning title=scan-baseline::the merge group's head has no parent commit"
+    elif case == "no manifest":
+        base_sha = _push_repo(work, before_has_manifest=False)
+        said = f"::notice title=scan-baseline::the base commit has no {MANIFEST}"
+    else:
+        _push_repo(work)
+        base_sha = ""
+        said = "::warning title=scan-baseline::the event names no merge_group.base_sha"
+    result, calls = _run_step(tmp_path, "fail", scan_baseline="base", event="merge_group", queue_base=base_sha)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"{said}: scanning without a baseline",
+        f"scan-baseline: base commit none, merge_group.base_sha {base_sha or 'empty'}"]
+    assert _scans(calls) == [_head_scan(tmp_path, "--fail-on fail")]
+
+
+def test_a_failed_scan_of_a_merge_groups_parent_is_a_warning_and_one_head_scan_without_a_baseline(tmp_path: Path) -> None:
+    parent = _push_repo(tmp_path / "work")
+    result, calls = _run_step(tmp_path, "fail", scan_baseline="base", event="merge_group", queue_base=parent, base_status=2)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"scan-baseline: base commit {parent}, merge_group.base_sha {parent}",
+        "::warning title=scan-baseline::the scan of the base commit exited 2: scanning without a baseline"]
+    assert _scans(calls)[1:] == [_head_scan(tmp_path, "--fail-on fail")]
+
+
 def _issue_repo(work: Path, rename: bool = True, gone: bool = False) -> str:
     """#2103's two pull requests on one main: A names `helpers.py`, B (from the same main) renames `ci/helpers.py`
     when `rename`, else adds a file; with `gone`, main0 also names a `ci/gone.py` that never was. Returns the merge of A."""
@@ -431,8 +499,9 @@ def _issue_repo(work: Path, rename: bool = True, gone: bool = False) -> str:
     return merge_a
 
 
-def _run_step_with_dokimi(tmp_path: Path, before: str) -> subprocess.CompletedProcess:
-    """The step as the runner runs it, with this checkout's dokimi, on a push with `scan-fail-on: fail`."""
+def _run_step_with_dokimi(tmp_path: Path, before: str = "", event: str = "push",
+                          queue_base: str = "") -> subprocess.CompletedProcess:
+    """The step as the runner runs it, with this checkout's dokimi, on `event` with `scan-fail-on: fail`."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "dokimi").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{CLI}" "$@"\n', encoding="utf-8")
@@ -442,7 +511,7 @@ def _run_step_with_dokimi(tmp_path: Path, before: str) -> subprocess.CompletedPr
     temp.mkdir()
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": str(temp),
            "GITHUB_STEP_SUMMARY": str(temp / "summary.md"), "MANIFEST": MANIFEST, "SCAN_FAIL_ON": "fail",
-           "SCAN_BASELINE": "base", "EVENT": "push", "BEFORE": before}
+           "SCAN_BASELINE": "base", "EVENT": event, "BEFORE": before, "QUEUE_BASE": queue_base}
     return subprocess.run(["bash", "-e", "-o", "pipefail", str(tmp_path / "step.sh")], env=env, cwd=tmp_path / "work",
                           capture_output=True, text=True)
 
@@ -467,6 +536,20 @@ def test_a_push_that_opens_a_branch_with_the_two_pull_requests_is_a_notice_and_n
     result = _run_step_with_dokimi(tmp_path, "0" * 40)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "::notice title=scan-baseline::the push names no commit before it (a new branch)" in result.stdout
+
+
+def test_a_merge_group_passes_on_a_failed_claim_its_parent_holds_too(tmp_path: Path) -> None:
+    merge_a = _issue_repo(tmp_path / "work", rename=False, gone=True)
+    result = _run_step_with_dokimi(tmp_path, event="merge_group", queue_base=merge_a)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "; baseline: 0 new fail, 1 known, 0 fixed" in result.stdout
+
+
+def test_a_merge_group_fails_on_the_claim_its_entry_breaks(tmp_path: Path) -> None:
+    merge_a = _issue_repo(tmp_path / "work")
+    result = _run_step_with_dokimi(tmp_path, event="merge_group", queue_base=merge_a)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "::error file=AGENTS.md,line=4,title=repo scan fail_regressed::AGENTS.md: path: `helpers.py`" in result.stdout
 
 
 def test_the_online_input_is_an_optional_string_that_defaults_to_offline() -> None:

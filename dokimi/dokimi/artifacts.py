@@ -61,6 +61,7 @@ from dokimi._version import __version__
 from dokimi.atomic_write import publishes_by_rename, write_bytes_atomic, write_bytes_in_place_or_atomic
 from dokimi.dokimi_commit import dokimi_commit
 from dokimi.process_io import json_utf8_bytes
+from dokimi.question_ids import id_text
 from dokimi.files import InputError, lock_fd, read_json_input, unlock_fd
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "visibility_query_families": "visibility_query_families.v1",
     "visibility_review": "visibility_review.v1",
     "visibility_journey": "visibility_journey.v1",
+    "visibility_split_manifest": "visibility_split_manifest.v1",
     "agent_run": "agent_run.v1",
     "eval_controls": "eval_controls.v1",
     "answer_key": "answer_key.v1",
@@ -174,7 +176,8 @@ INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "ski
                                          "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
                                          "memory_event", "memory_snapshot", "memory_dream",
-                                         "context_trace_summary", "tool_study", "visibility_journey"})
+                                         "context_trace_summary", "tool_study", "visibility_journey",
+                                         "visibility_split_manifest"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")
@@ -283,12 +286,12 @@ def schema_errors(schema: str | Path, instance: Any) -> list[str]:
 
 
 def shared_question_ids(data: dict) -> list[str]:
-    """The ids two or more records of a ``questions`` payload share, compared as strings, as
-    :attr:`dokimi.records.Record.key` joins answers by them; questions.v2 declares an id unique (#687)."""
+    """The ids two or more records of a ``questions`` payload share, compared as :func:`~dokimi.question_ids.id_text`
+    gives them (as strings, a whole-number float as its integer); questions.v2 declares an id unique (#687)."""
     records = data.get("questions")
     if not isinstance(records, list):
         return []
-    counts = Counter(str(q["id"]) for q in records if isinstance(q, dict) and "id" in q)
+    counts = Counter(id_text(q["id"]) for q in records if isinstance(q, dict) and "id" in q)
     return sorted(qid for qid, n in counts.items() if n > 1)
 
 

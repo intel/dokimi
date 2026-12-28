@@ -6,14 +6,17 @@
 from __future__ import annotations
 
 import json
+import os
 from argparse import Namespace
 from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from dokimi.external import similar, similar_copies, similar_render
 from dokimi.external.similar import Unit
+from dokimi.files import InputError
 
 PORT_BODY = " ".join(f"Port the fallback wrapper call number {n} to the device queue." for n in range(14))
 OTHER_BODY = " ".join(f"Benchmark the serving latency run number {n} with the load generator." for n in range(14))
@@ -175,14 +178,14 @@ def test_cli_writes_sidecars_and_refuses_an_unreadable_root(tmp_path: Path):
         (root / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n{body}\n",
                                                          encoding="utf-8")
     out = tmp_path / "out"
-    args = Namespace(root=str(root), top_k=10, same_domain=False, out=str(out))
+    args = Namespace(root=str(root), top_k=10, same_domain=False, skip_unloadable=False, out=str(out))
     cmd_catalog_similar(args)
     payload = load_artifact("catalog_similar", out / SIMILAR_JSON)
     assert payload["counts"]["units"] == 2
     assert (out / SIMILAR_MD).read_text(encoding="utf-8").startswith("# Similar skills")
     with pytest.raises(InputError):
         cmd_catalog_similar(Namespace(root=str(tmp_path / "missing" / "deeper"), top_k=10, same_domain=False,
-                                      out=None))
+                                      skip_unloadable=False, out=None))
 
 
 def test_cosine_rejects_zero_vectors_without_nan():
@@ -206,7 +209,7 @@ def test_cli_reports_mirrors_within_the_catalog(tmp_path: Path, original, mirror
     for location in (original, mirror, "template/port", "node_modules/port"):
         _write_skill(root / location, "port", PORT_BODY)
     out = tmp_path / "out"
-    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, skip_unloadable=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert payload["counts"]["units"] == 2
     assert payload["duplicate_groups"] == [
@@ -236,6 +239,109 @@ def test_cli_reports_invalid_catalog_skill_as_bad_input(tmp_path: Path, monkeypa
     assert "Traceback" not in stderr
 
 
+def _run_similar(monkeypatch, *argv: str) -> None:
+    from dokimi.cli import main
+
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "similar", *argv])
+    main()
+
+
+def test_cli_skip_unloadable_names_the_skill_and_compares_the_rest(tmp_path: Path, monkeypatch, capsys):
+    from dokimi.artifacts import load_artifact
+
+    root, out = tmp_path / "catalog", tmp_path / "out"
+    for location in ("a/port", "b/port"):
+        _write_skill(root / location, "port", PORT_BODY)
+    (root / "broken").mkdir()
+    (root / "broken" / "SKILL.md").write_text("no frontmatter\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc:
+        _run_similar(monkeypatch, str(root))
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    err = capsys.readouterr().err
+    assert f"under {root}: broken: " in err and "--skip-unloadable" in err
+
+    _run_similar(monkeypatch, str(root), "--skip-unloadable", "--out", str(out))
+    captured = capsys.readouterr()
+    assert "skipped broken: " in captured.err
+    assert "in none of these counts: 1." in captured.out
+    payload = load_artifact("catalog_similar", out / "similar.json")
+    assert payload["counts"]["units"] == 2 and payload["counts"]["exact_copies"] == 1
+    assert [row["label"] for row in payload["skipped"]] == ["broken"]
+    reason = payload["skipped"][0]["reason"]
+    assert "frontmatter" in reason and str(tmp_path) not in reason
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file")
+def test_cli_skip_unloadable_covers_a_skill_file_that_cannot_be_read(tmp_path: Path, monkeypatch, capsys):
+    _write_skill(tmp_path / "good", "good", PORT_BODY)
+    _write_skill(tmp_path / "locked", "locked", PORT_BODY)
+    (tmp_path / "locked" / "SKILL.md").chmod(0)
+    _run_similar(monkeypatch, str(tmp_path), "--skip-unloadable")
+    assert "skipped locked: " in capsys.readouterr().err
+
+
+def test_cli_skip_unloadable_reason_of_an_os_error_keeps_no_root(tmp_path: Path, monkeypatch, capsys):
+    from dokimi.skills import loader
+
+    # a backslash in the root, as on Windows: str() of the error doubles it in its repr() of the filename
+    root = tmp_path / ("cata\\log" if os.sep == "/" else "catalog")
+    _write_skill(root / "good", "good", PORT_BODY)
+    _write_skill(root / "locked", "locked", PORT_BODY)
+    real_load = loader.load_skill
+
+    def load_skill(path):
+        if Path(path).parent.name == "locked":
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_load(path)
+
+    monkeypatch.setattr(loader, "load_skill", load_skill)
+    _run_similar(monkeypatch, str(root), "--skip-unloadable")
+    line = next(line for line in capsys.readouterr().err.splitlines() if line.startswith("skipped "))
+    assert line == "skipped locked: Permission denied: locked/SKILL.md"
+
+
+def test_cli_reason_keeps_text_that_contains_the_root(tmp_path: Path, monkeypatch, capsys):
+    _write_skill(tmp_path / "s" / "good", "good", PORT_BODY)
+    (tmp_path / "s" / "SKILL.md").write_text("---\nname: docs/x\n---\nBody.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _run_similar(monkeypatch, "s", "--skip-unloadable")
+    line = next(line for line in capsys.readouterr().err.splitlines() if line.startswith("skipped "))
+    assert line.startswith("skipped .: Skill 'docs/x' (SKILL.md) is missing a 'description'")
+
+
+def test_cli_reason_keeps_its_words_when_the_root_is_the_broken_skill(tmp_path: Path, monkeypatch, capsys):
+    (tmp_path / "skill").mkdir()
+    (tmp_path / "skill" / "SKILL.md").write_text("---\nname: skill\n---\nBody.\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        _run_similar(monkeypatch, "skill", "--skip-unloadable")
+    line = capsys.readouterr().err.splitlines()[0]
+    assert "(SKILL.md)" in line and "the skill's trigger hint" in line
+
+
+def test_cli_out_never_replaces_a_skipped_skill_file(tmp_path: Path, monkeypatch):
+    root, out = tmp_path / "catalog", tmp_path / "out"
+    _write_skill(root / "good", "good", PORT_BODY)
+    (root / "broken").mkdir()
+    broken = root / "broken" / "SKILL.md"
+    broken.write_text("no frontmatter\n", encoding="utf-8")
+    out.mkdir()
+    os.link(broken, out / "similar.json")
+    with pytest.raises(SystemExit) as exc:
+        _run_similar(monkeypatch, str(root), "--skip-unloadable", "--out", str(out))
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    assert broken.read_text(encoding="utf-8") == "no frontmatter\n"
+
+
+def test_cli_skip_unloadable_is_bad_input_when_no_skill_loads(tmp_path: Path, monkeypatch, capsys):
+    (tmp_path / "SKILL.md").write_text("no frontmatter\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        _run_similar(monkeypatch, str(tmp_path), "--skip-unloadable")
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    assert "no skill in it loads" in capsys.readouterr().err
+
+
 def test_cli_uses_distinct_labels_for_root_and_child_skills(tmp_path: Path):
     from dokimi.commands.catalog_similar import cmd_catalog_similar
 
@@ -243,7 +349,7 @@ def test_cli_uses_distinct_labels_for_root_and_child_skills(tmp_path: Path):
     _write_skill(root, "port", PORT_BODY)
     _write_skill(root / "port", "port", OTHER_BODY)
     out = tmp_path / "out"
-    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, skip_unloadable=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [(".", "port")]
     assert [(member["label"], member["name"]) for member in payload["clusters"][0]["members"]] == [
@@ -259,7 +365,7 @@ def test_cli_same_domain_uses_the_first_path_segment(tmp_path: Path):
     _write_skill(root / "x" / "child", "child", "Unrelated training progress and validation metrics.")
     _write_skill(root / "y", "two", OTHER_BODY)
     out = tmp_path / "out"
-    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=True, out=str(out)))
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=True, skip_unloadable=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [("x", "x/child")]
 
@@ -397,3 +503,78 @@ def test_cluster_max_cosine_visits_edges_twice_even_with_many_components():
     clusters = similar._clusters(units, edges, list(range(len(units))), plan, matrix, terms)
     assert [cluster.max_cosine for cluster in clusters] == [0.7, 0.5]
     assert edges.visits == 2 * len(edges)
+
+
+def _chain(cosines: list[list[float]]):
+    """Rows whose pairwise cosines are *cosines* (a positive definite matrix with a unit diagonal)."""
+    return sparse.csr_matrix(np.linalg.cholesky(np.asarray(cosines)))
+
+
+def _cluster_reps(matrix, edges):
+    n = matrix.shape[0]
+    units = [_unit(f"s{i}", "text") for i in range(n)]
+    plan = similar_copies.CopyPlan(tuple(range(n)), ("original",) * n)
+    accepted = [similar.Edge(a, b, float((matrix[a] @ matrix[b].T).toarray()[0, 0]), 0, ()) for a, b in edges]
+    clusters = similar._clusters(units, accepted, list(range(n)), plan, matrix, [""] * matrix.shape[1])
+    return [(c.representatives, round(c.max_cosine, 6)) for c in clusters]
+
+
+def test_average_linkage_splits_a_chain_at_its_weak_link():
+    matrix = _chain([[1, .6, 0, 0], [.6, 1, .3, 0], [0, .3, 1, .6], [0, 0, .6, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (2, 3)]) == [((0, 1), 0.6), ((2, 3), 0.6)]
+
+
+def test_average_linkage_counts_the_cosine_of_pairs_that_were_not_accepted():
+    # A family of four linked only as a chain: every other pair is as close, so it stays one cluster.
+    matrix = _chain([[1, .4, .4, .4], [.4, 1, .4, .4], [.4, .4, 1, .4], [.4, .4, .4, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (2, 3)]) == [((0, 1, 2, 3), 0.4)]
+
+
+def test_average_linkage_drops_a_group_without_an_accepted_pair():
+    # 0 and 2 are the closest pair but were not accepted; 1 links to both too weakly to join them.
+    matrix = _chain([[1, .3, .9], [.3, 1, .1], [.9, .1, 1]])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2)]) == []
+
+
+def test_average_linkage_keeps_only_members_with_an_accepted_pair_in_the_group():
+    matrix = _chain([
+        [1, .6, .6, .5, .3],
+        [.6, 1, .6, .5, 0],
+        [.6, .6, 1, .5, 0],
+        [.5, .5, .5, 1, .3],
+        [.3, 0, 0, .3, 1],
+    ])
+    assert _cluster_reps(matrix, [(0, 1), (1, 2), (3, 4), (0, 4)]) == [((0, 1, 2), 0.6)]
+
+
+def test_average_linkage_guards_a_large_connected_component_before_allocating(monkeypatch):
+    count = 4097
+    units = [_unit(f"s{i}", "text") for i in range(count)]
+    rep_ids = list(range(count))
+    plan = similar_copies.CopyPlan(tuple(rep_ids), ("original",) * count)
+    edges = [similar.Edge(i, i + 1, 0.4, 0, ()) for i in range(count - 1)]
+    matrix = sparse.eye(count, format="csr")
+
+    def reject_dense(*args, **kwargs):
+        pytest.fail("attempted a dense allocation for an oversized component")
+
+    monkeypatch.setattr(sparse.csr_matrix, "toarray", reject_dense)
+    with pytest.raises(InputError, match=r"4097 representatives.*4096.*partition"):
+        similar._clusters(units, edges, rep_ids, plan, matrix, [])
+
+
+def test_link_min_is_recorded_and_changes_the_split():
+    shared = "Port NumPy arrays to dpnp. Use when migrating NumPy arrays."
+    units = [_unit(f"s/{extra}", f"{shared} {extra}", f"{extra} " * 20) for extra in ("alpha", "beta", "gamma")]
+    joined = similar.similar(units)
+    assert joined.params["link_min"] == similar.LINK_MIN and [len(c.members) for c in joined.clusters] == [3]
+    assert similar.similar(units, link_min=0.999).clusters == ()
+
+
+def test_a_file_saved_before_link_min_still_validates():
+    from dokimi.artifacts import validate_artifact
+
+    fixture = Path(__file__).parent / "fixtures" / "artifacts" / "catalog_similar.v1.json"
+    old = json.loads(fixture.read_text(encoding="utf-8"))
+    del old["params"]["link_min"]
+    validate_artifact("catalog_similar", old)

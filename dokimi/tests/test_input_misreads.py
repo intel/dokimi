@@ -143,9 +143,9 @@ def test_a_set_with_shared_ids_is_not_written_but_kept_as_rejected(tmp_path):
         q["question"] for q in SHARED]
 
 
-@pytest.mark.parametrize("extra,code", [((), 1), (("--fill-gaps",), 2)], ids=["refine", "fill-gaps"])
-def test_refine_writes_no_set_with_shared_ids(tmp_path, monkeypatch, capsys, extra, code):
-    """With ``--fill-gaps`` the set is refused before the first paid call."""
+@pytest.mark.parametrize("extra", [(), ("--fill-gaps",)], ids=["refine", "fill-gaps"])
+def test_refine_writes_no_set_with_shared_ids(tmp_path, monkeypatch, capsys, extra):
+    """docs/methodology.md: exit 2, and with ``--fill-gaps`` before the first paid call."""
     path, out = tmp_path / "q.json", tmp_path / "out.json"
     path.write_text(json.dumps(SHARED), encoding="utf-8")
     calls = []
@@ -156,7 +156,7 @@ def test_refine_writes_no_set_with_shared_ids(tmp_path, monkeypatch, capsys, ext
     with pytest.raises(SystemExit) as exc_info:
         cli.main()
 
-    assert exc_info.value.code == code
+    assert exc_info.value.code == 2
     assert "duplicate question ids 'a'" in capsys.readouterr().err
     assert not out.exists() and calls == []
 

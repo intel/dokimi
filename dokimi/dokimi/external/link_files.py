@@ -25,6 +25,8 @@ def _link_files(markdown: str) -> list[Optional[str]]:
     folder of the document it is in (:func:`bundle_refs._target` resolves it).
     """
     files: list[Optional[str]] = []
+    # Raw HTML counts here: ``bundle_refs`` asks what any text names, and drops a folder destination from its text
+    # because this list holds it, so ``[scripts](scripts/)`` in ``<details>`` left out would name nothing.
     for raw in link_pieces(outside_fences(markdown))[0]:
         ref = _file_ref(raw, link=True)
         if ref is not None and _through_skill_dir(raw):

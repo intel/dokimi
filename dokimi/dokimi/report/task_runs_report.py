@@ -29,7 +29,7 @@ from typing import Any
 
 from dokimi.eval.binary_stats import PASS_RATE_CI_CONFIDENCE
 from dokimi.harnesses.runner import is_errored
-from dokimi.measure import as_float, is_number
+from dokimi.measure import as_float, is_number, row_metrics
 from dokimi.provenance import UNKNOWN, status_of
 from dokimi.report import fmt
 
@@ -126,8 +126,9 @@ def _discovery_lines(data: dict[str, Any]) -> list[str]:
     """The ``-skill-discover`` arms beside their with-skill pair (``summary.discovery_gaps``)."""
     gaps = data.get("summary", {}).get("discovery_gaps") or {}
     # Counted over every discovery row (notice off), paired or not, as run.log warns.
-    cut = sum(1 for r in data.get("results", []) if r.get("metrics", {}).get("skill_notice") is False
-              and (r.get("metrics", {}).get("skill_listing") or {}).get("truncated"))
+    rows = [row_metrics(r) for r in data.get("results", [])]
+    cut = sum(1 for m in rows if m.get("skill_notice") is False
+              and isinstance(listing := m.get("skill_listing"), dict) and listing.get("truncated"))
     note = ([f"_⚠️ {cut} discovery row(s) ran with a description longer than the "
              "skill listing shows; the agent saw only its start._", ""] if cut else [])
     if not gaps:
@@ -269,7 +270,7 @@ def _aggregate_cells(rows: list[dict[str, Any]]) -> tuple[list[str], dict[tuple[
         c["errored"] += 1 if errored else 0
         c["n"] += 0 if errored else 1
         c["passed"] += 1 if r.get("passed") and not errored else 0
-        cost = as_float(r.get("metrics", {}).get("cost_usd"))
+        cost = as_float(row_metrics(r).get("cost_usd"))
         if cost is not None and cost < 0:
             cost = None
         if cost is not None:

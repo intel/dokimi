@@ -60,6 +60,14 @@ def _page(page: str = "a.md"):
     return SimpleNamespace(file=SimpleNamespace(src_uri=page))
 
 
+def _site_file(src: str, out: str, content: bytes, *, title: str = "Page", generated_by=None, html=None):
+    return SimpleNamespace(
+        src_uri=src, dest_uri=out, url=out.removesuffix("index.html"),
+        content_bytes=content, generated_by=generated_by,
+        page=SimpleNamespace(title=title, content=html, toc=SimpleNamespace(items=[])),
+    )
+
+
 def _render(tree: Path, markdown: str, page: str = "a.md") -> str:
     return hooks.on_page_markdown(markdown, _page(page), _config(tree), None)
 
@@ -82,17 +90,18 @@ def _element(tree: Path, tag: str, attr: str, target: str, page: str = "a.md"):
 
 
 def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> None:
-    # docs/llms-txt.md promises source copies, directory indexes and an HTML API reference.
+    # docs/llms-txt.md promises source URLs, scoped indexes and both Markdown URL forms.
     pages = [
-        SimpleNamespace(src_uri="README.md", content_bytes=b"# Dokimi\n", generated_by=None),
-        SimpleNamespace(src_uri="start/README.md", content_bytes=b"# Start here\r\n", generated_by=None),
-        SimpleNamespace(src_uri="quickstart.md", content_bytes=b"# Q&A pipeline\n", generated_by=None),
-        SimpleNamespace(src_uri="reference/cli/index.md", content_bytes=b"# CLI reference\n",
-                        generated_by="gen-files"),
-        SimpleNamespace(src_uri="reference/api/dokimi/index.md", content_bytes=b"::: dokimi\n",
-                        generated_by="gen-files"),
+        _site_file("README.md", "index.html", b"# Dokimi\n"),
+        _site_file("start/README.md", "start/index.html", (
+            b"---\r\nmetadata: private-to-the-build\r\n---\r\n# Start here\r\n\r\n"
+            b"[Setup](setup.md) [Back here](#start-here)\r\n\r\n`[Example](example.md)`\r\n"
+        ), title="Start here"),
+        _site_file("quickstart.md", "quickstart/index.html", b"# Q&A pipeline\n\n[Start](start/README.md)\n"),
+        _site_file("reference/cli/index.md", "reference/cli/index.html", b"# CLI reference\n", generated_by="gen-files"),
+        _site_file("start/setup.md", "start/setup/index.html", b"# Setup\n", title="Setup [local]"),
     ]
-    files = SimpleNamespace(documentation_pages=lambda: pages)
+    files = SimpleNamespace(documentation_pages=lambda: reversed(pages))
     config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
 
     hooks.on_env(None, config, files)
@@ -101,32 +110,72 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> 
     assert index.startswith("# Dokimi\n")
     assert "https://example.test/dokimi/start/index.md" in index
     for page in ("installation", "system-requirements", "troubleshooting", "faq"):
-        assert f"https://example.test/dokimi/{page}.md" in index
-    assert "https://example.test/dokimi/start/product-skill.md): Give" in index
-    assert "https://example.test/dokimi/start/create-skill.md): Interview" in index
+        assert f"https://example.test/dokimi/{page}/index.md" in index
+    assert "https://example.test/dokimi/start/product-skill/index.md): Give" in index
+    assert "https://example.test/dokimi/start/create-skill/index.md): Interview" in index
+    assert "https://example.test/dokimi/start/llms.txt" in index
+    assert "https://example.test/dokimi/llms-full.txt" in index
     assert (tmp_path / "index.md").read_bytes() == pages[0].content_bytes
+    assert (tmp_path / "index.html.md").read_bytes() == pages[0].content_bytes
     assert (tmp_path / "start/index.md").read_bytes() == pages[1].content_bytes
     assert (tmp_path / "start/README.md").read_bytes() == pages[1].content_bytes
+    assert "[Setup](https://example.test/dokimi/start/setup.md)" in (tmp_path / "start.md").read_text(encoding="utf-8")
     assert (tmp_path / "quickstart.md").read_bytes() == pages[2].content_bytes
+    for name in ("index.md", "index.html.md"):
+        assert "[Start](https://example.test/dokimi/start/README.md)" in (
+            tmp_path / "quickstart" / name
+        ).read_text(encoding="utf-8")
     assert (tmp_path / "reference/cli/index.md").read_bytes() == pages[3].content_bytes
-    assert not (tmp_path / "reference/api/dokimi/index.md").exists()
+    scoped = (tmp_path / "start/llms.txt").read_text(encoding="utf-8")
+    assert "[Setup \\[local\\]](https://example.test/dokimi/start/setup/index.md)" in scoped
+    assert "https://example.test/dokimi/quickstart/index.md" not in scoped
+    full = (tmp_path / "llms-full.txt").read_text(encoding="utf-8")
+    assert full.count("# Start here") == 1
+    assert full.index("# Q&A pipeline") < full.index("# CLI reference") < full.index("# Start here")
+    assert "[Published page](https://example.test/dokimi/start/index.md)" in full
+    assert "[Setup](https://example.test/dokimi/start/setup.md)" in full
+    assert "[Back here](https://example.test/dokimi/start/index.md#start-here)" in full
+    assert "`[Example](example.md)`" in full
+    assert "metadata: private-to-the-build" not in full
+
+
+def test_api_markdown_includes_rendered_reference(tmp_path: Path, tree: Path) -> None:
+    pytest.importorskip("markdownify")
+    config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+    page = _site_file("reference/api/dokimi/index.md", "reference/api/dokimi/index.html", b"::: dokimi\n",
+                      generated_by="gen-files", title="dokimi", html=(
+                          '<h2 id="dokimi">dokimi<a class="headerlink" href="#dokimi">¶</a></h2>'
+                          '<p>Run a <a href="runner/#dokimi.runner"><code>benchmark</code></a>.</p>'
+                      ))
+
+    hooks.on_env(None, config, SimpleNamespace(documentation_pages=lambda: [page]))
+
+    for uri in ("reference/api/dokimi/index.md", "reference/api/dokimi/index.html.md",
+                "reference/api/dokimi.md", "llms-full.txt"):
+        markdown = (tmp_path / uri).read_text(encoding="utf-8")
+        assert "## dokimi" in markdown
+        assert "[`benchmark`](https://example.test/dokimi/reference/api/dokimi/runner/#dokimi.runner)" in markdown
+        assert "::: dokimi" not in markdown and "¶" not in markdown
+    for scope in ("reference", "reference/api", "reference/api/dokimi"):
+        assert "[dokimi](https://example.test/dokimi/reference/api/dokimi/index.md)" in (
+            tmp_path / scope / "llms.txt"
+        ).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
-    ("uri", "generator", "alternate"),
+    ("html", "alternate", "index"),
     [
-        ("README.md", None, "index.md"),
-        ("start/README.md", None, "start/index.md"),
-        ("installation.md", None, "installation.md"),
-        ("reference/cli/index.md", "gen-files", "reference/cli/index.md"),
-        ("reference/api/dokimi/index.md", "gen-files", None),
+        ("index.html", "index.md", "llms.txt"),
+        ("start/index.html", "start/index.md", "start/llms.txt"),
+        ("installation/index.html", "installation/index.md", "installation/llms.txt"),
+        ("reference/cli/index.html", "reference/cli/index.md", "reference/cli/llms.txt"),
+        ("reference/api/dokimi/index.html", "reference/api/dokimi/index.md", "reference/api/dokimi/llms.txt"),
     ],
 )
-def test_markdown_alternate_points_only_to_published_copies(uri, generator, alternate) -> None:
-    site_url = "https://example.test/dokimi/"
-    page = SimpleNamespace(file=SimpleNamespace(src_uri=uri, generated_by=generator))
-    context = hooks.on_page_context({}, page, {"site_url": site_url}, None)
-    assert context.get("markdown_alternate") == (site_url + alternate if alternate else None)
+def test_markdown_alternate_points_only_to_published_copies(html, alternate, index) -> None:
+    page = SimpleNamespace(file=SimpleNamespace(dest_uri=html))
+    context = hooks.on_page_context({}, page, {}, None)
+    assert context == {"markdown_alternate": alternate, "llms_index": index}
 
 
 def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) -> None:
@@ -146,6 +195,7 @@ def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) ->
     (tmp_path / "llms.txt").write_text(
         f"- [Home]({site_url}index.md)\n- [Missing]({site_url}missing.md)\n", encoding="utf-8"
     )
+    (tmp_path / "llms-full.txt").write_text(f"[Missing]({site_url}missing.md)\n", encoding="utf-8")
 
     hooks.on_post_build({"site_url": site_url, "site_dir": str(tmp_path)})
 
@@ -153,6 +203,7 @@ def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) ->
         "Published Markdown 'index.md' links to missing site file '../README.md'",
         "Published Markdown 'index.md' links to missing site file 'docs/missing.html'",
         "Published Markdown 'index.md' links to missing site file 'docs/missing.md'",
+        "Published Markdown 'llms-full.txt' links to missing site file 'https://example.test/dokimi/missing.md'",
         "Published Markdown 'llms.txt' links to missing site file 'https://example.test/dokimi/missing.md'",
     ]
 
@@ -160,8 +211,7 @@ def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) ->
 def test_published_quickstart_links_to_repository(tmp_path: Path) -> None:
     # docs/llms-txt.md describes how Markdown links reach the source repository.
     project = Path(__file__).resolve().parents[1]
-    page = SimpleNamespace(src_uri="quickstart.md", generated_by=None,
-                           content_bytes=(project / "docs/quickstart.md").read_bytes())
+    page = _site_file("quickstart.md", "quickstart/index.html", (project / "docs/quickstart.md").read_bytes())
     config = {**_config(project), "repo_url": "https://github.com/intel/dokimi",
               "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
 
@@ -199,7 +249,7 @@ def test_markdown_copy_preserves_examples_and_rewrites_links(tree: Path, tmp_pat
 
     [unchanged](../../../README.md)
 """.replace(b"\n", b"\r\n")
-    page = SimpleNamespace(src_uri="sub/README.md", generated_by=None, content_bytes=source)
+    page = _site_file("sub/README.md", "sub/index.html", source)
     config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
 
     hooks.on_env(None, config, SimpleNamespace(documentation_pages=lambda: [page]))

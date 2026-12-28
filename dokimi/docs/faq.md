@@ -24,3 +24,14 @@ Pass in your own content checkout. The [external content guide](external-content
 ## Why is a command or flag in the docs missing from my installation?
 
 The site follows `main`. Check your installed CLI's help, see the [release notes](https://github.com/intel/dokimi/releases) for your version, or [install from source](installation.md#install-from-source) to use a feature on `main`.
+
+## How do I check a product skill workspace before paying for evaluation?
+
+From the workspace, run `dokimi skill status widget-export --root . --readiness` with
+your skill name. This reads `skills/<name>/SKILL.md`, `evals.json` and `brief.md`.
+It exits 0 when it finds no local blockers, or 1 with findings on stderr.
+`--readiness` prints text and is mutually exclusive with `--json`. Ordinary
+workspace status suggests the readiness command before importing or piloting.
+
+Review source claims, permissions, evaluation coverage and leakage before spending.
+See the [complete workspace example](features/skills.md#check-a-product-skill-before-paid-evaluation).

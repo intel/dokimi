@@ -29,7 +29,7 @@ depend on the kind:
 
 | Kind | Fields |
 |---|---|
-| `command` | `text`; `rc` (integer, or `null` when no result came back); `rc_from: "success"` when Copilot reported a completion status without an exit code; `output` and `output_truncated` when the harness returned output; `searched` (a list of workspace paths) when a `grep`, `egrep`, `fgrep`, `rg` or `git grep` part of it named files and showed lines of them (see below) |
+| `command` | `text`; `rc` (integer, or `null` when no result came back); `rc_from: "success"` when Copilot reported a completion status without an exit code; `output` and `output_truncated` when the harness returned output; `searched` (a list of workspace paths) when a `grep`, `egrep`, `fgrep`, `rg` or `git grep` part of it named files and showed lines of them (see below); `globbed` (a list of workspace paths with a glob in them) when a `cat`, `head`, `tail`, `nl` or `sed -n` part of it named a glob operand (see below) |
 | `read` | `path` (absent on a refused relative read whose file is not known; a relative path joined to the working directory the CLI started in loses its `.` components and repeated `/`, while an absolute path, or a relative one with no working directory known, is kept as written; a `..` always stays as written, since the name before it may be a link); `rc` 0 or 1 when the harness reported one |
 | `edit` | `path`; `rc`; `deleted` when the file was deleted |
 | `tool` | `name`; `skill` on a `Skill` call; `searched` (one path) on a Claude Code `Grep` call whose `path` is given and whose `output_mode` is `content`; `searched` (the call's `paths`, one or a list) on a Copilot `grep` call whose `output_mode` is `content` and whose result is not empty, `No matches found.` or a failure. Claude Code MCP calls carry `mcp_arguments_sha256` and the result's `rc` when available. |
@@ -87,6 +87,16 @@ call, Codex command or Copilot `bash` command whose result is the empty text (a
 `grep` into `head` exits 0 when nothing matched), a `Grep`
 call whose result is empty or `No matches found`, and a relative file after the
 shell moved leave it out.
+
+`globbed` holds the glob operands of a command's printing parts, which give no
+`read` event since their files are not known (`cat .claude/skills/x/*` gives
+`.claude/skills/x/*`; `cd .claude/skills/x && cat *` gives the same). Each is made
+workspace-relative with the `cd` before the part applied, unquoted: a quoted `*`,
+`?`, `[`, `{` or `}` (and a brace that is no comma brace) is written in brackets (`[*]`), as a literal one. A relative operand
+after the shell moved, or at a directory the walker cannot follow, is left out, as
+a relative read is; a `Bash` call Claude Code refused has none. A command that exits 1 keeps it (`cat .claude/skills/x/*` prints the files and exits 1 on a subfolder), and so does a Claude Code error, which gives no exit code. Another non-zero exit drops it when the command is one part, alone or after `cd` or activate parts, not piped into `head`, `tail` or `cat` (`sed -n` stops at a subfolder with exit 4). The `read` events of a command that names a glob operand are put around its `command` event, to keep the order the command names them in: those of the files it names before its first glob operand come before it, the others after it. `skills_used` matches it against each
+installed skill's `SKILL.md` ([contract §4.1](repo-evaluation-contract.md#41-eventsjsonl)),
+and `repo security --static-findings` against each file of a finding.
 
 Any line may also carry `agent` (the id of the parent's `Agent`/`Task` call that
 started it), and `denied: true` when the call was refused and never ran. The

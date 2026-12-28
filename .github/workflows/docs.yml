@@ -74,14 +74,18 @@ jobs:
       - run: pip install --no-deps --require-hashes -r requirements.lock.txt -r requirements-docs.lock.txt
       - name: mkdocs build
         run: mkdocs build --strict
-      - name: Check the published CLI Markdown index
+      - name: Check the published Markdown surfaces
         run: |
           python - <<'PY'
           from pathlib import Path
 
+          from bs4 import BeautifulSoup
           from markdown_it import MarkdownIt
 
-          cli = Path('site/reference/cli')
+          from dokimi.digest_entries import children_matching
+
+          site = Path('site').resolve()
+          cli = site / 'reference/cli'
           index = cli / 'index.md'
           links = {
               link.attrGet('href')
@@ -89,11 +93,38 @@ jobs:
               for link in token.children or []
               if link.type == 'link_open'
           }
-          pages = {page.name for page in cli.glob('*.md') if page != index}
+          pages = {
+              page.name for page in children_matching(cli, '*.md')
+              if page.name not in {'index.md', 'index.html.md'}
+          }
           if not pages:
               raise SystemExit('No published CLI command Markdown pages')
           if unmatched := pages ^ links:
               raise SystemExit(f'CLI Markdown index links and copied pages differ: {sorted(unmatched)}')
+
+          for folder in (site, site / 'start', cli, site / 'reference/api/dokimi'):
+              html = folder / 'index.html'
+              canonical = html.with_suffix('.md')
+              appended = html.with_suffix('.html.md')
+              if canonical.read_bytes() != appended.read_bytes():
+                  raise SystemExit(f'Markdown copies differ for {html.relative_to(site)}')
+              if folder != site and not (folder.parent / f'{folder.name}.md').is_file():
+                  raise SystemExit(f'Missing Markdown alias for {folder.relative_to(site)}')
+              soup = BeautifulSoup(html.read_text(encoding='utf-8'), 'html.parser')
+              for selector, target in (
+                  ('head link[rel=alternate][type="text/markdown"]', canonical),
+                  ('head link[rel=describedby]', folder / 'llms.txt'),
+              ):
+                  link = soup.select_one(selector)
+                  if not link or (folder / link['href']).resolve() != target or not target.is_file():
+                      raise SystemExit(f'Missing {target.relative_to(site)} discovery link in {html.relative_to(site)}')
+
+          api = (site / 'reference/api/dokimi/index.md').read_text(encoding='utf-8')
+          if '::: dokimi' in api or 'runner/#dokimi.runner' not in api:
+              raise SystemExit('Published API Markdown must contain rendered docstrings and resolved cross-references')
+          full = (site / 'llms-full.txt').read_text(encoding='utf-8')
+          if api.strip() not in full:
+              raise SystemExit('Full documentation must include the rendered API reference')
           PY
       - name: Save PR documentation preview
         if: github.event_name == 'pull_request'
