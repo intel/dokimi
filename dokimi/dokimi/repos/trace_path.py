@@ -88,6 +88,10 @@ def sed_writes(command: str) -> bool:
     return inplace or any(sed_script_writes(script) for script in scripts)
 
 
+_GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"})
+_GIT_FLAGS = frozenset({"-p", "-P", "--paginate", "--no-pager", "--bare", "--no-replace-objects",
+                        "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
+                        "--icase-pathspecs", "--no-advice", "--no-lazy-fetch"})
 _MAKE_VALUE_OPTIONS = frozenset({
     "--directory", "--file", "--makefile", "--include-dir", "--old-file", "--assume-old",
     "--new-file", "--assume-new", "--what-if", "--eval",
@@ -110,6 +114,19 @@ _RUNTIME_SHORT_CLUSTERS = {
     "ruby": re.compile(r"-[adlnpsvw]*[eIrCFE]"),
     "perl": re.compile(r"-[acdnpsTtUvwWX]*[eEIFMm]"),
 }
+
+
+def _git_args(args: list[str]) -> list[str]:
+    """Skip Git's own options without treating a path or config value as a subcommand."""
+    words = iter(enumerate(args))
+    for index, word in words:
+        if not word.startswith("-") or word in _INFO_OPTIONS:
+            return args[index:]
+        if word in _GIT_VALUE_OPTIONS:
+            next(words, None)
+        elif word not in _GIT_FLAGS and not (word.startswith("--") and word.partition("=")[0] in _GIT_VALUE_OPTIONS):
+            break
+    return []
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -213,7 +230,9 @@ def phase_of(part: str, *, writes: bool | None = None) -> str | None:
 
     for argv in command_words(words):
         program, args = argv[0], argv[1:]
-        command = shlex.join(argv)
+        if program == "git":
+            args = _git_args(args)
+        command = shlex.join([program, *args])
         if program in NOISE:
             return "author" if writes else None
         if program == "sed" and sed_writes(command):

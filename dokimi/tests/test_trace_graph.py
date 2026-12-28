@@ -52,6 +52,22 @@ def test_command_labels(text, labels):
     assert command_labels(text) == labels
 
 
+@pytest.mark.parametrize(("command", "label"), [
+    ("git -C /w checkout fix", "checkout"),
+    ("git -C /w clone u", "checkout"),
+    ("git -C /w status", "inspect"),
+    ("git -C /w diff", "inspect"),
+    ("git --no-pager log", "inspect"),
+    ('git -c color.ui=never --git-dir "my repo/.git" --work-tree=/w fetch', "checkout"),
+    ("git -C checkout status", "inspect"),
+    ("git -C checkout", "other"),
+    ("git --unknown checkout", "other"),
+    ("git -C /w apply change.patch", "author"),
+])
+def test_git_global_options_preserve_the_subcommand_phase(command, label):
+    assert command_labels(command) == [label]
+
+
 def test_heredoc_body_is_not_a_command():
     assert command_labels("cat > /app/answer.md <<'EOF'\nmake test\npytest\nEOF") == ["author"]
 
