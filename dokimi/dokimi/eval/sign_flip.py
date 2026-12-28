@@ -28,10 +28,11 @@ Whether 0 is inside is the caller's own p's call (the caller passes it): 0 is in
 ALPHA, so the interval excludes 0 exactly when p < ALPHA. A row whose every value is 0 or 1 takes Tango's score
 interval instead, which does not invert p (:func:`sign_flip_row`, #2045), and so does a gate row of pass rates over
 runs (:mod:`dokimi.eval.pass_rate_interval`, #2118). Exact up to :data:`EXACT_MAX` non-zero shifted deltas,
-with one cached ``2**k x k`` sign matrix per k and one matrix-vector product per theta; Monte Carlo above, with one
+with one cached ``2**k x k`` sign matrix per k and one matrix-vector product per theta (integer enumeration
+when :class:`ShiftTest` needs exact sums). Monte Carlo above, with one
 :data:`N_RESAMPLES` x n sign matrix drawn once from the seed and reused at every theta (common random numbers), so the
 ends are the same from run to run. Its columns of the changed deltas are the draws :func:`sign_flip_p`
-makes for that seed, so the Monte Carlo ``p(0)`` is the printed p up to the rounding :class:`ShiftTest` names.
+makes for that seed, so the Monte Carlo ``p(0)`` is the printed p up to float rounding of sign patterns that tie in exact arithmetic.
 ``p(theta)`` is a step function and the ends are its step points, within :data:`TOL`: there is no mid-p, which would
 no longer agree with the exact p a row prints.
 

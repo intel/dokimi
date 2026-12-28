@@ -12,7 +12,7 @@ import statistics
 import pytest
 
 from dokimi.eval import sign_flip
-from dokimi.eval.sign_flip import ShiftTest, sign_flip_interval, sign_flip_p
+from dokimi.eval.sign_flip import ShiftTest, sign_flip_interval, sign_flip_p, tie_widths
 from dokimi.eval.stats import mean_ci
 from dokimi.repos.compare import sign_flip_summary
 from dokimi.repos.compare_interval import format_interval
@@ -211,3 +211,10 @@ def test_json_rows_name_the_interval_method_and_open_ends_are_null(tmp_path, cap
                and r["delta"]["hi"] is None for r in rows if r["measure"] != "gate")  # three tasks: no shift is rejected
     gate = next(r["delta"] for r in rows if r["measure"] == "gate")  # 0/1 values: Tango's interval (#2045)
     assert (gate["method"], gate["lo"], gate["hi"]) == ("tango_score", -0.2595, 1.0)
+
+
+def test_wide_spread_below_the_tie_cap_is_summed_exactly():
+    deltas = [0.5, 1e-13, 1e-16, 1e-16, 1e-16]
+    magnitudes = [abs(delta) for delta in deltas]
+    shift = ShiftTest(deltas, eps=tie_widths(magnitudes, len(deltas)))
+    assert shift.p(0.0) == sign_flip_p(deltas, exact=True, magnitudes=magnitudes) == 0.4375
