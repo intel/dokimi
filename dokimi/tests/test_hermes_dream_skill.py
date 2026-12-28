@@ -293,9 +293,25 @@ def test_verify_live_detects_wiki_changes_after_review(helper, tmp_path):
         "status": "matches", "added": [], "removed": [], "modified": [],
     }
 
+    replacement = wiki / "replacement.md"
+    replacement.write_text("Replacement route")
+    assert json.loads(helper("verify-live", current, host, error_code=1)) == {
+        "status": "drift", "added": ["wiki/replacement.md"], "removed": [], "modified": [],
+    }
+    replacement.unlink()
+    archived.unlink()
+    assert json.loads(helper("verify-live", current, host, error_code=1)) == {
+        "status": "drift", "added": [], "removed": ["wiki/backup.md"], "modified": [],
+    }
+    archived.write_text("Backup route")
+    active.write_bytes(b"Primary route\n")
+    assert json.loads(helper("verify-live", current, host, error_code=1)) == {
+        "status": "drift", "added": [], "removed": [], "modified": ["wiki/routes.md"],
+    }
+
     active.write_bytes(b"Concurrent edit\r\n")
     archived.unlink()
-    (wiki / "replacement.md").write_text("Replacement route")
+    replacement.write_text("Replacement route")
     assert json.loads(helper("verify-live", current, host, error_code=1)) == {
         "status": "drift",
         "added": ["wiki/replacement.md"],
