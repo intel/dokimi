@@ -37,13 +37,14 @@ from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, T
 from dokimi.artifacts import listed_ids, shared_question_ids
 from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.files import JSON_TYPES, InputError
+from dokimi.question_ids import rows_of
 from dokimi.eval.pairwise import standalone_verdict
 from dokimi.llm import Unparseable
 from dokimi.judged import judged_reply
 from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, arm_answers, records as as_records
-from dokimi.eval.stats import mean_ci
+from dokimi.eval.unit_interval import share_ci, share_delta_ci
 from dokimi.records import question_id
 
 logger = logging.getLogger(__name__)
@@ -180,6 +181,9 @@ class ChecklistReport:
         return coverage(v) if v else None
 
     def summary(self) -> Dict[str, Any]:
+        """Per arm: its mean coverage over the questions with a 95% interval (:func:`~dokimi.eval.unit_interval.share_ci`),
+        and against the baseline the paired delta with its own (:func:`~dokimi.eval.unit_interval.share_delta_ci`),
+        beside the sign test. The delta's ends are ``None`` when no question changed."""
         arms: Dict[str, Any] = {}
         for arm in self.arms:
             covs = [c for q in self.verdicts if (c := self._cov(q, arm)) is not None]
@@ -187,7 +191,7 @@ class ChecklistReport:
             consistent = [v.consistent for v in items if v.consistent is not None]
             row: Dict[str, Any] = {
                 "n": len(covs),
-                "coverage": mean_ci(covs),
+                "coverage": share_ci(covs),
                 "full_coverage_rate": sum(1 for c in covs if c == 1.0) / len(covs) if covs else None,
                 "consistency": sum(consistent) / len(consistent) if consistent else None,
                 "unparsed": sum(1 for v in items if v.score is None),
@@ -201,7 +205,7 @@ class ChecklistReport:
                 losses = sum(1 for a, b in pairs if b - a > TIE_EPSILON)
                 row["vs_baseline"] = {
                     "n": len(pairs),
-                    "delta": mean_ci([a - b for a, b in pairs]),
+                    "delta": share_delta_ci([a for a, _ in pairs], [b for _, b in pairs]),
                     "wins": wins,
                     "losses": losses,
                     "ties": len(pairs) - wins - losses,
@@ -397,11 +401,10 @@ def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:
         if not (isinstance(qid, str) or type(qid) is int or (type(qid) is float and qid.is_integer())):  # load_questions numbered a record with no id
             what = "a number that is not whole" if type(qid) is float else JSON_TYPES[type(qid)]
             raise InputError(f"--questions {path}: question {index} has an id that is {what}, not a string or a whole number")
-    # the points are keyed by id, where a later record replaces an earlier one; 1.0 == 1 as a key, so compare it as 1
-    ids = [int(qid) if type(qid) is float else qid for qid in map(question_id, records)]
-    shared = shared_question_ids({"questions": [{"id": qid} for qid in ids]})
+    # the points are keyed by id, where a later record replaces an earlier one
+    shared = shared_question_ids({"questions": [{"id": question_id(q)} for q in records]})
     if shared:
-        at = ", ".join(str(index) for index, qid in enumerate(ids) if str(qid) == shared[0])
+        at = rows_of(map(question_id, records), shared[0])
         raise InputError(f"--questions {path}: duplicate question ids {listed_ids(shared)}: {shared[0]!r} is the id of questions {at}")
     # Only ids, points and outcomes are read here, so a record without question text is no fault.
     questions = [q for q in records if question_id(q) is not None]  # mutation-ok[drop-filter]: load_questions numbers a record with no id, so every one has an id

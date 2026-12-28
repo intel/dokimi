@@ -33,6 +33,7 @@ from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report.eval_io import (
     answers_for_sidecar,
     difficulty,
+    eval_records,
     load_eval,
     sidecar_question_text,
     write_qa_json,
@@ -267,7 +268,7 @@ class _Report:
 def _report_context(eval_path: str) -> _Report:
     data = load_eval(eval_path)
 
-    all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    all_evals = eval_records(data, eval_path)
     asks = [e for e in all_evals if e.expected_outcome == ASK]
     evals = [e for e in all_evals if e.expected_outcome != ASK]
     meta = data.get("run_metadata", {})

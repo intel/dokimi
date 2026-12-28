@@ -72,7 +72,18 @@ _MAX_WORK = 10**6  # the comparisons of matrix values an exclude is read with
 
 def check(scan: Scan, file: str, pieces: Pieces) -> None:
     """A ``python_versions`` claim for each run of versions on a line that names a workflow."""
-    lines: dict[int, tuple[str, list[str], list[str]]] = {}  # line -> (text, workflows, their spellings)
+    for n, (ctx, flows, spellings) in sorted(named_workflows(scan, pieces).items()):
+        for m in _RUN.finditer(_unnamed(ctx, spellings, flows)):
+            run = m.group(0).strip()
+            claim = parse(run)
+            if claim is not None:
+                status, why = judge(scan, claim, sorted(set(flows)))
+                scan.add(file, n, "python_versions", run, status, why, ctx)
+
+
+def named_workflows(scan: Scan, pieces: Pieces) -> dict[int, tuple[str, list[str], list[str]]]:
+    """Each line that names a workflow of the tree -> (its text, the workflows, their spellings)."""
+    lines: dict[int, tuple[str, list[str], list[str]]] = {}
     code = [sp for i, sp in enumerate(pieces.spans) if i not in pieces.strong]  # a bold name names no workflow
     for n, s, ctx in [*code, *pieces.notation, *pieces.links]:
         wf = workflow(scan, s)
@@ -80,13 +91,7 @@ def check(scan: Scan, file: str, pieces: Pieces) -> None:
             entry = lines.setdefault(n, (ctx, [], []))
             entry[1].append(wf)
             entry[2].append(s)
-    for n, (ctx, flows, spellings) in sorted(lines.items()):
-        for m in _RUN.finditer(_unnamed(ctx, spellings, flows)):
-            run = m.group(0).strip()
-            claim = parse(run)
-            if claim is not None:
-                status, why = judge(scan, claim, sorted(set(flows)))
-                scan.add(file, n, "python_versions", run, status, why, ctx)
+    return lines
 
 
 def _unnamed(text: str, spellings: list[str], flows: list[str]) -> str:

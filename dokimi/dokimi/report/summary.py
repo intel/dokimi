@@ -163,7 +163,7 @@ def _counts(doc: dict[str, Any]) -> dict[str, str]:
     """``{"counts": ..., "baseline": ...}`` of a ``repo scan`` document (#1861, #1878), each key only when the document
     holds it: ``claims: <total> (ok <ok>, unresolved <n>[ (<n> ignored)], fail <n>)`` from ``data.counts``, and
     ``<new> new fail, <known> known, <fixed> fixed`` from ``data.baseline``, which a ``--baseline`` scan writes, and
-    ``, <n> demoted`` when its ``demoted`` is above 0 (#2108)."""
+    ``, <n> demoted`` and ``, <n> no longer scanned`` when its ``demoted`` (#2108) or ``no_longer_scanned`` (#2224) is above 0."""
     data = doc.get("data")
     if doc.get("kind") != "repo scan" or not isinstance(data, dict):
         return {}
@@ -175,7 +175,8 @@ def _counts(doc: dict[str, Any]) -> dict[str, str]:
     b = data.get("baseline")
     if isinstance(b, dict) and all(_int(b.get(k)) for k in ("new", "known", "fixed")):
         out["baseline"] = f"{b['new']} new fail, {b['known']} known, {b['fixed']} fixed"
-        out["baseline"] += f", {b['demoted']} demoted" if _int(b.get("demoted")) and b["demoted"] > 0 else ""
+        for key, label in (("demoted", "demoted"), ("no_longer_scanned", "no longer scanned")):
+            out["baseline"] += f", {b[key]} {label}" if _int(b.get(key)) and b[key] > 0 else ""
     return out
 
 

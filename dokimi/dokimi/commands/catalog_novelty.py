@@ -484,7 +484,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
                            jsonl=jsonl,
                            out_dir=out_dir, placebo_text=placebo_text, cache_dir=cache_dir,
                            fingerprint=fingerprint)
-    _emit_summary(summarize(kept + new_rows, strata, resamples=args.bootstrap_resamples), args)
+    _emit_summary(summarize(kept + new_rows, strata), args)
     _exit_if_short(len(todo), new_rows, jsonl)
 
 
@@ -552,7 +552,7 @@ def _summary_only(jsonl: Path, strata, args: argparse.Namespace) -> None:
     if len(measured_under) > 1:  # one interval over two answerers or settings is no one model's share
         raise InputError(f"--jsonl {jsonl} holds ok rows measured under {len(measured_under)} different settings or "
                          "dokimi versions; a --resume without --limit measures them all alike")
-    _emit_summary(summarize(rows, strata, resamples=args.bootstrap_resamples), args)
+    _emit_summary(summarize(rows, strata), args)
 
 
 def _refuse_unsafe_run(args: argparse.Namespace, jsonl: Path, out_dir: Path) -> None:
@@ -700,7 +700,6 @@ def register(catalog_sub, positive_int) -> None:
     """Add ``catalog novelty``: the corpus sweep, a catalog verb like ``catalog routing``."""
     from dokimi.commands.novelty_flags import add_bundle_args, add_model_args
     from dokimi.cli_types import positive_usd
-    from dokimi.novelty.sweep import RESAMPLES
     from dokimi.novelty.tiers import TIERS
 
     p = catalog_sub.add_parser(
@@ -738,8 +737,9 @@ def register(catalog_sub, positive_int) -> None:
                    help="Print the summary of --jsonl without running anything")
     p.add_argument("--summary-out", default=None, dest="summary_out",
                    help="Also write the summary as JSON here")
-    p.add_argument("--bootstrap-resamples", type=positive_int, default=RESAMPLES,
-                   dest="bootstrap_resamples", help=f"Bootstrap resamples per interval, used only when SciPy is absent (default {RESAMPLES})")
+    p.add_argument("--bootstrap-resamples", type=positive_int, default=2000,
+                   dest="bootstrap_resamples", help="No effect: the summary's intervals draw no bootstrap. Still accepted, so an "
+                                                    "older command line runs (default 2000)")
     p.add_argument("--tier", default=None, choices=sorted(TIERS),
                    help="Named cost tier for every skill (see content novelty analyze --tier)")
     cli_flags.add(p, "tokens", "--token-budgets", dest="budgets", metavar="F", type=unit_interval, nargs="+",

@@ -71,6 +71,7 @@ class ExploreTask:
     path: Path
     repo_root: Path = REPO_ROOT
     metadata: dict = field(default_factory=dict)
+    declared_repo_root: str | None = None  # the YAML's ``repo_root:`` as written, None when omitted
 
     def reference_locations(self) -> ReferenceLocations:
         """Build the scorer's :class:`ReferenceLocations` from the references."""
@@ -121,6 +122,14 @@ def _read_task_yaml(path: Path) -> dict:
     return data
 
 
+def _resolve(root: Path) -> Path:
+    """``root`` resolved; absolute as written for a symlink loop, where ``resolve()`` raises before Python 3.13."""
+    try:
+        return root.resolve()
+    except RuntimeError:
+        return root.absolute()
+
+
 def task_from_data(
     data: dict, path: Path, default_repo_root: Path | None = None
 ) -> ExploreTask:
@@ -144,10 +153,12 @@ def task_from_data(
     repo_root = data.get("repo_root")
     if repo_root is not None and not isinstance(repo_root, str):
         raise ValueError(f"Explore task {path} repo_root must be a path string")
+    if repo_root and "\0" in repo_root:
+        raise ValueError(f"Explore task {path} repo_root holds a NUL character")
     if repo_root:
-        resolved_root = (path.parent / repo_root).resolve()
+        resolved_root = _resolve(path.parent / repo_root)
     elif default_repo_root is not None:
-        resolved_root = Path(default_repo_root).resolve()
+        resolved_root = _resolve(Path(default_repo_root))
     else:
         resolved_root = REPO_ROOT
     known = {"id", "product", "query", "references", "repo_root"}
@@ -159,6 +170,7 @@ def task_from_data(
         path=path,
         repo_root=resolved_root,
         metadata={k: v for k, v in data.items() if k not in known},
+        declared_repo_root=repo_root,
     )
 
 

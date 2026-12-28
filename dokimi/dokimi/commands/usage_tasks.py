@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from argparse import Action, ArgumentParser, Namespace
 from pathlib import Path
@@ -101,6 +102,11 @@ def _propose(args: Namespace) -> None:
 
     if args.map and not args.evals:
         raise InputError("--map is read only with --evals: the map says which needs the existing evals cover")
+    if args.map:  # only the default map may be absent: a given one is an input (docs/quickstart.md, "Exit codes")
+        try:
+            os.stat(args.map)
+        except OSError as exc:
+            raise InputError(f"cannot read --map {args.map}: {exc.strerror or exc}") from exc
     try:
         graph = load_graph(args.graph)
         covered: set[str] = set()

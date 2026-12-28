@@ -431,12 +431,162 @@ def test_a_top_level_module_lacking_the_name_is_judged_as_a_bare_name(tmp_path, 
     assert _verdicts(tmp_path, capsys, files, "- `app.Widget` is the class.\n") == [(1, "app.Widget", status)]
 
 
-def test_a_module_part_beyond_a_package_and_a_method_beyond_the_attribute_keep_the_tree_wide_check(tmp_path, capsys):
+def test_the_last_segment_after_a_module_a_build_rule_declares_or_after_an_attribute_keeps_the_tree_wide_check(tmp_path, capsys):
     files = {"pkg/__init__.py": "", "pkg/core.py": WIDGET, "setup.py": 'Extension("pkg._ext", ["src/ext.c"])\n',
              "src/ext.c": "static void func(void) {}\nstatic void method(void) {}\n"}
     _, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` and `pkg.core.Widget.method` are called.\n")
     assert _why(claims) == [("pkg._ext.func", "ok", "`func` found in tracked non-doc files"),
                             ("pkg.core.Widget.method", "ok", "`Widget` in pkg/core.py; `method` found in tracked non-doc files")]
+
+
+LACKS = "pkg/{0}.py or pkg/{0}/__init__.py not in the tree"
+FUNC = {"src/ext.c": "static void func(void) {}\n"}
+
+
+@pytest.mark.parametrize("setting", ["", 'identifiers = "fail"\n'], ids=["default", "fail"])
+def test_a_module_part_only_files_outside_the_package_spell_fails_and_names_them(tmp_path, capsys, setting):
+    """#2132, contract §8: a segment after a package that is no module is looked up in the package, not in the whole tree."""
+    files = {"pkg/__init__.py": "", "vendor/x.py": "sub = 1\n\n\ndef func():\n    pass\n", ".dokimi/scan.toml": setting}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.sub.func` is called.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [("pkg.sub.func", "fail", f"{LACKS.format('sub')}; `sub` is in vendor/x.py")])
+
+
+def test_a_missing_module_part_is_the_reason_though_the_last_segment_is_missing_or_a_setting(tmp_path, capsys):
+    files = {"pkg/__init__.py": "", "vendor/x.py": "sub = 1\n"}
+    why = f"{LACKS.format('sub')}; `sub` is in vendor/x.py"
+    assert _why(_scan(tmp_path, capsys, files, "- `pkg.sub.gone_func` reads `pkg.sub.SOME_SETTING`.\n")[1]) == [
+        ("pkg.sub.gone_func", "fail", why), ("pkg.sub.SOME_SETTING", "fail", why)]
+
+
+def test_a_missing_module_part_names_three_files_at_most(tmp_path, capsys):
+    files = {"pkg/__init__.py": "", **{f"vendor/{n}.py": "sub = 1\nfunc = 2\n" for n in "abcd"}}
+    assert _why(_scan(tmp_path, capsys, files, "- `pkg.sub.func` is called.\n")[1]) == [
+        ("pkg.sub.func", "fail", f"{LACKS.format('sub')}; `sub` is in vendor/a.py, vendor/b.py, vendor/c.py")]
+
+
+def test_a_module_part_missing_from_a_subpackage_is_looked_up_in_that_subpackage(tmp_path, capsys):
+    files = {"pkg/__init__.py": "gone = 1\n", "pkg/sub/__init__.py": "", "vendor/x.py": "def func():\n    pass\n"}
+    assert _why(_scan(tmp_path, capsys, files, "- `pkg.sub.gone.func` is called.\n")[1]) == [
+        ("pkg.sub.gone.func", "fail", f"{LACKS.format('sub/gone')}; `gone` is in pkg/__init__.py")]
+
+
+@pytest.mark.parametrize("where", ["tools/x.py", "pkg/__init__.py"], ids=["outside", "own-file"])
+def test_a_module_part_only_a_comment_spells_fails(tmp_path, capsys, where):
+    """#2142: a comment that recalls a deleted module is no evidence of it, in the package's own files either."""
+    files = {"pkg/__init__.py": "", "pkg/core.py": HELPER, where: "# the gone module was merged into pkg\n"}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.gone.helper` is called.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [("pkg.gone.helper", "fail", f"{LACKS.format('gone')}; `gone` is only in a comment, {where}:1")])
+
+
+def test_a_file_outside_the_package_that_only_comments_on_the_module_part_is_not_named(tmp_path, capsys):
+    files = {"pkg/__init__.py": "# gone moved\n", "a.py": "# gone moved\n", "b.py": "gone = helper = 1\n"}
+    assert _why(_scan(tmp_path, capsys, files, "- `pkg.gone.helper` is called.\n")[1]) == [
+        ("pkg.gone.helper", "fail", f"{LACKS.format('gone')}; `gone` is in b.py")]
+
+
+@pytest.mark.parametrize(("files", "span"), [
+    ({"pkg/__init__.py": "from ._k import Klass\n", "pkg/_k.py": "class Klass:\n    def method(self):\n        pass\n"}, "pkg.Klass.method"),
+    ({"pkg/__init__.py": "from other import thing\n", "x.py": "def run():\n    pass\n"}, "pkg.thing.run"),
+    ({"pkg/__init__.py": "", "pkg/_ext.c": "PyModuleDef_HEAD_INIT, \"_ext\"\nstatic void func(void) {}\n"}, "pkg._ext.func"),
+    ({"pkg/__init__.py": "def __getattr__(name):\n    return name\n", "x.py": "lazy = run = 1\n"}, "pkg.lazy.run"),
+    ({"pkg/__init__.py": "from ._core import *\n", "src/core.cpp": 'py::class_<Widget>(m, "Widget").def("run");\n'}, "pkg.Widget.run"),
+], ids=["re-exported-class", "import-from-outside", "source-in-package", "module-getattr", "compiled-star-import"])
+def test_a_segment_the_package_may_hold_is_no_missing_module(tmp_path, capsys, files, span):
+    code, claims = _scan(tmp_path, capsys, {**files, ".dokimi/scan.toml": ""}, f"- `{span}` is called.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (0, [(span, "ok", f"`{span.rpartition('.')[2]}` found in tracked non-doc files")])
+
+
+def test_an_open_package_or_one_reached_through_a_link_takes_no_module_part_from_a_comment(tmp_path, capsys):
+    (tmp_path / "repo" / "realpkg").mkdir(parents=True)
+    (tmp_path / "repo" / "linked").symlink_to("realpkg", target_is_directory=True)
+    files = {"realpkg/__init__.py": "", "pkg/__init__.py": "def __getattr__(name):\n    return name\n", "x.py": "# gone moved\nkept = run = 1\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.gone.run`, `linked.gone.run`, `linked.kept.run`.\n") == [
+        (1, "pkg.gone.run", "fail"), (1, "linked.gone.run", "fail"), (1, "linked.kept.run", "ok")]
+
+
+@pytest.mark.parametrize("rule", [
+    {"setup.py": 'Extension("pkg._ext", ["src/ext.c"])\n'},
+    {"meson.build": "py.extension_module('_ext', 'src/ext.c', subdir: 'pkg')\n"},
+    {"CMakeLists.txt": "pybind11_add_module(_ext src/ext.c)\n"},
+    {"meson.build": "py.extension_module('\\x5fext', 'src/ext.c', subdir: 'pkg')\n"},
+    {".gitignore": "pkg/_ext.py\n"},
+    {".gitignore": "_ext/\n"},
+    {"pyproject.toml": '[tool.setuptools_scm]\nwrite_to = "pkg/_ext.py"\n'},
+    {"CMakeLists.txt": "configure_file(ext.py.in pkg/_ext.py)\n"},
+], ids=["setup-py", "meson", "cmake", "meson-escaped", "gitignored-file", "gitignored-directory", "version-file", "cmake-output"])
+def test_a_module_part_a_build_or_gitignore_rule_names_is_no_missing_module(tmp_path, capsys, rule):
+    """#2132, contract §8: the tree only builds `_ext`, so the last segment keeps its check in the whole tree."""
+    code, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": "", **FUNC, **rule, ".dokimi/scan.toml": ""},
+                         "- `pkg._ext.func` and `pkg._ext.gone_func` are called.\n", "--fail-on", "fail")
+    assert (code, _why(claims)[0]) == (1, ("pkg._ext.func", "ok", "`func` found in tracked non-doc files"))
+    assert _why(claims)[1][1:] == ("fail", f"`gone_func` {NOT_FOUND}")
+
+
+def test_a_module_part_only_a_source_outside_the_package_spells_fails(tmp_path, capsys):
+    """No build rule the scan reads declares `_ext`, and a word of a C file outside the package is no module of it."""
+    files = {"pkg/__init__.py": "", "src/ext.c": "PYBIND11_MODULE(_ext, m) { func(); }\n"}
+    assert _why(_scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n")[1]) == [
+        ("pkg._ext.func", "fail", f"{LACKS.format('_ext')}; `_ext` is in src/ext.c")]
+
+
+@pytest.mark.parametrize("mention", ["", "# ext_package is not used\n", 'print("ext_package")\n'], ids=["alone", "ext-package-comment", "ext-package-message"])
+def test_an_extension_of_another_package_is_no_module_of_this_one(tmp_path, capsys, mention):
+    files = {"pkg/__init__.py": "", **FUNC, "setup.py": f'{mention}Extension("other._ext", ["src/ext.c"])\n'}
+    assert _why(_scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n")[1]) == [
+        ("pkg._ext.func", "fail", f"{LACKS.format('_ext')}; `_ext` is in setup.py")]
+
+
+def test_an_extension_is_matched_below_the_directory_a_nested_guidance_file_is_read_at(tmp_path, capsys):
+    files = {"src/pkg/__init__.py": "", "src/pkg/sub/__init__.py": "", **FUNC, "setup.py": 'Extension("pkg.sub._ext", [])\nExtension("other._two", [])\n',
+             "src/pkg/AGENTS.md": "- `sub._ext.func` and `sub._two.func` are called.\n"}
+    assert [(c["claim"], c["status"]) for c in _scan(tmp_path, capsys, files, "The package is `src/pkg/`.\n")[1]] == [
+        ("sub._ext.func", "ok"), ("sub._two.func", "fail")]
+
+
+def test_a_module_part_a_build_file_may_declare_under_a_computed_name_is_unresolved(tmp_path, capsys):
+    """Contract §8: the scan says `unresolved` where it cannot tell; a word no build file has still fails, and so does a last segment the tree lacks."""
+    files = {"pkg/__init__.py": "", **FUNC, "setup.py": 'PKG = "pkg"\nExtension(f"{PKG}._ext", ["src/ext.c"])\n', "vendor/x.py": "sub = 1\n", ".dokimi/scan.toml": ""}
+    _, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func`, `pkg.sub.func` and `pkg._ext.gone_func` are called.\n")
+    assert _why(claims) == [
+        ("pkg._ext.func", "unresolved", f"{LACKS.format('_ext')}; `_ext` is in setup.py, and a build file of this tree declares an extension module under a name this scan cannot read"),
+        ("pkg.sub.func", "fail", f"{LACKS.format('sub')}; `sub` is in vendor/x.py"),
+        ("pkg._ext.gone_func", "fail", f"`gone_func` {NOT_FOUND}")]
+
+
+@pytest.mark.parametrize("command", [
+    'set_target_properties(core PROPERTIES OUTPUT_NAME "${module_name}")',
+    'set_property(TARGET core PROPERTY OUTPUT_NAME "${module_name}")',
+], ids=["target-properties", "property"])
+def test_a_module_part_behind_a_computed_cmake_output_name_is_unresolved(tmp_path, capsys, command):
+    cmake = f'set(module_name "_ext")\nadd_library(core MODULE src/ext.c)\n{command}\n'
+    files = {"pkg/__init__.py": "", **FUNC, "CMakeLists.txt": cmake, ".dokimi/scan.toml": ""}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
+
+
+@pytest.mark.parametrize("command", [
+    "set_property(TARGET core PROPERTY COMPILE_DEFINITIONS OUTPUT_NAME _ext)",
+    "set_target_properties(core PROPERTIES FOLDER OUTPUT_NAME _ext bar)",
+], ids=["property", "target-properties"])
+def test_output_name_as_the_value_of_another_cmake_property_declares_no_module(tmp_path, capsys, command):
+    files = {"pkg/__init__.py": "", **FUNC, "CMakeLists.txt": f"add_library(core MODULE src/ext.c)\n{command}\n"}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (1, ["fail"])
+
+
+def test_a_module_part_an_unparsed_setup_py_with_no_rule_spells_is_unresolved(tmp_path, capsys):
+    """Contract §8: a Python build file that cannot be parsed and has the word leaves the name `unresolved`."""
+    setup = 'from setuptools import setup\nprint "building _ext"\nsetup(**options)\n'
+    files = {"pkg/__init__.py": "", **FUNC, "setup.py": setup, ".dokimi/scan.toml": ""}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
+
+
+def test_a_module_part_a_cython_build_helper_may_declare_is_unresolved(tmp_path, capsys):
+    helper = "from Cython.Distutils import Extension\n\n\ndef make(name):\n    return Extension(name, ['src/ext.c'])\n"
+    files = {"pkg/__init__.py": "", **FUNC, "tools/build.py": helper, "setup.py": 'from tools.build import make\nmake("pkg._ext")\n', ".dokimi/scan.toml": ""}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg._ext.func` is called.\n", "--fail-on", "fail")
+    assert (code, [c["status"] for c in claims]) == (0, ["unresolved"])
 
 
 def test_a_package_reached_through_a_link_keeps_the_check_of_the_last_segment(tmp_path, capsys):
@@ -476,6 +626,47 @@ def test_each_kind_of_one_edit_is_a_typo(tmp_path, capsys, span, near):
 def test_a_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, span):
     files = {**TYPO_TREE, "alias.py": "import pkg as pgk\n", "pkg/sub/__init__.py": "def run():\n    pass\n"}
     assert _verdicts(tmp_path, capsys, files, f"- `{span}` is called.\n") == []
+
+
+MODEL = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/model.py": THING, "pkg/sub/AGENTS.md": "- `modle.Thing` is defined in this directory.\n"}
+
+
+@pytest.mark.parametrize(("setting", "status", "code"), [("", "unresolved_identifier", 0), ('identifiers = "fail"\n', "fail", 1)], ids=["default", "fail"])
+def test_a_typo_relative_to_a_nested_guidance_file_is_a_claim_naming_the_near_module_and_its_directory(tmp_path, capsys, setting, status, code):
+    """#2134, contract §8: a first segment one edit from a module at a base of the nested guidance file, demoted as a typo of a root package is."""
+    exit_code, claims = _scan(tmp_path, capsys, {**MODEL, ".dokimi/scan.toml": setting}, "The package is `pkg/`.\n", "--fail-on", "fail")
+    assert (exit_code, [(c["file"], c["claim"], c["status"], c["why"].partition("; a bare name")[0]) for c in claims]) == (code, [
+        ("pkg/sub/AGENTS.md", "modle.Thing", status, f"`modle` is no package or module of this tree and {NOT_FOUND}; did you mean `model` in pkg/sub/?")])
+
+
+@pytest.mark.parametrize(("files", "span", "near"), [
+    ({"pkg/model/__init__.py": THING}, "modle.Thing", "`model` in pkg/"),
+    ({"pkg/model/__init__.py": "", "pkg/model/core.py": ""}, "modle.core.zzz", "`model` in pkg/"),
+    ({"pkg/sub/model.pyx": THING}, "modle.Thing", "`model` in pkg/sub/"),
+    ({"pkg/sub/model.py": THING, "pkg/model.py": THING}, "modle.Thing", "`model` in pkg/sub/"),
+    ({"pkg/sub/model.py": THING, "model.py": THING}, "modle.Thing", "`model`"),
+], ids=["subpackage-above", "module-of-subpackage", "pyx", "nearest-base-first", "root-first"])
+def test_a_nested_typo_is_read_at_each_base_a_relative_name_is(tmp_path, capsys, files, span, near):
+    files = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", **files, "pkg/sub/AGENTS.md": f"- `{span}` is the class.\n"}
+    _, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n")
+    assert [(c["claim"], c["status"], c["why"].rpartition("did you mean ")[2]) for c in claims] == [(span, "fail", f"{near}?")]
+
+
+@pytest.mark.parametrize(("files", "span"), [
+    ({"pkg/sub/app.py": THING}, "api.example"),
+    ({"pkg/sub/app.py": THING, "x.py": "api = 1\n"}, "api.Thing"),
+    ({"pkg/sub/ab.py": THING}, "aa.Thing"),
+    ({"pkg/sub/jsom.py": THING}, "json.Thing"),
+    ({"pkg/sub/deep/app.py": THING}, "api.Thing"),
+    ({"pkg/sub/deep/app.py": THING}, "deepapp.Thing"),
+    ({"scripts/app.py": THING, "scripts/AGENTS.md": "- `api.Thing` is the class.\n"}, "other"),
+    ({"pkg/sub/app.py": THING, "pkg/sub/api": "x\n", "api": "x\n"}, "api.Thing"),
+    ({"pkg/sub/confi.py": "service = 1\n"}, "conf.service"),
+], ids=["prose", "word-of-the-tree", "two-characters", "stdlib", "below-the-file", "path-below-the-file", "loose-scripts", "path-of-the-tree", "file-name"])
+def test_a_nested_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, files, span):
+    """`api.example` next to `pkg/sub/app.py` is a host name; the guards of a typo at the root hold at a nested base."""
+    files = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/AGENTS.md": f"- `{span}` is mentioned.\n", **files}
+    assert _verdicts(tmp_path, capsys, files, "The package is `pkg/`.\n") == []
 
 
 @pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft,scipy-fft}", "{pkg,nopkg}.interfaces.numpy_fft", "gone.{a,b}"])
