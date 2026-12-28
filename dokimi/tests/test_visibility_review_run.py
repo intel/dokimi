@@ -182,6 +182,20 @@ def test_currency_refusal_and_per_attempt_cost(review_inputs, tmp_path, monkeypa
         assert json.loads(capsys.readouterr().out)['cost']['spent_usd'] == .022
 
 
+def test_checkpoint_can_resume_after_currency_cap_stops_first_attempt(question_inputs, tmp_path, monkeypatch, capsys):
+    """The visibility guide allows resuming with a raised cap and the same inputs."""
+    out, checkpoint = tmp_path / 'out.json', tmp_path / 'private'
+    monkeypatch.setattr(visibility_review_run, 'list_cost_usd', lambda *_: .02)
+    adapter = fake_responder(QUESTION_VERDICT)
+    with llm.use_adapter(adapter):
+        assert question_cli(monkeypatch, question_inputs, out, '--checkpoint', checkpoint, '--max-usd', .001) == 3
+        assert adapter.requests == []
+        assert json.loads(capsys.readouterr().out)['cost']['calls'] == 0
+        assert question_cli(monkeypatch, question_inputs, out, '--checkpoint', checkpoint,
+                            '--resume', '--max-usd', 5) == 0
+        assert len(adapter.requests) == 2
+
+
 def test_retry_invalid_verdict_and_refuse_changed_run_or_other_writer(review_inputs, tmp_path, monkeypatch, capsys):
     out, checkpoint = tmp_path / 'out.json', tmp_path / 'private'
     malformed = llm.FakeAdapter(llm.Reply(SECRET, UsageRecord(cost_usd=.01)))

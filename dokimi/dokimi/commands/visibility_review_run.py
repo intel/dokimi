@@ -253,6 +253,9 @@ def _run(budget: SpendCap, plan: ReviewPlan, target: Path | None,
         finally:
             _persist(target, plan, records)
 
+    if stop is not None and not records:
+        _persist(target, plan, records)
+
     by_slot = {(attempt.trial[0], attempt.slot): outcomes.get(attempt.key, {'error': 'not_run'})
                for attempt in plan.attempts}
     verdicts = {key: (by_slot[key, 0], by_slot.get((key, 1))) for key, _, _ in plan.trials}
