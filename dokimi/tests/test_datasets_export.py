@@ -404,13 +404,17 @@ def test_export_jsonl_keeps_mixed_later_only_source_ref(tmp_path):
 
 @pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
 @pytest.mark.parametrize("fmt", ["parquet", "hf"])
-def test_export_mixed_later_only_source_ref(tmp_path, fmt):
+@pytest.mark.parametrize("second,third", [(42, "section-three"), (1, True), (True, 1.5)])
+def test_export_mixed_later_only_source_ref(tmp_path, fmt, second, third):
     """#2330: mixed later-only scalars must export; incompatible values are JSON strings."""
     from datasets import load_from_disk
     from pyarrow.parquet import read_table
 
     src = tmp_path / "q.json"
-    src.write_text(json.dumps(_mixed_source_ref_questions()))
+    questions = _mixed_source_ref_questions()
+    questions["questions"][1]["source_ref"] = second
+    questions["questions"][2]["source_ref"] = third
+    src.write_text(json.dumps(questions))
     out = tmp_path / "out"
     path = export_artifact("questions", src, out, fmt=fmt)
     rows = read_table(path).to_pylist() if fmt == "parquet" else list(load_from_disk(str(path)))
@@ -420,8 +424,8 @@ def test_export_mixed_later_only_source_ref(tmp_path, fmt):
     # Documented representation: json.dumps of each non-null value, None for the missing first row.
     assert [row["source_ref"] for row in rows] == [
         None,
-        json.dumps(42, ensure_ascii=False),
-        json.dumps("section-three", ensure_ascii=False),
+        json.dumps(second, ensure_ascii=False),
+        json.dumps(third, ensure_ascii=False),
     ]
 
 
