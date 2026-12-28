@@ -56,8 +56,9 @@ come from the baseline itself or from other arms in the manifest. The candidate 
 arm `none` are excluded from this evidence. Adding or removing another arm can change the verdict.
 
 A policy step given with `--require` takes precedence over `--optional` and is required whenever every passing
-baseline run for a task has it. For each candidate, the text report warns when a policy step applies to no paired
-task, and the JSON report lists those labels in `unapplied_policy_steps`. The verdict uses the steps that apply.
+baseline run for a task has it. For each candidate, the text report names the paired tasks where a policy step
+could not be required. JSON reports those task IDs by label in `policy_step_missing_tasks` and lists labels that
+apply to no paired task in `unapplied_policy_steps`. The verdict uses the steps that apply.
 A pair of required steps is a required order when every passing baseline run has the first before the second.
 
 The gate pairs runs by task and bootstraps the differences across tasks. All four checks use the 95%

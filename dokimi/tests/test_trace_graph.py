@@ -429,6 +429,56 @@ def test_trace_graph_cli_reports_unapplied_policy_steps(tmp_path, capsys, baseli
             assert f"--require labels matched no paired task: {label}" in out
 
 
+def _write_trace_manifest(tmp_path, runs):
+    manifest = tmp_path / "manifest.json"
+    rows = []
+    for index, (task, arm, reward, command) in enumerate(runs):
+        events = tmp_path / f"run-{index}.jsonl"
+        events.write_text(json.dumps({"kind": "command", "text": command}) + "\n", encoding="utf-8")
+        rows.append({"task": task, "arm": arm, "reward": reward, "events": events.name})
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    return manifest
+
+
+def test_trace_graph_cli_names_paired_tasks_missing_a_policy_step(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    manifest = _write_trace_manifest(tmp_path, [
+        ("a", "base", 1, "ls; pytest"), ("a", "cand", 1, "pytest"),
+        ("b", "base", 1, "ls; make"), ("b", "cand", 1, "make"),
+        ("c", "base", 1, "ls; cat file"), ("c", "cand", 1, "cat file"),
+        ("unpaired", "base", 1, "ls"),
+    ])
+    argv = ["trace", "graph", "gate", str(manifest), "--baseline", "base", "--boot", "100"]
+    args = parse_args(argv)
+    args.func(args)
+    assert "warning: --require test does not apply to: b, c" in capsys.readouterr().out
+    args = parse_args([*argv, "--json"])
+    args.func(args)
+    result = json.loads(capsys.readouterr().out)["data"][0]
+    assert result["accept"]
+    assert result["unapplied_policy_steps"] == []
+    assert result["policy_step_missing_tasks"] == {"test": ["b", "c"]}
+
+
+def test_trace_graph_rejects_when_candidate_drops_maven_and_npm_tests(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    manifest = _write_trace_manifest(tmp_path, [
+        ("a", "base", 1, "ls; pytest -q"), ("a", "cand", 1, "pytest -q"),
+        ("b", "base", 1, "ls; make && mvn -q test"), ("b", "cand", 1, "make"),
+        ("c", "base", 1, "ls; npm run test:unit"), ("c", "cand", 1, "echo done"),
+    ])
+    args = parse_args(["trace", "graph", "gate", str(manifest), "--baseline", "base", "--boot", "100", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    assert exc.value.code == 1
+    result = json.loads(capsys.readouterr().out)["data"][0]
+    assert not result["checks"]["required_steps"]["ok"]
+    assert result["policy_step_missing_tasks"] == {}
+    assert result["per_task"]["b"]["required"] == result["per_task"]["c"]["required"] == ["test"]
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("task", 1),
     ("arm", 1),

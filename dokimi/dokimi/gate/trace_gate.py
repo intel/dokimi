@@ -164,16 +164,22 @@ def gate(trials: Iterable[dict[str, Any]], baseline: str, candidate: str, *, mar
         "excess_shorter": {"ok": stats["excess"][0] < 0 and stats["excess"][2] < 0,
                            "delta": stats["excess"][0], "ci": [stats["excess"][1], stats["excess"][2]]},
     }
+    missing_policy_tasks = _policy_gaps(always, tasks, req)
     return {
         "baseline": baseline,
         "candidate": candidate,
         "tasks": len(tasks),
-        "unapplied_policy_steps": sorted(always.difference(*req.steps.values())),
+        "unapplied_policy_steps": [step for step, missing in missing_policy_tasks.items() if len(missing) == len(tasks)],
+        "policy_step_missing_tasks": missing_policy_tasks,
         "accept": all(c["ok"] for c in checks.values()),
         "checks": checks,
         "deltas": {k: {"mean": v[0], "ci": [v[1], v[2]]} for k, v in stats.items()},
         "per_task": per_task,
     }
+
+
+def _policy_gaps(always: frozenset[str], tasks: list[str], req: Requirements) -> dict[str, list[str]]:
+    return {step: missing for step in sorted(always) if (missing := [task for task in tasks if step not in req.steps_of(task)])}
 
 
 def _floor_check(stat: tuple[float, float, float], floor: float) -> dict[str, Any]:
