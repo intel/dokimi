@@ -104,6 +104,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "ineligible_matches": {
+          "type": "integer",
+          "minimum": 0
+        },
         "unmapped": {
           "type": "integer",
           "minimum": 0

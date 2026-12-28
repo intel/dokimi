@@ -238,7 +238,7 @@ def test_question_review_separates_no_match_grounding_and_controls(inputs, tmp_p
     assert [row['status'] for row in output['decisions']] == ['matched', 'matched', 'no_match']
     assert [row.get('eligible') for row in output['decisions']] == [False, False, None]
     assert output['results'][1]['primary']['grounding'] == 'unknown'
-    assert output['summary']['coverage'] == 0
+    assert output['summary']['coverage'] == 0 and output['summary']['ineligible_matches'] == 2
     assert score_visibility(questions, reference, output['decisions'])['model_calls'] == 0
 
 

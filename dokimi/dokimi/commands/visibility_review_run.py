@@ -373,6 +373,8 @@ def review_questions(args: argparse.Namespace) -> None:
     if summary['errors']:
         raise SystemExit(EXIT_FAILURE)
     if summary['disputed']:
+        if summary['ineligible_matches']:
+            print(f"Ineligible matches excluded from coverage: {summary['ineligible_matches']}.")
         raise SystemExit(EXIT_INCONCLUSIVE)
 
 

@@ -221,6 +221,7 @@ def score_visibility(questions: dict[str, Any], reference: dict[str, Any], decis
         'schema_version': SCORE_VERSION, 'policy': policy, 'status': 'incomplete' if incomplete else 'complete',
         **totals, 'reviewed': len(by_question) - errors, 'missing': missing, 'errors': errors,
         'disputed': disputed, 'unsupported_matches': sum(row['intent_id'] not in weights for row in matched),
+        'ineligible_matches': sum(row.get('eligible') is False for row in matched),
         'unmapped': sum(row['status'] == 'no_match' for row in by_question.values()), 'model_calls': 0,
         'coverage': None if incomplete else totals['coverage'],
         'weighted_coverage': None if incomplete else totals['weighted_coverage'],

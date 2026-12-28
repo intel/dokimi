@@ -436,9 +436,15 @@ dokimi visibility review-questions questions.json --intents holdout-intents.json
 ```
 
 The restricted review keeps realism, grounding, mapping and control
-verdicts individually. Use `--judge PROVIDER/SECOND_MODEL` for independent
-agreement. Both verdicts and the fields on which they disagree are saved.
-The JSONL export can be passed directly to `visibility score`.
+verdicts individually. A model match qualifies for coverage only when the
+question is realistic, its cited evidence supports it, and any supplied control
+is valid. A question without cited evidence has unknown grounding and cannot
+count even when the model finds an intent. The summary counts all matches that
+fail the eligibility rules in `ineligible_matches`. Use
+`--judge PROVIDER/SECOND_MODEL` for independent agreement. Both verdicts and
+the fields on which they disagree are saved.
+The JSONL export can be passed directly to `visibility score`. A disputed review
+with no provider or verdict errors exits 3.
 
 ### Preview and resume paid visibility reviews
 
