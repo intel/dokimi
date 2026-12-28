@@ -98,12 +98,12 @@ training and every task as a regular task.
 Main-thread prompt totals, output tokens and prompt peaks cover recorded turns.
 A missing token count leaves that aggregate unavailable. Native Claude Code
 collection leaves output unknown because streamed output can undercount billed
-usage and the billed scope can include child agents. Recollect earlier native
-Claude studies before using output as a comparison resource. For Codex, the
-collector leaves model turns unknown because a completed session turn can
-contain several model calls. Recollect earlier native Codex studies before
-comparing `turns`. For other harnesses, the collector uses the recorded turn
-count when the trace has no main-thread turn events.
+usage and the billed scope can include child agents. Use another resource for
+native Claude comparisons. For Codex, the collector leaves model turns unknown
+because a completed session turn can contain several model calls. Use another
+resource for native Codex comparisons. Recollect earlier native studies from
+either harness to exclude those metrics. For other harnesses, the collector
+uses the recorded turn count when the trace has no main-thread turn events.
 Captured tool result characters are a separate measurement and may be clipped.
 
 ## Supply an external study
@@ -289,7 +289,7 @@ Run the baseline and chosen patches against the same pinned source, tasks,
 models and budgets. Pass each completed arm and its graph to the batch optimizer.
 
 ```bash
-python cli.py tools optimize-batch results/pilot-variants --arm guidance:raw --graph interface.json --operation compact --holdout-family heldout-feeds --control-task explain-feed --candidate-arm "$recorded_arm" "$candidate_graph" --tie-breaker output --check --json
+python cli.py tools optimize-batch results/pilot-variants --arm guidance:raw --graph interface.json --operation compact --holdout-family heldout-feeds --control-task explain-feed --candidate-arm "$recorded_arm" "$candidate_graph" --tie-breaker tokens --check --json
 ```
 
 Repeat `--candidate-arm` for each tested variant. Batch optimization collects
