@@ -42,6 +42,7 @@
         "output": {"$ref": "#/$defs/count"},
         "seconds": {"$ref": "#/$defs/quantity"},
         "cost_usd": {"$ref": "#/$defs/quantity"},
+        "first_choice_ambiguous": {"type": "boolean"},
         "calls": {"type": "array", "items": {"$ref": "#/$defs/call"}}
       }
     },

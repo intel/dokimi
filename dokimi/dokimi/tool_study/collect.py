@@ -19,7 +19,7 @@ from dokimi.repos.shell_redirects import masked
 from dokimi.repos.transcript import TRACE_NOTICES
 
 from .compare import checked
-from .study_spec import CollectionSpec, library_event, skill_event, skill_globs
+from .study_spec import CollectionSpec, library_event, library_first_choice_ambiguous, skill_event, skill_globs
 
 
 _FORMATS = {"claude-code": "claude-stream-json", "codex": "codex-json", "codex-review": "codex-json",
@@ -231,12 +231,14 @@ def _row(cell: dict, path: Path, spec: CollectionSpec, codes: list[int], trace_f
     passed = False if grade["status"] == "grader_failure" else grade["success"]
     direct, skipped = _direct_events(events, spec.interface)
     family = cell.get("family", cell["task"])
+    ambiguous = spec.interface == "library" and library_first_choice_ambiguous(direct, spec)
     return {"task": cell["task"], "rep": cell.get("rep"), "model": cell["model"],
             "family": family, "split": "holdout" if family in spec.holdout else "train",
             "control": cell["task"] in spec.controls, "passed": None if reason else passed,
             **_measure_usage(events, agent, harness), **({"invalid_reason": reason} if reason else {}),
             "cost_usd": agent["cost_usd"], "seconds": agent.get("wall_s"),
             **({"skipped_shell_commands": skipped} if skipped else {}),
+            **({"first_choice_ambiguous": True} if ambiguous else {}),
             "calls": _calls(direct, spec, codes, harness)}
 
 

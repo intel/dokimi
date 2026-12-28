@@ -12,6 +12,8 @@ from dokimi.files import InputError
 
 def first_choice(row: dict) -> dict | None:
     """First recognized operation, even if help came before it or its arguments failed."""
+    if row.get("first_choice_ambiguous"):
+        return None
     return next((c for c in row["calls"] if c["kind"] in ("target", "other")), None)
 
 

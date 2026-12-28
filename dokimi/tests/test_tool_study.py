@@ -16,6 +16,7 @@ from dokimi.tool_study.collect import collect
 from dokimi.tool_study.compare import benchmark, checked, compare, load, optimize
 from dokimi.tool_study.contracts import route
 from dokimi.tool_study.rules import diagnose, inspect_mcp
+from dokimi.tool_study.study_spec import CollectionSpec
 
 GRAPH = FIXTURE.with_name("tool_interface.v1.json")
 
@@ -982,3 +983,18 @@ def test_native_collection_rejects_unfrozen_labels_and_duplicate_names(tmp_path,
         invoke(capsys, *args, "--graph", GRAPH, "--competitor", "catalog unique")
     with pytest.raises(InputError, match="no operation ID"):
         invoke(capsys, *args, "--graph", GRAPH)
+
+
+@pytest.mark.parametrize(("kind", "overlap"), [("edit", True), ("command", True), ("command", False)])
+def test_library_first_choice_counts_only_resolved_order(tmp_path, kind, overlap):
+    names = ("feed.collapse_runs", "feed.unique")
+    matches = [dict(kind="choice", candidate=name, act="use") if kind == "edit"
+               else dict(kind="probe", pattern=f"py:{name}") for name in names]
+    source = dict(kind=kind, text="python", path="example.py")
+    events = [source, *matches] if overlap else [source, matches[0], source, matches[1]]
+    _native(tmp_path, "codex", events, passed=True)
+    spec = CollectionSpec("library", names[0], competitors=(names[1],))
+    study = collect(tmp_path, "raw", names[0], [0], spec=spec)
+    assert len(study["rows"][0]["calls"]) == 2
+    stats = benchmark(study)["all"]
+    assert (stats["first_target"], stats["first_other"]) == (int(not overlap), 0)

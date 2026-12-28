@@ -85,8 +85,10 @@ observed native skill selection. Use
 events from `repo run --candidates` and Python call probes from `repo run --probes`.
 Use the public library operation name as the candidate ID or as the dotted name
 in `py:NAME`. The [repository contract](repo-evaluation-contract.md#41-eventsjsonl)
-describes when harnesses can observe a choice. The independent checker still
-decides whether the task passed.
+describes when harnesses can observe a choice. Several library matches from
+one edit or command follow configuration order. When the first such event
+matches different operations, the collector keeps all calls and marks the
+first choice unknown. The independent checker decides whether the task passed.
 
 Freeze whole holdout families and no-tool controls before looking at results. Pass
 the same `--holdout-family` and `--control-task` values for each arm. Unknown

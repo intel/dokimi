@@ -76,3 +76,20 @@ def library_event(event: dict) -> str | None:
         return None
     name = event.get("candidate")
     return name if isinstance(name, str) and name.strip() else None
+
+
+def library_first_choice_ambiguous(events: list[dict], spec: CollectionSpec) -> bool:
+    """Derived events after one command or edit give evidence without source order."""
+    names: set[str] = set()
+    grouped = False
+    for event in events:
+        kind = event["kind"]
+        if kind not in ("choice", "probe"):
+            if names:
+                break
+            grouped = kind in ("command", "edit")
+        elif name := library_event(event):
+            if not grouped:
+                return False
+            names.add(spec.operation if name in spec.targets else name)
+    return len(names) > 1
