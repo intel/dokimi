@@ -37,6 +37,9 @@ HANDOFF = (
     "Ask before any paid calls."
 )
 
+_TARGET_LABEL = re.compile(r"^[ \t]*(?:[-+*][ \t]+)?(?:\*\*|__)?improvement[ \t]+target(?=[ \t]*(?::|\*\*|__|$))",
+                           re.IGNORECASE)
+
 
 def improvement_target(lines: list[str]) -> str:
     """Return an empty target for undecided briefs. Legacy briefs keep the skill path."""
@@ -44,9 +47,11 @@ def improvement_target(lines: list[str]) -> str:
     excluded = markdown_blocks.fenced_lines(blocks.fences).union(*blocks.indented, *blocks.comments)
     prose = [line for index, line in enumerate(lines) if index not in excluded]
     prefix = "- Improvement target:"
+    if any(_TARGET_LABEL.match(line) and not line.startswith(prefix) for line in prose):
+        raise InputError("Use the exact field label '- Improvement target:' in the brief.")
     values = [line.removeprefix(prefix).strip().casefold() for line in prose if line.startswith(prefix)]
     if not values:
-        return "" if "## Product baseline" in prose else "skill"
+        return "" if any(line.rstrip() in {"## Product baseline", "### Product baseline"} for line in prose) else "skill"
     if values == [""]:
         return ""
     if len(values) != 1 or values[0] not in {"cli", "mcp", "library", "docs", "skill", "investigate"}:

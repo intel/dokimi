@@ -378,6 +378,21 @@ def test_invalid_target_stops_without_suggesting_a_skill(workspace, value):
     assert _PRIVATE not in result.stderr
 
 
+@pytest.mark.parametrize("field", ["- Improvement Target: cli", "- **Improvement target:** cli",
+                                    "  - Improvement target: cli", "* Improvement target: cli"])
+def test_malformed_target_field_does_not_choose_the_legacy_skill_path(workspace, field):
+    _finish_interview(workspace, target=None)
+    brief = workspace / "brief.md"
+    legacy = brief.read_text(encoding="utf-8").replace("## Product baseline\n", "")
+    brief.write_text(legacy.replace("- Improvement target:", field), encoding="utf-8")
+
+    result = _status(workspace)
+    assert result["data"]["blockers"][0]["code"] == "invalid_target"
+    assert not result["next"]
+    check = run_main(["skill", "status", _NAME, "--root", ".", "--readiness"], cwd=workspace)
+    assert check.returncode == 1 and "Improvement target" in check.stderr
+
+
 def test_product_work_needs_evidence_and_confirmation(workspace):
     assert _status(workspace)["data"]["stage"] == "interview"
     _finish_interview(workspace, confirmed=False, target="cli")
