@@ -91,6 +91,8 @@ def test_a_probe_in_a_substitution_is_run_by_the_command():
 @pytest.mark.parametrize(("command", "pattern"), [
     ("lscpu", "lscpu"),
     ("time nproc", "nproc"),
+    ("poetry run nproc", "nproc"),
+    ("poetry run -- nproc", "nproc"),
     ("uname -a", "uname"),
     ("free -h", "free"),
     ("nvidia-smi --query-gpu=name --format=csv", "nvidia-smi"),
@@ -111,6 +113,11 @@ def test_a_probe_in_a_substitution_is_run_by_the_command():
 def test_default_command_patterns_match_the_program_that_runs(command, pattern):
     events = _claude(_claude_call("a", command, "2026-01-01T00:00:05Z"), _claude_result("a"))
     assert [e["pattern"] for e in events if e["kind"] == "probe"] == [pattern]
+
+
+def test_nested_subshells_keep_their_probes():
+    events = _claude(_claude_call("a", "((nproc; free) 2>&1)", "2026-01-01T00:00:05Z"), _claude_result("a"))
+    assert [e["pattern"] for e in events if e["kind"] == "probe"] == ["nproc", "free"]
 
 
 @pytest.mark.parametrize(("command", "target"), [

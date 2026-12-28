@@ -90,6 +90,7 @@ def test_a_write_counts_its_whole_content():
     "uv pip install scikit_learn_intelex",
     "python3 -m pip install --upgrade scikit-learn-intelex",
     "pip install scikit-learn-intelex[extra]",
+    "[[ a == b || c == d ]] && pip install scikit-learn-intelex",
 ])
 def test_a_package_manager_install_names_the_package_whatever_the_spelling(command):
     assert _choices(_run(SKLEARN, _bash("a", command, "2026-01-01T00:00:05Z"))) == [("sklearn", "install", None)]

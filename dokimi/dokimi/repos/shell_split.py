@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from dokimi.text_spans import parenthesis_pairs
+
 # ``case`` and ``esac`` as words; a ``case`` takes a word after it, so ``a|case)`` is a pattern
 _CASE_WORD = re.compile(r"case(?=[ \t\n])|esac(?=[\s;&|)`]|$)")
 _IN_END = re.compile(r"(?<![^\s;&|()`])in$")
@@ -24,8 +26,8 @@ class Part(NamedTuple):
 
 
 def split_script(script: str) -> list[Part]:
-    """Each part of ``script``, split at unquoted ``&&``, ``||``, ``;``, ``&`` and newlines; not inside a ``$( ... )`` or
-    backtick substitution, whose separators are its own (``cd $(printf sub; true) | cat`` is one part, piped). A ``#``
+    """Each part of ``script``, split at unquoted ``&&``, ``||``, ``;``, ``&`` and newlines. Substitutions,
+    ``[[ ... ]]`` tests, and ``(( ... ))`` arithmetic retain their inner separators. A ``#``
     that starts a word begins a comment, which runs to the end of the line and is dropped. A part inside ``( ... )``,
     or holding a parenthesis, is in a subshell."""
     splitter = _Splitter(script)
@@ -118,7 +120,8 @@ class _Splitter:
         self.cur: list[str] = []
         self.outer: list[str] = []  # the text of the part being built that is outside any parenthesis or backtick
         self.quote = ""
-        self.opened: list[str] = []  # the open ``$(``, ``(`` and, inside a ``$(``, ``case``, innermost last
+        self.opened: list[str] = []  # open parentheses, ``[[`` tests and, inside a ``$(``, ``case``, innermost last
+        self.pairs: dict[int, int] | None = None  # matched once if we see a possible ``(( ... ))`` command
         self.framed: list[str] = []  # the frames of ``opened`` that are no ``(``, innermost last, so a ``case`` reads the innermost one without a scan of the stack (#1830)
         self.dollars = 0  # how many ``$(`` ``opened`` holds
         self.paren = False  # the part being built holds a parenthesis
@@ -129,7 +132,7 @@ class _Splitter:
 
     def add(self, text: str) -> None:
         self.cur.append(text)
-        if not self.opened and not self.tick:
+        if not self.tick and self.opened in ([], ["[["]):
             self.outer.append(text)
 
     def flush(self, op: str) -> None:
@@ -189,7 +192,7 @@ class _Splitter:
             self.close()
         else:
             return False
-        self.cur.append(pair)
+        self.add(pair)
         return True
 
     def _paren(self, i: int) -> None:
@@ -197,7 +200,7 @@ class _Splitter:
         self.paren = True
         top = self.opened[-1:]
         if self.script[i] == "(":
-            arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("]  # ``$((`` and ``((``: the text is an expression, with no ``case``
+            arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("] and self._arithmetic_closes(i)
             self.open("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
         elif top not in ([], ["case"]):
             self.close()
@@ -207,13 +210,20 @@ class _Splitter:
             self.cases[-1][1] = i
         self.cur.append(self.script[i])
 
+    def _arithmetic_closes(self, inner: int) -> bool:
+        """The inner parenthesis of a bare ``((`` must close immediately before its outer one."""
+        if self.pairs is None:
+            self.pairs = parenthesis_pairs(self.script, skip_quoted=True)
+        close = self.pairs.get(inner)
+        return close is not None and self.pairs.get(inner - 1) == close + 1
+
     def _case_word(self, i: int) -> str:
         """``case`` or ``esac`` at ``i`` as a command word inside a ``$(``, which opens or closes a ``case`` there;
         ``""`` for any other text."""
         m = _CASE_WORD.match(self.script, i)
         if not m or not self.dollars:
             return ""  # mutation-ok[return-none]: the one caller tests the word for truth, and ``None`` and ``""`` are both false
-        if self.framed[-1] == "((" or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
+        if self.framed[-1] in ("((", "[[") or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
             return ""
         if m.group() == "case":
             self.open("case")

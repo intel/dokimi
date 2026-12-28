@@ -476,13 +476,20 @@ def command_stages(part: str) -> list[list[str]]:
     return _stages(rest, include_reads=False)
 
 
+def _stage_tokens(part: str) -> list[str]:
+    tokens = _lexed(_fd_masked(part))
+    if tokens[:1] == ["(("] and (text := part.lstrip()).startswith("((") and not text.startswith("))", _close_of(text, 2)):
+        return tokens[1:]  # adjacent subshell openers, grouped into one token by shlex
+    return tokens
+
+
 def _stages(part: str, *, include_reads: bool = True) -> list[list[str]]:
     """A part's simple commands, cut at its unquoted pipes, each as its words (quotes removed, grouping dropped). An
     output redirection's target is written, so it is no word; an input's target is read, so it follows the words."""
     stages: list[list[str]] = [[]]
     reads: list[str] = []
     target = ""  # the operator whose target is the next token: ``>`` (written) or ``<`` (read)
-    for token in _lexed(_fd_masked(part)):
+    for token in _stage_tokens(part):
         if target:
             if target == "<" and include_reads:
                 reads.append(_restore(token))

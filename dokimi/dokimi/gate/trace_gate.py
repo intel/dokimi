@@ -31,6 +31,7 @@ Task means are the paired units; the bootstrap resamples tasks (seed 0, ``n_resa
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 from dataclasses import dataclass, field
@@ -184,4 +185,6 @@ def _policy_gaps(always: frozenset[str], tasks: list[str], req: Requirements) ->
 
 def _floor_check(stat: tuple[float, float, float], floor: float) -> dict[str, Any]:
     mean, lo, hi = stat
-    return {"ok": lo >= floor, "delta": mean, "ci": [lo, hi], "floor": floor}
+    # Subtracting task proportions can put an equal bound a few float steps below the floor.
+    at_floor = math.isclose(lo, floor, rel_tol=1e-15)
+    return {"ok": lo >= floor or at_floor, "delta": mean, "ci": [lo, hi], "floor": floor}

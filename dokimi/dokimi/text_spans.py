@@ -239,6 +239,19 @@ def without_shell_continuations(text: str) -> str:
 _ClosingWord = tuple[str, bool | None]  # None uses the pattern's whitespace rules; a bool says whether the shell strips tabs
 
 
+def parenthesis_pairs(text: str, *, skip_quoted: bool = False) -> dict[int, int]:
+    """Match unescaped parentheses once, for readers distinguishing ``(( ... ))`` from adjacent subshells."""
+    marks = r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|[()]" if skip_quoted else r"\\.|[()]"
+    pairs: dict[int, int] = {}
+    stack: list[int] = []
+    for mark in re.finditer(marks, text, re.DOTALL):
+        if mark.group() == "(":
+            stack.append(mark.start())
+        elif mark.group() == ")" and stack:
+            pairs[stack.pop()] = mark.start()
+    return pairs
+
+
 class _ArithmeticReader:
     """The ``(start, end)`` of each ``$((...))`` and bare ``((...))`` in ``text`` (``spans``), closed by the parenthesis that balances its two; an opener with none gives no span.
 
@@ -272,12 +285,7 @@ class _ArithmeticReader:
         The parentheses of the whole text are matched once, so many ``((`` read it once; ``((cat <<EOF`` ... ``) | cat)`` is a subshell, ``((x=1<<3`` and ``))`` on the next line is arithmetic.
         """
         if self.pairs is None:
-            self.pairs, stack = {}, []
-            for m in re.finditer(r"\\.|[()]", self.text, re.DOTALL):  # an escaped parenthesis is a plain character
-                if m.group() == "(":
-                    stack.append(m.start())
-                elif m.group() == ")" and stack:
-                    self.pairs[stack.pop()] = m.start()
+            self.pairs = parenthesis_pairs(self.text)
         inner = self.pairs.get(at)
         return inner is not None and self.pairs.get(at - 1) == inner + 1
 

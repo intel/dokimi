@@ -70,6 +70,10 @@ def test_git_global_options_preserve_the_subcommand_phase(command, label):
 
 @pytest.mark.parametrize(("command", "label"), [
     ("mvn -q test", "test"),
+    ("mvn -B -V test", "test"),
+    ("mvn --show-version test", "test"),
+    ("mvn -v", "inspect"),
+    ("mvn -D -V test", "test"),
     ("mvn -B -f 'my pom.xml' clean test", "test"),
     ("mvn -f test package", "build"),
     ("mvn -pl test package", "build"),
@@ -86,6 +90,13 @@ def test_git_global_options_preserve_the_subcommand_phase(command, label):
     ("bundle exec rspec", "test"),
     ("bundle exec echo rspec", "other"),
     ("coverage run -m pytest", "test"),
+    ("coverage run --source=pkg -m pytest", "test"),
+    ('coverage run --branch --source "my pkg" --module unittest', "test"),
+    ("python -m coverage run -m pytest", "test"),
+    ("python -m coverage run --branch -m pytest", "test"),
+    ("coverage run other.py -m pytest", "other"),
+    ("coverage run --source -m pytest", "other"),
+    ("coverage run -m pytest --help", "inspect"),
     ("coverage report -m pytest", "other"),
     ("python -m tox", "test"),
 ])
@@ -96,8 +107,10 @@ def test_named_test_runners_are_classified_by_the_command_they_run(command, labe
 @pytest.mark.parametrize(("command", "labels"), [
     ("[[ $v > 3.8 ]] && pytest", ["test"]),
     ("if (( n > 5 )); then pytest; fi", ["test"]),
+    ("for (( i=0; i>n; i++ )); do pytest; done", ["test"]),
     ("[[ x > a && y > b ]] && pytest", ["test"]),
     ("if (( (x | 2) > 1 && y )); then pytest; fi", ["test"]),
+    ("if (( $(printf ')') > 1 && y )); then pytest; fi", ["test"]),
     ('[[ "$(pytest -q)" > "a ]]" ]]', ["test"]),
     ("[[ x > a ]] > output; pytest", ["author", "test"]),
     ("(( x > y )) > output; pytest", ["author", "test"]),
@@ -106,6 +119,16 @@ def test_named_test_runners_are_classified_by_the_command_they_run(command, labe
     ("[ x > output ]", ["author"]),
 ])
 def test_comparisons_do_not_invent_redirects_or_pipeline_stages(command, labels):
+    assert command_labels(command) == labels
+
+
+@pytest.mark.parametrize(("command", "labels"), [
+    ("((cd sub && pytest) | tee log)", ["test"]),
+    ("((cd w; pytest); make)", ["test", "build"]),
+    ("((pytest) 2>&1)", ["test"]),
+    ("((make test) 2>&1)", ["test"]),
+])
+def test_nested_subshells_keep_their_commands(command, labels):
     assert command_labels(command) == labels
 
 
@@ -258,6 +281,17 @@ def test_zero_margins_allow_unchanged_reward_and_required_steps(margin, must_mar
     result = gate(rows, "v0", "v1", margin=margin, must_margin=must_margin,
                   always=frozenset({"test"}), n_resamples=200)
     assert result["accept"]
+
+
+@pytest.mark.parametrize(("retained", "accepted"), [(19, True), (18, False)])
+def test_required_step_margin_uses_the_configured_boundary(retained, accepted):
+    rows = []
+    for task in ("a", "b"):
+        rows.extend(_run(task, "v0", 1.0, ["inspect", "test"]) for _ in range(20))
+        rows.extend(_run(task, "v1", 1.0, ["test"] if i < retained else []) for i in range(20))
+    result = gate(rows, "v0", "v1", always=frozenset({"test"}), n_resamples=200)
+    assert result["checks"]["required_steps"]["ok"] is accepted
+    assert result["accept"] is accepted
 
 
 def test_candidate_that_drops_the_test_step_and_fails_is_rejected():

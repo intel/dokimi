@@ -54,7 +54,7 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("test", re.compile(r"(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|(?:go|cargo|bazel|gradle)\s+test"
                         r"|npm\s+(?:test|run\s+test(?::[^\s]+)?)"
                         r"|(?:yarn|pnpm)\s+(?:run\s+)?(?:test(?::[^\s]+)?|jest|vitest)|bundle\s+exec\s+rspec"
-                        r"|coverage\s+run\s+-m\s+(?:pytest|unittest)|npx\s+(?:(?:-y|--yes)\s+)?(?:jest|vitest))(?!\S)")),
+                        r"|npx\s+(?:(?:-y|--yes)\s+)?(?:jest|vitest))(?!\S)")),
     ("build", re.compile(r"(?:make|cmake|ninja|(?:bazel|go|cargo)\s+build|mvn|gradle|tsc|gcc|g\+\+"
                          r"|clang(?:\+\+)?|meson|configure|npm\s+run\s+build)(?!\S)")),
     ("run", re.compile(r"(?:bash|sh)\s+[^-\s]")),
@@ -98,6 +98,10 @@ _MAVEN_VALUE_OPTIONS = frozenset({"-f", "--file", "-s", "--settings", "-gs", "--
                                   "-gt", "--global-toolchains", "-l", "--log-file", "-P", "--activate-profiles",
                                   "-pl", "--projects", "-rf", "--resume-from", "-T", "--threads", "-D", "--define",
                                   "-b", "--builder"})
+_MAVEN_INFO_OPTIONS = frozenset({"-v", "--version", "-h", "--help"})
+_COVERAGE_VALUE_OPTIONS = frozenset({"--concurrency", "--context", "--data-file", "--debug", "--include", "--omit",
+                                     "--rcfile", "--save-signal", "--source"})
+_COVERAGE_FLAGS = frozenset({"-a", "--append", "--branch", "-L", "--pylib", "-p", "--parallel-mode", "--timid"})
 _MAKE_VALUE_OPTIONS = frozenset({
     "--directory", "--file", "--makefile", "--include-dir", "--old-file", "--assume-old",
     "--new-file", "--assume-new", "--what-if", "--eval",
@@ -135,15 +139,46 @@ def _git_args(args: list[str]) -> list[str]:
     return []
 
 
-def _maven_runs_tests(args: list[str]) -> bool:
-    """Find Maven's explicit test goal, ignoring known options' following values."""
+def _maven_phase(args: list[str]) -> str:
+    """Find Maven's test goal or an option that exits before running it. ``-V`` continues the build."""
     words = iter(args)
+    phase = "build"
     for word in words:
+        if word in _MAVEN_INFO_OPTIONS:
+            return "inspect"
         if word == "test":
-            return True
-        if word in _MAVEN_VALUE_OPTIONS:
+            phase = "test"
+        elif word in _MAVEN_VALUE_OPTIONS:
             next(words, None)
-    return False
+    return phase
+
+
+def _coverage_phase(args: list[str]) -> str | None:
+    """Classify a test module launched by Coverage, stopping at a script operand."""
+    words = iter(args)
+    action = next(words, None)
+    if action in _INFO_OPTIONS:
+        return "inspect"
+    if action != "run":
+        return None
+    for word in words:
+        if word in {"-h", "--help"}:
+            return "inspect"
+        if word in {"-m", "--module"}:
+            module = next(words, None)
+            if module in {"pytest", "unittest"}:
+                return "inspect" if _INFO_OPTIONS.intersection(words) else "test"
+            return None
+        name, equals, _ = word.partition("=")
+        if name in _COVERAGE_VALUE_OPTIONS:
+            if not equals:
+                next(words, None)
+        elif word not in _COVERAGE_FLAGS:
+            break
+    return None
+
+
+_EXECUTABLE_PHASES = {"mvn": _maven_phase, "coverage": _coverage_phase}
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -173,6 +208,8 @@ def _python_phase(args: list[str]) -> str:
     invocation = python_run(tuple(args))
     if invocation and invocation[0] == "-m" and invocation[1]:
         module, *module_args = invocation[1]
+        if module == "coverage":
+            return _coverage_phase(module_args) or "run"
         if phase := _PYTHON_MODULE_PHASES.get(module):
             return "inspect" if _INFO_OPTIONS.intersection(module_args) else phase
     return "run"
@@ -218,9 +255,11 @@ def _executable_phase(program: str, args: list[str], command: str, writes: bool)
         return _python_phase(args)
     if program in _RUNTIME_VALUE_OPTIONS and args:
         return _runtime_phase(program, args)
+    if classify := _EXECUTABLE_PHASES.get(program):
+        return classify(args)
     if _INFO_OPTIONS.intersection(args):
         return "inspect"
-    if (program == "make" and _make_runs_tests(args)) or (program == "mvn" and _maven_runs_tests(args)):
+    if program == "make" and _make_runs_tests(args):
         return "test"
     for label, pattern in PHASES:
         if pattern.match(command):
@@ -236,13 +275,20 @@ def _command_head(part: str) -> str:
     return head
 
 
+def _argument_text(part: str, head: str) -> str:
+    text = without_redirects(head)
+    # Removing a redirect can expose a closing parenthesis, as in ``(pytest) 2>&1``.
+    return text.rstrip().rstrip(")}") if LEAD.sub("", part.strip()).startswith(("(", "{")) else text
+
+
 def phase_of(part: str, *, writes: bool | None = None) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
-    head = _command_head(_without_guard(part))
+    part = _without_guard(part)
+    head = _command_head(part)
     if writes is None:
         writes = writes_output_file(head)
     try:
-        words = shlex.split(without_redirects(head))
+        words = shlex.split(_argument_text(part, head))
     except ValueError:
         return "other"
     if not words or words[0] in NOISE:
@@ -282,7 +328,7 @@ def _outer_mask(text: str) -> str:
     return masked(outer)
 
 
-_GUARD = re.compile(r"[\s{]*(?:(?:do|then|else|if|elif|while|until|time|!)\s+|\((?!\()[ \t]*)*(\[\[(?=\s)|\(\()")
+_GUARD = re.compile(r"[\s{]*(?:(?:do|then|else|if|elif|while|until|time|!)\s+|\((?!\()[ \t]*)*(\[\[(?=\s)|(?:for\s+)?\(\()")
 _TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()])")
 
 
@@ -294,8 +340,8 @@ def _guard_end(scan: str, start: int = 0) -> int:
     if guard[1] == "[[":
         closing = _TEST_END.search(scan, guard.end())
         return closing.end() if closing else start
-    end = close_of(scan, guard.end() - 1)
-    return end + 1 if end < len(scan) else start
+    end = close_of(scan, guard.end())
+    return end + 2 if scan.startswith("))", end) else start
 
 
 def _without_guard(text: str) -> str:
