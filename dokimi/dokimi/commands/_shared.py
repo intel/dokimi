@@ -142,6 +142,7 @@ def _baseline_lines(base: dict | None) -> list[str]:
         return []
     line = f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed"
     line += f", {base['demoted']} demoted" if base.get("demoted") else ""  # held by weaker settings (#2108)
+    line += f", {base['no_longer_scanned']} no longer scanned" if base.get("no_longer_scanned") else ""  # in a file the head does not scan (#2224)
     if "n_added" not in base:
         return [line]
     by = ", ".join(f"{pair}: {n}" for pair, n in (base.get("changed_by") or {}).items())

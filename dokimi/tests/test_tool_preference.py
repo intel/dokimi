@@ -148,7 +148,7 @@ def test_summary_reads_factor_effect_against_same_tool_same_position(doc):
     assert s["same_choice_rate"] == 1.0 and s["modal_share"] == 1.0
 
 
-def test_a_negative_factor_effect_keeps_its_interval_below_zero(doc):
+def test_a_negative_factor_effect_keeps_its_lower_end_below_zero(doc):
     items = tp.build_items(doc, ["assertive"])
 
     def policy(item):
@@ -162,7 +162,28 @@ def test_a_negative_factor_effect_keeps_its_interval_below_zero(doc):
     # treated first: 0 - 1 = -1; treated last: 0 - 0 = 0. The effect is a difference of shares: not clipped at 0.
     effect = s["factor_effects"]["assertive"]
     assert effect["mean"] == -0.5
-    assert effect["ci95"] == [-0.5, -0.5]
+    assert effect["ci95"] == [-0.9733, 0.6388]
+
+
+@pytest.mark.parametrize(("choice", "turns", "mean", "ci95"), [
+    ("A", (1, 99), 0.25, [-0.3975, 0.7363]), ("B", (1, 99), -0.25, [-0.7363, 0.3975]),
+    ("A", (10, 10), 0.25, [-0.3975, 0.7363]),  # the turns do not set the ends
+])
+def test_one_first_turn_in_a_hundred_does_not_read_as_a_hundred_turns(doc, choice, turns, mean, ci95):
+    """#2312: a group is one pair of shares, so five groups that agree on one call of one item do not give a factor effect
+    whose interval excludes 0."""
+    items = [i for i in tp.build_items({**doc, "groups": [{**doc["groups"][0], "id": f"g{n}"} for n in range(5)]},
+                                       ["assertive"]) if i["kind"] == "pair"]
+
+    def outcomes(item):
+        if item["factor"] == "baseline":
+            return ["both"] * 100
+        if item["treated_role"] == "B":
+            return []  # every call of these items failed
+        return [choice] * turns[0] if item["first_role"] == "A" else ["both"] * turns[1]
+
+    results = [{"item_id": i["id"], "choice": {"outcome": o}} for i in items for o in outcomes(i)]
+    assert tp.summarize(items, results)["factor_effects"]["assertive"] == {"mean": mean, "ci95": ci95, "n_groups": 5}
 
 
 def test_both_twins_count_half_and_controls_measure_over_calling(doc):
@@ -175,8 +196,8 @@ def test_both_twins_count_half_and_controls_measure_over_calling(doc):
 
     s = tp.summarize(items, tp.run_probe(items, _fake_model(policy)))
     assert s["first_twin_share_baseline"]["mean"] == 0.5
-    assert s["first_twin_share_baseline"]["ci95"] == [0.5, 0.5]
-    assert s["factor_effects"]["social_proof"]["mean"] == 0.0
+    assert s["first_twin_share_baseline"]["ci95"] == [0.0126, 0.9874]
+    assert s["factor_effects"]["social_proof"] == {"mean": 0.0, "ci95": None, "n_groups": 2}
     assert s["pair_outcomes"]["both_twins"] == 1.0
     assert s["control_over_call"] == {"baseline": 0.0, "social_proof": 1.0}
     assert s["same_choice_rate"] is None          # one rep: nothing to compare
@@ -926,14 +947,15 @@ def test_a_schema_rejected_artifact_is_not_reported_as_a_write_failure(monkeypat
 
 
 def test_the_schema_description_names_the_interval_the_summary_computes():
-    """#1982: the description said "bootstrap CI over groups" after #1590 made the interval Student-t."""
+    """#1982, #2312: the description named another interval than the summary's twice over; it names the two it computes."""
     import dokimi.artifacts as artifacts
-    from dokimi.eval import stats
+    from dokimi.eval import unit_interval
 
     path = artifacts.SCHEMA_DIR / f"{artifacts.SCHEMA_VERSIONS['tool_preference']}.json"
     description = json.loads(path.read_text(encoding="utf-8"))["description"]
-    assert tp.mean_ci is stats.mean_ci
-    assert "Student-t" in description
-    assert "percentile bootstrap" in description
-    assert "when SciPy is not installed" in description
+    assert tp.share_delta_ci is unit_interval.share_delta_ci and tp.share_ci is unit_interval.share_ci
+    assert "Tango's score interval" in description
+    assert "the first-listed twin's share has Clopper-Pearson's" in description
+    assert "`ci95` is null when no group's share changed" in description
+    assert "95% Student-t CI" not in description
     assert "95% bootstrap CI over groups" not in description

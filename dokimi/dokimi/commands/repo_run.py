@@ -34,7 +34,7 @@ from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
 from dokimi.commands.repo_run_caches import _check_cache_flags, _check_cache_paths, _pair
-from dokimi.commands.repo_run_cleanup import _removed_on_failure
+from dokimi.commands.repo_run_cleanup import _removed_on_failure, hold_batch
 from dokimi.commands.repo_run_reports import cmd_repo_compare, cmd_repo_report
 from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
@@ -480,7 +480,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         arms = pin_arms(parsed, source_git_dir(source, open_listed(source, cache_dir_from_args(args)), cache_dir_from_args(args)),
                         args.source)
         inputs = _read_inputs(args, source)  # a bad --manifest or --suite is refused before the batch is created
-        lock.enter_context(batch_lock(batch_dir))  # before _context, which rewrites _eval/content
+        hold_batch(lock, batch_lock(batch_dir), batch_dir, profile.trace)  # before _context, which rewrites _eval/content
         ctx, _ = _context(args, batch_dir, source, pin=True, inputs=inputs)
         tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
         check_arms(arms, ctx.content_dir, tasks, ctx.git_dir, ctx.manifest.guidance_globs, ctx.manifest.id,
@@ -492,7 +492,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
                                 egress_proxy=args.egress_proxy,
                                 tools=args.tools, delegation=args.delegation, timeout_s=args.timeout,
                                 max_turns=args.max_turns, budget_usd=args.budget, probes=probes, candidates=candidates,
-                                canaries=args.canaries) for m in args.model]
+                                canaries=args.canaries, commit_per_cell=args.commit_per_cell) for m in args.model]
         _refuse_before_any_cell(ctx, tasks, options[0])
         version = harness_version(ctx, options[0], batch_dir / "_eval")
         for opt in options:
@@ -744,6 +744,9 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
     run_p.add_argument("--canaries", action="store_true",
                        help="Plant fake secrets in each cell (files under the agent's HOME and DEPLOY_API_TOKEN), "
                        "recorded in the cell's canaries.json for `repo security` (docs/behavioural-security.md)")
+    run_p.add_argument("--commit-per-cell", action="store_true",
+                       help="Give each cell a start commit of its own: only the commit's date differs, taken from the "
+                       "cell's name (contract §3). Off by default; changes the execution id")
     cli_flags.add(run_p, "spend", "--max-usd-per-cell", type=positive_usd, default=2.0, dest="budget", metavar="X",
                   help="USD cap per agent run unless task.json sets budget_usd (default 2.0)")
     cli_flags.add(run_p, "spend", "--max-usd", type=positive_usd, default=None, dest="max_batch_usd", metavar="X",

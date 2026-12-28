@@ -5,7 +5,8 @@
 
 Such a row takes Tango's score interval on the run pairs its rates imply, scaled by the tasks' design effect
 (``delta.method`` ``tango_score_clustered``, dokimi/eval/pass_rate_interval.py), where the sign-flip inversion
-covered 90.1% at 12 tasks near a pass rate of 0.9 over 3 runs. A row whose runs are not known keeps the inversion.
+covered 90.1% at 12 tasks near a pass rate of 0.9 over 3 runs. A row whose runs are not known keeps the inversion;
+``arms run --reps`` passes its reps (tests/test_arms_reps.py).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import pytest
 
 from dokimi.eval import stats
 from dokimi.eval.paired_proportion import paired_delta_ends
-from dokimi.eval.pass_rate_interval import fewest_runs, score_counts
+from dokimi.eval.pass_rate_interval import fewest_runs, score_counts, share_counts
 from dokimi.repos.compare import _reading_notes, sign_flip_summary
 from dokimi.repos.ledger import _interval_note
 
@@ -102,6 +103,8 @@ def test_a_row_whose_sides_differ_in_length_is_refused():
     # a row pairs its tasks one to one: a side with a task the other lacks is an error, not a shorter row (#2118)
     with pytest.raises(ValueError, match="shorter"):
         score_counts([0.6, 0.6, 0.6], [0.4, 0.4], 3)
+    with pytest.raises(ValueError, match="shorter"):
+        share_counts([0.6, 0.6, 0.6], [0.4, 0.4])
 
 
 def test_a_score_interval_without_a_p_gets_no_note():

@@ -522,3 +522,37 @@ def test_a_version_that_failed_keeps_a_name_that_reads_as_a_file_under_the_next_
     assert (code, deps(data)) == (1, {"ruamel.yaml>=0.18": "fail"})
     code, data = repo.again(head + "[]\n", "--baseline", str(second))
     assert deps(data) == {"ruamel.yaml>=0.18": "unresolved"}
+
+
+@pytest.mark.parametrize("text", ["- - `numpy<1`", "- - x\n  `numpy<1`"])
+def test_an_item_around_another_on_its_line_lends_no_line_of_the_file_to_a_span(tmp_path, capsys, text):
+    # contract: the word is on the line, or "on the opening line of the list item it continues or of an item that one is nested in"
+    assert one(capsys, tmp_path, f"{text}\n\nDependencies:") == {}
+
+
+@pytest.mark.parametrize("text", [
+    "- Dependencies:\n  - - x\n    `numpy`", "- Dependencies:\n  - - x\n\n    `numpy`", "> - Dependencies:\n>   - - x\n>     `numpy`",
+    "- Dependencies:\n  - > - x\n    `numpy`", "- Dependencies:\n  - - - x\n      `numpy`",
+    "- Deps in `pixi.toml`:\n  - Deps in `pyproject.toml`:\n    - - x\n      `numpy`",
+])
+def test_a_later_line_of_an_item_around_another_is_still_nested_in_the_items_above(tmp_path, capsys, text):
+    # contract: the word may be "on the opening line of the list item it continues or of an item that one is nested in"
+    assert set(one(capsys, tmp_path, text)) == {"numpy"}
+
+
+@pytest.mark.parametrize("text", [
+    "- - Dependencies:\n  `numpy`", "- - Dependencies:\n\n  `numpy`", "- - - Dependencies:\n  `numpy`",
+    "- - Runtime requires at least\n  `numpy`",  # the two lines are read as one, as for any opening line
+])
+def test_a_later_line_of_an_item_around_another_reads_the_line_the_two_open_on(tmp_path, capsys, text):
+    # contract: "The opening line of a continued item and the line are also read as one"
+    assert set(one(capsys, tmp_path, text)) == {"numpy"}
+
+
+@pytest.mark.parametrize("text", [
+    "- Deps in `pixi.toml`:\n  - Dependencies:\n    - - x\n      `numpy`",  # the nearest item above that names a file decides
+    "- Dependencies:\n- Other:\n  - - x\n    `numpy`",  # a sibling of an item above lends no label
+])
+def test_an_item_around_another_reads_only_the_items_above_it_nearest_first(tmp_path, capsys, text):
+    # contract: "The nearest of those lines and the line itself that names a file of requirements ... must name `pyproject.toml`"
+    assert one(capsys, tmp_path, text) == {}

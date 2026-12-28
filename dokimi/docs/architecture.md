@@ -353,6 +353,9 @@ next release.
   eval dir and the image build context (tasks removed), and prepares a cell's
   workspace: snapshot at `base`, setup patches, the guidance arm, and no
   history or unreachable objects left behind.
+- `dokimi/repos/commit_identity.py` — the authors, date and git environment of
+  the commits preparation makes; `repo run --commit-per-cell` takes a cell's
+  date from its name.
 - `dokimi/repos/container.py` — how every container starts (fixed
   paths, bind mounts only, the caller's uid, env by name, no new privileges)
   and the docker CLI runner; tests swap in a fake runner.
@@ -361,6 +364,8 @@ next release.
   following links, and turns it into the framework's verdict and gate. For
   `dokimi:hidden_tests` (`dokimi/repos/graders/hidden_tests.py`) it first copies
   the hidden files into the workspace and runs the manifest's `test` entry point.
+- `dokimi/repos/batch_hold.py` — `batch_lock`, the lock of a batch directory: one `repo run` or
+  judging `repo hits` at a time.
 - `dokimi/repos/runner.py` + `dokimi/repos/report.py` —
   `repo run` (one agent per task × arm × model × rep cell, then `grade`, one
   `result.json` per cell) and `repo report` (gated success with a Wilson
@@ -379,6 +384,7 @@ next release.
   `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it), or
   Tango's score interval on a row of 0/1 values (`dokimi/eval/paired_proportion.py`)
   and on a gate row of several cells a task, scaled by its design effect
+  (an `arms run --reps` comparison scored 0 or 1 takes it with each question one pair)
   (`dokimi/eval/pass_rate_interval.py`), and Holm's correction.
   `dokimi/repos/compare_tasks.py` holds
   what its `--task` selection keeps; `dokimi/repos/compare_reach.py` how small
@@ -473,6 +479,10 @@ recordings. Guide: [memory.md](memory.md).
 
 ## Shared building blocks
 
+- `dokimi/eval/unit_interval.py` — the 95% interval of a mean over questions, skills or groups whose
+  values are shares in [0, 1] (Clopper-Pearson or Wilson, each unit one trial) or differences of two (Tango's
+  score interval, each unit one pair); `eval score checklist`,
+  `eval score grounding`, `eval judge agreement`, `catalog novelty` and `tools preference` print them.
 - `dokimi/process.py` — the one place in the package that spawns a process
   (git, `gh`, doc snippets, harness profiles, the `command:`, Harbor, BenchFlow
   and `docker-*` harnesses with their `docker` and `claude` calls, the explorer and
