@@ -107,6 +107,20 @@ def generate_into(args: argparse.Namespace, subject: str, personas: list, topics
     return questions, output_path
 
 
+def refuse_shared_ids(refiner, raw: list, path: str) -> None:
+    """Exit 2 before `eval questions refine` opens a run directory when two records of one id outlast its filters,
+    which its save would refuse; a repeat the filters drop is repaired (docs/methodology.md)."""
+    from dokimi.artifacts import listed_ids, shared_question_ids
+    from dokimi.question_ids import rows_of
+
+    if not shared_question_ids({"questions": raw}):
+        return
+    if shared := shared_question_ids({"questions": refiner.clean(raw)[0].questions}):
+        at = rows_of((q.get("id") for q in raw), shared[0])
+        raise InputError(f"--questions {path}: duplicate question ids {listed_ids(shared)}; {shared[0]!r} is the id of "
+                         f"questions {at}; give each record an id of its own, or drop the repeated record")
+
+
 def check_fillable(refiner, raw: list, before_fill) -> None:
     """Exit 2 before `eval questions refine --fill-gaps` opens its run directory when the cleaned set has gaps
     and ``before_fill`` refuses it, as the refinement would before its first call: a refused input leaves no

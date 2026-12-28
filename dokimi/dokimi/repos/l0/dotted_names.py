@@ -10,13 +10,14 @@ import itertools
 import posixpath
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 from . import braces
 from .dependencies import PYPROJECT, declared, normalize
+from .extension_rules import extension_rules
 from .identifier_claims import call_head, identifier_verdict
-from .own_files import corpus_words, is_own_file, is_scan_report, lexical
+from .own_files import CorpusWords, corpus_words, is_own_file, is_scan_report, lexical
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -32,12 +33,16 @@ def head_base(is_file: Callable[[str], bool], file: str, first: str) -> str | No
     """Where the first segment of a dotted name in ``file`` is read: ``""`` at the root (``<first>/__init__.py`` or ``<first>.py``), else ``None`` or the nearest directory of ``file`` or above it that is inside a package (``<base>/__init__.py``) and holds ``first`` as a subpackage or a module (#2088)."""
     if is_file(f"{first}/__init__.py") or is_file(f"{first}.py"):
         return ""
+    return next((b for b in _package_dirs(is_file, file) if is_file(f"{b}/{first}/__init__.py") or any(is_file(f"{b}/{first}{e}") for e in MODULE_SUFFIXES)), None)
+
+
+def _package_dirs(is_file: Callable[[str], bool], file: str) -> Iterator[str]:
+    """The directory of ``file`` and each one above it, nearest first, that is inside a package (``<dir>/__init__.py``); the root is none."""
     base = posixpath.dirname(file)
     while base:
-        if is_file(f"{base}/__init__.py") and (is_file(f"{base}/{first}/__init__.py") or any(is_file(f"{base}/{first}{e}") for e in MODULE_SUFFIXES)):
-            return base
+        if is_file(f"{base}/__init__.py"):
+            yield base
         base = posixpath.dirname(base)
-    return None
 
 
 def _walk(scan: Scan, base: str, segs: list[str]) -> tuple[int, str, str | None]:
@@ -90,7 +95,8 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
     """``(status, why)`` of one dotted name in ``file``, or ``None`` when it is no claim.
 
     The module part is resolved against the tree, from the root or from the base :func:`head_base` finds, and a segment that
-    is no module and no word of the tree is a module part it lacks (``fail``); the last segment is checked as an identifier.
+    is no module of its package, no word of the package's files and no module a build rule declares is a module part the tree
+    lacks (``fail``, :func:`_module_part`); the last segment is checked as an identifier.
     A first segment the tree lacks but ``pyproject.toml`` declares is ``unresolved`` and names the dependency, as a path
     that starts with one does.
     """
@@ -105,7 +111,7 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
         known = _declared(scan)
         dep = known.get(normalize(first))
         if not dep:
-            return _typo(scan, first, segs[1:], known)
+            return _typo(scan, file, first, segs[1:], known)
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
         return "unresolved", why
@@ -145,14 +151,44 @@ def _resolved(scan: Scan, base: str, segs: list[str]) -> tuple[str, str]:
     n, where, pkg = _walk(scan, base, segs)
     if n == len(segs):
         return "ok", f"`{where}` is in the tree"
-    if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.corpus().every:
-        return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
+    part = _module_part(scan, segs[:n + 1], where, pkg) if pkg is not None and n < len(segs) - 1 else None
+    if part and part[0] == "fail":
+        return part
     status, why = identifier_verdict(scan, segs[-1], segs[-1])
+    if part and status.startswith("ok"):
+        return part
     scoped = status == "ok" and (pkg is None or n == len(segs) - 1)
     tracked, scope = _scope(scan, where, pkg) if scoped else (False, [])
     if not tracked:  # a module or package whose tracked files hold no code lacks the name; one reached through a link lists none
         return status, f"{why}; the module part is {where}" if base else why
     return _scoped(scan, segs[n], scope, f"the package {pkg}/" if pkg else where, "" if segs[n] == segs[-1] else f"; {why}")
+
+
+def _module_part(scan: Scan, name: list[str], where: str, pkg: str) -> tuple[str, str] | None:
+    """``None`` when the last segment of ``name``, no module of the package ``pkg`` and followed by another segment, may be an attribute of it or a module the tree only builds; else its ``(status, why)`` (#2132).
+
+    It is one when the code of the package's files has the word (of any file of the tree when :func:`_scope` leaves the package open or lists none of its files), when a build rule
+    declares it (:mod:`.extension_rules`), and when a ``.gitignore`` or build rule settles its file as generated. It is ``unresolved`` when a build
+    rule's name cannot be read and a build file has the word, else ``fail``. A word only comments have counts nowhere (#2142).
+    """
+    seg = name[-1]
+    tracked, files = _scope(scan, where, pkg)
+    words = scan.corpus()
+    spelled = seg in words.every and seg not in words.in_comment
+    if spelled and (not tracked or any(_in_code(scan, f, seg) for f in files)):
+        return None
+    why = f"{pkg}/{seg}.py or {pkg}/{seg}/__init__.py not in the tree"
+    rules = extension_rules(scan)
+    if rules.declare(f"{pkg}/{seg}".replace("/", "."), ".".join(name)) or scan._missing([f"{pkg}/{seg}.py", f"{pkg}/{seg}/__init__.py"], False, why)[0] != "fail":
+        return None
+    built = next((f for f in rules.unread if _in_code(scan, f, seg)), None)
+    if built:
+        return "unresolved", f"{why}; `{seg}` is in {built}, and a build file of this tree declares an extension module under a name this scan cannot read"
+    outside = list(itertools.islice((f for f in (scan.files if spelled else ()) if _code(scan, f) and _in_code(scan, f, seg)), 3))
+    if outside:
+        return "fail", f"{why}; `{seg}` is in {', '.join(outside)}"
+    place = words.in_comment.get(seg)
+    return "fail", f"{why}; `{seg}` is only in a comment, {place[0]}:{place[1]}" if place else why
 
 
 def _one_edit(a: str, b: str) -> bool:
@@ -167,27 +203,35 @@ def _one_edit(a: str, b: str) -> bool:
     return short[i:] == long[i + 1:]
 
 
-def _typo(scan: Scan, first: str, rest: list[str], known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
-    """``fail`` for a first segment one edit from a package or module at the root or from a declared dependency (#2094), when ``rest`` bears the near name out; ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other.
+def _typo(scan: Scan, file: str, first: str, rest: list[str], known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
+    """``fail`` for a first segment one edit from a package or module at the root, from one in a package directory ``file`` is in (:func:`_package_dirs`, #2134) or from a declared dependency (#2094), when ``rest`` bears the near name out; ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other.
 
     A later segment bears a package or module out when it is a module of the package or a word of its files, and a dependency
     when a non-doc file spells ``<dependency>.<segment>``; otherwise the span is prose (``api.example`` next to ``app.py``).
     """
     if len(first) <= 2 or first in sys.stdlib_module_names or first in scan.corpus().every:
         return None
-    heads = scan.cached("root_heads", lambda: sorted({posixpath.dirname(f) for f in scan.files if f.count("/") == 1 and f.endswith("/__init__.py")}  # mutation-ok[drop-clause]: a directory with no `__init__.py` has no file for `_bears_out` to read, so it would claim nothing
-                                                     | {f[:-3] for f in scan.files if "/" not in f and f.endswith(".py")}))
-    near = next((f"`{h}`" for h in heads if _one_edit(first, h) and _bears_out(scan, h, rest)), None) or next(
+    near = next((f"`{h}` in {base}/" if base else f"`{h}`" for base in ("", *_package_dirs(scan.is_file, file)) for h in _names_in(scan, base)
+                 if _one_edit(first, h) and _bears_out(scan, posixpath.join(base, h), rest)), None) or next(
         (f"the declared dependency {d['name']}" for k, d in known.items() if _one_edit(normalize(first), k) and _spelled(scan, f"{k}.{rest[0]}")), None)
     if near is None:
         return None
     return "fail", f"`{first}` is no package or module of this tree and not found in tracked non-doc files; did you mean {near}?"
 
 
+def _names_in(scan: Scan, base: str) -> list[str]:
+    """The packages and modules directly in the directory ``base`` that :func:`head_base` reads there: a module at the root is a ``.py``; read once per scan."""
+    def index() -> list[str]:
+        inside = [f.removeprefix(f"{base}/") for f in scan.files if not base or f.startswith(f"{base}/")]
+        return sorted({posixpath.dirname(f) for f in inside if f.count("/") == 1 and f.endswith("/__init__.py")}  # mutation-ok[drop-clause]: a directory with no `__init__.py` has no file for `_bears_out` to read, so it would claim nothing
+                      | {f[:-len(e)] for f in inside if "/" not in f for e in (MODULE_SUFFIXES if base else (".py",)) if f.endswith(e)})
+    return scan.cached(f"names_in:{base}", index)
+
+
 def _bears_out(scan: Scan, head: str, rest: list[str]) -> bool:
-    """Whether a segment of ``rest`` is a module of the root package ``head`` or a word of the files of ``head`` (a package or a root module)."""
+    """Whether a segment of ``rest`` is a module of the package ``head`` (its path from the root) or a word of the files of ``head`` (a package or a module)."""
     pkg = head if scan.is_file(f"{head}/__init__.py") else None
-    if pkg is not None and any(scan.is_file(f"{pkg}/{rest[0]}{e}") for e in (*MODULE_SUFFIXES, "/__init__.py")):  # mutation-ok[drop-clause]: a root module has no members, `None/<seg>.py` names no file
+    if pkg is not None and any(scan.is_file(f"{pkg}/{rest[0]}{e}") for e in (*MODULE_SUFFIXES, "/__init__.py")):  # mutation-ok[drop-clause]: a module has no members, `None/<seg>.py` names no file
         return True
     words = set().union(*(_file_words(scan, f) for f in _scope(scan, f"{head}.py", pkg)[1]))
     return any(s in words for s in rest)
@@ -270,12 +314,23 @@ def _code(scan: Scan, path: str) -> bool:
     return path not in scan.guidance and not is_own_file(path, own) and (name == "CMakeLists.txt" or name.startswith("requirements") or not name.lower().endswith(DOC_SUFFIXES))
 
 
-def _file_words(scan: Scan, path: str) -> set[str]:
+def _file_corpus(scan: Scan, path: str) -> CorpusWords:
     """The words of one file, split as :meth:`Scan.corpus` splits them; read once per scan."""
-    cache: dict[str, set[str]] = scan.cached("file_words", dict)
+    cache: dict[str, CorpusWords] = scan.cached("file_words", dict)
     if path not in cache:
-        cache[path] = corpus_words([(path, scan.text(path))]).every
+        cache[path] = corpus_words([(path, scan.text(path))])
     return cache[path]
+
+
+def _file_words(scan: Scan, path: str) -> set[str]:
+    """The words of one file, those of its comments included."""
+    return _file_corpus(scan, path).every
+
+
+def _in_code(scan: Scan, path: str, word: str) -> bool:
+    """Whether the file ``path`` has ``word`` outside its comments."""
+    words = _file_corpus(scan, path)
+    return word in words.every and word not in words.in_comment
 
 
 def _scoped(scan: Scan, attr: str, scope: list[str], label: str, rest: str) -> tuple[str, str]:

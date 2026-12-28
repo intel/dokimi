@@ -169,7 +169,7 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot read {args.questions}: {exc}") from exc
     except ValueError as exc:  # ArtifactValidationError: names the record and the fix
-        raise InputError(str(exc)) from exc
+        raise InputError(f"{exc} (the --questions file)") from exc
 
     # Generate report
     generator = ReportGenerator()

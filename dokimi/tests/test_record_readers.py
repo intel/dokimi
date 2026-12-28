@@ -233,8 +233,9 @@ def test_report_eval_sidecar_drops_only_the_malformed_answers_record(tmp_path, c
     assert "answers[1]: missing question_id" in capsys.readouterr().err
 
 
-def test_stored_scores_read_an_arms_run_with_the_fallback_question_id():
-    """The arm runner writes `unknown_q` for every question with no id; no join is needed."""
+def test_repeated_fallback_question_ids_are_refused_as_stored_scores_and_read_by_the_gate():
+    """The arm runner writes `unknown_q` for every question with no id; the gate needs no join, a measure needs ids
+    (#2404; docs/benchmarking-and-comparison.md, "Two rows with one question id")."""
     from dokimi.eval import cross_judge as cj
 
     answers = [{"question_id": "unknown_q", "arms": {"baseline": {"answer": "b"}, "skill": {"answer": "s"}}}
@@ -242,9 +243,8 @@ def test_stored_scores_read_an_arms_run_with_the_fallback_question_id():
     evals = [{"question_id": "unknown_q", "scores": {"baseline": {"aggregate": 50}, "skill": {"aggregate": 70}}}
              for _ in range(3)]
     data = {"baseline_arm": "baseline", "answers": answers, "evaluations": evals}
-    stored = cj.stored_measure(data)
-    assert stored is not None
-    assert stored.scores == {("unknown_q", "baseline"): 50.0, ("unknown_q", "skill"): 70.0}
+    with pytest.raises(InputError, match="'unknown_q' is repeated for arm 'baseline' in rows 0, 1, 2.*--no-stored"):
+        cj.stored_measure(data)
     assert cj.unreproducible_arms(data) == []
 
 

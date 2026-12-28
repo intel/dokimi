@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from dokimi.artifacts import _write_target, save_artifact
 from dokimi.atomic_write import write_bytes_atomic
 from dokimi.model_names import model_identity, same_model
+from dokimi.question_ids import refuse_repeats
 from dokimi.commands import baseline_regression
 from dokimi.commands._output import exit_on_rejected
 from dokimi.exit_codes import EXIT_INVALID
@@ -371,6 +372,16 @@ def _print_metric_table(cur_summary: dict, base_summary: dict) -> None:
         print(f"{label:<20} {str(b_val):>10} {str(c_val):>10} {change:>8}")
 
 
+def _answer_rows(data: Dict[str, Any], path: str, flag: str) -> list:
+    """The answer evaluations of an eval file, refused when two share an id: the compare keeps one per id."""
+    from dokimi.records import ASK, records
+
+    rows = records(data.get("evaluations", []), source=path, kind="evaluations")
+    answer_rows = [(i, e) for i, e in enumerate(rows) if e.expected_outcome != ASK]
+    refuse_repeats(((i, e.question_id, ("",)) for i, e in answer_rows), where=f"{flag} {path}")
+    return [e for _, e in answer_rows]
+
+
 def cmd_baseline_compare(args: argparse.Namespace) -> None:
     """Compare an eval result against a saved baseline."""
     baseline_regression.require_gate_for_min_matched(args)
@@ -383,15 +394,11 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     else:
         entry, baseline_data = _manifest_entry(args, eval_data)
 
-    from dokimi.records import ASK, records
-
     # Read both record lists before the model checks: a malformed file is an InputError (exit 2), not the --strict verdict.
     # Ask questions are graded by their own rubric: the compare and the regression gate see the answer rows only.
-    baseline_records = [e for e in records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
-                        if e.expected_outcome != ASK]
+    baseline_records = _answer_rows(baseline_data, entry["path"], "--baseline")
     baseline_evals = {e.key: e for e in baseline_records}
-    current_evals = [e for e in records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
-                     if e.expected_outcome != ASK]
+    current_evals = _answer_rows(eval_data, str(eval_path), "--eval")
 
     _report_model_checks(args, entry, baseline_data, eval_data)
 

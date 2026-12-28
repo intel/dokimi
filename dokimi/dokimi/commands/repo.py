@@ -136,7 +136,8 @@ def _read_static(path: str) -> Any:
 def cmd_repo_scan(args: argparse.Namespace) -> None:
     """L0: check every mechanically checkable claim in the guidance against the same tree."""
     from dokimi.commands.repo_scan import (grading_inputs, read_baseline, refuse_run_files, scan_artifacts,
-                                           scan_failed, scan_into, scan_subjects, scan_written, tree_dirs, tree_link)
+                                           scan_failed, scan_into, scan_subjects, scan_written, tree_dirs, tree_is_dir,
+                                           tree_link)
     from dokimi.commands.repo_online import probe_links
     from dokimi.repos.l0.config import apply_baseline
     from dokimi.repos.l0.fragments import fragment_dirs, fragment_note
@@ -157,12 +158,13 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     loaded, not_counted = loaded_with_default(tree, manifest)  # before the run: its plan pins these files too
 
     def scan() -> dict:
+        declined: list[dict] | None = None if base is None else []
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files, probe=probe_links if args.online else None,
-                            resolved_before=resolved_keys(base))
+                            resolved_before=resolved_keys(base), declined=declined)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
             apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree), held_dirs=tree_dirs(tree),
-                           fragment=fragment_note(fragment_dirs(tree)))
+                           fragment=fragment_note(fragment_dirs(tree)), is_dir=tree_is_dir(tree), declined=declined or ())
         return payload
 
     try:

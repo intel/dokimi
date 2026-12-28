@@ -398,8 +398,9 @@ def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool, magnitudes
     :data:`EPS` of 0.
 
     ``counts`` is :func:`~dokimi.eval.pass_rate_interval.score_counts` of the row's values: ``(gained, lost, n,
-    method)`` of a row whose every value is 0 or 1 (``tango_score``) or of a ``repo compare`` gate row of pass rates
-    over 2 or more runs a task (``tango_score_clustered``, #2118). When a pair of it changed, from 2 pairs on, the interval is Tango's score
+    method)`` of a row whose every value is 0 or 1 (``tango_score``), of a ``repo compare`` gate row of pass rates over 2
+    or more runs, or of an ``arms run --reps`` comparison's (:func:`~dokimi.eval.pass_rate_interval.share_counts`;
+    both ``tango_score_clustered``, #2118, #2313). When a pair of it changed, from 2 pairs on, the interval is Tango's score
     interval instead (:func:`~dokimi.eval.paired_proportion.paired_delta_ends` of the counts, ``method`` theirs,
     unrounded in ``lo`` and ``hi`` as the inversion's are, so an end between 0 and 5e-5 keeps its side of 0): the
     inversion covers 88.5% of pass/fail rows at 8 tasks near a pass rate of 0.9, Tango's at least 97% from 2 to 30
