@@ -54,18 +54,22 @@ def load_data(kind: str, path: Path, label: str) -> dict[str, Any]:
 
 def _decisions(path: Path) -> list[dict[str, Any]]:
     try:
-        rows = []
-        for line in _text_input(path).split('\n'):
-            if not line.strip():
-                continue
+        lines = _text_input(path).split('\n')
+    except (OSError, ValueError) as exc:
+        raise InputError('--decisions: unreadable decision JSONL') from exc
+    rows = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
             row = parse_json(line)
             if not isinstance(row, dict):
                 raise ValueError('Expected a JSON object')
             validate_artifact('visibility_decision', row)
-            rows.append(row)
-        return rows
-    except (OSError, ValueError, RecursionError) as exc:
-        raise InputError('--decisions: unreadable or invalid decision JSONL') from exc
+        except (ValueError, RecursionError) as exc:
+            raise InputError(f'--decisions: invalid decision JSONL on line {number}') from exc
+        rows.append(row)
+    return rows
 
 
 def guard_output(path: Path, inputs: list[Path], *, option: str = '--out') -> None:
@@ -94,6 +98,11 @@ def score(args: argparse.Namespace) -> None:
     decisions = _decisions(args.decisions)
     try:
         result = score_visibility(questions, reference, decisions, audit=args.audit)
+    except (ValueError, RecursionError, OverflowError) as exc:
+        # Direct reducer errors carry fixed messages. Encoding errors may quote input characters.
+        detail = str(exc) if type(exc) is ValueError else 'invalid or inconsistent inputs'
+        raise InputError(f'Visibility scoring refused: {detail}') from exc
+    try:
         payload = stamp('visibility_score', result)
         validate_artifact('visibility_score', payload)
         text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + '\n'

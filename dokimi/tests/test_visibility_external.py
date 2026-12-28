@@ -188,10 +188,12 @@ def test_cli_replay_is_provider_free_on_complete_partial_and_invalid(inputs, tmp
         captured = capsys.readouterr()
         assert SECRET not in captured.out + captured.err + output.read_text()
     original = output.read_bytes()
-    for bad in (dict(rows[0], evidence_sha256='0' * 64), dict(rows[0], status=SECRET)):
-        write_json(answers, bad)
+    for text, message in ((json.dumps(dict(rows[0], evidence_sha256='0' * 64)), 'stale fingerprints'),
+                          (json.dumps(rows[0]) + '\n\n' + json.dumps(dict(rows[1], status=SECRET)), 'line 3')):
+        answers.write_text(text, encoding='utf-8')
         assert invoke(monkeypatch, *argv) == 2
         captured = capsys.readouterr()
+        assert message in json.loads(captured.out)['error']['message']
         assert SECRET not in captured.out + captured.err
         assert output.read_bytes() == original
     assert list(tmp_path.glob('*.rejected')) == []
@@ -284,6 +286,8 @@ def test_paired_scenario_with_failed_control_is_ineligible():
     assert scenario_decisions({'results': [row]})[0]['eligible'] is False
 
 
+def test_paired_scenario_uses_same_coverage_as_replay(inputs):
+    questions, reference = inputs
     scenario = json.loads((FIXTURES / 'visibility_scenarios.v1.json').read_text())
     scenario['product'] = reference['product']
     scenario['scenarios'] = [dict(scenario['scenarios'][0], scenario_id=f'q{i}') for i in range(3)]
