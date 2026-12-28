@@ -140,7 +140,7 @@ def test_path_collapses_repeats_and_skips_noise_probes_and_subagents():
         {"kind": "read", "path": "a.py"},
         {"kind": "read", "path": "b.py"},
         {"kind": "probe", "target": "cpu", "text": "nproc"},
-        {"kind": "command", "text": "pytest", "agent": "x"},
+        {"kind": "command", "text": "cmake --build build", "agent": "x"},
         {"kind": "command", "text": "pytest"},
         {"kind": "tool", "name": "Skill", "skill": "lint"},
         {"kind": "edit", "path": "a.py"},
@@ -493,6 +493,82 @@ def test_trace_graph_rejects_when_candidate_drops_maven_and_npm_tests(tmp_path, 
     assert not result["checks"]["required_steps"]["ok"]
     assert result["policy_step_missing_tasks"] == {}
     assert result["per_task"]["b"]["required"] == result["per_task"]["c"]["required"] == ["test"]
+
+
+def test_trace_gate_rejects_mean_excess_drop_when_interval_crosses_zero():
+    rows = [
+        _run("a", "base", 1, ["inspect", "run", "test"]), _run("a", "cand", 1, ["test"]),
+        _run("b", "base", 1, ["test"]), _run("b", "cand", 1, ["test", "build"]),
+    ]
+    result = gate(rows, "base", "cand", always=frozenset({"test"}), n_resamples=200)
+    assert result["checks"]["excess_shorter"] == {"ok": False, "delta": -0.5, "ci": [-2.0, 1.0]}
+    assert not result["accept"]
+
+
+def test_trace_graph_cli_forwards_the_required_step_margin(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    manifest = _write_trace_manifest(tmp_path, [
+        (task, arm, 1, command)
+        for task in ("a", "b")
+        for arm, command in (("base", "ls; pytest"), ("cand", "echo done"))
+    ])
+    argv = ["trace", "graph", "gate", str(manifest), "--baseline", "base", "--boot", "100"]
+    args = parse_args(argv)
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    assert exc.value.code == 1
+    assert "FAIL required_steps" in capsys.readouterr().out
+    args = parse_args([*argv, "--must-margin", "1"])
+    args.func(args)
+    assert "ACCEPT" in capsys.readouterr().out
+
+
+def test_trace_graph_cli_forwards_the_passing_reward(tmp_path, capsys):
+    from dokimi.cli import parse_args
+    from dokimi.files import InputError
+
+    manifest = _write_trace_manifest(tmp_path, [
+        (task, arm, 0.5, command)
+        for task in ("a", "b")
+        for arm, command in (("base", "ls; pytest"), ("cand", "pytest"))
+    ])
+    argv = ["trace", "graph", "gate", str(manifest), "--baseline", "base", "--boot", "100"]
+    args = parse_args(argv)
+    with pytest.raises(InputError, match="no run of baseline 'base' reaches reward 1"):
+        args.func(args)
+    args = parse_args([*argv, "--pass-at", "0.5"])
+    args.func(args)
+    assert "ACCEPT" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("baseline", "candidate", "refused"), [("none", "live", "baseline"), ("live", "none", "candidate")])
+def test_trace_graph_cli_refuses_the_control_arm(tmp_path, baseline, candidate, refused):
+    from dokimi.cli import parse_args
+    from dokimi.files import InputError
+
+    manifest = _write_trace_manifest(tmp_path, [
+        (task, arm, 1, "ls; pytest") for task in ("a", "b") for arm in ("live", "none")
+    ])
+    args = parse_args(["trace", "graph", "gate", str(manifest), "--baseline", baseline, "--candidate", candidate])
+    with pytest.raises(InputError, match=f"'none' is the control arm and cannot be (?:the|a) {refused}"):
+        args.func(args)
+
+
+def test_trace_graph_json_rejects_when_any_candidate_is_rejected(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    commands = {"base": "ls; pytest", "good": "pytest", "bad": "echo done"}
+    manifest = _write_trace_manifest(tmp_path, [
+        (task, arm, 1, command) for task in ("a", "b") for arm, command in commands.items()
+    ])
+    args = parse_args(["trace", "graph", "gate", str(manifest), "--baseline", "base", "--boot", "100", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    assert exc.value.code == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["verdict"] == "reject"
+    assert {row["candidate"]: row["accept"] for row in result["data"]} == {"bad": False, "good": True}
 
 
 @pytest.mark.parametrize(("field", "value"), [
