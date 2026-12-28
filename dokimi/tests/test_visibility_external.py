@@ -156,6 +156,18 @@ def test_incomplete_replay(inputs, status):
     assert result['weighted_coverage_lower_bound'] == (.5 if status == 'disputed' else None)
 
 
+@pytest.mark.parametrize('status', ['missing', 'error'])
+def test_dispute_has_no_lower_bound_with_missing_or_errored_rows(inputs, status):
+    rows = decisions_for(inputs)
+    rows[0].update(status='disputed', intent_id=None)
+    if status == 'missing':
+        rows.pop()
+    else:
+        rows[-1].update(status='error', intent_id=None)
+    report = score_visibility(*inputs, rows)
+    assert report['coverage_lower_bound'] is report['weighted_coverage_lower_bound'] is None
+
+
 def test_cli_replay_is_provider_free_on_complete_partial_and_invalid(inputs, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(llm, 'LLM', no_provider)
     monkeypatch.setattr(llm, 'Invoker', no_provider)
@@ -256,6 +268,18 @@ def test_question_review_dispute_outage_and_malformed_response(inputs, tmp_path,
 
 def test_paired_scenario_uses_same_coverage_as_replay(inputs):
     questions, reference = inputs
+def test_unrealistic_model_match_does_not_count_toward_coverage(inputs, tmp_path, monkeypatch):
+    adapter = llm.FakeAdapter(judge_reply(realistic=False), judge_reply(intent=None), judge_reply(intent=None))
+    output = question_review_cli(inputs, tmp_path, monkeypatch, adapter)
+    assert output['decisions'][0]['eligible'] is False and output['summary']['covered'] == 0
+
+
+def test_paired_scenario_with_failed_control_is_ineligible():
+    row = dict(scenario_id='q0', intent_id='i2', realistic=True, grounded=True, valid_control=False,
+               measurable_usage=True, reason='Review the control before counting the match')
+    assert scenario_decisions({'results': [row]})[0]['eligible'] is False
+
+
     scenario = json.loads((FIXTURES / 'visibility_scenarios.v1.json').read_text())
     scenario['product'] = reference['product']
     scenario['scenarios'] = [dict(scenario['scenarios'][0], scenario_id=f'q{i}') for i in range(3)]
