@@ -68,6 +68,41 @@ def test_uncertain_loss_requires_confirmation(tmp_path, capsys):
     assert invoke(capsys, *args, code=1)["data"]["status"] == "regression"
 
 
+@pytest.mark.parametrize(("stock", "again", "changed", "control", "status"), [
+    ([True, False, False], [True, False, False], [True, True, True], True, "regression"),
+    ([None, False, False], [False, False, False], [False, True, True], False, "inconclusive"),
+    ([False, False, False], [True, False, False], [True, False, True], False, "inconclusive"),
+    ([False, False, True, True, True, False], [True, True, False, False, False, False],
+     [True, True, True, True, False, True], False, "inconclusive"),
+])
+def test_repeat_training_guard(stock, again, changed, control, status):
+    base, repeat, edit = (arm(name, grades) for name, grades in
+                          [("base", stock), ("repeat", again), ("change", changed)])
+    for study in (base, repeat, edit):
+        for row in study["rows"][:-1]:
+            row.update(split="train", calls=[])
+        study["rows"][-1]["split"] = "holdout"
+        study["rows"][0]["control"] = control
+    if control:
+        for study in (repeat, edit):
+            study["rows"][0]["calls"] = [dict(kind="other", ok=True)]
+    result = optimize_studies(base, [edit], "tokens", repeat)
+    assert result["training"][0]["status"] == status
+    assert result["selected"] is None
+
+
+def test_clean_training_wins_over_a_larger_disputed_gain():
+    base = arm("base", [True, False, False, False, False])
+    repeat = arm("repeat", [False, False, False, False, False])
+    disputed = arm("disputed", [False, True, True, True, True])
+    clean = arm("clean", [True, True, False, False, True])
+    for study in (base, repeat, disputed, clean):
+        study["rows"][-2]["split"] = "train"
+    result = optimize_studies(base, [disputed, clean], "tokens", repeat)
+    assert [trial["status"] for trial in result["training"]] == ["repeat_required", "no_observed_regression"]
+    assert result["selected"] == "clean"
+
+
 def test_holdout_cannot_change_selection():
     base = arm("base", [True, False, False, False])
     repeat = arm("repeat", [True, False, False, False])
