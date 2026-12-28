@@ -235,7 +235,7 @@ def _command_head(part: str) -> str:
 
 def phase_of(part: str, *, writes: bool | None = None) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
-    head = _command_head(part)
+    head = _command_head(_without_guard(part))
     if writes is None:
         writes = writes_output_file(head)
     try:
@@ -281,6 +281,28 @@ def _outer_mask(text: str) -> str:
     return masked(outer)
 
 
+_GUARD = re.compile(r"[\s{]*(?:(?:do|then|else|if|elif|while|until|time|!)\s+|\((?!\()[ \t]*)*(\[\[(?=\s)|\(\()")
+_TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()])")
+
+
+def _guard_end(scan: str, start: int = 0) -> int:
+    """Offset past a test or arithmetic expression at the start of a masked stage."""
+    guard = _GUARD.match(scan, start)
+    if not guard:
+        return start
+    if guard[1] == "[[":
+        closing = _TEST_END.search(scan, guard.end())
+        return closing.end() if closing else start
+    end = close_of(scan, guard.end() - 1)
+    return end + 1 if end < len(scan) else start
+
+
+def _without_guard(text: str) -> str:
+    """Replace a guard with a no-op, keeping any redirects outside its expression."""
+    end = _guard_end(masked(text))
+    return ": " + text[end:] if end else text
+
+
 def pipe_stages(text: str) -> list[str]:
     """The stages of a pipeline: ``text`` split at its unquoted, outer single ``|``.
 
@@ -289,14 +311,16 @@ def pipe_stages(text: str) -> list[str]:
     scan = _outer_mask(text)  # same length, so the offsets agree
     stages: list[str] = []
     start = 0
+    guard_end = _guard_end(scan)
     for i, ch in enumerate(scan):
-        if ch != "|":
+        if i < guard_end or ch != "|":
             continue
         follows_operator = i > 0 and scan[i - 1] in "|>" and not _escaped(scan, i - 1)
         if scan[i + 1:i + 2] == "|" or follows_operator or _escaped(scan, i):
             continue
         stages.append(text[start:i])
         start = i + 2 if scan[i + 1:i + 2] == "&" else i + 1
+        guard_end = _guard_end(scan, start)
     stages.append(text[start:])
     return stages
 
@@ -413,7 +437,7 @@ def command_labels(text: str) -> list[str]:
             for body in bodies:
                 labels.extend(command_labels(body))
             normalized, _ = split_substitutions(stage)
-            stages.append((normalized, writes_output_file(outer)))
+            stages.append((normalized, writes_output_file(_without_guard(outer))))
         labels.extend(pipeline_labels(stages))
     return labels
 

@@ -172,9 +172,25 @@ class _Splitter:
             self.cur.append(c)
         elif c in "()":
             self._paren(i)
+        elif c in "[]" and self._test_brackets(i):
+            return i + 2
         else:
             return self._operator(i)
         return i + 1
+
+    def _test_brackets(self, i: int) -> bool:
+        """Keep the list operators inside a standalone ``[[ ... ]]`` expression together."""
+        script = self.script
+        pair, after = script[i:i + 2], script[i + 2:i + 3]
+        if pair == "[[" and after.isspace() and self._command_word(i):
+            self.open("[[")
+        elif (pair == "]]" and self.opened[-1:] == ["[["] and script[i - 1:i].isspace()
+              and (not after or after.isspace() or after in ";&|<>()")):
+            self.close()
+        else:
+            return False
+        self.cur.append(pair)
+        return True
 
     def _paren(self, i: int) -> None:
         """Take the parenthesis at ``i``; a ``)`` in an open ``case`` ends a pattern, not what holds the case."""
@@ -254,7 +270,8 @@ class _Splitter:
         if not op and (word := self._case_word(i)):
             self.add(word)
             return i + len(word)
-        if not op or self.tick or self.dollars:  # a substitution's own list: its text stays in the part
+        if not op or self.tick or self.dollars or self.framed[-1:] in (["[["], ["(("]):
+            # A substitution or expression has its own operators, kept inside the part.
             self.add(c)
             return i + 1
         self.flush(op)

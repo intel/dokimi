@@ -92,6 +92,22 @@ def test_named_test_runners_are_classified_by_the_command_they_run(command, labe
     assert command_labels(command) == [label]
 
 
+@pytest.mark.parametrize(("command", "labels"), [
+    ("[[ $v > 3.8 ]] && pytest", ["test"]),
+    ("if (( n > 5 )); then pytest; fi", ["test"]),
+    ("[[ x > a && y > b ]] && pytest", ["test"]),
+    ("if (( (x | 2) > 1 && y )); then pytest; fi", ["test"]),
+    ('[[ "$(pytest -q)" > "a ]]" ]]', ["test"]),
+    ("[[ x > a ]] > output; pytest", ["author", "test"]),
+    ("(( x > y )) > output; pytest", ["author", "test"]),
+    ("cat input | [[ x > a ]] | pytest", ["test"]),
+    ("echo '[[ a > b ]]' > output", ["author"]),
+    ("[ x > output ]", ["author"]),
+])
+def test_comparisons_do_not_invent_redirects_or_pipeline_stages(command, labels):
+    assert command_labels(command) == labels
+
+
 def test_heredoc_body_is_not_a_command():
     assert command_labels("cat > /app/answer.md <<'EOF'\nmake test\npytest\nEOF") == ["author"]
 
