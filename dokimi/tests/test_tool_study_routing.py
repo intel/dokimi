@@ -46,6 +46,7 @@ def test_unknown_decisions_never_become_abstentions(tmp_path, study):
     study["rows"] = [dict(row, decision=d, rep=i, visible=None) for i, d in enumerate(("missing", "ambiguous", "invalid"))]
     scores = report(_write(tmp_path, study), None)["all"]
     assert scores["selection"] == {"correct": 0, "incorrect": 0, "unknown": 3, "rate": None}
+    assert scores["dispatch"] == {"correct": 0, "incorrect": 0, "unknown": 3, "rate": None}
     assert scores["decisions"] == {"missing": 1, "ambiguous": 1, "invalid": 1}
     assert scores["no_match"] == scores["assigned"] == 3
     assert scores["no_dispatch"] == scores["dispatches"] == scores["unwanted_dispatches"] == 0
