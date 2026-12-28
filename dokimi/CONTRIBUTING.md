@@ -125,6 +125,15 @@ CI additionally holds a PR to:
   fraction is truncated) and returns `None` for anything else. The
   baseline only shrinks (`--update` lowers it); a value that is not read from a document
   ends its line with `# count-ok: <reason>`.
+- **A module that reads Markdown line numbers splits lines as Markdown does.** The
+  `Line splits` step (`python scripts/check_line_splits.py`, also in `make ci-local`) fails
+  a `.splitlines(` call, in `dokimi/` and `scripts/`, in a module that imports `markdown_it`
+  or `dokimi.markdown_blocks`, past the per-file counts of
+  `scripts/line_splits_baseline.json`, and names the file and line. `str.splitlines` also
+  ends a line at a form feed, U+2028 and a few other characters where markdown-it-py does
+  not, so a line number taken from it points at another line (#2237, #2289). Split with
+  `dokimi.markdown_blocks.lines`. The baseline only shrinks (`--update` lowers it); a call
+  whose line numbers never meet Markdown's ends its line with `# lines-ok: <reason>`.
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
@@ -196,7 +205,9 @@ CI additionally holds a PR to:
   (default `journeys-result.json`, plus `.md`); see
   [traceability](docs/user-journeys/traceability.md#what-the-check-enforces).
 - **Docs build** — `mkdocs build --strict`, from `dokimi/`. `make dev` already
-  installs its packages and `make ci-local` runs it; by hand, install them with
+  installs its packages with Python 3.13, and `make ci-local` runs it. The docs
+  dependency lock targets Python 3.11.5 and later, the range supported by the
+  patched SoupSieve dependency. To install the docs dependencies by hand, use
   `pip install --no-deps -r requirements.lock.txt -r requirements-docs.lock.txt`. It fails on
   a link or `#anchor` between pages that does not resolve, on a link into the
   source tree whose file does not exist (an anchor into such a file is not

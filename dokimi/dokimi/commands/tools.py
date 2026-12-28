@@ -71,6 +71,8 @@ def _print_summary(summary: dict) -> None:
     def est(e):
         if not e or e.get("mean") is None:
             return "n/a"
+        if e["ci95"] is None:
+            return f"{e['mean']:+.2f} [open] (groups={e['n_groups']})"
         lo, hi = e["ci95"]
         return f"{e['mean']:+.2f} [{lo:+.2f}, {hi:+.2f}] (groups={e['n_groups']})"
 

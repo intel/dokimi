@@ -41,7 +41,7 @@ and otherwise use the report path. Use
 `--repository OWNER/REPO` to preserve finding identity across snapshots of
 one repository.
 
-A file that is none of these, or a `.json` file that does not parse, is an input error.
+A file that is none of these, or a `.json` file that does not parse, is an input error. So is a novelty, `catalog_eval.v1` or `judge_validity.v1` file that carries its `schema_version` and fails that schema: exit 2, `<path> is not a valid <kind> artifact`, naming the key.
 
 ## Each item
 

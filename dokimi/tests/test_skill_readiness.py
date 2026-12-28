@@ -4,13 +4,16 @@
 """Source-checkout helper contract in docs/features/skills.md#check-a-product-skill-before-paid-evaluation."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cli_inprocess import run_main
 
+from dokimi.commands import skill_readiness
 from scripts import check_skill_readiness as readiness
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -107,6 +110,20 @@ def test_documented_command_checks_working_workspace_without_writing(tmp_path):
     assert sorted(path.name for path in root.iterdir()) == ["brief.md", "evals.json", "skills"]
 
 
+@pytest.mark.parametrize("missing_brief", [False, True])
+def test_installed_readiness_matches_source_entry_point(workspace, missing_brief, capsys):
+    """Exercise the command and exit status described in docs/faq.md."""
+    root, _ = workspace
+    if missing_brief:
+        (root / "brief.md").unlink()
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    expected_code, expected = _run(root, capsys)
+    result = run_main(["skill", "status", "widget-export", "--root", str(root), "--readiness"], cwd=root.parent)
+    assert result.returncode == expected_code == int(missing_brief)
+    assert (result.stdout, result.stderr) == (expected.out, expected.err)
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+
+
 def test_missing_workspace_reports_all_required_paths(tmp_path, capsys):
     exit_code, output = _run(tmp_path / "missing", capsys)
     assert exit_code == 1
@@ -140,7 +157,7 @@ def test_skill_argument_is_a_skill_directory_name(tmp_path, capsys, name):
     (SKILL_TEXT + "\n<!--\nTBD: document recovery steps.\n-->", "replace the draft text"),
     (SKILL_TEXT + "\n- _Pending_", "replace the draft text"),
     (SKILL_TEXT + "\n[fill in]", "replace the draft text"),
-    (SKILL_TEXT + "\n" + "x" * (readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
+    (SKILL_TEXT + "\n" + "x" * (skill_readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
 ])
 def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
     root, _ = workspace
@@ -165,6 +182,71 @@ def test_skill_body_accepts_markdown_and_literal_labels(workspace, capsys, guida
     exit_code, output = _run(root, capsys)
     assert exit_code == 0, output.err
     assert output.err == ""
+
+
+# str.splitlines ends a line at each of these and markdown-it-py does not; the last three end one for both (#2289).
+INLINE_BREAKS = ["\x0c", "\x0b", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+LINE_ENDS = ["\r\n", "\r", "\n"]
+FRONT = "---\nname: widget-export\ndescription: Export widget IDs.\n---\n"
+GUIDE = FRONT + "# Export\n\nUse the Export menu.\n\n"
+
+
+def _draft_numbers(workspace, capsys, text):
+    root, _ = workspace
+    (root / SKILL).write_bytes(text.encode("utf-8", errors="strict"))
+    _, output = _run(root, capsys)
+    return [int(number) for number in re.findall(r"SKILL\.md: line (\d+): replace the draft", output.err)]
+
+
+@pytest.mark.parametrize(("char", "extra"), [(char, 0) for char in INLINE_BREAKS] + [(end, 1) for end in LINE_ENDS])
+def test_draft_line_number_counts_the_lines_markdown_counts(workspace, capsys, char, extra):
+    # ``extra`` is 1 for a character that ends a line, which moves every later line down by one.
+    assert _draft_numbers(workspace, capsys, GUIDE + f"a{char}b\n\nTODO\n") == [11 + extra]
+    fenced = GUIDE + f"a{char}b\n\n```\nTODO\n```\n\nTODO\n"
+    assert _draft_numbers(workspace, capsys, fenced) == [15 + extra]
+    # With no front matter the whole file is the body, and a shifted fence range hid or showed the wrong lines.
+    assert _draft_numbers(workspace, capsys, f"a{char}b\n\nTODO\n```\nx\n```\n") == [3 + extra]
+
+
+@pytest.mark.parametrize("char", INLINE_BREAKS + LINE_ENDS)
+def test_fenced_draft_text_without_front_matter_stays_code(workspace, capsys, char):
+    assert _draft_numbers(workspace, capsys, f"a{char}b{char}c\n\n```\nTODO\n```\n") == []
+
+
+@pytest.mark.parametrize(("text", "number"), [
+    (GUIDE + "TODO\n\na\x0cb\n", 9),
+    (GUIDE + "TODO\n\n", 9),
+    (GUIDE.replace("description:", "# one\x0c# two\ndescription:") + "TODO\n", 10),
+    (FRONT + "\n\n\nTODO\n", 8),
+    (FRONT + "{{skill_name}}\n\nUse.\n\n", 5),  # the first body line of a file that ends in a blank line
+    ("{{skill_name}}\x0cmore", 1),  # no front matter and no final line end
+])
+def test_draft_line_number_is_the_line_of_the_file(workspace, capsys, text, number):
+    assert _draft_numbers(workspace, capsys, text) == [number]
+
+
+@pytest.mark.parametrize("closing", ["    ---\n", "\t---\n", "    ---", "    ---\n\n\n"])
+def test_an_indented_closing_delimiter_is_not_read_as_guidance(workspace, capsys, closing):
+    root, _ = workspace
+    (root / SKILL).write_text("---\nname: widget-export\ndescription: Export widget IDs.\n" + closing, encoding="utf-8")
+    code, output = _run(root, capsys)
+    assert code == 1
+    assert "SKILL.md: write the product guidance in the skill body" in output.err
+
+
+@pytest.mark.parametrize("marker", [
+    "<placeholder>",
+    "Write the verified steps and the decisions an agent needs to make.",
+    "[fill in]",
+    "pending",
+    "TODO",
+])
+def test_draft_marker_after_a_form_feed_is_part_of_its_line(workspace, capsys, marker):
+    assert _draft_numbers(workspace, capsys, GUIDE + f"text\x0c{marker}\n") == []
+
+
+def test_skill_name_marker_is_found_anywhere_in_a_line(workspace, capsys):
+    assert _draft_numbers(workspace, capsys, GUIDE + "text\x0c{{skill_name}}\n") == [9]
 
 
 @pytest.mark.parametrize(("text", "message"), [
@@ -203,7 +285,7 @@ def test_evals_decoder_recursion_error_reports_a_blocker(workspace, capsys, monk
     def reject_nested_input(*args, **kwargs):
         raise RecursionError("maximum recursion depth exceeded")
 
-    monkeypatch.setattr(readiness, "json", SimpleNamespace(loads=reject_nested_input))
+    monkeypatch.setattr(skill_readiness, "json", SimpleNamespace(loads=reject_nested_input))
     exit_code, output = _run(root, capsys)
     assert exit_code == 1
     assert "evals.json: cannot read evals.json: maximum recursion depth exceeded" in output.err.splitlines()
@@ -344,7 +426,7 @@ def test_readiness_detects_import_loss(workspace, capsys, monkeypatch, change, m
         questions[0]["grading"]["checks"] = []
     else:
         questions[0]["question"] = "Changed question"
-    monkeypatch.setattr(readiness, "import_path", lambda *args, **kwargs: SimpleNamespace(questions=questions))
+    monkeypatch.setattr(skill_readiness, "import_path", lambda *args, **kwargs: SimpleNamespace(questions=questions))
     exit_code, output = _run(root, capsys)
     assert exit_code == 1
     assert message in output.err

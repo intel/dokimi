@@ -16,6 +16,9 @@
         "additionalProperties": false,
         "properties": {
           "source": {"type": "string"},
+          "source_path": {"type": "string", "description": "Path to the evals file or task directory relative to the graph directory when possible. Legacy records omit it."},
+          "graph_path": {"type": "string", "description": "Path to the graph file relative to the map directory when possible. Legacy records omit it."},
+          "graph_file_id": {"type": "string", "description": "The filesystem identity of the graph file, used to recognize a move."},
           "id": {"type": "string"},
           "row_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "graph_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
@@ -36,6 +39,9 @@
         "additionalProperties": false,
         "properties": {
           "source": {"type": "string", "description": "evals.json, or task for a task directory."},
+          "source_path": {"type": "string", "description": "Path to the evals file or task directory relative to the graph directory when possible. Legacy records omit it."},
+          "graph_path": {"type": "string", "description": "Path to the graph file relative to the map directory when possible. Legacy records omit it."},
+          "graph_file_id": {"type": "string", "description": "The filesystem identity of the graph file, used to recognize a move."},
           "id": {"type": "string"},
           "row_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the eval's text and of the files it names."},
           "graph_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

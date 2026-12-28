@@ -328,7 +328,7 @@ def test_a_bare_name_in_a_file_valued_install_position_is_a_claim_whose_rename_f
     assert code == 0 and _claims(before) == [("path", word, "ok")] * 2
     (root / word).rename(root / "renamed")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
-    assert code == 1 and _claims(data) == [("path", word, "fail_regressed")] * 2
+    assert code == 1 and data["baseline"]["new"] == 2 and _claims(data) == [("path", word, "fail")] * 2
 
 
 @pytest.mark.parametrize("command", ["pip install -e $PKG", "pip install -e git+https://example.com/p.git", "pip install -r /abs/requirements", "pip install -r <name>"])
@@ -625,7 +625,7 @@ def test_the_value_of_a_combined_bash_flag_ending_in_o_is_skipped_so_the_script_
     assert code == 1 and _claims(data) == [("script_path", "ci/build.sh", "fail")] * 2
 
 
-def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_so_a_rename_keeps_the_baseline(tmp_path, capsys):
+def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_and_a_rename_of_all_it_matched_fails_the_baseline(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\npython tools/*.py\n```\n", "tools/a.py/__main__.py")
     code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
     assert code == 0 and [(c["status"], c.get("match", "")) for c in before["claims"] if c["kind"] == "script_path"] == [("ok", "")]
@@ -633,7 +633,7 @@ def test_a_wildcard_naming_a_directory_with_a_main_records_no_match_so_a_rename_
     (root / "tools/a.py").rename(root / "tools/b.py")
     (root / "tools/b.py/keep.py").rename(root / "tools/b.py/__main__.py")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
-    assert code == 0 and [(c["status"], c.get("match", "")) for c in data["claims"] if c["kind"] == "script_path"] == [("ok", "")]
+    assert code == 1 and [(c["status"], c.get("match", "")) for c in data["claims"] if c["kind"] == "script_path"] == [("fail_regressed", "")]  # #2217: none of its `matches` is left
 
 
 @pytest.mark.parametrize("command", ["python -cpass -m pkg", "python -c pass -m pkg", "python - ci/missing.py", "python - -m pkg", "python3 -u - ci/missing.py",
@@ -823,6 +823,41 @@ def test_a_missing_sphinx_source_a_gitignore_rule_explains_stays_unresolved_with
     (root / ".gitignore").write_text("docsz/\n", encoding="utf-8")
     code, data = _scan(capsys, root, "--fail-on", "fail")
     assert code == 0 and _claims(data) == [("path", source, "unresolved")]
+
+
+@pytest.mark.parametrize(("command", "word"), [
+    ("pip install -r requirementsz", "requirementsz"), ("pip install --requirement=reqs.txt", "reqs.txt"), ("pip install -c cons.txt numpy", "cons.txt"),
+    ("pip install --constraint ./cons", "./cons"), ("pip install -e pkgz", "pkgz"), ("pip install --editable pkgz/", "pkgz/"), ("pip install -e ./pkgz[dev]", "./pkgz"),
+    ("uv pip sync reqs.txt", "reqs.txt"), ("pip-sync reqs", "reqs"), ("conda env create -f environment.yml", "environment.yml"),
+    ("mamba env update --file envz", "envz"), ("micromamba create -f envz.yml", "envz.yml"),
+])
+def test_a_bare_name_an_install_command_reads_that_no_file_has_fails_without_a_baseline(tmp_path, capsys, command, word):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "requirements.txt", "pkg/pyproject.toml")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("path", word, "fail")] * 2
+
+
+@pytest.mark.parametrize(("command", "rel", "text", "why"), [
+    ("pip install -r reqs.txt", ".gitignore", "reqs.txt\n", ".gitignore:1 (`reqs.txt`) ignores it"),
+    ("pip install -r reqs.txt", "CMakeLists.txt", "add_custom_command(OUTPUT reqs.txt COMMAND python gen.py)\n", "CMakeLists.txt:1 (`add_custom_command`) generates it"),
+    ("pip install -e numpy", "pyproject.toml", '[project]\nname = "toy"\ndependencies = ["numpy"]\n', "numpy is a dependency declared in pyproject.toml"),
+], ids=["gitignore", "build", "dependency"])
+def test_a_missing_bare_install_name_a_rule_or_a_dependency_explains_stays_unresolved(tmp_path, capsys, command, rel, text, why):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n")
+    (root / rel).write_text(text, encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c[2] for c in _claims(data)] == ["unresolved"] and why in data["claims"][0]["why"]
+
+
+@pytest.mark.parametrize(("command", "word", "status"), [
+    ("pip install -r reqz*.txt", "reqz*.txt", "unresolved"), ("pip install -r {reqs,cons}.txt", "{reqs,cons}.txt", "unresolved"),
+    ("cd $BUILD\npip install -r reqs.txt", "reqs.txt", "unresolved"), ("pip install -r gone/reqs.txt", "gone/reqs.txt", "unresolved"),
+    ("pip install -r a.txt", "a.txt", "ok_basename"),
+], ids=["wildcard", "brace", "cd", "directory", "elsewhere"])
+def test_an_install_name_that_is_no_missing_bare_name_does_not_fail(tmp_path, capsys, command, word, status):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "env/a.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == [("path", word, status)]
 
 
 def test_replacing_the_first_brace_alternative_of_a_script_with_a_directory_fails_the_baseline_gate(tmp_path, capsys):

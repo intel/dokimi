@@ -290,3 +290,65 @@ def test_interrupted_transition_identifies_its_journal(workspace, tmp_path, monk
     memory.write_text(MEMORY)
     assert command(root, "checkpoint")["status"] == "checkpointed"
     assert not journal.exists()
+
+
+def test_owner_rejection_survives_scheduler_retries(workspace):
+    """README: an owner's rejection settles this date for these source revisions."""
+    root, command, transport = workspace
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    first = command(root, "prepare", DAY)["id"]
+    assert command(root, "reject", ticket=first) == {"status": "rejected"}
+    assert command(root, "reject", ticket=first) == {"status": "rejected"}
+    command(root, "checkpoint")
+    assert command(root, "prepare", DAY, "sonnet") == {"status": "rejected"}
+    assert transport.call_count == 1
+    with pytest.raises(ValueError, match="rejected"):
+        command(root, "approve", ticket=first)
+    assert (root / "MEMORY.md").read_text() == MEMORY
+    (root / "memory/2026-12-21.md").write_text("Unrelated meeting.")
+    assert command(root, "prepare", DAY) == {"status": "rejected"}
+    assert transport.call_count == 1
+    assert command(root, "prepare", DAY, context_dates=["2026-12-04"])["status"] == "pending"
+    (root / "memory" / f"{DAY}.md").write_text(EVENT + " Owner has reconsidered.")
+    new = command(root, "prepare", DAY)
+    assert new["status"] == "pending" and new["id"] != first and transport.call_count == 3
+    with pytest.raises(ValueError, match="stale"):
+        command(root, "reject", ticket=first)
+    assert command(root, "approve", ticket=new["id"])["status"] == "applied"
+    with pytest.raises(ValueError, match="stale"):
+        command(root, "reject", ticket=new["id"])
+
+
+def test_owner_rejection_ignores_notes_outside_the_review(workspace):
+    """README: the rejection covers the sources the model reviewed, not every changed note."""
+    root, command, transport = workspace
+    (root / "memory/2026-12-21.md").write_text("Unrelated meeting.")
+    (root / "memory/2026-12-04.md").write_text("Finance now authorizes TSV.")
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    first = command(root, "prepare", DAY)["id"]
+    assert command(root, "reject", ticket=first) == {"status": "rejected"}
+    (root / "memory/2026-12-21.md").write_text("Unrelated meeting, moved.")
+    assert command(root, "prepare", DAY) == {"status": "rejected"}
+    assert transport.call_count == 1
+    assert command(root, "prepare", DAY, context_dates=["2026-12-04"])["status"] == "pending"
+    assert transport.call_count == 2
+
+
+def test_reject_pre_upgrade_ticket(workspace, tmp_path):
+    """README: pre-0.1.2 tickets retain the full source inventory."""
+    import hashlib
+
+    root, command, transport = workspace
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    ticket = command(root, "prepare", DAY)["id"]
+    saved = next((tmp_path / "state").rglob(ticket + ".json"))
+    record = json.loads(saved.read_bytes())
+    del record["source_paths"], record["context_dates"]
+    legacy = json.dumps(record).encode()
+    old_id = hashlib.sha256(legacy).hexdigest()
+    saved.with_name(old_id + ".json").write_bytes(legacy)
+    assert command(root, "reject", ticket=old_id) == {"status": "rejected"}
+    assert command(root, "prepare", DAY, context_dates=["2026-12-04"]) == {"status": "rejected"}
+    with pytest.raises(ValueError, match="rejected"):
+        command(root, "approve", ticket=ticket)
+    assert transport.call_count == 1

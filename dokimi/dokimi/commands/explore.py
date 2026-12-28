@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 from typing import NoReturn
 
@@ -92,6 +93,30 @@ def _check_report_writable(out_md: str | None) -> None:
         check_artifact_output(out_md, replace_read_only=False, keep_parents=False)
 
 
+def _require_tree(tree: Path, named_by: str) -> None:
+    """Refuse a tree that cannot be listed and entered: a command arm run against it scores as a miss."""
+    try:
+        with os.scandir(tree):  # needs the read permission
+            os.stat(os.path.join(tree, "."))  # needs the search permission
+    except OSError as exc:
+        raise InputError(f"{named_by} is not a directory that can be listed and entered: {exc.strerror or exc}") from exc
+
+
+def _check_trees(args: argparse.Namespace, tasks) -> None:
+    """Refuse an empty root or an unusable task tree before any arm runs (docs/quickstart.md, "Exit codes", row 2)."""
+    for flag, value in (("--tasks-root", args.tasks_root), ("--repo-root", args.repo_root)):
+        if value == "":
+            raise InputError(f"{flag} is empty: name a directory or leave the flag out")
+    if args.repo_root is not None:  # checked even when no selected task falls back to it
+        _require_tree(Path(args.repo_root), f"--repo-root {args.repo_root}")
+    for task in tasks:
+        declared = task.declared_repo_root
+        if declared == "":
+            raise InputError(f"explore task {task.path}: repo_root: is empty; name a directory or leave it out")
+        if declared is not None:
+            _require_tree(task.path.parent / declared, f"explore task {task.path}: repo_root: {declared}")
+
+
 def cmd_explore_run(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact
     from dokimi.explore import (
@@ -117,6 +142,7 @@ def cmd_explore_run(args: argparse.Namespace) -> None:
             _no_tasks(root)
         raise InputError("No tasks selected. Pass --tasks <id[,id]> or --all.")
 
+    _check_trees(args, tasks)
     arms_value = "oracle,empty" if args.arms is None else args.arms
     specs = [s.strip() for s in arms_value.split(",") if s.strip()]
     if not specs:

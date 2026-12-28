@@ -31,7 +31,8 @@
       "properties": {
         "globs": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
         "instructions": {"const": "all", "description": "`all`: also read every instruction file dokimi knows a coding harness loads (the files `repo inspect` lists, minus local-private ones such as CLAUDE.local.md); `globs` may then be omitted (docs/repo-evaluation-contract.md §2)."},
-        "also_scan": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        "also_scan": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "scan_config": {"enum": [".github/dokimi/scan.toml", ".dokimi/scan.toml"], "description": "The settings file the repository expects `repo scan` to read, one of the two paths it looks at. A scan that read the other one or none is incomplete, so `--fail-on fail` exits 1 (docs/repo-evaluation-contract.md §2, §8). It does not change which file is read."}
       }
     },
     "image": {

@@ -131,12 +131,15 @@ def test_status_detects_stale_questions_by_content(workspace):
     status = _status(workspace)
     assert status["data"]["stage"] == "import_questions"
     assert status["data"]["blockers"][0]["code"] == "questions_missing"
-    assert status["next"][0]["argv"][:3] == ["dokimi", "eval", "import"]
+    # docs/faq.md lists the readiness command before importing or piloting.
+    readiness = ["dokimi", "skill", "status", _NAME, "--root", str(workspace), "--readiness"]
+    assert status["next"][0]["argv"] == readiness
+    assert status["next"][1]["argv"][:3] == ["dokimi", "eval", "import"]
     _import(workspace)
     status = _status(workspace)
     assert status["data"]["stage"] == "local_checks"
     assert [step["argv"][1:3] for step in status["next"]] == [
-        ["skill", "check"], ["eval", "leak"], ["skill", "pilot"]
+        ["skill", "status"], ["skill", "check"], ["eval", "leak"], ["skill", "pilot"]
     ]
     _write_evals(workspace, rows=[{"id": 1, "prompt": _PRIVATE, "expectations": ["Explains how to escalate."]}])
     status = _status(workspace)
@@ -191,6 +194,7 @@ def test_unscored_pilot_is_a_blocker_not_a_review(workspace, relative, key, cont
     result = _status(workspace)
     assert result["data"]["stage"] == "local_checks"
     assert [b["code"] for b in result["data"]["blockers"]] == ["pilot_unscored"]
+    assert result["data"]["next_step"].startswith("Check local readiness,")
     assert result["artifacts"][key] == str(pilot)
     assert result["next"][-1]["argv"][1:3] == ["skill", "pilot"]
 
@@ -199,6 +203,13 @@ def test_status_refuses_non_workspace_directory(tmp_path):
     result = run_main(["skill", "status", _NAME, "--root", "missing", "--json"], cwd=tmp_path)
     assert result.returncode == 2
     assert json.loads(result.stdout)["error"]["code"] == "input"
+
+
+def test_readiness_refuses_non_workspace_directory(tmp_path):
+    # docs/faq.md keeps exit 1 for readiness blockers; a mistyped --root is an input error.
+    result = run_main(["skill", "status", _NAME, "--root", "missing", "--readiness"], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "Check --root" in result.stderr
 
 
 def test_status_does_not_suggest_import_over_a_questions_symlink(workspace):

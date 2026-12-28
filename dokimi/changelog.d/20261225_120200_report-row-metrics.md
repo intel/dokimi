@@ -1,0 +1,2 @@
+### Fixed
+- **The Markdown task report reads a result row whose `metrics` is not an object as one that reports nothing** — rendering a `task_runs.v1` result with `metrics` of `null`, a list, a string, a number or `true`, or with a `skill_listing` that is a non-empty string or list, raised `AttributeError`. Such a row now shows no cost and no truncated listing, as the run summary already reads it ([#2294](https://github.com/intel/dokimi/issues/2294)).
