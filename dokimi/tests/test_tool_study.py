@@ -817,7 +817,7 @@ def test_native_collection_names_competitors_and_measures_output(tmp_path, capsy
            "--competitor", other, "--out", dest)
     study = load(str(dest))
     row = study["rows"][0]
-    assert (row["tokens"], row["output"], row["turns"]) == (50, 2, 2)
+    assert (row["tokens"], row["output"], row["turns"]) == (50, 2, None)
     assert [(c["kind"], c["name"], c["ok"]) for c in row["calls"]] == [
         ("other", other, None if surface == "library" else surface != "mcp"),
         ("target", target, True),

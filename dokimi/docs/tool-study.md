@@ -97,8 +97,10 @@ Main-thread prompt totals, output tokens and prompt peaks cover recorded turns.
 A missing token count leaves that aggregate unavailable. Native Claude Code
 collection leaves output unknown because streamed output can undercount billed
 usage and the billed scope can include child agents. Recollect earlier native
-Claude studies before using output as a comparison resource. The collector uses
-the harness's recorded turn count when the trace has no main-thread turn events.
+Claude studies before using output as a comparison resource. For Codex, the
+collector leaves model turns unknown because a completed session turn can
+contain several model calls. For other harnesses, it uses the recorded turn
+count when the trace has no main-thread turn events.
 Captured tool result characters are a separate measurement and may be clipped.
 
 ## Supply an external study

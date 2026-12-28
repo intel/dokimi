@@ -210,9 +210,10 @@ def _measure_usage(events: list[dict], agent: dict, harness: str) -> dict:
     prompts = _turn_counts(main_turns, "prompt_tokens")
     outputs = _turn_counts(main_turns, "output") if harness != "claude-stream-json" else []
     recorded_turns = agent.get("num_turns")
+    turns = len(main_turns) or (recorded_turns if type(recorded_turns) is int else None)
     return {"tokens": sum(prompts) if prompts else None, "peak": max(prompts) if prompts else None,
             "output": sum(outputs) if outputs else None,
-            "turns": len(main_turns) or (recorded_turns if type(recorded_turns) is int else None)}
+            "turns": turns if harness != "codex-json" else None}
 
 
 def _row(cell: dict, path: Path, spec: CollectionSpec, codes: list[int], trace_format: str | None) -> dict:
