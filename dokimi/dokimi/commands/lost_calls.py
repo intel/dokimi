@@ -24,13 +24,43 @@ def judge_unscored_exit(unscored: Sequence[Any], path: Path) -> None:
     run even when other measures still label every arm, and each such judge has its own line on stderr. A judge that
     scored some answers is a call lost while the run went on: one line on stderr says how many answers and the first
     error. Both exit 1 with or without ``--strict``, before its verdict."""
+    if _name_dead_judges(unscored):
+        sys.exit(EXIT_FAILURE)
+    exit_if_calls_failed("; ".join(m.unscored_note() for m in unscored), path)
+
+
+def _name_dead_judges(unscored: Sequence[Any]) -> bool:
+    """One stderr line for each judge of ``unscored`` that scored none of its answers; True when there is one."""
     dead = [m for m in unscored if m.unscored == m.asked]
     for m in dead:
         print(f"Error: {m.name} ({m.kind}) scored none of its {m.asked} answers, first error: {m.first_error}",
               file=sys.stderr)
+    return bool(dead)
+
+
+def panel_lost_exit(judges: Sequence[Any], judged: Sequence[Sequence[Any]], path: Path) -> None:
+    """The exit of ``eval score panel`` once its report at ``path`` is saved (docs/quickstart.md, "Exit codes").
+
+    ``judges`` are the panel's configured judges and ``judged`` its verdicts, one list per question that made a
+    call. Exit 1 when a question lacks a verdict (below its quorum) or a panelist gave no valid vote in the whole
+    run, each with its line; lost votes that leave neither are one warning line and exit 0."""
+    from dokimi.eval.cross_judge import Measure
+
+    votes = [vote for question in judged for verdict in question for vote in verdict.votes]
+    panelists = []
+    for index, judge in enumerate(judges):  # by index: two panelists may share a role, and a model too
+        own = [v for v in votes if v.panelist == index]
+        errors = [v.error for v in own if v.aggregate is None]
+        panelists.append(Measure(name=judge.role, kind=f"{judge.provider}/{judge.model}", asked=len(own),
+                                 unscored=len(errors), first_error=next(iter(errors), None)))
+    dead = _name_dead_judges([m for m in panelists if m.unscored])
+    unjudged = sum(any(v.insufficient_evidence for v in question) for question in judged)
+    exit_if_lost(unjudged, len(judged) - unjudged, "question(s) got no verdict", path)
     if dead:
         sys.exit(EXIT_FAILURE)
-    exit_if_calls_failed("; ".join(m.unscored_note() for m in unscored), path)
+    if lost := sum(m.unscored for m in panelists):
+        print(f"Warning: {lost} of {len(votes)} panel vote(s) lost; every question kept its quorum; "
+              f"the result is in {path}", file=sys.stderr)
 
 
 def exit_if_lost(lost: int, kept: int, what: str, path: Path | None) -> None:

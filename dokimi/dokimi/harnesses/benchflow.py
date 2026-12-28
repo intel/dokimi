@@ -673,7 +673,7 @@ def _trajectory_events(rollout_dir: Path) -> list[dict[str, Any]]:
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             event = json.loads(line)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or a number past the digit limit
             continue
         if isinstance(event, dict):
             events.append(event)

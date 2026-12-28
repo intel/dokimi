@@ -55,6 +55,11 @@ def config_digests(run_dir: Path, profile: HarnessProfile, present: Iterable[str
     return out
 
 
+def cpu_provenance(cpus: float | None, key: str) -> dict[str, float]:
+    """``{key: cpus}`` for a record when the containers have a ``--cpus`` cap, else no key."""
+    return {} if cpus is None else {key: cpus}
+
+
 def build(profile: HarnessProfile, *, model: str, harness_version: str | None, argv: Sequence[str],
           transcript: Transcript, config_sha256: dict[str, str]) -> dict[str, Any]:
     """The ``run_context.v1`` payload (the envelope is added on save) for one cell."""

@@ -71,6 +71,9 @@ CI also holds a PR to:
 - Read a count from a parsed harness or CLI result as a finite number of 0 or more
   (`harnesses/claude_json._count`), not `int(x)` (`scripts/check_count_reads.py`,
   `# count-ok: <reason>`, a baseline that only shrinks).
+- Split lines with `dokimi.markdown_blocks.lines`, not `str.splitlines`, in a module that
+  reads Markdown line numbers (`scripts/check_line_splits.py`, `# lines-ok: <reason>`, a
+  baseline that only shrinks).
 - Give every `# noqa`, `# type: ignore` and `# nosec` a reason after ` - `
   (`scripts/check_suppression_reasons.py`).
 - Put a helper two test files share in a non-`test_` module of `tests/`, or a
