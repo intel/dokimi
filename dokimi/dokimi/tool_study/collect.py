@@ -205,10 +205,10 @@ def _turn_counts(events: list[dict], field: str) -> list[int]:
     return cast(list[int], counts) if all(type(count) is int and count >= 0 for count in counts) else []
 
 
-def _measure_usage(events: list[dict], agent: dict) -> dict:
+def _measure_usage(events: list[dict], agent: dict, harness: str) -> dict:
     main_turns = [e for e in events if e["kind"] == "turn" and not e.get("agent")]
     prompts = _turn_counts(main_turns, "prompt_tokens")
-    outputs = _turn_counts(main_turns, "output")
+    outputs = _turn_counts(main_turns, "output") if harness != "claude-stream-json" else []
     recorded_turns = agent.get("num_turns")
     return {"tokens": sum(prompts) if prompts else None, "peak": max(prompts) if prompts else None,
             "output": sum(outputs) if outputs else None,
@@ -233,7 +233,7 @@ def _row(cell: dict, path: Path, spec: CollectionSpec, codes: list[int], trace_f
     return {"task": cell["task"], "rep": cell.get("rep"), "model": cell["model"],
             "family": family, "split": "holdout" if family in spec.holdout else "train",
             "control": cell["task"] in spec.controls, "passed": None if reason else passed,
-            **_measure_usage(events, agent), **({"invalid_reason": reason} if reason else {}),
+            **_measure_usage(events, agent, harness), **({"invalid_reason": reason} if reason else {}),
             "cost_usd": agent["cost_usd"], "seconds": agent.get("wall_s"),
             **({"skipped_shell_commands": skipped} if skipped else {}),
             "calls": _calls(direct, spec, codes, harness)}

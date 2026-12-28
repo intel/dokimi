@@ -925,6 +925,21 @@ def test_interface_variants_apply_and_optimize_a_batch(tmp_path, capsys):
         invoke(capsys, *args[:-1], "../interface.json")
 
 
+def test_optimization_excludes_claude_streamed_output(tmp_path, capsys):
+    for arm, streamed, billed in [("base", 20, 200), ("candidate", 5, 2000)]:
+        for task in ("train", "holdout"):
+            _native(tmp_path, "claude-code", [
+                dict(kind="turn", output=streamed),
+                dict(kind="usage_remainder", output=billed - streamed),
+            ], arm=arm, task=task, family=task, cell_name=f"{arm}-{task}", passed=True,
+                    usage_scope="tree", output_tokens=billed)
+    result = invoke(capsys, "optimize-batch", tmp_path, "--arm", "base", "--operation", "compact",
+                    "--graph", GRAPH, "--holdout-family", "holdout", "--candidate-arm", "candidate", GRAPH,
+                    "--tie-breaker", "output", "--check", code=3)["data"]
+    assert result["selected"] is None
+    assert result["training"][0]["candidate"]["output_per_success"] is None
+
+
 @pytest.mark.parametrize(("operations", "message"), [
     (None, "JSON object"),
     ([], "artifact validation failed"),

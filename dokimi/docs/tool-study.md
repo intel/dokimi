@@ -94,7 +94,10 @@ families and control tasks are input errors. Omitted flags mark every row as
 training and every task as a regular task.
 
 Main-thread prompt totals, output tokens and prompt peaks cover recorded turns.
-A missing token count leaves that aggregate unavailable. The collector uses
+A missing token count leaves that aggregate unavailable. Native Claude Code
+collection leaves output unknown because streamed output can undercount billed
+usage and the billed scope can include child agents. Recollect earlier native
+Claude studies before using output as a comparison resource. The collector uses
 the harness's recorded turn count when the trace has no main-thread turn events.
 Captured tool result characters are a separate measurement and may be clipped.
 
