@@ -266,8 +266,12 @@ def test_question_review_dispute_outage_and_malformed_response(inputs, tmp_path,
     assert output['summary']['coverage'] is None
 
 
-def test_paired_scenario_uses_same_coverage_as_replay(inputs):
-    questions, reference = inputs
+def test_disputed_question_review_exits_inconclusive_without_provider_failure(inputs, tmp_path, monkeypatch):
+    adapter = llm.FakeAdapter(judge_reply(), judge_reply(intent='i5'), *(judge_reply(),) * 4)
+    output = question_review_cli(inputs, tmp_path, monkeypatch, adapter, '--judge', 'openai/second', expected=3)
+    assert output['summary']['disputed'] == 1 and output['summary']['errors'] == 0
+
+
 def test_unrealistic_model_match_does_not_count_toward_coverage(inputs, tmp_path, monkeypatch):
     adapter = llm.FakeAdapter(judge_reply(realistic=False), judge_reply(intent=None), judge_reply(intent=None))
     output = question_review_cli(inputs, tmp_path, monkeypatch, adapter)

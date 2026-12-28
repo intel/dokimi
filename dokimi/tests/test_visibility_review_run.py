@@ -212,6 +212,8 @@ def test_retry_invalid_verdict_and_refuse_changed_run_or_other_writer(review_inp
     with llm.use_adapter(adapter):
         with locked_run(checkpoint):
             assert review_cli(monkeypatch, review_inputs, out, *options, '--resume') == 2
+        assert review_cli(monkeypatch, review_inputs, out, *options) == 2
+        assert review_cli(monkeypatch, review_inputs, out, *options, '--resume', '--judge', 'openai/new') == 2
         assert review_cli(monkeypatch, review_inputs, out, *options, '--resume', '--judge-seed', 9) == 2
         assert adapter.requests == []
         assert review_cli(monkeypatch, review_inputs, out, '--checkpoint', checkpoint,
