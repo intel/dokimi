@@ -802,6 +802,10 @@ def test_choose_resource_without_reselecting_on_holdout(resource):
         dict(kind="command", text="catalog unique secret-argument", rc=0),
         dict(kind="command", text="catalog compact secret-argument", rc=0),
     ]),
+    ("cli", "catalog", "catalog unique", [
+        dict(kind="command", text="catalog unique", rc=0),
+        dict(kind="command", text="catalog", rc=0),
+    ]),
     ("mcp", "mcp__feed__compact", "mcp__feed__unique", [
         dict(kind="tool", name="feed.unique", denied=True),
         dict(kind="tool", name="mcp__feed__compact", rc=0),
