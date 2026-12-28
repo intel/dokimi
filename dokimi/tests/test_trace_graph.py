@@ -77,6 +77,7 @@ def test_git_global_options_preserve_the_subcommand_phase(command, label):
     ("mvn test-compile", "build"),
     ("npm run test:unit", "test"),
     ("npm run test:frontend:unit", "test"),
+    ("npm test:unit", "other"),
     ("npm run testing", "other"),
     ("npm run docs test:unit", "other"),
     ("yarn jest", "test"),
