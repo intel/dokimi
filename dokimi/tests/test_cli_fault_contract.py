@@ -517,6 +517,6 @@ def test_fault_fixture_commit_dates_are_stable(tmp_path):
         pytest.skip("git is not installed")
     (tmp_path / "a.txt").write_text("a", encoding="utf-8")
     faults._commit(tmp_path)
-    dates = subprocess.run([git, "-C", str(tmp_path), "show", "-s", "--format=%aI %cI", "HEAD"],
+    dates = subprocess.run([git, "-C", str(tmp_path), "show", "-s", "--format=%at %ct", "HEAD"],
                            check=True, capture_output=True, text=True, env=faults._git_env())
-    assert dates.stdout.split() == ["2026-01-01T00:00:00+00:00"] * 2
+    assert dates.stdout.split() == ["1767225600"] * 2
