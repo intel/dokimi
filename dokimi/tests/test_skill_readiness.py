@@ -140,8 +140,6 @@ def test_unicode_separator_in_scope_value_does_not_create_a_target_field(workspa
                           "- Improvement target: skill\n- Product and owner: Name\u2028- Improvement target: cli, ")
     _write(root / "brief.md", brief)
 
-    status = run_main(["skill", "status", "widget-export", "--root", str(root), "--json"], cwd=root.parent)
-    assert status.returncode == 0 and "invalid_target" not in status.stdout
     readiness = run_main(["skill", "status", "widget-export", "--root", str(root), "--readiness"], cwd=root.parent)
     assert readiness.returncode == 0, readiness.stderr
 

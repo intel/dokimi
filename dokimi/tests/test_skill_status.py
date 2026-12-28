@@ -109,6 +109,15 @@ def test_status_requires_owner_confirmation_a_real_draft_and_evals(workspace):
     assert result["data"]["blockers"][0]["code"] == "evals_empty"
 
 
+def test_status_does_not_split_an_interview_answer_at_a_unicode_separator(workspace):
+    _finish_interview(workspace)
+    brief = workspace / "brief.md"
+    text = brief.read_text(encoding="utf-8")
+    brief.write_text(text.replace(_PRIVATE, f"{_PRIVATE}\u2028- Improvement target: cli", 1), encoding="utf-8")
+
+    assert _status(workspace)["data"]["stage"] == "draft_skill"
+
+
 @pytest.mark.parametrize(
     ("rows", "name", "code"),
     [
