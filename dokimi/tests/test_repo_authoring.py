@@ -638,8 +638,9 @@ def test_the_grade_passes_only_when_every_hidden_test_ran_and_passed(tmp_path, o
 
 @pytest.mark.parametrize("marker", [
     'status="notrun" result="suppressed"', 'status="notrun"', 'result="suppressed"', 'status="run" result="skipped"',
+    'status="disabled"',
 ])
-def test_google_test_marks_unexecuted_cases_even_without_a_skipped_element(tmp_path, marker):
+def test_junit_attributes_mark_unexecuted_cases_even_without_a_skipped_element(tmp_path, marker):
     """Repository evaluation contract §4.5, hidden_tests: a skipped case fails the gate and counts against pass_share."""
     report = ('<testsuite><testcase classname="T" name="ok" status="run" result="completed"/>'
               f'<testcase classname="T" name="other" {marker}/></testsuite>')

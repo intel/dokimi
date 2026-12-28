@@ -87,8 +87,9 @@ def _outcome(case: ElementTree.Element) -> str:
         return "error"
     if "failure" in kinds:
         return "failed"
-    # GoogleTest can report disabled cases with attributes alone.
-    if "skipped" in kinds or case.get("status") == "notrun" or case.get("result") in ("suppressed", "skipped"):
+    # GoogleTest and CTest can report disabled cases with attributes alone.
+    if ("skipped" in kinds or case.get("status") in ("notrun", "disabled")
+            or case.get("result") in ("suppressed", "skipped")):
         return "skipped"
     return "passed"
 
