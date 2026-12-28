@@ -190,3 +190,8 @@ def test_comparison_detects_new_unwanted_dispatch(tmp_path, study):
     assert result["comparison"]["dispatch"]["losses"] == [case]
     assert case not in result["comparison"]["dispatch"]["unknown"]
     assert report(str(SAMPLE), path)["comparison"]["dispatch"]["gains"] == [case]
+
+
+def test_explicit_abstention_agrees_with_implicit_no_match_contract(tmp_path, study):
+    study["rows"][1]["allow_abstain"] = True
+    assert report(_write(tmp_path, study), str(SAMPLE))["comparison"]["pairs"] == 2

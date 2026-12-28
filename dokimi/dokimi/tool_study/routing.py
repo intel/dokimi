@@ -36,7 +36,8 @@ def _catalog(entries: list[dict]) -> dict[str, str]:
 
 
 def _contract(row: dict) -> tuple:
-    return row.get("family"), frozenset(row["eligible"]), row.get("allow_abstain", False)
+    eligible = frozenset(row["eligible"])
+    return row.get("family"), eligible, not eligible or row.get("allow_abstain", False)
 
 
 def _check_ids(row: dict, kinds: dict[str, str]) -> None:
