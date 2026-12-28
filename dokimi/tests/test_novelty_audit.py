@@ -72,6 +72,18 @@ def test_review_round_trip(tmp_path, capsys):
         run("--reviews", str(paths[0]), str(paths[0]))
 
 
+def test_audit_rejects_empty_export_path(tmp_path):
+    atoms, probes = sample()
+    atoms_path, probes_path = tmp_path / "atoms.json", tmp_path / "probes.json"
+    atoms_path.write_text(json.dumps(atoms), encoding="utf-8")
+    probes_path.write_text(json.dumps(probes), encoding="utf-8")
+    args = build_parser().parse_args([
+        "content", "novelty", "audit", "--atoms", str(atoms_path), "--probes", str(probes_path), "--out", "",
+    ])
+    with pytest.raises(InputError, match="--out must name a file"):
+        args.func(args)
+
+
 @pytest.mark.parametrize(("key", "value"), [("atoms", None), ("spans", [None]), ("runs", None)])
 def test_review_rejects_invalid_record_lists(key, value):
     atoms, probes = sample()

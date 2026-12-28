@@ -483,7 +483,9 @@ def cmd_novelty_audit(args: argparse.Namespace) -> None:
         if not isinstance(atoms, dict) or not isinstance(probes, dict):
             raise ValueError("expected an atoms object and a probe object")
         items = review_items(atoms, probes)
-        if args.out:
+        if args.out is not None:
+            if not args.out:
+                raise ValueError("--out must name a file")
             worksheet(items, Path(args.out), args.seed)
             result = {"exported": len(items), "seed": args.seed, "unmatched_anchors": anchor_flags(items)}
         else:
