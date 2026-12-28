@@ -134,7 +134,7 @@ def test_stages_include_unknown_and_excluded():
         study["rows"],
         [
             [],
-            target(False),
+            [dict(kind="other", ok=True), *target(False)],
             target(None),
             target(True),
             target(False, error="parse"),
