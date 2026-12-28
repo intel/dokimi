@@ -241,7 +241,7 @@ def question_review_cli(inputs, tmp_path, monkeypatch, adapter, *options, expect
     return json.loads(out.read_text())
 
 
-def test_question_review_separates_no_match_grounding_and_controls(inputs, tmp_path, monkeypatch):
+def test_question_review_separates_no_match_grounding_and_controls(inputs, tmp_path, monkeypatch, capsys):
     questions, reference = inputs
     questions['questions'][0]['negative_control'] = 'Can it be fixed tomorrow?'
     questions['questions'][1]['evidence_ids'] = []
@@ -253,6 +253,7 @@ def test_question_review_separates_no_match_grounding_and_controls(inputs, tmp_p
     assert [row.get('eligible') for row in output['decisions']] == [False, False, None]
     assert output['results'][1]['primary']['grounding'] == 'unknown'
     assert output['summary']['coverage'] == 0 and output['summary']['ineligible_matches'] == 2
+    assert 'Ineligible matches excluded from coverage: 2.' in capsys.readouterr().out
     assert score_visibility(questions, reference, output['decisions'])['model_calls'] == 0
 
 
