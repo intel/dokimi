@@ -38,7 +38,7 @@ def _source_path(source: str) -> Path:
 
 
 def _body_start(lines: list[bytes]) -> int:
-    if lines and lines[0].decode("utf-8-sig").startswith("---"):
+    if lines and lines[0].decode("utf-8-sig").rstrip() == "---":
         return next((i + 1 for i, line in enumerate(lines[1:], 2) if line.strip() == b"---"), 1)
     return 1
 

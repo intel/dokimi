@@ -62,6 +62,13 @@ def test_reference_deletion(skill):
         _prepare(skill)
 
 
+def test_thematic_break_does_not_open_frontmatter(skill):
+    (skill / "notes.md").write_bytes(b"-----\nRule\n---\nControl\n")
+    _prepare(skill, source="notes.md", target_lines="2", control_lines="4")
+    variant = skill.parent / "out" / "variants" / "minus_claim" / "demo" / "notes.md"
+    assert variant.read_bytes() == b"-----\n---\nControl\n"
+
+
 @pytest.mark.parametrize("options", [
     {"claim_id": " "}, {"control_lines": "5"}, {"target_lines": "2"},
     {"target_lines": "7"}, {"target_lines": "3:15"}, {"target_lines": "6:4"},
