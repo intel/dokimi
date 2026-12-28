@@ -296,6 +296,15 @@ def test_a_file_that_is_not_probe_output_is_refused(tmp_path, payload, message):
         load_probe_cells([str(path)])
 
 
+@pytest.mark.parametrize("field", ["question", "response"])
+def test_non_string_probe_text_is_refused(tmp_path, field):
+    path = tmp_path / "probe.json"
+    run = {"atom_id": "a", "probe_kind": "direct", "arm": "full", "verdict": "correct_complete", field: []}
+    path.write_text(json.dumps({"model": "model", "runs": [run]}), encoding="utf-8")
+    with pytest.raises(ProbeFileError, match=f"`{field}` is list, not a string"):
+        load_probe_cells([str(path)])
+
+
 def test_runs_of_different_texts_are_not_correlated(tmp_path):
     a = _probe_file(tmp_path, "a.json", ["x"], artifact="skill:s")
     b = _probe_file(tmp_path, "b.json", ["x"], artifact="skill:t")

@@ -348,8 +348,8 @@ def _check_probe_strings(raw: str, data: dict) -> None:
 
 
 def _check_run_strings(raw: str, row: dict) -> None:
-    """Refuse a probe run whose id, kind, arm or verdict is not a string."""
-    for key in ("atom_id", "probe_kind", "arm", "verdict"):
+    """Refuse non-string probe fields used for grouping, scoring and identity."""
+    for key in ("atom_id", "probe_kind", "arm", "verdict", "question", "response"):
         if key in row and not isinstance(row[key], str):
             raise ProbeFileError(
                 f"{raw} has a probe run whose `{key}` is {type(row[key]).__name__}, "
