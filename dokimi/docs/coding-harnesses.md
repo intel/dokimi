@@ -1149,7 +1149,8 @@ python cli.py tasks run --tasks-root <content-checkout>/evaluation/harbor/tasks 
 
 `tasks run` writes a Markdown report next to `--out` (override with
 `--out-md`), rendered by `dokimi/report/task_runs_report.py` — the same
-package the Q&A `arms`/`eval` reports live in. Sections: headline, difficulty
+package the Q&A `arms`/`eval` reports live in. The headline is followed by solver
+endings and task verdicts when a harness reports endings, then the difficulty
 rollup, per-harness comparison, per-task pass/cost, and a per-cell answer detail
 that puts the verifier verdict next to the model's own `solver.json` self-report
 (⚠️ flags cells the model claimed it solved but the verifier scored 0 — typically
