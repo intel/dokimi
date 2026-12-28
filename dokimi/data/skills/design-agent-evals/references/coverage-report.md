@@ -13,7 +13,9 @@ before. The map is a `coverage-map.json` dokimi writes beside the graph; no
 eval file is read for labels or changed. It lists the core and rare_critical
 nodes that no eval maps to, and the relevance of each eval: `orphan` when it
 maps to no node. A rerun on the same evals and graph makes no call and gives
-the same numbers. Paste its Markdown under the table below. It does not replace the areas in the table,
+the same numbers. A rebuilt graph does not: it moved weighted coverage by about
+0.08 in our tests and named other gaps, so keep one graph file per suite and
+check each listed gap by hand before you write an eval for it. Paste its Markdown under the table below. It does not replace the areas in the table,
 and a node the graph never had is still a gap nobody looked at.
 
 `dokimi eval draft-evals EVALS --graph GRAPH --draft-evals OUT` writes draft evals for those uncovered core and rare_critical

@@ -60,6 +60,14 @@ def test_previous_direct_installs_ship_the_same_helpers(previous, current):
     assert scripts(previous) == scripts(current)
 
 
+def test_previous_eval_design_install_ships_the_same_references():
+    def references(slug):
+        return {p.name: p.read_bytes() for p in (SKILLS / slug / "references").glob("*.md") if not p.is_symlink()}
+
+    assert references("design-agent-evals")
+    assert references("dokimi-design-evals") == references("design-agent-evals")
+
+
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)
 def test_bundled_skill_loads_as_a_treatment_named_after_its_directory(skill_dir):
     assert check_skill(skill_dir) == skill_dir.name
