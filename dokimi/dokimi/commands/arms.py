@@ -312,7 +312,8 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
             _check_delta_fields(flag, path, artifact)
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
-        output = compare_plugin_runs(baseline, plugin)
+        output = compare_plugin_runs(baseline, plugin,
+                                     names=(f"--baseline {baseline_path}", f"--plugin-json {args.plugin_json}"))
     except (PluginDeltaError, ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot compute plugin delta: {exc}") from exc
 

@@ -19,13 +19,12 @@ import re
 import shlex
 from typing import Callable
 
-import yaml
-
 from ..project_markers import MAKEFILE_NAMES
-from . import command_claims, node_files, pytest_files
+from . import command_claims, declined, node_files, precommit_hooks, pytest_files
 from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
 from .starlark_tokens import TOKEN as _TOKEN, argument, spans, tokens as _tokens
+from .bare_names import nearest
 
 ADAPTERS = ("bazel", "make", "cmake", "pytest", "pre-commit")
 _DETECT = {
@@ -653,13 +652,13 @@ def _cmake_source(scan: Scan, file: str, line: int, src: str, text: str) -> None
         found = posixpath.normpath(posixpath.join(hit, "CMakeLists.txt"))
         scan.add(file, line, "cmake_src", src, "ok", f"{found} exists", text, match=found)
     elif cd is None:
-        scan.add(file, line, "cmake_src", src, "unresolved",
-                 f"no CMakeLists.txt in {', '.join(dirs) or src}; it depends on where the command runs", text)
+        scan.add(file, line, "cmake_src", src, *declined.cmake_miss(scan, ancestors(file), dirs, src, "unresolved",
+                 f"no CMakeLists.txt in {', '.join(dirs) or src}; it depends on where the command runs"), text)
     elif sub := scan.submodule_of(dirs):
         scan.add(file, line, "cmake_src", src, "unresolved", f"inside the submodule {sub}, which this snapshot does not hold",
                  text)
     else:
-        scan.add(file, line, "cmake_src", src, "fail", f"no CMakeLists.txt in {', '.join(dirs)} after the `cd`", text)
+        scan.add(file, line, "cmake_src", src, *declined.cmake_miss(scan, cd, dirs, src, "fail", f"no CMakeLists.txt in {', '.join(dirs)} after the `cd`"), text)
 
 
 # ---------------------------------------------------------------- pytest
@@ -678,13 +677,14 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
         kind, r = "pytest_path", scan.resolve_path(file, path)
         if holes and r and r[0] == "fail":
             r = "unresolved", r[1]  # a template: the file a placeholder names may not exist yet, as for `<run>` in a path claim
+        declined.pytest_word(scan, file, line, path, r, pyargs and _MODULE_NAME.match(path) is not None, text)
         # with --pyargs pytest imports the name first, and reads it as a path only when no module has it
         if pyargs and _MODULE_NAME.match(path) and not (r and r[0].startswith("ok")):
-            kind, r = "pytest_module", _pytest_module(scan, file, path)
+            kind, r = "pytest_module", declined.pytest_module(scan, ancestors(file), path, _pytest_module(scan, file, path))
             scan.matched = r[1] if r[0] == "ok" else ""  # the module's file
         if r is None:
             continue
-        scan.add(file, line, kind, path, r[0], r[1], text, match=scan.matched if r[0].startswith("ok") and "{" not in path else "")  # a brace is judged per alternative
+        scan.add(file, line, kind, path, r[0], r[1], text, **scan.resolved_to(r[0], path, template=holes))
         if node and not dynamic(node):
             node_files.check_node(scan, file, line, path, node, r, text, ancestors, glob_regex)
 
@@ -698,26 +698,25 @@ def _pytest_module(scan: Scan, file: str, name: str) -> tuple[str, str]:
     that package is where an import would find it: at the root or in ``src/``, of the tree or of a directory
     from ``file`` up. A package found only deeper (``docs/examples/a/``, a vendored copy) may not be the one
     imported, and a module with no enclosing package in the tree may be installed: both are ``unresolved``.
-    Of two copies of the module, the one at an import root is the one named and the one a ``::test`` is read in.
+    Of several copies, the one named, where a ``::test`` is read, is the nearest to ``file`` (:func:`.bare_names.nearest`)
+    of those at an import root, else of all; the package a reason names is picked the same way.
     """
-    def found(rel: str) -> list[str]:
-        return [f for f in scan.by_name.get(posixpath.basename(rel), []) if f == rel or f.endswith("/" + rel)]
+    def found(*rels: str) -> list[str]:
+        return nearest(scan, [f for rel in rels for f in scan.by_name.get(posixpath.basename(rel), []) if f == rel or f.endswith("/" + rel)], file, ())
 
-    roots = {r for b in ancestors(file) for r in (b, posixpath.join(b, "src"))}  # a set: the order of the bases is no matter
+    roots = {r for b in ancestors(file) for r in (b, posixpath.join(b, "src"))}  # a set: the copies are in order already
 
-    def at_root(f: str, leaf: str) -> bool:
-        return f[: -len(leaf)].rstrip("/") in roots
+    def at_root(hits: list[str], *rels: str) -> str | None:
+        return next((f for f in hits if any(f == posixpath.join(r, rel) for r in roots for rel in rels)), None)
 
     rel = name.replace(".", "/")
-    for leaf in (rel + ".py", rel + "/__init__.py"):
-        if hits := found(leaf):
-            return "ok", next((f for f in hits if at_root(f, leaf)), hits[0])
+    if hits := found(*(leaves := (rel + ".py", rel + "/__init__.py"))):
+        return "ok", at_root(hits, *leaves) or hits[0]
     parts, deeper = name.split("."), ""
     for n in range(len(parts) - 1, 0, -1):  # the nearest enclosing package at an import root
         init = "/".join(parts[:n]) + "/__init__.py"
         homes = found(init)
-        home = next((f for f in homes if at_root(f, init)), None)
-        if home:
+        if home := at_root(homes, init):
             package, rest = ".".join(parts[:n]), ".".join(parts[n:])
             return "fail", f"package {package} ({posixpath.dirname(home)}/) has no module {rest}"
         deeper = deeper or next((f"package {'.'.join(parts[:n])} is only in {posixpath.dirname(f)}/" for f in homes), "")
@@ -733,32 +732,8 @@ def _python(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
 
 # ---------------------------------------------------------------- pre-commit
 def _pre_commit(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    if not _names_something(toks):
-        return
-    hook = toks[2]
-
-    def make() -> set[str] | None:
-        if ".pre-commit-config.yaml" not in scan.file_set:
-            return None
-        text = scan.text(".pre-commit-config.yaml")  # outside the try: a failed git read (SourceError) is no YAML error
-        try:
-            cfg = yaml.safe_load(text) or {}
-        except (yaml.YAMLError, ValueError, RecursionError):  # ValueError: a bad date; RecursionError: deep nesting
-            return set()
-        ids: set[str] = set()
-        repos = cfg.get("repos") if isinstance(cfg, dict) else None
-        for repo in repos if isinstance(repos, list) else []:
-            hooks = repo.get("hooks") if isinstance(repo, dict) else None
-            for h in hooks if isinstance(hooks, list) else []:
-                if isinstance(h, dict):
-                    ids |= {v for v in (h.get("id"), h.get("alias")) if isinstance(v, str)}
-        return ids
-    ids = scan.cached("pre-commit", make)
-    if ids is None:
-        scan.add(file, line, "precommit_hook", hook, "fail", "the repository has no .pre-commit-config.yaml", text)
-    else:
-        scan.add(file, line, "precommit_hook", hook, "ok" if hook in ids else "fail",
-                 "hook id in .pre-commit-config.yaml" if hook in ids else "no hook with this id or alias", text)
+    if _names_something(toks):
+        scan.add(file, line, precommit_hooks.KIND, toks[2], *precommit_hooks.verdict(scan, toks[2]), text)
 
 
 # first word of a command -> (adapter that must be enabled, its check)
@@ -775,11 +750,12 @@ OFF_KEY = "adapters_off"  # in the scan's cache: per adapter that is off, the pl
 
 def run_command(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
     """Check a command by the adapter its first word names; when that adapter is off, keep the place (#1750)."""
-    entry = COMMANDS.get(toks[0])
-    if entry is not None and entry[0] in scan.adapters:
+    if (entry := COMMANDS.get(toks[0])) is not None and entry[0] in scan.adapters:
         entry[1](scan, file, line, toks, text)
-    elif entry is not None and _names_something(toks):
-        note_off(scan, entry[0], file, line)
+    elif entry is not None:
+        if _names_something(toks):
+            note_off(scan, entry[0], file, line)
+        declined.by_adapter(scan, lambda: entry[1](scan, file, line, toks, text))  # also `cmake -S.`, which names a source in an option
 
 
 def _names_something(toks: list[str]) -> bool:

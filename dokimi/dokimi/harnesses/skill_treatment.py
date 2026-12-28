@@ -341,7 +341,7 @@ def _events(stream: str) -> Iterator[dict]:
             continue
         try:
             event = json.loads(line)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or a number past the digit limit
             continue
         if isinstance(event, dict):
             yield event

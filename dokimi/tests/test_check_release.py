@@ -177,6 +177,147 @@ def test_an_escaped_comment_opener_opens_nothing():
     assert cr._has_entry("Write \\<!-- literally.\n\n- Real entry.")
 
 
+@pytest.mark.parametrize("html", ['<a title="<!--">\nx</a>', "<style>\n/* <!-- */\n</style>"])
+def test_an_opener_inside_a_tag_or_a_raw_text_element_opens_nothing(html):
+    """#2303: such a ``<!--`` opens no comment in the changelog either."""
+    assert cr._has_entry(f"{html}\n\n- Real entry.")
+
+
+_HELD_BY_HTML = {
+    "attribute-open": '<div title="<!--">\nx\n</div>',
+    "attribute-closed": '<div title="<!-- a -->">\nx\n</div>',
+    "script-open": '<script>\nvar s = "<!--";\n</script>',
+    "script-closed": '<SCRIPT>\nvar s = "<!-- a -->";\n</SCRIPT>',
+    "style": "<style>\n/* <!-- a --> */\n</style>",
+    "textarea": "<textarea><!-- a --></textarea>",
+    "title": "<title><!--</title>\nx",
+    "script-never-closed": "<script>\n<!-- a -->",
+    "paragraph": 'See <a title="<!-- a -->">x</a> here.',
+    "paragraph-element": "See <textarea><!-- a --></textarea> here.",
+    "heading": '### <a title="<!-- a -->">x</a>',
+    "list-item": '- <div title="<!--">\n  x\n  </div>',
+    "quoted-tag-over-lines": '> <div\n> title="<!--">\n> x\n> </div>',
+    "quoted-in-a-list": '- > <div\n  > title="<!-- a -->">\n  > x',
+    "backtick-in-raw-html": '<p>`</p><a title="`<!-- a -->">\nx',
+}
+
+
+@pytest.mark.parametrize("text", _HELD_BY_HTML.values(), ids=_HELD_BY_HTML)
+def test_comment_removal_keeps_what_a_tag_or_a_raw_text_element_holds(text):
+    """#2303: such a ``<!--`` opens no comment, so nothing of the text goes."""
+    assert cr.uncommented(text) == text
+
+
+@pytest.mark.parametrize("text, left", [
+    ('<div title="<!--"> <!-- open\nx', '<div title="<!--"> \n'),
+    ('<!-- c --> <a title="<!-- a -->">\nx', ' <a title="<!-- a -->">\nx'),
+    ("<div>\n`<!-- a -->`\n</div>", "<div>\n``\n</div>"),
+    ("Use the <style> tag <!-- note --> here.", "Use the <style> tag  here."),
+], ids=["opener-after-a-tag", "comment-block", "backticks-in-raw-html", "element-named-in-prose"])
+def test_comment_removal_beside_a_tag_still_removes_the_comment(text, left):
+    """#2303: a real comment beside a tag is one."""
+    assert cr.uncommented(text) == left
+
+
+#: Markdown text that is no CommonMark raw HTML: it shows as written, so a comment in it is one.
+_NO_MARKDOWN_TAG = {
+    "bang-in-name": "<a! t=C>",
+    "underscore-in-name": "<b_c t=C>",
+    "dot-in-name": "<a.b t=C>",
+    "colon-in-name": "<a:b t=C>",
+    "bang-attribute": "<a !=C>",
+    "digit-attribute": "<a 1=C>",
+    "no-space-between-attributes": '<a t="1"u=C>',
+    "slash-before-attribute": "<a/t=C>",
+    "control-character-in-value": "<a t=\x01 u=C>",
+    "end-tag-with-attribute": "</a t=C>",
+    "element-with-a-bad-attribute": "<textarea !>C</textarea>",
+    "element-never-closed": "<textarea>C",
+}
+
+
+@pytest.mark.parametrize("shape", _NO_MARKDOWN_TAG.values(), ids=_NO_MARKDOWN_TAG)
+def test_a_comment_in_text_that_is_no_commonmark_tag_is_removed(shape):
+    """#2303: CommonMark's grammar decides what a tag is in Markdown text."""
+    text = f"See {shape} here."
+    assert cr.uncommented(text.replace("C", '"<!-- x -->"')) == text.replace("C", '""')
+
+
+@pytest.mark.parametrize("text", [
+    '<a-1 :b._-c="<!-- x -->" d = \'<!-- x -->\' e=f />',
+    '<a\nt="<!-- x -->">',
+    "<?pi <!-- x --> ?>",
+    "<!DOCTYPE <!-- x -->",
+    "<![CDATA[<!-- x -->]]>",
+    '<textarea title="</textarea>"><!-- x --></textarea>',
+    "<TITLE a='</title>'><!-- x --></title >",
+], ids=["names-and-values", "over-a-line-end", "processing", "declaration", "cdata", "close-in-attribute",
+        "close-in-attribute-any-case"])
+def test_comment_removal_keeps_what_commonmark_raw_html_holds(text):
+    """#2303: in Markdown text too."""
+    assert cr.uncommented(f"See {text} here.") == f"See {text} here."
+
+
+#: A line of a raw HTML block, which a browser reads: none of these ``<!--`` opens a comment there.
+_HELD_BY_A_BROWSER = {
+    "bang-in-name": '<a! t="<!-- x -->">',
+    "no-space-between-attributes": '<a t="1"u="<!-- x -->">',
+    "slash-before-attribute": '<a/t="<!-- x -->">',
+    "quote-in-name": '<a b"c t="<!-- x -->">',
+    "quote-starts-name": '<a "b" t="<!-- x -->">',
+    "equals-in-tag-name": '<a= t="<!-- x -->">',
+    "blanks-around-equals": '<a t =\n "<!-- x -->">',
+    "greater-than-in-value": '<a t="1>2" u="<!-- x -->">',
+    "single-quoted-value": "<a t='<!-- x -->'>",
+    "quote-in-value": '<a b=c"d t="<!-- x -->">',
+    "end-tag-with-attribute": '</a t="<!-- x -->">',
+    "processing": "<?pi <!-- x -->",
+    "declaration": "<!DOCTYPE <!-- x -->",
+    "cdata": "<![CDATA[ <!-- x -->",
+    "end-tag-with-no-name": "</ <!-- x -->",
+    "close-in-attribute": '<textarea title="</textarea>"><!-- x --></textarea>',
+    "close-in-attribute-never-closed": '<textarea title="</textarea>"><!-- x',
+    "close-in-attribute-without-space": '<style a="1"b="</style>"><!-- x --></style>',
+    "close-in-end-tag": '<script></script t="<!-- x -->">',
+    "longer-end-tag": "<script></scripts><!-- x --></script>",
+}
+
+
+@pytest.mark.parametrize("html", _HELD_BY_A_BROWSER.values(), ids=_HELD_BY_A_BROWSER)
+def test_comment_removal_keeps_what_a_browser_reads_in_a_tag_of_raw_html(html):
+    """#2303: a raw HTML block is the browser's to read."""
+    assert cr.uncommented(f"<div>\n{html}") == f"<div>\n{html}"
+
+
+@pytest.mark.parametrize("html", [
+    "<script></script x>",
+    "<script></SCRIPT/>",
+    "<scripts>",
+    "<\u017fcript>",
+    '<a t="y>',
+    "<a t='y>",
+    "<a ",
+], ids=["end-tag-with-junk", "self-closing-end-tag", "longer-name", "long-s-is-no-s", "open-double-quote",
+        "open-single-quote", "less-than-ends-the-reading"])
+def test_a_comment_past_the_end_of_a_tag_of_raw_html_is_removed(html):
+    """#2303: the tag or the element ended, or there was none."""
+    assert cr.uncommented(f"<div>\n{html}<!-- x -->") == f"<div>\n{html}"
+
+
+@pytest.mark.parametrize("text, left", [
+    ("<div>\n<!-- open\n\n<div>--> Visible text\n\nthen --> this", "<div>\n\n\n Visible text\n\nthen --> this"),
+    ("<div>\n<!-- open\n\n<!-- b --> a <!-- c --> d", "<div>\n\n\n a  d"),
+    ("<div>\n<!-- open\n\n<div>--> a <!-- b\n\nhidden\n\n--> c", "<div>\n\n\n a \n\n\n\n c"),
+    ('<div>\n<!-- open\n\n> --> <div\n> title="<!-- a -->">', '<div>\n\n\n <div\n> title="<!-- a -->">'),
+    ("<div>\n<!-- open\n\n```\n--> code\n```\n\n--> shown", "<div>\n\n\n\n\n\n\n shown"),
+    ("<div>\n<!-- open\n\nhidden", "<div>\n\n\n"),
+], ids=["text-after-the-close", "comment-after-the-close", "opened-again", "quoted-tag-after-the-close",
+        "close-in-code", "never-closed"])
+def test_comment_removal_keeps_what_follows_the_close_of_a_comment_left_open(text, left):
+    """#2303: the comment ends at the ``-->``, not at the end of its line."""
+    assert cr.uncommented(text) == left
+
+
 def test_a_comment_opened_on_the_heading_hides_nothing(tmp_path):
     """A heading is one line: CommonMark reads ``<!--`` on it as text, so the bullet after it is an entry."""
     text = "## [0.2.0] <!-- draft\n- Real entry\n-->\n\n## [0.1.0]\n- Old entry\n"
