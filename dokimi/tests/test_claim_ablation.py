@@ -53,6 +53,24 @@ def test_exact_deletion_preserves_bytes_and_package(skill):
     assert (skill / "SKILL.md").read_bytes() == original
 
 
+def test_skill_file_input_accepts_an_internal_symlink(skill):
+    entry = skill / "SKILL.md"
+    original = entry.read_bytes()
+    entry.rename(skill / "content.md")
+    try:
+        entry.symlink_to("content.md")
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+
+    _prepare(entry)
+
+    for role, removed in (("full", b""), ("minus_claim", b"Rule\r\nQualifier\r\n"), ("minus_control", b"Control\r\n")):
+        variant = skill.parent / "out" / "variants" / role / "demo"
+        assert (variant / "SKILL.md").read_bytes() == original.replace(removed, b"")
+        assert (variant / "content.md").read_bytes() == (variant / "SKILL.md").read_bytes()
+    assert entry.is_symlink() and entry.read_bytes() == original
+
+
 def test_reference_deletion(skill):
     plan = _prepare(skill, source="notes.md", target_lines="1", control_lines="2")
     variant = Path(plan["arms"]["minus_claim"].split(":", 1)[1])
@@ -60,6 +78,20 @@ def test_reference_deletion(skill):
     assert (variant / "SKILL.md").read_bytes() == (skill / "SKILL.md").read_bytes()
     with pytest.raises(FileExistsError):
         _prepare(skill)
+
+
+def test_reference_deletion_updates_hardlinked_source(skill):
+    source = skill / "notes.md"
+    try:
+        (skill / "linked.md").hardlink_to(source)
+    except OSError:
+        pytest.skip("file hard links are unavailable")
+    plan = _prepare(skill, source="linked.md", target_lines="1", control_lines="2")
+
+    variant = Path(plan["arms"]["minus_claim"].split(":", 1)[1])
+    assert (variant / "linked.md").read_bytes() == b"Another\n"
+    assert (variant / "notes.md").read_bytes() == b"Another\n"
+    assert source.read_bytes() == b"Reference\nAnother\n"
 
 
 def test_thematic_break_does_not_open_frontmatter(skill):

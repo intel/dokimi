@@ -43,6 +43,20 @@ def _body_start(lines: list[bytes]) -> int:
     return 1
 
 
+def _copy_variant(skill: Path, dest: Path, source: Path, replacement: bytes | None) -> None:
+    def ignore(directory: str, entries: list[str]) -> list[str]:
+        return ["evals"] if Path(directory) == skill else []
+
+    def copy_file(src: str, dst: str) -> str:
+        copied = shutil.copy2(src, dst)
+        # Delivery follows links. Remove the passage from every copy of the same source file.
+        if replacement is not None and Path(src).samefile(source):
+            Path(copied).write_bytes(replacement)
+        return copied
+
+    shutil.copytree(str(skill), dest, ignore=ignore, copy_function=copy_file)
+
+
 def prepare_ablation(
     skill: Path, output_dir: Path, *, claim_id: str, category: str | None,
     target_lines: str, control_lines: str, source: str = "SKILL.md",
@@ -53,16 +67,17 @@ def prepare_ablation(
     The matched control is chosen by the author, who can judge its relevance.
     Line numbers are 1-based and inclusive, as shown by source editors.
     """
-    skill = skill.resolve()
-    if skill.is_file() and skill.name == "SKILL.md":
+    if skill.name == "SKILL.md" and skill.is_file():
         skill = skill.parent
+    skill = skill.resolve()
     name = check_skill(skill)
     if not claim_id.strip():
         raise ValueError("claim id cannot be empty")
     if output_dir.resolve().is_relative_to(skill):
         raise ValueError("choose an output directory outside the source skill")
     path = _source_path(source)
-    raw = (skill / path).read_bytes()
+    source_file = (skill / path).resolve()
+    raw = source_file.read_bytes()
     lines = raw.splitlines(keepends=True)
     body = _body_start(lines)
     target = _range(target_lines, lines, body)
@@ -76,15 +91,10 @@ def prepare_ablation(
     output_dir.mkdir(parents=True, exist_ok=False)
     arms = {"no_skill": "docker-claude"}
     variants = {}
-    # Mirror plugin delivery. The skill checker has already validated internal links.
-    def ignore(directory: str, entries: list[str]) -> list[str]:
-        return ["evals"] if Path(directory) == skill else []
-
     for role, cut in (("full", range(0)), ("minus_claim", target), ("minus_control", control)):
         dest = output_dir / "variants" / role / skill.name
-        shutil.copytree(str(skill), dest, ignore=ignore)
-        if cut:
-            (dest / path).write_bytes(b"".join(lines[:cut.start] + lines[cut.stop:]))
+        replacement = b"".join(lines[:cut.start] + lines[cut.stop:]) if cut else None
+        _copy_variant(skill, dest, source_file, replacement)
         if check_skill(dest) != name:
             raise ValueError("deletion changed skill identity")
         arms[role] = f"docker-claude-skill:{dest}"
