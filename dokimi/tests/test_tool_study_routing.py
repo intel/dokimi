@@ -36,6 +36,7 @@ def test_declined_handoff_and_free_text_abstention(capsys):
     assert scores["format_ok"]["rate"] == 0.5
     assert scores["no_match_format"]["rate"] == 0
     assert scores["no_match_selection"]["rate"] == scores["no_match_dispatch_observed"] == 1
+    assert scores["unwanted_dispatches"] == 0
     assert scores["resources"]["input_tokens"] == {"observed": 1, "total": None}
 
 
@@ -195,3 +196,27 @@ def test_comparison_detects_new_unwanted_dispatch(tmp_path, study):
 def test_explicit_abstention_agrees_with_implicit_no_match_contract(tmp_path, study):
     study["rows"][1]["allow_abstain"] = True
     assert report(_write(tmp_path, study), str(SAMPLE))["comparison"]["pairs"] == 2
+
+
+def test_routing_only_reports_position_switch(tmp_path, study):
+    study["rows"][0]["visible"].reverse()
+    data = report(_write(tmp_path, study), str(SAMPLE))["comparison"]
+    assert data["switches"] == [{
+        "case": ("publish", "test", 1), "from": "apply", "to": "apply",
+        "before": "selected", "after": "selected", "old_position": 2, "new_position": 1,
+    }]
+
+
+def test_routing_only_reports_decision_switch(tmp_path, study):
+    study["rows"][1]["decision"] = "missing"
+    data = report(_write(tmp_path, study), str(SAMPLE))["comparison"]
+    assert data["switches"] == [{
+        "case": ("unrelated", "test", 1), "from": None, "to": None,
+        "before": "abstain", "after": "missing", "old_position": None, "new_position": None,
+    }]
+
+
+def test_routing_refuses_family_only_change(tmp_path, study):
+    study["rows"][0]["family"] = "release"
+    with pytest.raises(InputError, match="task contract changed"):
+        report(_write(tmp_path, study), str(SAMPLE))
