@@ -51,8 +51,10 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("checkout", re.compile(r"git\s+(?:clone|checkout|fetch|switch|pull|worktree)(?!\S)")),
     ("install", re.compile(r"(?:pip|uv(?:\s+pip)?|conda|mamba|apt(?:-get)?|npm|pnpm|yarn|brew|cargo|poetry|bundle|gem)"
                            r"\s+(?:-\S+\s+)*(?:install|add|sync|env\s+create)(?!\S)")),
-    ("test", re.compile(r"(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|(?:go|cargo|bazel|mvn|gradle)\s+test"
-                        r"|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|npx\s+(?:(?:-y|--yes)\s+)?(?:jest|vitest))(?!\S)")),
+    ("test", re.compile(r"(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|(?:go|cargo|bazel|gradle)\s+test"
+                        r"|(?:npm|yarn|pnpm)\s+(?:run\s+)?test(?::[^\s]+)?"
+                        r"|(?:yarn|pnpm)\s+(?:run\s+)?(?:jest|vitest)|bundle\s+exec\s+rspec"
+                        r"|coverage\s+run\s+-m\s+(?:pytest|unittest)|npx\s+(?:(?:-y|--yes)\s+)?(?:jest|vitest))(?!\S)")),
     ("build", re.compile(r"(?:make|cmake|ninja|(?:bazel|go|cargo)\s+build|mvn|gradle|tsc|gcc|g\+\+"
                          r"|clang(?:\+\+)?|meson|configure|npm\s+run\s+build)(?!\S)")),
     ("run", re.compile(r"(?:bash|sh)\s+[^-\s]")),
@@ -92,13 +94,17 @@ _GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--names
 _GIT_FLAGS = frozenset({"-p", "-P", "--paginate", "--no-pager", "--bare", "--no-replace-objects",
                         "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
                         "--icase-pathspecs", "--no-advice", "--no-lazy-fetch"})
+_MAVEN_VALUE_OPTIONS = frozenset({"-f", "--file", "-s", "--settings", "-gs", "--global-settings", "-t", "--toolchains",
+                                  "-gt", "--global-toolchains", "-l", "--log-file", "-P", "--activate-profiles",
+                                  "-pl", "--projects", "-rf", "--resume-from", "-T", "--threads", "-D", "--define",
+                                  "-b", "--builder"})
 _MAKE_VALUE_OPTIONS = frozenset({
     "--directory", "--file", "--makefile", "--include-dir", "--old-file", "--assume-old",
     "--new-file", "--assume-new", "--what-if", "--eval",
 })
 _MAKE_TEST_GOALS = frozenset({"check", "test"})
 _INFO_OPTIONS = frozenset({"--version", "-V", "--help"})
-_PYTHON_MODULE_PHASES = {"pytest": "test", "unittest": "test", "build": "build"}
+_PYTHON_MODULE_PHASES = {"pytest": "test", "unittest": "test", "tox": "test", "build": "build"}
 _RUNTIME_VALUE_OPTIONS = {
     "node": frozenset({"-e", "-pe", "--eval", "-r", "--require", "--import", "--loader",
                        "--experimental-loader", "-C", "--conditions",
@@ -127,6 +133,17 @@ def _git_args(args: list[str]) -> list[str]:
         elif word not in _GIT_FLAGS and not (word.startswith("--") and word.partition("=")[0] in _GIT_VALUE_OPTIONS):
             break
     return []
+
+
+def _maven_runs_tests(args: list[str]) -> bool:
+    """Find Maven's explicit test goal, ignoring known options' following values."""
+    words = iter(args)
+    for word in words:
+        if word == "test":
+            return True
+        if word in _MAVEN_VALUE_OPTIONS:
+            next(words, None)
+    return False
 
 
 def _make_runs_tests(args: list[str]) -> bool:
@@ -200,7 +217,7 @@ def _executable_phase(program: str, args: list[str], command: str, writes: bool)
         return _runtime_phase(program, args)
     if _INFO_OPTIONS.intersection(args):
         return "inspect"
-    if program == "make" and _make_runs_tests(args):
+    if (program == "make" and _make_runs_tests(args)) or (program == "mvn" and _maven_runs_tests(args)):
         return "test"
     for label, pattern in PHASES:
         if pattern.match(command):

@@ -30,7 +30,8 @@ later filter (`grep`, `sort`) adds nothing; a later writer (`xargs rm`, `patch`)
 that did real work (`pytest | tee log`) logs it and adds nothing, as a redirect after a command does not. Probes,
 denied calls and subagent events are left out.
 
-Tests launched through `poetry run` and `npx jest` or `npx vitest` count as test steps.
+The labeller recognizes test commands such as `mvn -q test`, `npm run test:unit`, `yarn jest`, `bundle exec rspec`,
+`coverage run -m pytest`, `python -m tox`, `npx jest`, and `npx vitest`, as well as tests launched through `poetry run`.
 
 The path is the label sequence with repeats collapsed. **hops** = its length, **loops** = hops that revisit a label.
 

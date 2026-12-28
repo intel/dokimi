@@ -68,6 +68,30 @@ def test_git_global_options_preserve_the_subcommand_phase(command, label):
     assert command_labels(command) == [label]
 
 
+@pytest.mark.parametrize(("command", "label"), [
+    ("mvn -q test", "test"),
+    ("mvn -B -f 'my pom.xml' clean test", "test"),
+    ("mvn -f test package", "build"),
+    ("mvn -pl test package", "build"),
+    ("mvn -Dname=test package", "build"),
+    ("mvn test-compile", "build"),
+    ("npm run test:unit", "test"),
+    ("npm run test:frontend:unit", "test"),
+    ("npm run testing", "other"),
+    ("npm run docs test:unit", "other"),
+    ("yarn jest", "test"),
+    ("yarn run vitest", "test"),
+    ("pnpm run test:unit", "test"),
+    ("bundle exec rspec", "test"),
+    ("bundle exec echo rspec", "other"),
+    ("coverage run -m pytest", "test"),
+    ("coverage report -m pytest", "other"),
+    ("python -m tox", "test"),
+])
+def test_named_test_runners_are_classified_by_the_command_they_run(command, label):
+    assert command_labels(command) == [label]
+
+
 def test_heredoc_body_is_not_a_command():
     assert command_labels("cat > /app/answer.md <<'EOF'\nmake test\npytest\nEOF") == ["author"]
 
