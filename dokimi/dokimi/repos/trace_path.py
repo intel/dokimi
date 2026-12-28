@@ -329,7 +329,7 @@ def _outer_mask(text: str) -> str:
 
 
 _GUARD = re.compile(r"[\s{]*(?:(?:do|then|else|if|elif|while|until|time|!)\s+|\((?!\()[ \t]*)*(\[\[(?=\s)|(?:for\s+)?\(\()")
-_TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()])")
+_TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()`])")
 
 
 def _guard_end(scan: str, start: int = 0) -> int:

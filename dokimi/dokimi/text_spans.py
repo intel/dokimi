@@ -241,7 +241,7 @@ _ClosingWord = tuple[str, bool | None]  # None uses the pattern's whitespace rul
 
 def parenthesis_pairs(text: str, *, skip_quoted: bool = False) -> dict[int, int]:
     """Match unescaped parentheses once, for readers distinguishing ``(( ... ))`` from adjacent subshells."""
-    marks = r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|[()]" if skip_quoted else r"\\.|[()]"
+    marks = r"\\.|(?<![^\s;&|()])\#[^\n]*|'[^']*'|\"(?:\\.|[^\"\\])*\"|[()]" if skip_quoted else r"\\.|[()]"
     pairs: dict[int, int] = {}
     stack: list[int] = []
     for mark in re.finditer(marks, text, re.DOTALL):

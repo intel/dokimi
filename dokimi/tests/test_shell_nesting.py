@@ -76,6 +76,11 @@ def test_case_as_a_test_operand_does_not_open_a_case_block() -> None:
     assert shell_split.substitution_end(substitution + '; pytest', 7) == len(substitution)
 
 
+def test_arithmetic_inside_a_quoted_substitution_keeps_its_closer() -> None:
+    substitution = 'echo "$( ((case + 1)); echo ok)"'
+    assert shell_split.substitution_end(substitution, 8) == len(substitution) - 1
+
+
 def test_only_the_depth_of_an_open_substitution_is_inside_one() -> None:
     cases = shell_cases.Cases()
     cases.subs = [2, 4]

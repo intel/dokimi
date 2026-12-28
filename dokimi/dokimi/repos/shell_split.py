@@ -188,7 +188,7 @@ class _Splitter:
         if pair == "[[" and after.isspace() and self._command_word(i):
             self.open("[[")
         elif (pair == "]]" and self.opened[-1:] == ["[["] and script[i - 1:i].isspace()
-              and (not after or after.isspace() or after in ";&|<>()")):
+              and (not after or after.isspace() or after in ";&|<>()`")):
             self.close()
         else:
             return False
@@ -212,6 +212,9 @@ class _Splitter:
 
     def _arithmetic_closes(self, inner: int) -> bool:
         """The inner parenthesis of a bare ``((`` must close immediately before its outer one."""
+        if self.dollars:
+            # A substitution already retains all its list operators, and its quotes are its own.
+            return True
         if self.pairs is None:
             self.pairs = parenthesis_pairs(self.script, skip_quoted=True)
         close = self.pairs.get(inner)
