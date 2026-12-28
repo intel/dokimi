@@ -948,8 +948,18 @@ def test_placebo_substantive_is_reported_only_with_the_control(tmp_path):
     assert "graded triples excluding reversals" not in render_novelty_markdown(artifact)
 
 
-def test_strict_attribution_detects_an_added_qualifier():
+def test_strict_attribution_detects_an_added_qualifier(monkeypatch):
+    from dokimi.novelty import shorten
+
     extractor, answerer, _ = _clients()
+    build = shorten.build_candidates
+    shortening_outcomes = {}
+
+    def capture_outcomes(*args, **kwargs):
+        shortening_outcomes.update(kwargs["outcomes"])
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(shorten, "build_candidates", capture_outcomes)
 
     def grade(prompt, system):
         label = "correct_complete" if "INFORMED" in prompt else "correct_missing_qualifier"
@@ -963,3 +973,5 @@ def test_strict_attribution_detects_an_added_qualifier():
     assert result.artifact["paired"]["strict"]["added"] == 1
     assert result.artifact["categories"]["novel_useful"] == 2
     assert any(a.label == "added" for a in result.attributions)
+    assert shortening_outcomes == result.strict_outcomes
+    assert shortening_outcomes != result.outcomes
