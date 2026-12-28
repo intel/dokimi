@@ -150,9 +150,12 @@ def _collection_flags(collect: argparse.ArgumentParser, *, graph_required: bool 
     cli_flags.add(collect, "arm", "--arm", required=True, help="Exact recorded arm label (baseline for optimize-batch)")
     collect.add_argument("--operation", required=True, help="Target public name, or stable operation ID with --graph")
     collect.add_argument("--graph", required=graph_required, help="Interface graph JSON")
-    collect.add_argument("--interface", choices=INTERFACES, help="Interface used to classify trace events")
-    collect.add_argument("--operation-alias", action="append", help="Another public name of the target operation")
-    collect.add_argument("--competitor", action="append", help="Known public name of a competing CLI operation")
+    if graph_required:
+        collect.set_defaults(interface=None, operation_alias=None, competitor=None)
+    else:
+        collect.add_argument("--interface", choices=INTERFACES, help="Interface used to classify trace events")
+        collect.add_argument("--operation-alias", action="append", help="Another public name of the target operation")
+        collect.add_argument("--competitor", action="append", help="Known public name of a competing CLI operation")
     collect.add_argument("--holdout-family", action="append", required=graph_required,
                          help="Preassigned held-out task family, repeatable")
     collect.add_argument("--control-task", action="append", help="Preassigned no-tool control task, repeatable")
