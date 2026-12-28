@@ -23,6 +23,7 @@ import pytest
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli_types import positive_usd
+from dokimi.agent_run.variants import task_outcome
 from dokimi.commands import agent_run
 from dokimi.commands import baseline_regression as br
 from dokimi.commands import eval_coverage
@@ -301,6 +302,32 @@ def _agent_run_stop(value: float, threshold: float | None) -> Outcome:
     return "fail" if stop([{"cost_usd": value, "turns": 1}]) else "pass"
 
 
+_VARIANT_OUTCOMES: dict[str, Outcome] = {"improved": "pass", "no_change": "fail", "regressed": "fail",
+                                          "inconclusive": "not measured"}
+
+
+def _variant_low(value: float, threshold: float | None) -> Outcome:
+    """The lower end of an edit's task-effect interval against 0: ``improved`` is the pass."""
+    return _VARIANT_OUTCOMES[task_outcome([value, value + 0.1], 1.0, tasks=2, constant=False)]
+
+
+def _variant_high(value: float, threshold: float | None) -> Outcome:
+    """The upper end against 0: ``regressed`` is the fail; an interval that is not a number is not measured."""
+    outcome = task_outcome([value - 0.1, value], 1.0, tasks=2, constant=False)
+    return "fail" if outcome == "regressed" else "not measured" if outcome == "inconclusive" else "pass"
+
+
+def _variant_coverage(value: float, threshold: float | None) -> Outcome:
+    """The paired coverage against MIN_PAIRED_COVERAGE: below it no outcome is read."""
+    return "not measured" if task_outcome([0.1, 0.2], value, tasks=2, constant=False) == "inconclusive" else "pass"
+
+
+def _variant_zero_width_tasks(value: float, threshold: float | None) -> Outcome:
+    """The paired tasks of a zero-width interval against MIN_PAIRED_TASKS_ZERO_WIDTH: below it no outcome is read."""
+    outcome = task_outcome([0.1, 0.1], 1.0, tasks=round(value), constant=True)
+    return "not measured" if outcome == "inconclusive" else "pass"
+
+
 def _grounded(value: float, threshold: float | None) -> Outcome:
     assert threshold is not None
     row = {"question_id": "q", "with_docs": {"answer": "parallel tasks", "retrieved_docs": [{"snippet": "parallel tasks"}]}}
@@ -565,6 +592,15 @@ def _entries() -> list[Entry]:
               _cap_refusal, 0.5, 3.0, 1.0),
         Entry("agent_run.spend_stop", "dokimi.commands.agent_run._spend_stop (--max-usd before each session)", "ceiling",
               _agent_run_stop, 0.1, 2.0, 1.0),
+        Entry("agent_run.variant_improved", "dokimi.agent_run.variants.task_outcome (ci95 low above 0: improved)",
+              "floor", _variant_low, 0.05, 0.0, None),
+        Entry("agent_run.variant_regressed", "dokimi.agent_run.variants.task_outcome (ci95 high below 0: regressed)",
+              "floor", _variant_high, 0.0, -0.05, None),
+        Entry("agent_run.variant_coverage", "dokimi.agent_run.variants.task_outcome (paired coverage of 0.7)",
+              "floor", _variant_coverage, 0.7, 0.69, None, value_side=False, fails_as="not measured"),
+        Entry("agent_run.variant_zero_width_tasks",
+              "dokimi.agent_run.variants.task_outcome (6 paired tasks for a zero-width interval)",
+              "floor", _variant_zero_width_tasks, 6.0, 5.0, None, value_side=False, fails_as="not measured"),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
               _scorecard_coverage, 0.7, 0.69, None),
         Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",

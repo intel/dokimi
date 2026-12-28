@@ -36,6 +36,7 @@ from .diagnostics import unavailable_reason
 from .helpers import Helper, helper_effects
 from .host_process import UsageProcess
 from .scoring import GROUP_WEIGHTS, usage_summary
+from .variants import variant_effects
 
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _NAMESPACE_ERROR = re.compile(r"(?m)^bwrap: (?:Creating new namespace failed|No permissions to create a new namespace)")
@@ -64,6 +65,8 @@ class Run:
     runner: process.Runner = process.run
     helpers: tuple[Helper, ...] | None = None
     before_session: SessionStop | None = None
+    #: ``(treated, reference)`` helper names: the edited skill and its original, run on the same cells.
+    compare: tuple[tuple[str, str], ...] = ()
 
     def arm_names(self) -> list[str]:
         """The arms of a run: ``base`` and one per helper."""
@@ -78,6 +81,7 @@ class Run:
 
     def execute(self, *, cells: tuple[SessionCell, ...] | None = None) -> dict[str, Any]:
         if not self.helpers:
+            _check_compare(self.compare, set())
             return self._execute((), cells)
         with tempfile.TemporaryDirectory(prefix="dokimi-helpers-", ignore_cleanup_errors=True) as snapshot:
             return self._execute(self._prepare_helpers(Path(snapshot)), cells)
@@ -114,6 +118,8 @@ class Run:
                                  "sessions_planned": len(cells)}
         if self.helpers is not None and whole:
             result["helpers"] = helper_effects(rows, helpers, self.repeats)
+        if self.compare and whole:
+            result["variants"] = variant_effects(rows, self.compare, self.repeats)
         return result
 
     def validate(self) -> dict[str, Adapter]:
@@ -144,6 +150,7 @@ class Run:
         names = {helper.name for helper in helpers}
         if "base" in names or len(names) != len(helpers):
             raise InputError("helper names must be unique and cannot use the reserved name base")
+        _check_compare(self.compare, names)
         return tuple(helper.validate(snapshot / str(i) if snapshot is not None else None)
                      for i, helper in enumerate(helpers))
 
@@ -306,6 +313,17 @@ class Run:
         if evidence["transcript"]:
             evidence["transcript"] = f"{output.name}/{evidence['transcript']}"
         return evidence
+
+
+def _check_compare(pairs: tuple[tuple[str, str], ...], helpers: set[str]) -> None:
+    """Refuse a comparison the run cannot measure (docs/coding-harnesses.md, "Compare an edited skill with its original")."""
+    for treated, reference in pairs:
+        if unknown := sorted({treated, reference} - helpers):
+            raise InputError(f"--compare names a helper no --helper declares: {', '.join(unknown)}")
+        if treated == reference:
+            raise InputError(f"--compare {treated}={reference} compares a helper with itself")
+    if len(set(pairs)) != len(pairs):
+        raise InputError("each --compare pair can be given once")
 
 
 def _control_failure_reason(control: dict[str, Any]) -> str:

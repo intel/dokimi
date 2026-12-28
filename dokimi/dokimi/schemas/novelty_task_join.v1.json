@@ -1,0 +1,335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/novelty_task_join.v1.json",
+  "$comment": "Copyright (C) 2026 Intel Corporation. SPDX-License-Identifier: Apache-2.0",
+  "title": "Novelty diagnosis joined to a task effect v1",
+  "description": "`content novelty join`: the novelty result of an edited skill beside the paired task effect of `agent run --compare`. Only the task effect decides improved_in_task_outcomes (AC-J02-004).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scoring",
+    "novelty",
+    "reference_novelty",
+    "task",
+    "task_outcome",
+    "improved_in_task_outcomes",
+    "conclusion"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "novelty_task_join.v1"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "scoring": {
+      "enum": [
+        "lenient",
+        "strict"
+      ]
+    },
+    "novelty": {
+      "type": "object",
+      "required": [
+        "ref",
+        "ref_digest",
+        "model",
+        "judge_model",
+        "run_id",
+        "added",
+        "ci95_added",
+        "n_paired"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ref_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "judge_model": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "added": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ci95_added": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "n_paired": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "The edited skill's novelty result: a diagnostic, not a task effect."
+    },
+    "reference_novelty": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "ref",
+            "ref_digest",
+            "model",
+            "judge_model",
+            "run_id",
+            "added",
+            "ci95_added",
+            "n_paired"
+          ],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ref_digest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "judge_model": {
+              "type": "string"
+            },
+            "run_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "added": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "ci95_added": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "n_paired": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ],
+      "description": "The original skill's novelty result, when given."
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "agent_run",
+        "treated",
+        "reference",
+        "routes"
+      ],
+      "properties": {
+        "agent_run": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "run_id of the agent-run.json read."
+        },
+        "treated": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "agent",
+              "model",
+              "tasks",
+              "paired_tasks",
+              "paired_sessions",
+              "planned_sessions",
+              "coverage",
+              "reference_credit",
+              "treated_credit",
+              "effect",
+              "ci95",
+              "interval",
+              "outcome",
+              "per_task"
+            ],
+            "properties": {
+              "agent": {
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tasks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "paired_tasks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "paired_sessions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "planned_sessions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "coverage": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "reference_credit": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              },
+              "treated_credit": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              },
+              "effect": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": -1,
+                "maximum": 1
+              },
+              "ci95": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number",
+                  "minimum": -1,
+                  "maximum": 1
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "interval": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outcome": {
+                "enum": [
+                  "improved",
+                  "regressed",
+                  "no_change",
+                  "inconclusive"
+                ]
+              },
+              "per_task": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "task",
+                    "pairs",
+                    "effect"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "task_outcome": {
+      "enum": [
+        "improved",
+        "regressed",
+        "no_change",
+        "inconclusive"
+      ],
+      "description": "improved only when every route improved; else regressed, inconclusive or no_change, in that order."
+    },
+    "improved_in_task_outcomes": {
+      "type": "boolean"
+    },
+    "conclusion": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

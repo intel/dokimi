@@ -289,6 +289,10 @@ _VISIBILITY_REQUESTS = "\n".join(
                     applicability="supported", constraints=[]))
     for name, query in (("cluster", "How do I cluster data?"), ("sort", "How do I sort data?"))
 )
+# `content novelty join` reads an agent run made with `--compare`: the fixture with the join fixture's comparison.
+_JOINED = json.loads(_artifact("novelty_task_join.v1.json"))
+_COMPARED_RUN = json.dumps({**json.loads(_artifact("agent_run.v1.json")), "variants": [
+    {"treated": _JOINED["task"]["treated"], "reference": _JOINED["task"]["reference"], **row} for row in _JOINED["task"]["routes"]]})
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
@@ -368,6 +372,8 @@ GOOD_CONTENT.update({
     ("visibility run", "scenarios"): _VISIBILITY_SCENARIOS,
     ("visibility usage", "scenarios"): _VISIBILITY_SCENARIOS,
     ("visibility usage", "--instruction-addon"): "Save the clustering output.\n",
+    **{("content novelty join", o): _NOVELTY for o in ("--novelty", "--reference-novelty")},
+    ("content novelty join", "--agent-run"): _COMPARED_RUN,
 })
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.

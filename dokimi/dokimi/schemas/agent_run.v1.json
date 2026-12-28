@@ -49,6 +49,11 @@
         "qualifying_helpers": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "comparisons": {"type": "array", "items": {"$ref": "#/$defs/helper_comparison"}}
       }
+    },
+    "variants": {
+      "type": "array",
+      "description": "Present when `agent run --compare EDITED=ORIGINAL` ran every planned session: one paired comparison per pair and agent route. Reported only; no exit code reads it (docs/coding-harnesses.md, \"Compare an edited skill with its original\").",
+      "items": {"$ref": "#/$defs/variant_comparison"}
     }
   },
   "$defs": {
@@ -90,6 +95,39 @@
         "helper_usage": {"type": ["number", "null"], "minimum": 0, "maximum": 10},
         "effect": {"type": ["number", "null"], "minimum": -10, "maximum": 10},
         "coverage": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "variant_comparison": {
+      "type": "object",
+      "required": ["treated", "reference", "agent", "model", "tasks", "paired_tasks", "paired_sessions", "planned_sessions",
+                   "coverage", "reference_credit", "treated_credit", "effect", "ci95", "interval", "outcome", "per_task"],
+      "properties": {
+        "treated": {"type": "string", "minLength": 1, "description": "The edited helper."},
+        "reference": {"type": "string", "minLength": 1, "description": "The original helper it is compared with."},
+        "agent": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "tasks": {"type": "integer", "minimum": 0},
+        "paired_tasks": {"type": "integer", "minimum": 0},
+        "paired_sessions": {"type": "integer", "minimum": 0},
+        "planned_sessions": {"type": "integer", "minimum": 0},
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the planned (task, repeat) cells scored on both sides."},
+        "reference_credit": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "treated_credit": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "effect": {"type": ["number", "null"], "minimum": -1, "maximum": 1,
+                   "description": "Mean over tasks of each task's mean paired difference in rubric credit (checker points / 100), treated minus reference."},
+        "ci95": {"type": ["array", "null"], "items": {"type": "number", "minimum": -1, "maximum": 1}, "minItems": 2, "maxItems": 2,
+                 "description": "95% interval of the effect over tasks; null with fewer than two paired tasks."},
+        "interval": {"type": ["string", "null"], "description": "How ci95 was computed: student_t, degenerate, or percentile_bootstrap without SciPy."},
+        "outcome": {"enum": ["improved", "regressed", "no_change", "inconclusive"]},
+        "per_task": {"type": "array", "items": {
+          "type": "object",
+          "required": ["task", "pairs", "effect"],
+          "properties": {
+            "task": {"type": "string", "minLength": 1},
+            "pairs": {"type": "integer", "minimum": 1},
+            "effect": {"type": "number", "minimum": -1, "maximum": 1}
+          }
+        }}
       }
     },
     "usage": {
