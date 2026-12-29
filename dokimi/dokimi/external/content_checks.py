@@ -333,7 +333,7 @@ def _front_matter_source(text: str) -> str:
     if not lines or lines[0].rstrip() != "---":
         return ""
     for end in range(1, len(lines)):
-        if lines[end].strip() == "---":
+        if lines[end].rstrip() == "---":
             return "\n".join(lines[1:end])
     return ""
 

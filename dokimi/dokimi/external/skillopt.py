@@ -268,7 +268,7 @@ def _candidate_text(seed: str, old_body: str, new_body: str) -> str:
     if old_body == new_body:
         return seed
     lines = seed.splitlines(keepends=True)
-    closing = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
+    closing = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---")
     original = "".join(lines[closing + 1:])
     leading = original[:len(original) - len(original.lstrip("\r\n"))]
     trailing = original[len(original.rstrip("\r\n")):]

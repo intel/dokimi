@@ -147,7 +147,7 @@ def _frontmatter_block_problem(skill_file: Path) -> Optional[str]:
             "no frontmatter: the file does not start with a '---' line, so it has no name or "
             "description. Add a YAML block between two '---' lines."
         )
-    if not any(line.strip() == "---" for line in lines[1:]):
+    if not any(line.rstrip() == "---" for line in lines[1:]):
         return "an unclosed frontmatter block: there is no closing '---' line."
     return None
 

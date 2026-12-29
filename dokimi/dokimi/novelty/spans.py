@@ -168,7 +168,7 @@ def _frontmatter_end(lines: list[str]) -> int:
     """Index of the closing ``---`` of an opening frontmatter block, or -1: that line underlines nothing."""
     if not lines or lines[0].strip() != "---":
         return -1
-    return next((n for n in range(1, len(lines)) if lines[n].strip() == "---"), -1)
+    return next((n for n in range(1, len(lines)) if lines[n].rstrip() == "---"), -1)
 
 
 def _block_end(lines: list[str], i: int, keep) -> int:

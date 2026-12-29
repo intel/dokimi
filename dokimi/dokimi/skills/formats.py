@@ -96,7 +96,7 @@ def _frontmatter(text: str) -> Dict[str, Any]:
         return meta
     flat: Dict[str, Any] = {}
     for line in text.splitlines()[1:]:
-        if line.strip() == "---":
+        if line.rstrip() == "---":
             break
         key, sep, value = line.partition(":")
         if sep and key.strip() and not key.startswith(" "):
