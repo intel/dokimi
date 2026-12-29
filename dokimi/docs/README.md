@@ -15,6 +15,7 @@ The latest PyPI release is [Dokimi 0.3.0](https://pypi.org/project/dokimi/0.3.0/
 
 | When you are deciding… | What Dokimi shows you |
 |---|---|
+| **Should we fix the product or write a skill?** | [Reproduce the task without a skill](start/product-skill.md#choose-what-to-improve). Compare a [CLI or MCP change](tool-study.md) or [verify library behavior](product-experiment-replay.md) before adding instructions. |
 | **How do I create my first product skill?** | [Give your agent an assignment or try a sample](start/product-skill.md). [Follow the interview](start/create-skill.md) and preview the cost of comparing the draft with a baseline. |
 | **Should we ship this context?** | Compare [answers with and without docs, MCP, skills or a profile](evaluating-treatments.md#quick-start). Read the changed answers alongside the aggregate score and cost. For code, [run a task verifier](coding-harnesses.md#plan-one-run-from-a-source-checkout). |
 | **What should I change in this skill?** | [Probe and shorten a skill](features/skills.md). See what the model learned, what it already knew and what a shorter version loses. Check bundled scripts and references before a paid run. |

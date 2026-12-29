@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Create and evaluate a product skill
 
-A product skill gives a coding agent instructions for a particular job with your product. Start with one job that users actually ask for. You’ll turn an expert’s workflow into a `SKILL.md`, then use Dokimi to compare answers to the same requests with and without the skill.
+A product skill gives a coding agent instructions for a particular job with your product. Start with one job that users actually ask for. First [check whether the product needs a fix](product-skill.md#choose-what-to-improve). If a skill is warranted, turn the expert’s workflow into a `SKILL.md` and compare answers to the same requests with and without it.
 
 ## 1. Open a workspace
 
@@ -28,7 +28,7 @@ Enter one sanitized answer per line. Dokimi creates `parcelbridge-workspace` and
 1. Start with `dokimi skill create parcelbridge --json`. Keep the workspace path from `artifacts.brief` and the exact label from `data.field`. Ask the expert `data.question`.
 2. Pass one sanitized answer on standard input and close the stream. Use the current label as a single argument to `--answer-for`. For example, if the first reply is in a local file called `answer.txt`, run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md --json --answer-for "Intended users and recurring task" < answer.txt` in a POSIX shell. An agent can pipe the reply directly.
 3. Read the next field and question from the response. To resume or recover from a stale field, run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md --json` without submitting an answer. This reads the current state without consuming stdin. Blank, multiline and out-of-order replies fail with exit code 2 and leave the brief unchanged.
-4. When `data.remaining` reaches zero, the question and field are null. Follow `data.agent_prompt` in the workspace. Verify the evidence and confirm scope with the owner before drafting.
+4. When `data.remaining` reaches zero, the question and field are null. Follow `data.agent_prompt` in the workspace. Verify the evidence and ask the owner to confirm the scope and improvement target. Record the target in the brief after the interview.
 
 Both paths save answers only in the local brief. Dokimi makes no provider calls during the interview. Use `--out-dir` to choose a different location for a new interview.
 
@@ -49,7 +49,7 @@ All three paths create the same four local files. Enter the workspace with `cd p
 
 The starter can pass a format check while still saying `DRAFT`, and the empty eval set cannot be imported yet. Open the new directory in your coding agent and paste this message.
 
-> Read AUTHORING.md and interview me as the product expert. Start with one recent user request and ask how I handled it, what decisions mattered, and where the facts can be verified. Record the answers and unresolved questions in brief.md. Once I confirm the scope and sources, help me write realistic evaluation prompts and observable grading criteria, then draft SKILL.md. Ask before making any paid evaluation calls.
+> Read AUTHORING.md and interview me as the product expert. Start with one recent user request and ask how I handled it, what decisions mattered, and where the facts can be verified. Record the answers and unresolved questions in brief.md. Show me what fails without a skill and help me choose an improvement target. If I confirm a skill is needed, write realistic evaluation prompts and observable grading criteria, then draft SKILL.md. Ask before making any paid evaluation calls.
 
 To work manually, open the same files in an editor and follow the remaining steps yourself. The scaffold supplies the starting files. You or the coding agent conduct the interview and make the edits.
 
@@ -61,7 +61,7 @@ From inside the workspace, use `dokimi skill status parcelbridge --root .` at an
 
 Give the agent both the workspace and the path to the Dokimi checkout. The [product skill intake](../../data/skills/dokimi-design-evals/references/product-skill-intake.md) includes follow-up questions and an export recipe. Use this handoff after a pause.
 
-> Read AUTHORING.md and brief.md. Check skill status and continue from the first unresolved step. Inspect only the sources I authorized. Ask one question at a time about gaps. Have me confirm the scope, checks and permissions. Reserve independent cases with a reviewer. Draft the skill and development cases. Show me the import, leakage review, planned requests and estimated cost. Wait for approval of the data, models and budget before execution.
+> Read AUTHORING.md and brief.md. Check skill status and continue from the first unresolved step. Inspect only the sources I authorized. Ask one question at a time about gaps. Have me confirm the scope, checks and permissions. Reserve independent cases with a reviewer. Follow the confirmed improvement target. For a skill, draft the instructions and development cases. Show me the import, leakage review, planned requests and estimated cost. Wait for approval of the data, models and budget before execution.
 
 ## 2. Interview the expert and record the evidence
 
@@ -90,6 +90,14 @@ In the source register, assign an ID to each authority, including interviews. In
 Read the decisions back to the owner. Leave `Owner-confirmed scope and date` blank until approval. Record the confirmed scope and date there, keeping pending or declined decisions in the open decisions table. Ask which failures would block a release and agree on a measurable result before drafting. If you only have docs, mark any inferred user needs as hypotheses and ask for a real request to confirm them.
 
 You can use versioned docs and API references for product behavior, tests and examples for supported usage, and issue or support transcripts for how users ask. Record the claim each source supports and the revision or date. Resolve disagreements with the product owner and omit unverified rules from the draft. Use sanitized prompts and source material you can share with the model provider.
+
+### Check the improvement target
+
+Reproduce the task without a skill and [choose a target with the owner](product-skill.md#choose-what-to-improve). Enter it in `brief.md` under `Scope and confirmation`. If the field is missing in an older workspace, add a single line such as `- Improvement target: library`. A new workspace with a blank target reports `choose_target` after scope confirmation. Older briefs without this field or the Product baseline section keep the original skill workflow.
+
+After confirmation, run `dokimi skill status parcelbridge --root . --json`. For `improve_product`, `improve_docs` or `investigate`, read `data.improvement_target`, follow `data.next_step` and pause skill drafting. The `--readiness` check reports a blocker while a different target is selected. Keep the evidence even if a product fix makes the skill unnecessary.
+
+The remaining steps assume the owner chose `skill`. In this example, the API honors the supplied key and the remaining decision is how to handle a changed address.
 
 ## 3. Write user prompts and scoreable expectations
 
@@ -210,7 +218,7 @@ Compare revisions under the same skill name. The helper rejects a name mismatch.
 
 ### Retest a reviewed change
 
-Start from a completed, reference-scored **development** pilot. Identify a missed check in `pilot.md` and review the answer with the product owner. For a manual edit, copy the skill bundle and change one verified rule. For an automated draft, follow [Propose edits from failed training answers](../features/skills.md#propose-edits-from-failed-training-answers) with training data only. The optimizer can incur a separate charge. Get approval for its inputs and provider first. Inspect `proposal.md` and `proposal.diff` and reject unsupported guidance. If there is no candidate, stop and review the report.
+Start from a completed, reference-scored **development** pilot. Identify a missed check in `pilot.md` and review the answer with the product owner. If the interface caused the failure, [revisit the improvement target](#check-the-improvement-target) before using the optimizer. For a manual edit, copy the skill bundle and change one verified rule. For an automated draft, follow [Propose edits from failed training answers](../features/skills.md#propose-edits-from-failed-training-answers) with training data only. The optimizer can incur a separate charge. Get approval for its inputs and provider first. Inspect `proposal.md` and `proposal.diff` and reject unsupported guidance. If there is no candidate, stop and review the report.
 
 From the checkout's `dokimi/` directory, point the following command at the reviewed bundle. Replace the workspace path and use the original answer and judge routes.
 
