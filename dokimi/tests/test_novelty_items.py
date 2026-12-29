@@ -11,6 +11,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.eval.stats import point_biserial
+from dokimi.files import InputError
 from dokimi.novelty.items import (
     MIN_DISCRIMINATION,
     ProbeFileError,
@@ -375,6 +376,28 @@ def test_stability_deduplicates_legacy_records_and_reports_incomplete_pairs():
     assert group["n_compared"] == 0
     assert group["n_incomplete"] == 1
     assert group["by_atom"]["a"][0]["n_missing"] == 1
+
+
+def test_repeat_stability_preserves_unscored_legacy_rows_and_names_conflicting_sources():
+    legacy = [
+        _run("a", "direct", BASELINE_ARM, False),
+        _run("a", "direct", "full", True),
+        _run("a", "direct", "full", False),
+    ]
+    for run in legacy:
+        run.question = ""
+    common = {"model": "m", "judge_model": "j", "ref_digest": "d"}
+    cells = [dict(common, source="legacy.json", run_id="one", runs=legacy),
+             dict(common, source="control.json", run_id="two", runs=legacy[:2])]
+    group, = repeat_stability(cells)["groups"]
+    row, = group["by_atom"]["a"]
+    assert row["strict_counts"] == {}
+    assert row["n_missing"] == 2
+
+    for run in legacy:
+        run.question = "what?"
+    with pytest.raises(InputError, match=r"legacy\.json: conflicting probe runs"):
+        repeat_stability(cells)
 
 
 def test_repeat_stability_uses_only_independent_matching_probe_runs(tmp_path, capsys):

@@ -1246,7 +1246,8 @@ Copied run IDs, runs with recorded response-cache replays and missing model, jud
 text digest are excluded. Older files lack run IDs and cache provenance. Identical
 legacy records are collapsed conservatively. Verify that legacy runs used independent
 calls before interpreting stability. List each arm once in `--arms`. Repeat analysis rejects
-conflicting rows for the same atom, kind, question and arm within a run.
+conflicting rows for the same atom, kind, question and arm within a run. The probe command checks
+that saved answer keys have unique atom IDs before making model calls.
 
 ### Audit answers and source support
 

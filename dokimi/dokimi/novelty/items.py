@@ -35,6 +35,7 @@ from typing import Any
 
 from dokimi.digest import json_hex
 from dokimi.eval.stats import point_biserial
+from dokimi.files import InputError
 
 from .atoms_refusal import has_visible_text
 from .claim_profiles import claim_profiles
@@ -165,12 +166,21 @@ def repeat_stability(cells: list[dict]) -> dict:
 def _repeat_counts(cells: list[dict]) -> dict:
     counts: dict[tuple[str, str, str], Counter[str]] = {}
     for cell in cells:
-        profiles = claim_profiles(cell["runs"])["by_atom"]
+        identified = []
+        for run in cell["runs"]:
+            if run.question:
+                identified.append(run)
+            elif run.arm in (BASELINE_ARM, "full", "placebo"):
+                counts.setdefault((run.atom_id, run.probe_kind, ""), Counter())
+        try:
+            profiles = claim_profiles(identified)["by_atom"]
+        except InputError as exc:
+            raise InputError(f"{cell['source']}: {exc}") from exc
         for atom, profile in profiles.items():
             for row in profile["probes"]:
                 key = (atom, row["kind"], row["question"])
                 labels = counts.setdefault(key, Counter())
-                if row["question"] and "strict" in row:
+                if "strict" in row:
                     labels[row["strict"]] += 1
 
     per_atom: dict[str, list] = {}

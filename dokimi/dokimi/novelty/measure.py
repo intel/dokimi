@@ -272,19 +272,10 @@ def _check_unique_arms(arms: tuple[str, ...]) -> None:
 
 
 def parse_arms(spec: str) -> tuple[str, ...]:
-    """``"no_artifact,full,placebo"`` -> the arm tuple a paired 2x2 can be computed from.
-
-    Only the pairing is checked here; unknown arm names are refused by
-    :func:`check_arms`.
-
-    Raises:
-        InputError: Duplicate arms or a set without ``no_artifact`` or ``full``.
-    """
+    """Read distinct arms for a paired 2x2. :func:`check_arms` checks their names."""
     arms = tuple(part.strip() for part in spec.split(",") if part.strip())
     _check_unique_arms(arms)
     if BASELINE_ARM not in arms:
-        # Without the baseline there is no pair, and without a pair every outcome is a
-        # level -- which is the one thing the judge agreement does not support.
         raise InputError("--arms must include no_artifact: the 2x2 is a paired comparison")
     if "full" not in arms:
         raise InputError("--arms must include full: the headline 2x2 pairs it with no_artifact")

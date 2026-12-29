@@ -24,8 +24,6 @@ from tests.cli_faults import Case, Param, Result
 
 #: (command, parameter, path of the list): why the repeat is taken without a word today.
 BASELINE: dict[tuple[str, str, str], str] = {
-    ("content novelty ground", "--atoms", "atoms"): "both atoms of one id are checked",
-    ("content novelty view", "--atoms", "atoms"): "atom ids are not checked for repeats",
     ("eval judge agreement", "--answers", "answers"): "answer rows are not read without --judge",
     ("eval judge agreement", "--checklist", "questions"): "the good value's questions hold no arm, so none replaces one",
     ("eval judge wording", "--answers", "answers"): "both answers are degraded, one intact answer is scored",

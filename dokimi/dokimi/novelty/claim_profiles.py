@@ -57,7 +57,7 @@ def _collect_evidence(runs: list[ProbeRun], with_arm: str):
             previous = grouped.setdefault(key, {}).setdefault(run.arm, run)
             if previous != run:
                 raise InputError(f"conflicting probe runs for atom {run.atom_id!r}, kind {run.probe_kind!r}, "
-                                 f"question {run.question!r}, arm {run.arm!r}; rerun with each arm listed once")
+                                 f"question {run.question!r}, arm {run.arm!r}; expected one observation per arm")
 
     placebo = dict.fromkeys(("correct", "incorrect", "abstained", "unavailable"), 0)
     substantive = {"n_scored_triples": 0, "n_both_controls_answered": 0, "n_added": 0}

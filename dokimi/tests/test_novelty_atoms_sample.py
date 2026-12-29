@@ -279,6 +279,19 @@ def test_probe_measures_the_recorded_sample_or_with_all_atoms_every_atom(
     assert (note in capsys.readouterr().err) is (probed == 2)
 
 
+def test_probe_rejects_duplicate_atom_ids_before_setting_up_models(tmp_path, monkeypatch):
+    skill, atoms_json, saved = _capped_atoms_json(tmp_path, monkeypatch, cap=6)
+    duplicate = saved["atoms"][0].copy()
+    saved["atoms"].append(duplicate)
+    atoms_json.write_text(json.dumps(saved), encoding="utf-8")
+    monkeypatch.setattr(novelty_cli.novelty_cost, "clients",
+                        lambda args: pytest.fail("probe set up model clients for a duplicate atom"))
+    args = novelty_cli._parse(*novelty_argv("probe"), "--artifact", f"skill:{skill}", "--atoms", str(atoms_json))
+
+    with pytest.raises(InputError, match=re.escape(f"duplicate atom ID {duplicate['id']}")):
+        args.func(args)
+
+
 def test_all_atoms_warns_about_the_atoms_it_adds_that_were_never_checked(
         tmp_path, monkeypatch, capsys):
     """`content novelty atoms` verifies only the sample, so the atoms outside it read `unchecked`."""
