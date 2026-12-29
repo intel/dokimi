@@ -123,6 +123,16 @@ def test_review_rejects_invalid_record_lists(key, value):
         review_items(atoms, probes)
 
 
+@pytest.mark.parametrize("key", ["atoms", "spans"])
+def test_review_rejects_duplicate_ids(key):
+    atoms, probes = sample()
+    duplicate = dict(atoms[key][0])
+    atoms[key].append(duplicate)
+
+    with pytest.raises(ValueError, match=rf"{key} has duplicate id '{duplicate['id']}'"):
+        review_items(atoms, probes)
+
+
 def test_review_rejects_invalid_bundle_and_row_fields():
     atoms, probes = sample()
     bundle = atoms.pop("bundle")
