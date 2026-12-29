@@ -26,3 +26,4 @@ repo run | --probes | a good probes file goes on to docker once a runnable manif
 repo run | --source-dir | docker: a runnable manifest still stops at it, before the source directory tells the cases apart
 scan choice | --context7-index | takes a Context7 path such as org/repo, not a file
 subjects run | --work-harnesses | takes harness names, not a file: the subject's doc source refuses next
+trace graph gate | manifest | only json-list: a JSON list of no runs is the good value's own refusal (no run of the baseline arm)

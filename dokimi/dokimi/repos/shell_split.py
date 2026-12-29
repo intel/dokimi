@@ -8,10 +8,13 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from dokimi.text_spans import parenthesis_pairs
+
 # ``case`` and ``esac`` as words; a ``case`` takes a word after it, so ``a|case)`` is a pattern
 _CASE_WORD = re.compile(r"case(?=[ \t\n])|esac(?=[\s;&|)`]|$)")
 _IN_END = re.compile(r"(?<![^\s;&|()`])in$")
 _KEYWORD_END = re.compile(r"(?<![^\s;&|()`])(?:if|then|else|elif|do|while|until|!|\{|time)$")
+TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()`])")
 
 
 class Part(NamedTuple):
@@ -24,8 +27,8 @@ class Part(NamedTuple):
 
 
 def split_script(script: str) -> list[Part]:
-    """Each part of ``script``, split at unquoted ``&&``, ``||``, ``;``, ``&`` and newlines; not inside a ``$( ... )`` or
-    backtick substitution, whose separators are its own (``cd $(printf sub; true) | cat`` is one part, piped). A ``#``
+    """Each part of ``script``, split at unquoted ``&&``, ``||``, ``;``, ``&`` and newlines. Substitutions,
+    ``[[ ... ]]`` tests, and ``(( ... ))`` arithmetic retain their inner separators. A ``#``
     that starts a word begins a comment, which runs to the end of the line and is dropped. A part inside ``( ... )``,
     or holding a parenthesis, is in a subshell."""
     splitter = _Splitter(script)
@@ -118,7 +121,9 @@ class _Splitter:
         self.cur: list[str] = []
         self.outer: list[str] = []  # the text of the part being built that is outside any parenthesis or backtick
         self.quote = ""
-        self.opened: list[str] = []  # the open ``$(``, ``(`` and, inside a ``$(``, ``case``, innermost last
+        self.opened: list[str] = []  # open parentheses, ``[[`` tests and, inside a ``$(``, ``case``, innermost last
+        self.pairs: dict[int, int] | None = None  # matched once if we see a possible ``(( ... ))`` command
+        self.test_close = -1  # the next possible ``]]``, or len(script) when none follows
         self.framed: list[str] = []  # the frames of ``opened`` that are no ``(``, innermost last, so a ``case`` reads the innermost one without a scan of the stack (#1830)
         self.dollars = 0  # how many ``$(`` ``opened`` holds
         self.paren = False  # the part being built holds a parenthesis
@@ -129,7 +134,7 @@ class _Splitter:
 
     def add(self, text: str) -> None:
         self.cur.append(text)
-        if not self.opened and not self.tick:
+        if not self.tick and self.opened in ([], ["[["]):
             self.outer.append(text)
 
     def flush(self, op: str) -> None:
@@ -172,16 +177,37 @@ class _Splitter:
             self.cur.append(c)
         elif c in "()":
             self._paren(i)
+        elif c in "[]" and self._test_brackets(i):
+            return i + 2
         else:
             return self._operator(i)
         return i + 1
+
+    def _test_brackets(self, i: int) -> bool:
+        """Keep the list operators inside a standalone ``[[ ... ]]`` expression together."""
+        script = self.script
+        pair, after = script[i:i + 2], script[i + 2:i + 3]
+        if pair == "[[" and after.isspace() and self._command_word(i):
+            # Reuse the lookahead until we pass it, so repeated unmatched openers scan the tail only once.
+            if self.test_close < i:
+                match = TEST_END.search(script, i + 2)
+                self.test_close = match.start() if match else len(script)
+            if self.test_close == len(script):
+                return False
+            self.open("[[")
+        elif pair == "]]" and self.opened[-1:] == ["[["] and TEST_END.match(script, i):
+            self.close()
+        else:
+            return False
+        self.add(pair)
+        return True
 
     def _paren(self, i: int) -> None:
         """Take the parenthesis at ``i``; a ``)`` in an open ``case`` ends a pattern, not what holds the case."""
         self.paren = True
         top = self.opened[-1:]
         if self.script[i] == "(":
-            arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("]  # ``$((`` and ``((``: the text is an expression, with no ``case``
+            arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("] and self._arithmetic_closes(i)
             self.open("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
         elif top not in ([], ["case"]):
             self.close()
@@ -191,13 +217,23 @@ class _Splitter:
             self.cases[-1][1] = i
         self.cur.append(self.script[i])
 
+    def _arithmetic_closes(self, inner: int) -> bool:
+        """The inner parenthesis of a bare ``((`` must close immediately before its outer one."""
+        if self.dollars:
+            # A substitution already retains all its list operators, and its quotes are its own.
+            return True
+        if self.pairs is None:
+            self.pairs = parenthesis_pairs(self.script, skip_quoted=True)
+        close = self.pairs.get(inner)
+        return close is not None and self.pairs.get(inner - 1) == close + 1
+
     def _case_word(self, i: int) -> str:
         """``case`` or ``esac`` at ``i`` as a command word inside a ``$(``, which opens or closes a ``case`` there;
         ``""`` for any other text."""
         m = _CASE_WORD.match(self.script, i)
         if not m or not self.dollars:
             return ""  # mutation-ok[return-none]: the one caller tests the word for truth, and ``None`` and ``""`` are both false
-        if self.framed[-1] == "((" or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
+        if self.framed[-1] in ("((", "[[") or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
             return ""
         if m.group() == "case":
             self.open("case")
@@ -254,7 +290,8 @@ class _Splitter:
         if not op and (word := self._case_word(i)):
             self.add(word)
             return i + len(word)
-        if not op or self.tick or self.dollars:  # a substitution's own list: its text stays in the part
+        if not op or self.tick or self.dollars or self.framed[-1:] in (["[["], ["(("]):
+            # A substitution or expression has its own operators, kept inside the part.
             self.add(c)
             return i + 1
         self.flush(op)

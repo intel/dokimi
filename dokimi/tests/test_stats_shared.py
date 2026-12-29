@@ -119,6 +119,8 @@ def test_no_second_resampler_named_bootstrap_or_boot():
     assert _bootstrap_definitions() == {
         ("eval/stats.py", "bootstrap_ci"),
         ("eval/stats.py", "bootstrap_statistics"),
+        # The components layer cannot import eval.stats (see test_import_architecture).
+        ("gate/trace_gate.py", "bootstrap_ci"),
     }
 
 

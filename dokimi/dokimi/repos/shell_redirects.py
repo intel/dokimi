@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .shell_words import _stdout_after_stderr
+from .shell_words import _stdout_after_stderr, _unquote
 
 # a redirect that leaves what a printing command shows on stdout: 2>&1, >&2, 2>/dev/null. A stdout discard
 # (>/dev/null, 1>/dev/null, &>/dev/null) is not one of them: no content reaches the agent, so no read.
@@ -48,6 +48,36 @@ def without_redirects(part: str) -> str:
     """``part`` without any redirect and its target (``>/dev/null``, ``2>f``, ``&>f``, ``>&2``, ``<f``), for the state a
     command sets, which a redirect does not change; ``part`` itself when it has none."""
     return _outside_quotes(part, _REDIRECT)
+
+
+_FILE_OUTPUT = re.compile(r"(?:(?P<combined>>&) | (?:\d+|&)?(?:>>|>\||>)(?!&))[ \t]*", re.X)
+_DESCRIPTOR_TARGET = re.compile(r"(?:[0-9]+-?|-)")
+_TARGET_EXPANSION = re.compile(r"""\\.|'[^']*'|"(?P<double>(?:\\.|[^"\\])*)"|[$`]""", re.S)
+_DOUBLE_EXPANSION = re.compile(r"\\.|[$`]", re.S)
+_EXPANSION_MARKS = {"$", "`"}
+
+
+def _known_combined_file(raw: str, target: str) -> bool:
+    expansions = any(
+        mark.group() in _EXPANSION_MARKS or (
+            mark["double"] is not None
+            and any(piece.group() in _EXPANSION_MARKS for piece in _DOUBLE_EXPANSION.finditer(mark["double"]))
+        )
+        for mark in _TARGET_EXPANSION.finditer(raw)
+    )
+    return not expansions and _DESCRIPTOR_TARGET.fullmatch(target) is None
+
+
+def writes_output_file(part: str) -> bool:
+    """Whether a redirect opens an output file other than the literal /dev/null."""
+    scan = masked(part)
+    for redirect in _REDIRECT.finditer(scan):
+        if output := _FILE_OUTPUT.match(redirect.group()):
+            raw_target = part[redirect.start() + output.end():redirect.end()]
+            target = _unquote(raw_target) or raw_target
+            if target != "/dev/null" and (not output["combined"] or _known_combined_file(raw_target, target)):
+                return True
+    return False
 
 
 def may_fail_redirect(part: str) -> bool:

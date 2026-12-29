@@ -61,6 +61,32 @@ def test_a_case_block_leaves_the_substitution_its_own_closer(line: str) -> None:
     assert shell.split_commands(line + " && true") == [(line, "&&"), ("true", "")]
 
 
+def test_a_shell_guard_retains_its_outer_text_and_the_following_read() -> None:
+    guard = "[[ a == b || c == d ]]"
+    command = f"{guard} && cat README"
+    assert shell_split.split_script(command) == [
+        shell_split.Part(guard, "&&", False, guard),
+        shell_split.Part("cat README", "", False, "cat README"),
+    ]
+    assert shell_walk.shell_reads(command, "/w") == ["/w/README"]
+
+
+def test_an_unmatched_test_opener_leaves_the_following_command() -> None:
+    script = "[[ 1  2]\n [ 3  4]]\npip install scipy"
+    command = "pip install scipy"
+    assert shell_split.split_script(script)[-1] == shell_split.Part(command, "", False, command)
+
+
+def test_case_as_a_test_operand_does_not_open_a_case_block() -> None:
+    substitution = 'echo $([[ (case == case) ]])'
+    assert shell_split.substitution_end(substitution + '; pytest', 7) == len(substitution)
+
+
+def test_arithmetic_inside_a_quoted_substitution_keeps_its_closer() -> None:
+    substitution = 'echo "$( ((case + 1)); echo ok)"'
+    assert shell_split.substitution_end(substitution, 8) == len(substitution) - 1
+
+
 def test_only_the_depth_of_an_open_substitution_is_inside_one() -> None:
     cases = shell_cases.Cases()
     cases.subs = [2, 4]

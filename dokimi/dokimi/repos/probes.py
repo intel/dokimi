@@ -476,13 +476,20 @@ def command_stages(part: str) -> list[list[str]]:
     return _stages(rest, include_reads=False)
 
 
+def _stage_tokens(part: str) -> list[str]:
+    tokens = _lexed(_fd_masked(part))
+    if tokens[:1] == ["(("] and (text := part.lstrip()).startswith("((") and not text.startswith("))", _close_of(text, 2)):
+        return tokens[1:]  # adjacent subshell openers, grouped into one token by shlex
+    return tokens
+
+
 def _stages(part: str, *, include_reads: bool = True) -> list[list[str]]:
     """A part's simple commands, cut at its unquoted pipes, each as its words (quotes removed, grouping dropped). An
     output redirection's target is written, so it is no word; an input's target is read, so it follows the words."""
     stages: list[list[str]] = [[]]
     reads: list[str] = []
     target = ""  # the operator whose target is the next token: ``>`` (written) or ``<`` (read)
-    for token in _lexed(_fd_masked(part)):
+    for token in _stage_tokens(part):
         if target:
             if target == "<" and include_reads:
                 reads.append(_restore(token))
@@ -548,8 +555,7 @@ def _past_wrapper_args(words: list[str], i: int, wrapper: str) -> int | None:
 
 
 def _launched(words: list[str], i: int) -> int | None:
-    """The index of the program that ``env`` or ``conda run`` / ``uv run`` at ``i`` runs, or None when no program
-    follows its options and assignments."""
+    """The program after ``env``, ``conda run``, ``uv run`` or ``poetry run``, if one follows."""
     program, j = program_name(words[i]), i + 1
     if program == "env":
         while j < len(words) and (words[j].startswith("-") or ASSIGN.match(words[j])):
@@ -558,6 +564,12 @@ def _launched(words: list[str], i: int) -> int | None:
         j = i + 2
         while j < len(words) and words[j].startswith("-"):
             j += 2 if words[j] in _RUN_VALUES else 1
+    elif program == "poetry" and words[i + 1:i + 2] == ["run"]:
+        j = i + 2
+        if j < len(words) and words[j] == "--":
+            j += 1
+        elif j < len(words) and words[j].startswith("-"):
+            return None
     else:
         return None
     return j if j < len(words) else None
@@ -567,7 +579,7 @@ def _head(word: str, args: list[str]) -> Stage:
     """A program and its words; ``python -I -m pip list`` is the program ``pip``."""
     program = program_name(word)
     if PYTHON.fullmatch(program):
-        run = _python_run(tuple(args))
+        run = python_run(tuple(args))
         if run and run[0] == "-m" and run[1] and PIP.fullmatch(run[1][0]):
             return "pip", run[1][1:]
     return ("pip" if PIP.fullmatch(program) else program), tuple(args)
@@ -596,7 +608,7 @@ def _shell_script(prog: str, args: tuple[str, ...]) -> str | None:
     return None
 
 
-def _python_run(args: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
+def python_run(args: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
     """What a python runs: ``("-c", the code and the words after it)``, ``("-m", the module and the words after it)``,
     or None for a script. Its options are read up to the first word that is not one, as python reads them."""
     i = 0
@@ -755,7 +767,7 @@ def _option_names(word: str, values: frozenset[str] = frozenset()) -> set[str]:
 
 def _calls(args: tuple[str, ...], probe: Probe) -> bool:
     """Whether the code of a ``python -c`` one-liner calls the probe's name; a string that only spells the call is no call."""
-    run = _python_run(args)
+    run = python_run(args)
     if probe.call is None or run is None or run[0] != "-c" or not run[1]:
         return False
     code = run[1][0]

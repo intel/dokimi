@@ -508,3 +508,7 @@ def register(sub, positive_int) -> None:
                        help="A rule triggered in at least this share of sessions is in use, not a candidate (default 0.2)")
     pre_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the full report under data)")
     pre_p.set_defaults(func=cmd_context_prefilter, emits_cli_output=True, cli_kind="trace prefilter")
+
+    from dokimi.commands import trace_graph
+
+    trace_graph.register(trace_sub, positive_int)  # trace graph: shape, gate (#220)

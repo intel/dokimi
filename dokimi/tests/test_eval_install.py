@@ -72,6 +72,15 @@ def test_detector_reports_the_last_product_install() -> None:
     assert (found["channel"], found["all"]) == ("conda-forge", ["pypi", "conda-forge"])
 
 
+@pytest.mark.parametrize("after_heredoc", ["", "[[ -n scipy ]] && true\n"])
+def test_detector_ignores_heredoc_brackets_before_an_install(after_heredoc: str) -> None:
+    command = "pip install scipy"
+    script = f"cat > exp.txt <<'EOF'\n[[ 1  2]\n [ 3  4]]\nEOF\n{after_heredoc}{command}"
+    assert install.detect_channel([script], ["scipy"], confirmed=True) == {
+        "channel": "pypi", "command": command, "all": ["pypi"],
+    }
+
+
 @pytest.mark.parametrize("command", [
     "pip install scikit-learn-intelex --help",
     "python -m pip -h install scikit-learn-intelex",

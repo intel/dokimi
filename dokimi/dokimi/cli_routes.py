@@ -227,6 +227,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
     *(Leaf(("runs", name), FREE) for name in ("list", "show", "rm", "gc", "export", "import")),
+    *(Leaf(("trace", "graph", name), FREE) for name in ("shape", "gate")),
     Leaf(("runs", "baseline", "save"), FREE),
     Leaf(("runs", "baseline", "list"), FREE),
     Leaf(("runs", "baseline", "rm"), FREE),

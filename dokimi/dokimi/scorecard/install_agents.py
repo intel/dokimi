@@ -26,8 +26,6 @@ from dokimi.files import raise_unlistable
 from dokimi.harnesses.network_policy import redact as redact_urls
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
-from dokimi.repos.shell_split import split_script
-from dokimi.repos.shell_walk import unwrap_shell
 from dokimi.repos.transcript import Transcript
 
 from . import install
@@ -171,7 +169,7 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
             return {"status": "INCONCLUSIVE", "reason": unavailable}
         # An individual invocation can show a possible install even when the
         # enclosing shell event does not establish whether it succeeded.
-        parts = [part.text for script in scripts for part in split_script(unwrap_shell(script))]
+        parts = [part.text for script in scripts for part in install.command_parts(script)]
         if install.detect_channel(parts, packages, manifest=manifest)["command"] is not None:
             return {"status": "INCONCLUSIVE", "reason": "the product install's exit status was not confirmed"}
     elif found["channel"] is None:
@@ -269,7 +267,7 @@ def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tup
     for script in scripts:
         preceding = ""
         start = cwd, active
-        parts = split_script(unwrap_shell(script))
+        parts = install.command_parts(script)
         completed = set(install.completed_parts(parts))
         for part in parts:
             if part.text == command and part in completed:
