@@ -124,9 +124,12 @@ def _scalar_kind(value: object) -> type:
 
 
 def _arrow_compatible(values: list) -> bool:
-    """True when Arrow can type the non-null values, including ``int`` mixed with ``float``."""
+    """True when Arrow can type the non-null values, including compatible numeric mixtures."""
     kinds = {_scalar_kind(value) for value in values if value is not None}
-    return len(kinds) <= 1 or kinds <= {int, float}
+    if kinds == {int, float}:
+        # Arrow only accepts integer inputs in the exact binary64 range for a mixed column.
+        return all(abs(value) <= 2**53 for value in values if isinstance(value, int))
+    return len(kinds) <= 1
 
 
 def _column_values(values: list) -> list:

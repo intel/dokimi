@@ -458,6 +458,28 @@ def test_export_keeps_compatible_numeric_column_typed(tmp_path, fmt):
     assert [row["weight"] for row in rows] == [1.0, 1.5]
 
 
+@pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
+@pytest.mark.parametrize("fmt", ["parquet", "hf"])
+@pytest.mark.parametrize("number", [2**53, -(2**53), 2**53 + 1, -(2**53 + 1)])
+def test_sparse_mixed_numbers_preserve_large_integers(tmp_path, fmt, number):
+    """#2330: preserve later-only fields at Arrow's integer-to-double boundary in both writers."""
+    from datasets import load_from_disk
+    from pyarrow.parquet import read_table
+
+    from dokimi.datasets_export import to_hf, to_parquet
+
+    rows = [{"id": "a"}, {"id": "b", "source_ref": number}, {"id": "c", "source_ref": 1.5}]
+    path = tmp_path / "data"
+    if fmt == "hf":
+        to_hf(rows, path)
+        restored = list(load_from_disk(str(path)))
+    else:
+        to_parquet(rows, path)
+        restored = read_table(path).to_pylist()
+    expected = [None, float(number), 1.5] if abs(number) == 2**53 else [None, str(number), "1.5"]
+    assert [row["source_ref"] for row in restored] == expected
+
+
 def test_flatten_task_runs_lifts_metrics_to_columns():
     data = {
         "schema_version": "task_runs.v1",
