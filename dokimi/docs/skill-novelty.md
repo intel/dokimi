@@ -1245,7 +1245,8 @@ leaves uncertainty about future calls.
 Copied run IDs, runs with recorded response-cache replays and missing model, judge or
 text digest are excluded. Older files lack run IDs and cache provenance. Identical
 legacy records are collapsed conservatively. Verify that legacy runs used independent
-calls before interpreting stability.
+calls before interpreting stability. List each arm once in `--arms`. Repeat analysis rejects
+conflicting rows for the same atom, kind, question and arm within a run.
 
 ### Audit answers and source support
 

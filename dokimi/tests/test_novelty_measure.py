@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from dokimi.files import InputError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty.atoms import Atom
 from dokimi.novelty.client import LLMClient, roll_up_cost
@@ -21,6 +22,7 @@ from dokimi.novelty.measure import (
     outcome,
     outcomes_by_atom_kind,
     paired_outcomes,
+    parse_arms,
     run_measurement,
     shuffle_text,
 )
@@ -278,8 +280,6 @@ def test_a_failed_call_is_a_dropped_pair_not_a_graded_answer():
 
 
 def test_the_headline_pair_is_the_full_arm_whatever_the_arms_order():
-    from dokimi.novelty.measure import parse_arms
-
     answerer = LLMClient(model="a", transport=lambda p, s: ("x", None))
     judge = LLMClient(model="b", transport=lambda p, s: ('{"verdict": "wrong_other"}', None))
     result = run_measurement([], [], "t", answerer=answerer, judge=judge,
@@ -289,6 +289,25 @@ def test_the_headline_pair_is_the_full_arm_whatever_the_arms_order():
         run_measurement([], [], "t", answerer=answerer, judge=judge, arms=(BASELINE_ARM,))
     with pytest.raises(ValueError, match="full"):
         parse_arms("no_artifact,placebo")
+
+
+def test_measurement_and_estimate_refuse_repeated_arms():
+    answerer = LLMClient(model="a", transport=lambda p, s: pytest.fail("measurement called the answerer"))
+    judge = LLMClient(model="b", transport=lambda p, s: pytest.fail("measurement called the judge"))
+    with pytest.raises(InputError, match="duplicate novelty arms"):
+        run_measurement([], [], "t", answerer=answerer, judge=judge, arms=(BASELINE_ARM, "full", "full"))
+    with pytest.raises(InputError, match="duplicate novelty arms"):
+        parse_arms("no_artifact,full, full")
+
+
+def test_claim_profiles_refuse_conflicting_duplicate_rows_in_either_order():
+    baseline = _run("a", BASELINE_ARM, "wrong_other")
+    correct = _run("a", "full", "correct_complete")
+    wrong = _run("a", "full", "wrong_other")
+    for pair in ((correct, wrong), (wrong, correct)):
+        with pytest.raises(InputError, match="conflicting probe runs.*'a'.*'direct'.*'full'"):
+            claim_profiles([baseline, *pair])
+    assert claim_profiles([baseline, correct, correct]) == claim_profiles([baseline, correct])
 
 
 def test_claim_profiles_keep_mixed_transitions_and_separate_reversals():

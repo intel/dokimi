@@ -266,6 +266,11 @@ class MeasureResult:
         }
 
 
+def _check_unique_arms(arms: tuple[str, ...]) -> None:
+    if len(arms) != len(set(arms)):
+        raise InputError("duplicate novelty arms; list each arm once in --arms")
+
+
 def parse_arms(spec: str) -> tuple[str, ...]:
     """``"no_artifact,full,placebo"`` -> the arm tuple a paired 2x2 can be computed from.
 
@@ -273,9 +278,10 @@ def parse_arms(spec: str) -> tuple[str, ...]:
     :func:`check_arms`.
 
     Raises:
-        ValueError: A set without ``no_artifact`` or without ``full``.
+        InputError: Duplicate arms or a set without ``no_artifact`` or ``full``.
     """
     arms = tuple(part.strip() for part in spec.split(",") if part.strip())
+    _check_unique_arms(arms)
     if BASELINE_ARM not in arms:
         # Without the baseline there is no pair, and without a pair every outcome is a
         # level -- which is the one thing the judge agreement does not support.
@@ -289,8 +295,9 @@ def check_arms(arms: tuple[str, ...], placebo_text: str | None) -> None:
     """Refuse an arm set that cannot be run, before any model is called.
 
     Raises:
-        InputError: An unknown arm, a set without ``full``, or ``placebo`` with no text.
+        InputError: Duplicate or unknown arms, a set without ``full``, or ``placebo`` with no text.
     """
+    _check_unique_arms(arms)
     unknown = [arm for arm in arms if arm not in ARMS]
     if unknown:
         raise InputError(f"unknown novelty arms: {unknown}; known: {list(ARMS)}")

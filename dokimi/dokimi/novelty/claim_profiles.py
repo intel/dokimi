@@ -3,6 +3,8 @@
 
 """Describe agreement and placebo sensitivity across probes of each claim."""
 
+from dokimi.files import InputError
+
 from .measure import BASELINE_ARM, SCORINGS, ProbeRun, outcome
 
 
@@ -52,7 +54,10 @@ def _collect_evidence(runs: list[ProbeRun], with_arm: str):
     for run in runs:
         if run.arm in (BASELINE_ARM, with_arm, "placebo"):
             key = (run.atom_id, run.probe_kind, run.question)
-            grouped.setdefault(key, {})[run.arm] = run
+            previous = grouped.setdefault(key, {}).setdefault(run.arm, run)
+            if previous != run:
+                raise InputError(f"conflicting probe runs for atom {run.atom_id!r}, kind {run.probe_kind!r}, "
+                                 f"question {run.question!r}, arm {run.arm!r}; rerun with each arm listed once")
 
     placebo = dict.fromkeys(("correct", "incorrect", "abstained", "unavailable"), 0)
     substantive = {"n_scored_triples": 0, "n_both_controls_answered": 0, "n_added": 0}
