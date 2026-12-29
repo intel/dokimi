@@ -18,7 +18,7 @@ import yaml
 
 from dokimi import cli_output, records
 from dokimi.artifacts import stamp, validate_artifact
-from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines, render_command
+from dokimi.commands.skill_create import QUESTIONS, _missing_fields, improvement_target, interview_lines, render_command
 from dokimi.commands.skill_init import validate_name
 from dokimi.commands.skill_pilot_run import _has_successful_grade
 from dokimi.files import InputError
@@ -38,6 +38,7 @@ class Progress:
     blockers: list[dict[str, str]] = field(default_factory=list)
     commands: list[list[str]] = field(default_factory=list)
     interview_field: str | None = None
+    improvement_target: str | None = None
 
 
 def register_status(skill_sub) -> None:
@@ -77,6 +78,35 @@ def _confirmed(decision: str) -> bool:
     return False
 
 
+def _product_step(target: str) -> Progress | None:
+    if not target:
+        return _need("choose_target", "target_missing", "brief.md needs an Improvement target.",
+                     "Review the baseline without a skill with the owner. Set Improvement target to cli, mcp, "
+                     "library, docs, skill or investigate in brief.md.")
+    if target == "skill":
+        return None
+    if target == "investigate":
+        return Progress("investigate", "Get a sanitized reproduction on the supported version without a skill. "
+                        "Resolve conflicting evidence with the owner before choosing what to change.",
+                        improvement_target=target)
+    if target == "docs":
+        return Progress("improve_docs", "Reproduce the published instructions in a clean environment. "
+                        "Correct the example and recheck the same task without a skill. Use trusted inputs only.",
+                        commands=[["dokimi", "release", "check", "--help"], ["dokimi", "recheck", "--help"]],
+                        improvement_target=target)
+    if target == "library":
+        action = ("Check the library result and side effects with an independent verifier and controls. "
+                  "Compare pinned versions on the same tasks without a skill. Ask before paid runs.")
+        commands = [["dokimi", "eval", "check", "--help"], ["dokimi", "agent", "run", "--help"]]
+    else:
+        source = "CLI help" if target == "cli" else "MCP tools/list inventory"
+        action = (f"Inspect the saved {source} with --{target}. Compare the original and one fix without a skill "
+                  "on the same verified tasks, including an unrelated control.")
+        commands = [["dokimi", "tools", "inspect", "--help"], ["dokimi", "tools", "compare", "--help"]]
+    return Progress("improve_product", action + " Record results in brief.md. Stop if the fix resolves the need.",
+                    commands=commands, improvement_target=target)
+
+
 def _interview(path: Path, name: str, root: Path) -> Progress | None:
     try:
         if not _regular(path, root):
@@ -93,6 +123,10 @@ def _interview(path: Path, name: str, root: Path) -> Progress | None:
             [["dokimi", "skill", "create", name, "--resume-from", str(path), "--json"]],
             next(iter(missing)),
         )
+    try:
+        target = improvement_target(lines)
+    except InputError as exc:
+        return _need("confirm_scope", "invalid_target", str(exc), "Confirm the intended change with the owner.")
     positions = [index for index, line in enumerate(lines) if line.startswith(_CONFIRMATION)]
     decision = ""
     if len(positions) == 1:
@@ -102,8 +136,9 @@ def _interview(path: Path, name: str, root: Path) -> Progress | None:
                              *(line.strip() for line in continuation)]).strip()
     if not _confirmed(decision):
         return _need("confirm_scope", "confirmation_missing", "brief.md needs one completed owner confirmation field.",
-                     "Verify the evidence, ask the product owner to confirm the scope and record the date as YYYY-MM-DD.")
-    return None
+                     "Verify the task without a skill. Ask the owner to confirm the Improvement target and scope. "
+                     "Record the date as YYYY-MM-DD.")
+    return _product_step(target)
 
 
 def _draft(path: Path, root: Path, check: list[str]) -> Progress | None:
@@ -212,6 +247,7 @@ def _progress(name: str, root: Path, paths: dict[str, Path]) -> Progress:
                          readiness, check, leak, ["dokimi", "skill", "pilot", "--help"])
         return Progress("review_pilot", "Review the saved pilot alongside the current skill and questions. "
                         "Verify the tested revision and inspect paired answers, criteria, errors and cost. "
+                        "Revisit the Improvement target if both arms expose a product failure. "
                         "Record the owner decision after independent validation.", commands=[check, leak])
     return Progress("local_checks", "Check local readiness, run the strict skill check and leak scan. Resolve findings, then use "
                     "skill pilot to plan a paired comparison. Ask the owner to approve the inputs, models and "
@@ -269,6 +305,8 @@ def cmd_skill_status(args: argparse.Namespace) -> None:
     if args.json:
         data: dict[str, Any] = {"skill_name": name, "stage": progress.stage, "blockers": progress.blockers,
                 "next_step": progress.next_step}
+        if progress.improvement_target is not None:
+            data["improvement_target"] = progress.improvement_target
         if progress.interview_field is not None:
             data.update(field=progress.interview_field, question=QUESTIONS[progress.interview_field])
         cli_output.emit_leaf("skill status", data, artifacts=artifacts,

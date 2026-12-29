@@ -14,6 +14,7 @@ grade the result. Model execution is outside the example's scope.
 
 ### Scope and confirmation
 
+- Improvement target: skill
 - Product and owner: Dokimi answer import, evaluation team (simulated).
 - Intended users and recurring task: skill authors converting existing
   skill-creator evals into questions for a skill versus baseline comparison.
@@ -37,6 +38,16 @@ grade the result. Model execution is outside the example's scope.
   import and chart failure on 2026-12-15.
 - Current state and next question: the example dev cases are drafted. Next run
   local candidate and case checks and record the results.
+
+### Product baseline
+
+Replay the conversion without a skill on Dokimi `0573ad6e2`. The expected
+question preserves the prompt and individual grading checks. Inspect the
+imported record against the source row. The importer keeps those checks and
+records attachments as metadata. As a control, import a case with no attachment
+and check its grading criteria the same way. The owner confirmed that the
+remaining need is guidance on when to use the importer and when to use an
+executable verifier.
 
 ### Source register
 

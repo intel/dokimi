@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from io import BytesIO
@@ -118,4 +119,40 @@ def test_downloaded_example_runs_offline(tmp_path, fake_llm, existing_draft):
     assert "Choose a fresh directory for each run" in occupied.stderr
     assert list(output.iterdir()) == [report]
     assert report.read_text(encoding="utf-8") == "prior evidence"
+    assert not fake_llm.requests
+
+
+def test_improve_the_cli_before_writing_a_skill(tmp_path, fake_llm):
+    """Exercise the product-only branch of docs/start/product-skill.md § Choose what to improve."""
+    guide = GUIDE.with_name("product-skill.md").read_text(encoding="utf-8")
+    inspect_cli, inspect_mcp, compare = [
+        shlex.split(line)[1:] for line in guide.splitlines() if line.startswith("dokimi tools ")
+    ]
+    (tmp_path / "help.txt").write_text("Purchase a label.", encoding="utf-8")
+    inventory = {"tools": [{"name": "buy", "inputSchema": {"properties": {"key": {}}}}]}
+    (tmp_path / "inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+    assert json.loads(run_main(inspect_cli, cwd=tmp_path).stdout)["data"]["signals"]["example"] is False
+    assert json.loads(run_main(inspect_mcp, cwd=tmp_path).stdout)["data"]["tools"][0]["undocumented"] == ["key"]
+
+    row = {"task": "retry", "model": "test", "rep": 1, "split": "train", "control": False,
+           "passed": False, "calls": [{"kind": "target", "ok": True}]}
+    control = {**row, "task": "unrelated", "control": True, "passed": True, "calls": []}
+    study = {"schema_version": "tool_study.v1", "interface": "cli", "protocol": "labels-v1",
+             "variant": "original", "rows": [row, control]}
+    (tmp_path / "base.json").write_text(json.dumps(study), encoding="utf-8")
+    edited = {**study, "variant": "clearer-error", "rows": [{**row, "passed": True}, control]}
+    path = tmp_path / "edit.json"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    result = run_main(compare, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)["data"]
+    assert data["gains"] == [["retry", "test", 1]]
+    assert data["losses"] == data["new_overcalls"] == []
+
+    control["passed"] = False
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    assert run_main(compare, cwd=tmp_path).returncode == 1
+    edited["rows"].pop()
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    assert run_main(compare, cwd=tmp_path).returncode == 3
     assert not fake_llm.requests
