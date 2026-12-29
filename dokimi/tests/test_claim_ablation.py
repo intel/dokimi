@@ -4,6 +4,8 @@
 """Ablation variants and task-balanced effects over paired verifier outcomes."""
 
 import json
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -51,6 +53,22 @@ def test_exact_deletion_preserves_bytes_and_package(skill):
         assert (variant / "notes.md").read_bytes() == (skill / "notes.md").read_bytes()
         assert not (variant / "evals").exists()
     assert (skill / "SKILL.md").read_bytes() == original
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="requires Unix file permissions")
+def test_read_only_skill_file_keeps_its_mode_in_all_variants(skill):
+    source = skill / "SKILL.md"
+    original = source.read_bytes()
+    source.chmod(0o444)
+
+    plan = _prepare(skill)
+
+    for role, removed in (("full", b""), ("minus_claim", b"Rule\r\nQualifier\r\n"), ("minus_control", b"Control\r\n")):
+        variant = skill.parent / "out" / plan["manifest"]["variants"][role]["directory"] / "SKILL.md"
+        assert variant.read_bytes() == original.replace(removed, b"")
+        assert stat.S_IMODE(variant.stat().st_mode) == 0o444
+    assert source.read_bytes() == original
+    assert stat.S_IMODE(source.stat().st_mode) == 0o444
 
 
 def test_skill_file_input_accepts_an_internal_symlink(skill):

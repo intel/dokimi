@@ -48,11 +48,12 @@ def _copy_variant(skill: Path, dest: Path, source: Path, replacement: bytes | No
         return ["evals"] if Path(directory) == skill else []
 
     def copy_file(src: str, dst: str) -> str:
-        copied = shutil.copy2(src, dst)
         # Delivery follows links. Remove the passage from every copy of the same source file.
         if replacement is not None and Path(src).samefile(source):
-            Path(copied).write_bytes(replacement)
-        return copied
+            Path(dst).write_bytes(replacement)
+            shutil.copystat(src, dst)
+            return dst
+        return shutil.copy2(src, dst)
 
     shutil.copytree(str(skill), dest, ignore=ignore, copy_function=copy_file)
 
