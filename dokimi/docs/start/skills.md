@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Check and improve a skill
 
-**Starting from a product request?** [Try the example or brief an agent](product-skill.md). [Create a product skill](create-skill.md) with an interview, a draft and a first set of evaluation cases.
+**Starting from a product request?** [Check the product before drafting](product-skill.md#choose-what-to-improve). [Try the example or brief an agent](product-skill.md). [Create a product skill](create-skill.md) with an interview, a draft and a first set of evaluation cases.
 
 For skill authors, catalog maintainers and people assessing a third-party skill. Start with the artifact you have; no golden question set is needed for the first check.
 

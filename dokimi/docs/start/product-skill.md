@@ -5,7 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Build a skill for your product
 
-Bring one real request and someone who can verify the answer. You can start in an empty folder with no Dokimi account, product registration, fork or pull request. Your work stays in your own directory. Dokimi can check a draft and estimate a comparison without model credentials. Your coding agent may have its own costs and data policy.
+Bring one real request and someone who can verify the outcome. [Choose what to improve](#choose-what-to-improve) before writing a skill. A clearer command, a safer API or a corrected example may solve the whole problem.
+
+You can start in an empty folder with no Dokimi account, product registration, fork or pull request. Your work stays in your own directory. Dokimi can check a draft and estimate a comparison without model credentials. Your coding agent may have its own costs and data policy.
 
 - **Have an agent?** [Give it the assignment](#give-your-agent-the-assignment) and let it interview you.
 - **Want to see the result first?** [Set up Dokimi](#set-up-dokimi), then [try a fictional example](#try-the-example).
@@ -16,7 +18,7 @@ Bring one real request and someone who can verify the answer. You can start in a
 Open a folder where you can keep private working notes. Give your coding agent [this page as Markdown](https://intel.github.io/dokimi/start/product-skill.md) or its contents, then paste this request. The agent needs file and terminal access.
 
 ```text
-Help me build a skill for one task in my product. Use the interview at
+Help me improve one task in my product. Use the interview at
 https://intel.github.io/dokimi/start/create-skill.md
 and the setup and offline preview on this page.
 Start by asking for one recent user request. Then ask what went wrong
@@ -31,11 +33,17 @@ label. Read AUTHORING.md and brief.md in the workspace.
 Fill brief.md in place. Keep its exact headings, field names and table
 headers. Follow the row examples on this page.
 Record each verified rule, source revision, permission and uncertainty.
-Show me the proposed scope and ask for confirmation before drafting.
-Write realistic prompts and observable checks for the normal case, a
-boundary and an unrelated control. Save them in evals.json outside the skill folder.
-Draft SKILL.md, run the local checks and show the offline cost preview
-from dokimi skill pilot.
+Use an approved fixture to reproduce the task without a skill. If you
+cannot verify the failure, tell me which evidence is missing.
+Show me the first failing step and ask me to confirm the scope and
+Improvement target in brief.md. Check dokimi skill status again.
+For a product or docs issue, propose one fix and a matched retest.
+If we have an AI-Ready finding, include its ID and recheck plan.
+For an investigation, list the next check and who can verify it.
+Only for a skill, write realistic prompts and observable checks for
+the normal case, a boundary and an unrelated control. Save them in
+evals.json outside the skill folder. Draft SKILL.md, run the local
+checks and show the offline cost preview from dokimi skill pilot.
 Stop there. Report the files, open questions and next decision. Do not
 send my inputs to evaluation providers or publish anything without
 my explicit approval.
@@ -111,14 +119,15 @@ If the interview is unfinished, resume it from inside the workspace.
 dokimi skill create parcelbridge --resume-from brief.md
 ```
 
-Open the workspace in your agent or editor. Complete these steps before running the checks.
+Open the workspace in your agent or editor. Start with the interview and verification. The last two steps apply only if the owner chooses a skill.
 
 | Step | Who does what | What to keep |
 | --- | --- | --- |
 | Interview | The owner describes a real request, the first decision, a failure and a similar task outside scope. The agent follows `AUTHORING.md`. | In `brief.md`, record the user, outcome, version, sources, permissions and next question. |
 | Verify | Check each claim against approved product docs, examples or tests. Ask the owner to resolve conflicts and confirm scope. | A source and revision per decision, gaps and the owner's confirmation. |
-| Design cases | Write prompts in users’ words. Give each an observable pass condition. Keep a separate set of unseen cases with an independent reviewer. | Development prompts and checks in `evals.json`. Keep the answer key outside the skill. |
-| Draft | Explain when to use the skill, the decisions to make and when to stop. | `skills/parcelbridge/SKILL.md`. Share only the reviewed skill folder with the answering agent. |
+| Choose a target | [Reproduce the task without a skill](#choose-what-to-improve) and agree on the first change to test. | The target, evidence and owner decision in `brief.md`. |
+| Design skill cases if needed | Write prompts in users’ words. Give each an observable pass condition. Keep a separate set of unseen cases with an independent reviewer. | Development prompts and checks in `evals.json`. Keep the answer key outside the skill. |
+| Draft a skill if needed | Explain when to use the skill, the decisions to make and when to stop. | `skills/parcelbridge/SKILL.md`. Share only the reviewed skill folder with the answering agent. |
 
 Fill the scaffold `brief.md` in place. Keep its exact headings, field names and table headers so the evidence can be checked. Under `Owner-confirmed scope and date`, record who confirmed which scope and give the date as `YYYY-MM-DD`. For example, “ParcelBridge product owner confirmed v1 label purchase recovery on 2026-12-19.”
 
@@ -139,6 +148,56 @@ Here are example rows for the fictional ParcelBridge workspace. Replace the empt
 Map each development case to its numeric ID in `evals.json`. For the boundary and unrelated control, use `dev / boundary` and `dev / negative control` respectively. For held-out coverage, record the need with `Reserved by reviewer` in the scenario column and `holdout` in the case column. The reviewer keeps the held-out prompts and answer keys outside the authoring workspace and development evals.
 
 For an agent-driven interview, [follow the JSON interview steps](create-skill.md). Read `artifacts.brief`, `data.field` and `data.question` from `skill create --json`. For progress, `skill status --json` reports `data.stage`, `data.blockers` and `data.next_step`.
+
+## Choose what to improve
+
+With the owner, replay the request on the current product **without a skill**. Use an approved test environment and an independent check of the result. Ask where the first failure occurs. Record the original build, expected and actual results, independent check and control under `Product baseline`. Record one value on the `- Improvement target:` line in `brief.md` and the reason under `Current state and next question`. For example, enter `- Improvement target: cli`.
+
+| What did you observe? | Target | First change to test |
+| --- | --- | --- |
+| A command hides the next step or returns an ambiguous error | `cli` | Clarify help, exit status or output. |
+| A tool hides a required argument or result field | `mcp` | Correct the tool description or schema. |
+| A valid API call fails or an SDK default produces the wrong effect | `library` | Fix the implementation or API contract. |
+| The operation works and a published example misleads users | `docs` | Correct the example and replay it from a clean installation. |
+| The product works and users still need a recurring decision across steps | `skill` | Compare guidance against the working product alone. |
+| The failure is unclear or evidence conflicts | `investigate` | Request a sanitized reproduction or resolve the source conflict. |
+
+**ParcelBridge example.** Simulate a timeout after the server accepts a label purchase. If the CLI reports “failed”, try changing the output to “outcome unknown” with instructions to recover the original key. Check the purchase ledger after a retry. There should be exactly one purchase. Also try a changed address and an unrelated tracking request. If the SDK silently generates a new key even when given the original, fix the SDK first.
+
+For a CLI, inspect saved UTF-8 help. For MCP, inspect a saved `tools/list` result. Run the applicable command.
+
+```bash
+dokimi tools inspect --cli help.txt --json
+dokimi tools inspect --mcp inventory.json --json
+```
+
+Inspection highlights possible issues. To measure outcomes, [collect graded CLI or MCP trials](../tool-study.md#inspect-the-interface-and-collect-evidence) for the original and one edit as `base.json` and `edit.json`. Keep the tasks, model, repeats, budget and verifier fixed.
+
+```bash
+dokimi tools compare --baseline base.json --candidate edit.json --check --json
+```
+
+Check `data.gains`, `data.losses` and `data.new_overcalls`. Exit 0 can include a tie. Review regressions on exit 1 and incomplete evidence on exit 3.
+
+For a **library**, [run an executable task](../coding-harnesses.md#plan-one-run-from-a-source-checkout) against each pinned revision with the same inputs and independent verifier. Check return values, errors and resulting state. [Record runtime evidence](../product-experiment-replay.md) when a specific backend matters. A successful import alone leaves the behavior untested.
+
+Check which interfaces your installed Dokimi accepts. Run this with the Python environment that provides `dokimi`.
+
+```bash
+python -c "import json, importlib.resources as r; print(json.loads(r.files('dokimi').joinpath('schemas', 'tool_study.v1.json').read_text(encoding='utf-8'))['properties']['interface']['enum'])"
+```
+
+If the list includes `library`, [supply externally graded rows](../tool-study.md#supply-an-external-study) from the verifier. `tools collect` reads CLI and MCP traces only. Otherwise, compare the task results directly.
+
+Reserve whole task families for the holdout before gathering evidence. For supported interfaces with several measured variants, use [`dokimi tools optimize`](../tool-study.md#decide-what-to-test-next) to select on training cases and review the winner on the holdout. If you revise it again, reserve fresh families.
+
+### Verify a product fix with AI-Ready
+
+1. For setup or delivery problems, [run `dokimi release check`](automation.md#ai-ready-release-checks) for the affected package and platform. Use a disposable environment for trusted quickstart commands.
+2. For a library Usage task, [validate the checker](../coding-harnesses.md#validate-a-usage-checker-free) with `dokimi eval check ./evals --controls --mode host --json` on trusted host fixtures. The correct implementation must pass and a plausible mistake must fail. Run the approved task without a helper on each revision.
+3. [Group the evidence and recheck the fix](../ai-ready-scorecards.md#publish-findings-and-recheck-a-fix). Run `dokimi scorecard findings` with the matching product, profile and records. Keep the finding ID, preview with `dokimi recheck` and `--dry-run`, then verify with fresh evidence. Get approval before any paid agent runs.
+
+Save both revisions and results in the brief. If the fix resolves the need, stop. If a workflow decision remains, confirm it with the owner, set the target to `skill` and use the fixed product as the new baseline. To [measure a shipping helper](../coding-harnesses.md#measure-a-shipping-helper), compare the same tasks with `dokimi agent run` using `--arms base,assets` and `--helper NAME=DIR`. Keep the baseline workspace free of the helper.
 
 ## Check the draft and preview cost
 
@@ -183,7 +242,7 @@ Record the revision, commands, counts, failures and next decision in the brief. 
 
 1. Show the owner the data that would leave the workspace, the two model routes and the estimate. If permission or budget is missing, save the next decision in the brief and stop.
 2. Only after approval, follow [Run a paired skill pilot](../evaluating-treatments.md#run-a-paired-skill-pilot). Configure the approved provider credentials. For an approved estimate limit of one US dollar, append `--execute --max-usd 1.00` to the preview command. The budget check gates the estimate. Retries can increase the bill.
-3. Read `results/pilot/pilot.md` with the owner. Check gains and losses against the actual answers, resolve disputed scores, and keep the control passing. Save the revision and decision in the brief. Change one instruction and repeat with the same cases and a fresh output directory.
+3. Read `results/pilot/pilot.md` with the owner. Check gains and losses against the actual answers, resolve disputed scores, and keep the control passing. Save the revision and decision in the brief. [Revisit the target](#choose-what-to-improve) if both answers expose a product issue. For a skill issue, change one instruction and repeat with the same cases and a fresh output directory.
 4. Before distributing the skill, evaluate the chosen draft on unseen cases and [check whether the target agent selects it](../features/discovery.md). The pilot supplies skill text directly. Keep private notes, evals and reports out of the distribution.
 
 For help, [search or open a public issue](https://github.com/intel/dokimi/issues) with a sanitized reproduction, your OS, the checkout revision and the failing step. Keep private inputs and credentials out of the issue.
