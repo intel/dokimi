@@ -91,17 +91,18 @@ from .tbench_v1 import reward as _pytest_reward
 from .verifier_reward import clear_reward_files, exit_code_verdict, prepare_solver_output, pull_reward, pull_visibility_stage
 from .tasks import (  # noqa: F401  (timeouts re-exported)
     _DEFAULT_BUILD_TIMEOUT,
+    _DEFAULT_SOLVE_TIMEOUT,
     _DEFAULT_VERIFY_TIMEOUT,
     ContainerStep,
     TaskSpec,
     _task_build_timeout,
     _task_verify_timeout,
+    effective_solve_timeout,
 )
 
 # Recompile commands embedded in instruction.md, e.g. `g++ -O3 ... -o /app/bench`.
 # C tasks (missing-restrict) use gcc, C++ tasks use g++.
 _RECOMPILE_RE = re.compile(r"(g\+\+|gcc) [^`\n]*-o /app/[^ `\n]*")
-_DEFAULT_SOLVE_TIMEOUT = 600.0
 # Root-owned, outside /app and the agent's HOME. The skill is loaded with --plugin-dir: a
 # skill in $CLAUDE_CONFIG_DIR/skills is not offered under the launch's --setting-sources "".
 _CONTAINER_PLUGIN = "/opt/claude-plugins"
@@ -134,6 +135,7 @@ class DockerSolverHarness:
     runner: process.Runner = field(default=process.run, compare=False, repr=False)
     skill_notice: bool = True
     on_solver_state: Callable[[bool], None] = field(default=lambda _started: None, compare=False, repr=False)
+    max_budget_usd: float | None = None
 
     submission_identity: dict | None = field(default=None, repr=False)
     replay_files: Path | None = field(default=None, repr=False)
@@ -208,7 +210,7 @@ class DockerSolverHarness:
         log = log_path.open("w", encoding="utf-8", errors="strict")
         usage: Optional[UsageRecord] = None
         container = f"dokimi-run-{task.name}-{os.getpid()}-{os.urandom(3).hex()}"  # two cells in one process
-        solve_timeout = timeout_sec or task.timeout_sec or _DEFAULT_SOLVE_TIMEOUT
+        solve_timeout = effective_solve_timeout(task, timeout_sec)
         start = time.time()
         returncode = 0
         extra_metrics: dict[str, Any] = {}
@@ -603,6 +605,8 @@ class DockerSolverHarness:
         (output_dir / "prompt.txt").write_text(prompt, encoding="utf-8", errors="replace")
         args = ["-p", prompt, "--output-format", "stream-json", "--verbose", *solver_cli_flags()]
         args += ["--plugin-dir", plugin_dir] if plugin_dir else []
+        if self.max_budget_usd is not None:
+            args += ["--max-budget-usd", str(self.max_budget_usd)]
         return args + (["--model", model] if model else [])
 
     def _solve_probe(self, task: TaskSpec, container: str, output_dir: Path, log,
@@ -754,11 +758,17 @@ class DockerSolverHarness:
         parts = ["docker-solver", self.mode, task.name]
         if model:
             parts += ["--model", model]
+        if self.max_budget_usd is not None:
+            parts += ["--max-budget-usd", str(self.max_budget_usd)]
         if self.skill_path:
             parts += ["--skill", self.skill_path]
             if not self.skill_notice and self.mode == "claude":
                 parts.append("--no-skill-notice")
         return parts
+
+
+def container_skill_source(plugin: str, source: str) -> str:
+    return f"{_CONTAINER_PLUGIN}/skills/{plugin}/{source}"
 
 
 def _record_run_error(metrics: dict[str, Any], exc: Exception) -> None:

@@ -61,6 +61,7 @@ FIELDS: dict[str, KindFields] = {
     "skill_sensitivity": KindFields(subject=("artifact",), model=("sensitivity.model",)),
     "task_runs": KindFields(model=("model",), time=("generated_at",),
                             counts=("tasks", "harnesses", "results")),
+    "claim_probe_evidence": KindFields(subject=("claim_id",), model=("model",), counts=("judges", "repeats")),
     "task_journal": KindFields(subject=("data.identity.task", "data.tasks{}"), model=("data.identity.model", "data.model"),
                                counts=("data.tasks", "data.harnesses", "data.files")),
     "visibility_scenarios": KindFields(subject=("product",), model=("model",),

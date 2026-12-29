@@ -83,6 +83,7 @@ def _run_config(config: "AnalyzeConfig") -> dict:
     return {
         **framing,
         "seed": config.seed,
+        "attribution_scoring": "strict",
         "max_atoms": config.max_atoms,
         "paraphrases": config.paraphrases,
         "reversals": config.reversals,
@@ -539,7 +540,7 @@ def _classify_and_attribute(sampled: _Sampled, probed: _Probed, measured: _Measu
             batch=max(config.max_atoms or len(atom_list), 2),
         )
         classify.apply_conflicts(verdicts, conflicts)
-        categories = classify.categorize(atom_list, verdicts, measured.outcomes)
+        categories = classify.categorize(atom_list, verdicts, measured.strict_outcomes)
         warnings.extend(judged.warnings(len(atom_list)))
         unchecked = list(judged.unchecked)
         conflict_coverage = {
@@ -551,7 +552,7 @@ def _classify_and_attribute(sampled: _Sampled, probed: _Probed, measured: _Measu
 
     progress.stage = "attribution"
     attributions = attribute.attribute_spans(
-        span_list, sampled.extracted, outcomes=measured.outcomes, categories=categories
+        span_list, sampled.extracted, outcomes=measured.strict_outcomes, categories=categories
     )
     oracle = RetentionOracle(client=extractor, cache_dir=config.cache_dir)
     progress.retention_calls = oracle.failed_calls  # one list: a stop in the shortening stage reads it too
@@ -586,7 +587,7 @@ def _shorten_and_confirm(sampled: _Sampled, probed: _Probed, measured: _Measured
     if config.shorten_artifact and atom_list:
         candidates = shorten.build_candidates(
             span_list, sampled.extracted, oracle=classified.oracle, budgets=config.budgets,
-            relevance=probed.relevance, outcomes=measured.outcomes,
+            relevance=probed.relevance, outcomes=measured.strict_outcomes,
             categories=classified.categories, seed=config.seed,
             scored_atoms=atom_list,
         )
@@ -642,7 +643,7 @@ def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classifie
     bundle_summary: dict = {}
     if artifact_bundle is not None:
         bundle_summary = _bundle_summary(artifact_bundle, span_list, extracted, sampled.atoms,
-                                         measured.outcomes, warnings)
+                                         measured.strict_outcomes, warnings)
         if ref_digest is None:
             ref_digest = artifact_bundle.measured_digest()
 

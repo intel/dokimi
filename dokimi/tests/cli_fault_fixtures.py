@@ -35,6 +35,7 @@ _TOOLS: dict[str, dict[str, str]] = {
                                      'echo "0000000000000000 T cblas_x"\n'},
 }
 _SKILL_MD = "---\nname: s\ndescription: d\n---\nBody\n"
+_ABLATED_SKILL_MD = "---\nname: skill\ndescription: d\n---\nRule\nControl\n"
 # `delivery release` reads the three files before it needs a container: a policy with no required check is refused.
 _DELIVERY = {
     "--manifest": {"profile": "p", "version": "1", "platform": "linux/amd64", "image": "i",
@@ -74,6 +75,12 @@ def _trained(run: str) -> str:
     return json.dumps(doc)
 
 
+def _ablation_evidence() -> str:
+    artifact = json.loads(_artifact("claim_probe_evidence.v1.json"))
+    artifact.update(source_sha256=digest_text(_ABLATED_SKILL_MD), target_sha256=digest_text("Rule\n"))
+    return json.dumps(artifact)
+
+
 def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set, fillers: dict,
            git_dirs: set, roles: dict) -> None:
     """Add the entries to the tables of ``tests/cli_faults.py``."""
@@ -105,6 +112,12 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
         ("repo compare", "--ledger"): '{"schema_version":"repo_ledger.v1","rules":[{"id":"r","hypothesis":"h",'
                                       '"arm":"y","cases":["t"],"reviewed":"2026-12-01"}]}',
         ("memory dream", "--protect"): '["notes.md"]',
+        ("tasks ablate", "--probe-evidence"): _ablation_evidence(),
+        ("content novelty audit", "--atoms"):
+            '{"atoms":[{"id":"a","answer":"yes","span_ids":["s"]}],"spans":[{"id":"s","text":"yes"}]}',
+        ("content novelty audit", "--probes"):
+            '{"model":"m","runs":[{"atom_id":"a","question":"Q?","probe_kind":"direct",'
+            '"arm":"full","response":"yes","verdict":"correct_complete"}]}',
         # A persona, so the topics are asked about: with none, any topics file gives no question.
         ("eval questions generate", "--personas"): '{"personas":[{"id":"p","name":"P","skill_level":"beginner"}]}',
     })
@@ -123,11 +136,28 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
         ("skill sensitivity", "--keep-copies-under"): {"s/SKILL.md": _SKILL_MD},
         ("catalog routing", "--keep-copies-under"): {"s/SKILL.md": _SKILL_MD},
         ("eval skill-coverage", "skill"): {"SKILL.md": _SKILL_MD},
+        ("tasks ablate", "--tasks-root"): {"demo/task.toml": "[metadata]\n", "demo/instruction.md": "Do it.\n"},
+        ("tasks ablate", "--skill"): {"SKILL.md": _ABLATED_SKILL_MD},
     })
     good_tree[("memory dream", "snapshot")] = {**good_tree[("memory dream", "snapshot")], "notes.md": "A note.\n"}
     git_dirs.add(("repo fetch", "source"))
-    roles[("scorecard build", "--pilot")] = "dir-reader"  # the pilot archive is a directory
-    fillers[("scorecard import-sandbox", "--profile")] = ["wheel"]
+    roles.update({
+        ("scorecard build", "--pilot"): "dir-reader",
+        ("tasks ablate", "--skill"): "dir-reader",
+        ("tasks ablate", "--probe-evidence"): "file-reader",
+        ("content novelty audit", "--atoms"): "file-reader",
+        ("content novelty audit", "--probes"): "file-reader",
+    })
+    fillers.update({
+        ("scorecard import-sandbox", "--profile"): ["wheel"],
+        ("tasks ablate", "--tasks"): ["demo"],
+        ("tasks ablate", "--target-lines"): ["5"],
+        ("tasks ablate", "--control-lines"): ["6"],
+        ("tasks ablate", "--claim-id"): ["rule1"],
+        ("tasks ablate", "--model"): ["test-model"],
+        ("tasks ablate", "--dry-run"): [],
+        ("content novelty audit", "--out"): ["audit.csv"],
+    })
     good_content[("trace consistency", "--outcomes")] = '{"traces": true}'
     live = {"--dry-run": False}
     judged = {**live, "--judge": ["openai/x"]}

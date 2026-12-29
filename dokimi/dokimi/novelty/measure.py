@@ -9,16 +9,9 @@ time but 0.852 on the correct-ish binary collapse, so no conclusion is drawn fro
 6-way scale, every rate is reported under both a lenient and a strict collapse, and the
 headline is a paired difference in which judge bias cancels within the pair.
 
-Three isolation rules are enforced in code rather than documented:
-
-* A baseline probe receives the question and nothing else — no artifact text, no
-  expected answer, no earlier turns. Leakage inflates ``redundant`` and understates
-  ``added``, i.e. it makes an artifact look worthless.
-* The judge may not be the answering model unless the caller passes
-  ``allow_self_judge``, because grading a response with the model that produced it
-  inflates the score.
-* The answerer's self-reported confidence is recorded and never scored. Measured
-  correlation with the graded score was ≤0.454, and as low as 0.018.
+Baseline prompts contain only the question. Using the answerer's model as a judge
+requires explicit opt-in. Self-reported confidence is recorded separately from
+scores (its observed correlation with grades ranged from 0.018 to 0.454).
 """
 
 from __future__ import annotations
@@ -28,9 +21,11 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from dokimi.eval.correlation import pearson
 from dokimi.files import InputError
+
 from .atoms import Atom
 from .client import EmptyReply, LLMClient, SpendCapReached, note_failed_call, parse_json_object, same_client
 from .controls import (REPEAT_ARM, clustered_ci, control_fields, reversal_by_arm,
@@ -58,9 +53,7 @@ SCORINGS = ("lenient", "strict")
 # pair is dropped (counted in ``n_unpaired_dropped``) rather than scored as wrong.
 ERRORED = "error"
 
-# Arm names. `no_artifact` is the baseline; `full` is the artifact as written; the two
-# controls exist because a with-artifact gain can otherwise be a prompt-length artifact
-# (placebo) or a narrative that is not actually load-bearing (shuffled).
+# Placebo controls for context length and shuffled text controls for ordering.
 BASELINE_ARM = "no_artifact"
 # ``no_artifact_repeat`` answers the baseline again as a new draw: its noise floor.
 ARMS = (BASELINE_ARM, "full", "placebo", "shuffled", REPEAT_ARM)
@@ -189,6 +182,9 @@ class MeasureResult:
     #: ``answer call: Type: message`` or ``grade call: ...`` per call that raised; in memory only, like ``ProbeSet``'s.
     failed_calls: list[str] = field(default_factory=list)
 
+    replayed: bool = False
+    run_id: str = field(default_factory=lambda: uuid4().hex)
+
     def paired(self, scoring: str) -> dict:
         """The 2×2 for one scoring (see :func:`paired_outcomes`)."""
         return paired_outcomes(self.runs, with_arm=self.with_arm, scoring=scoring)
@@ -270,19 +266,16 @@ class MeasureResult:
         }
 
 
+def _check_unique_arms(arms: tuple[str, ...]) -> None:
+    if len(arms) != len(set(arms)):
+        raise InputError("duplicate novelty arms; list each arm once in --arms")
+
+
 def parse_arms(spec: str) -> tuple[str, ...]:
-    """``"no_artifact,full,placebo"`` -> the arm tuple a paired 2x2 can be computed from.
-
-    Only the pairing is checked here; unknown arm names are refused by
-    :func:`check_arms`.
-
-    Raises:
-        ValueError: A set without ``no_artifact`` or without ``full``.
-    """
+    """Read distinct arms for a paired 2x2. :func:`check_arms` checks their names."""
     arms = tuple(part.strip() for part in spec.split(",") if part.strip())
+    _check_unique_arms(arms)
     if BASELINE_ARM not in arms:
-        # Without the baseline there is no pair, and without a pair every outcome is a
-        # level -- which is the one thing the judge agreement does not support.
         raise InputError("--arms must include no_artifact: the 2x2 is a paired comparison")
     if "full" not in arms:
         raise InputError("--arms must include full: the headline 2x2 pairs it with no_artifact")
@@ -293,8 +286,9 @@ def check_arms(arms: tuple[str, ...], placebo_text: str | None) -> None:
     """Refuse an arm set that cannot be run, before any model is called.
 
     Raises:
-        InputError: An unknown arm, a set without ``full``, or ``placebo`` with no text.
+        InputError: Duplicate or unknown arms, a set without ``full``, or ``placebo`` with no text.
     """
+    _check_unique_arms(arms)
     unknown = [arm for arm in arms if arm not in ARMS]
     if unknown:
         raise InputError(f"unknown novelty arms: {unknown}; known: {list(ARMS)}")
@@ -376,6 +370,8 @@ def run_measurement(
         "placebo": placebo_text,
         "shuffled": shuffle_text(artifact_text, seed=seed),
     }
+    clients = (answerer, *judges)
+    usage_offsets = [len(client.usage) for client in clients]
     jobs = [(probe, arm) for arm in arms for probe in probes]
 
     stops: list[SpendCapReached] = []
@@ -427,7 +423,9 @@ def run_measurement(
         answered = list(pool.map(_not_after_permanent_stop(stops, guarded), jobs))
     runs = [run for run in answered if run is not None]
     stop = (stops[0].reason, str(stops[0])) if stops else None
-    return MeasureResult(runs=runs, arms=tuple(arms), with_arm="full",
+    replayed = any(row.replayed for client, start in zip(clients, usage_offsets, strict=True)
+                   for row in client.usage[start:])
+    return MeasureResult(runs=runs, arms=tuple(arms), with_arm="full", replayed=replayed,
                          not_run=len(jobs) - len(runs), ungraded=len(ungraded), stop=stop,
                          probes=list(probes), judges=tuple(j.model for j in judges),
                          failed_calls=[msg for job in jobs for msg in failed_by_job[id(job)]])

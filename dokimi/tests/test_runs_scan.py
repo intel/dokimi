@@ -45,6 +45,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "routing.v1": ({}, "skill:/s/perf", "selector-m", None),
     "skill_sensitivity.v1": ({}, "skill:/s/perf", "selector-m", None),
     "task_runs.v1": ({}, None, "haiku", "2026-01-01T00:00:00Z"),
+    "claim_probe_evidence.v1": ({}, "rule1", "test-model", None),
     "task_journal.v1": ({}, "grade", None, None),
     "agent_run.v1": ({}, None, "fixture-model", "2026-11-01T00:00:00+00:00"),
     "eval_controls.v1": ({}, None, None, None),

@@ -110,7 +110,8 @@ def load_atom_verdicts(path: str | None, artifact: dict, atoms: list,
             f"{', ...' if len(moved) > 5 else ''}: the atoms were extracted again from another "
             f"revision; pass the .atoms.json written beside the novelty.json of the run that wrote it"
         )
-    outcomes = {row["id"]: row["outcome"]["lenient"] for row in record["atoms"]
-                if row["outcome"]["lenient"]}
+    scoring = artifact.get("run_config", {}).get("attribution_scoring", "lenient")
+    outcomes = {row["id"]: row["outcome"][scoring] for row in record["atoms"]
+                if row["outcome"][scoring]}
     categories = {row["id"]: row["category"] for row in record["atoms"] if row["category"]}
     return outcomes, categories

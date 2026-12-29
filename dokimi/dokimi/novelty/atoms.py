@@ -641,13 +641,7 @@ def save_atoms(
 
 
 def load_atoms(path) -> tuple[list[Atom], list[Span]]:
-    """Read back what :func:`save_atoms` wrote, with unread spans marked ``unread``.
-
-    An ``atoms.json`` written before the ``extraction`` record existed marks nothing; it
-    cannot say whether a span went unread. A ``sampled_atom_ids`` that names an atom the file
-    does not hold, or names one twice, is not a valid atoms file (:func:`recorded_sample` reads
-    it). Raises :class:`~dokimi.files.InputError`, see :func:`load_atoms_record`.
-    """
+    """Read saved atoms and spans with unread spans marked ``unread``."""
     atoms, spans, _record = load_atoms_record(path)
     return atoms, spans
 
@@ -713,7 +707,11 @@ def _atoms_from_record(data) -> tuple[list[Atom], list[Span]]:
         raise ValueError(f"the file holds {type(data).__name__}, not an object")
     _check_record_fields(data)
     atoms = [Atom.from_dict(row) for row in data.get("atoms", [])]
-    _check_sample(data.get("sampled_atom_ids"), {atom.id for atom in atoms})
+    counts = Counter(atom.id for atom in atoms)
+    for atom_id, count in counts.items():
+        if count > 1:
+            raise ValueError(f"duplicate atom ID {atom_id} in 'atoms'")
+    _check_sample(data.get("sampled_atom_ids"), set(counts))
     unread = set((data.get("extraction") or {}).get("unread_span_ids") or ())
     spans = [
         Span(

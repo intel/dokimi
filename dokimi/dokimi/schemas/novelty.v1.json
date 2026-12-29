@@ -95,6 +95,66 @@
         }
       }
     },
+    "claim_profiles": {
+      "type": "object",
+      "description": "Claim review using strict transitions. Multi-question and mixed counts include reversals unless explicitly excluded. The placebo counts partition the strict paired added cell, excluding reversals. Questions missing a scored pair omit both transitions.",
+      "required": ["by_atom", "n_multi", "n_mixed", "excluding_reversals", "strict_added_by_placebo"],
+      "properties": {
+        "n_multi": {"type": "integer", "minimum": 0},
+        "n_mixed": {"type": "integer", "minimum": 0},
+        "excluding_reversals": {
+          "type": "object",
+          "required": ["n_multi", "n_mixed"],
+          "properties": {
+            "n_multi": {"type": "integer", "minimum": 0},
+            "n_mixed": {"type": "integer", "minimum": 0}
+          }
+        },
+        "strict_placebo_substantive": {
+          "type": "object",
+          "description": "Placebo sensitivity check on probes with three graded arms, excluding reversals. Both controls must give a nonblank, non-abstaining answer. An addition requires a complete full-context answer and two incorrect controls.",
+          "required": ["n_scored_triples", "n_both_controls_answered", "n_added"],
+          "properties": {
+            "n_scored_triples": {"type": "integer", "minimum": 0},
+            "n_both_controls_answered": {"type": "integer", "minimum": 0},
+            "n_added": {"type": "integer", "minimum": 0}
+          }
+        },
+        "strict_added_by_placebo": {
+          "type": "object",
+          "required": ["correct", "incorrect", "abstained", "unavailable"],
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "by_atom": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["n_paired", "mixed", "next_check", "probes"],
+            "properties": {
+              "n_paired": {"type": "integer", "minimum": 0},
+              "mixed": {"type": "boolean"},
+              "statement": {"type": "string"},
+              "span_ids": {"type": "array", "items": {"type": "string"}},
+              "next_check": {"enum": ["review_probes", "repeat_measurement", "investigate_conflict", "inspect_detail", "check_source_and_key", "test_removal_on_tasks"]},
+              "probes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "question", "placebo"],
+                  "properties": {
+                    "kind": {"type": "string"},
+                    "question": {"type": "string"},
+                    "placebo": {"enum": ["correct", "incorrect", "abstained", "unavailable"]},
+                    "strict": {"$ref": "#/$defs/transition"},
+                    "lenient": {"$ref": "#/$defs/transition"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "paired": {
       "type": "object",
       "description": "The 2x2 under each grading strictness. Both are required: the 6-way judge scale had only 0.664 inter-rater agreement, so no single collapse is authoritative.",
@@ -583,6 +643,7 @@
     }
   },
   "$defs": {
+    "transition": {"enum": ["added", "redundant", "degraded", "still_missing"]},
     "knowledge_slices": {
       "type": "object",
       "description": "Slice name -> paired outcome rates for the atoms in that slice.",

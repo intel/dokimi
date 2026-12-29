@@ -1,0 +1,24 @@
+{
+  "schema_version": "claim_probe_evidence.v1",
+  "claim_id": "rule1",
+  "source": "SKILL.md",
+  "source_sha256": "72c74414b6df3e4377e2b171edd3fd279987e74390e0a2d3c6768f47119f127b",
+  "target_sha256": "4066cef8a53c647955611fcb3c4a56533bac881982af86987a0db5f1dd89f884",
+  "model": "test-model",
+  "probe_model": "provider/test-model",
+  "judges": ["first-judge", "second-judge"],
+  "repeats": ["archival", "fresh"],
+  "probes": {
+    "direct": {
+      "archival": {"first-judge": "added", "second-judge": "added"},
+      "fresh": {"first-judge": "added", "second-judge": "redundant"}
+    },
+    "paraphrase": {
+      "archival": {"first-judge": "added", "second-judge": "added"},
+      "fresh": {"first-judge": "added", "second-judge": null}
+    },
+    "second-paraphrase": {
+      "archival": {"first-judge": "redundant", "second-judge": "redundant"}
+    }
+  }
+}

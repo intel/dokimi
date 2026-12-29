@@ -17,6 +17,7 @@ import pytest
 
 from dokimi.commands.novelty_view_inputs import load_atom_verdicts
 from dokimi.novelty import client as client_mod
+from dokimi.novelty.atom_verdicts import analysis_digest
 from dokimi.novelty.atoms import load_atoms_record
 from dokimi.files import InputError
 from tests.test_novelty_analyze import _scripted
@@ -99,11 +100,12 @@ def test_the_rows_add_up_to_the_totals_in_novelty_json(tmp_path, skill, mixed_mo
         {k: v for k, v in artifact["atoms"]["faithfulness"].items() if v})
     assert Counter(r["category"] for r in rows) == Counter(
         {k: v for k, v in artifact["categories"].items() if v})
-    # `bundle.by_source` counts the same lenient per-atom outcomes, file by file.
+    # `bundle.by_source` counts the same strict per-atom outcomes, file by file.
     by_source = Counter()
     for source in artifact["bundle"]["by_source"]:
         by_source.update({k: source.get(k, 0) for k in OUTCOMES})
-    assert Counter(r["outcome"]["lenient"] for r in rows) == +by_source
+    assert artifact["run_config"]["attribution_scoring"] == "strict"
+    assert Counter(r["outcome"]["strict"] for r in rows) == +by_source
     assert artifact["conflicts"] == sidecar["conflicts"] == []
 
 
@@ -180,6 +182,23 @@ def test_analyze_saves_the_atoms_it_probed_so_view_needs_no_second_extraction(
     assert outcomes and categories
 
 
+def test_view_replays_lenient_attribution_when_the_scoring_field_is_absent(tmp_path, skill, mixed_models):
+    out_dir = _analyze(tmp_path, skill)
+    artifact = _load(out_dir / "novelty.json")
+    del artifact["run_config"]["attribution_scoring"]
+    sidecar_path = out_dir / "novelty.atom_verdicts.json"
+    sidecar = _load(sidecar_path)
+    sidecar["analysis_digest"] = analysis_digest(artifact)
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+    atoms, _, record = load_atoms_record(out_dir / "novelty.atoms.json")
+    gated = _rows(out_dir)[GATED]
+    assert gated["outcome"]["lenient"] != gated["outcome"]["strict"]
+
+    outcomes, _ = load_atom_verdicts(str(sidecar_path), artifact, atoms, record)
+
+    assert outcomes[gated["id"]] == gated["outcome"]["lenient"]
+
+
 def test_a_capped_run_pins_the_sampled_atoms_in_the_atoms_file(tmp_path, skill, mixed_models):
     out_dir = _analyze(tmp_path, skill, "capped", "--max-atoms", "1")
     sampled = _load(out_dir / "novelty.atoms.json")["sampled_atom_ids"]
@@ -223,7 +242,7 @@ def test_view_with_the_flag_colours_spans_as_analyze_did_and_without_it_does_not
     plain, plain_said = view("plain.md")
 
     analyzed = _span_labels(out_dir / "annotated.md")
-    assert {"added", "redundant"} <= {label for _, label in analyzed}
+    assert {"protected", "redundant"} <= {label for _, label in analyzed}
     assert _span_labels(with_flag) == analyzed
     assert not {"added", "redundant", "degraded", "harmful"} & {label for _, label in _span_labels(plain)}
     assert "NOTE outcome and category colours come from" in said

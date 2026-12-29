@@ -9,7 +9,9 @@ import json
 
 import pytest
 
+from dokimi.cli import build_parser
 from dokimi.eval.stats import point_biserial
+from dokimi.files import InputError
 from dokimi.novelty.items import (
     MIN_DISCRIMINATION,
     ProbeFileError,
@@ -17,6 +19,7 @@ from dokimi.novelty.items import (
     item_analysis,
     kind_agreement,
     load_probe_cells,
+    repeat_stability,
 )
 from dokimi.novelty.measure import BASELINE_ARM, ERRORED, ProbeRun
 
@@ -276,7 +279,7 @@ def test_probe_files_load_as_cells_and_warn_on_different_atom_sets(tmp_path):
         ("a.json", a, 4), ("b.json", b, 2)]
     assert len(warnings) == 1 and "same atom set" in warnings[0]
     record = item_analysis(cells, arm="full")
-    assert sorted(record) == ["cells", "discrimination", "kind_agreement"]
+    assert sorted(record) == ["cells", "discrimination", "kind_agreement", "repeat_stability"]
     assert sorted(record["kind_agreement"]) == sorted([a, b])    # keyed by file, not model
 
 
@@ -291,6 +294,15 @@ def test_a_file_that_is_not_probe_output_is_refused(tmp_path, payload, message):
     path = tmp_path / "p.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ProbeFileError, match=message):
+        load_probe_cells([str(path)])
+
+
+@pytest.mark.parametrize("field", ["question", "response"])
+def test_non_string_probe_text_is_refused(tmp_path, field):
+    path = tmp_path / "probe.json"
+    run = {"atom_id": "a", "probe_kind": "direct", "arm": "full", "verdict": "correct_complete", field: []}
+    path.write_text(json.dumps({"model": "model", "runs": [run]}), encoding="utf-8")
+    with pytest.raises(ProbeFileError, match=f"`{field}` is list, not a string"):
         load_probe_cells([str(path)])
 
 
@@ -350,3 +362,80 @@ def test_item_analysis_respects_arm_parameter_in_kind_agreement():
     # Placebo: both kinds agree (both correct), agreement=1.0; Full: they disagree, agreement=0.0
     assert result_placebo["kind_agreement"]["file.json"]["agreement"] == 1.0
     assert result_full["kind_agreement"]["file.json"]["agreement"] == 0.0
+
+def test_stability_deduplicates_legacy_records_and_reports_incomplete_pairs():
+    runs = [_run("a", "direct", BASELINE_ARM, False), _run("a", "direct", "full", True)]
+    cell = {"source": "one", "model": "m", "judge_model": "j", "ref_digest": "s", "runs": runs}
+    report = repeat_stability([
+        cell, dict(cell, source="copy", runs=list(reversed(runs))),
+        dict(cell, source="incomplete", runs=runs[:1]),
+    ])
+    assert not report["measured"]
+    assert report["excluded"] == [{"source": "copy", "reason": "duplicate"}]
+    group, = report["groups"]
+    assert group["n_compared"] == 0
+    assert group["n_incomplete"] == 1
+    assert group["by_atom"]["a"][0]["n_missing"] == 1
+
+
+def test_repeat_stability_preserves_unscored_legacy_rows_and_names_conflicting_sources():
+    legacy = [
+        _run("a", "direct", BASELINE_ARM, False),
+        _run("a", "direct", "full", True),
+        _run("a", "direct", "full", False),
+    ]
+    for run in legacy:
+        run.question = ""
+    common = {"model": "m", "judge_model": "j", "ref_digest": "d"}
+    cells = [dict(common, source="legacy.json", run_id="one", runs=legacy),
+             dict(common, source="control.json", run_id="two", runs=legacy[:2])]
+    group, = repeat_stability(cells)["groups"]
+    row, = group["by_atom"]["a"]
+    assert row["strict_counts"] == {}
+    assert row["n_missing"] == 2
+
+    for run in legacy:
+        run.question = "what?"
+    with pytest.raises(InputError, match=r"legacy\.json: conflicting probe runs"):
+        repeat_stability(cells)
+
+
+def test_repeat_stability_uses_only_independent_matching_probe_runs(tmp_path, capsys):
+    def save(name, *, right=False, question="q2", **meta):
+        path = tmp_path / f"{name}.json"
+        record = {"model": "m", "judge_model": "j", "ref_digest": "a", "run_id": name, **meta}
+        record["runs"] = [
+            {"atom_id": "a", "probe_kind": kind, "arm": arm, "question": q,
+             "response": "response",
+             "verdict": "correct_complete" if arm == "full" or right else "wrong_other"}
+            for kind, q in (("direct", "q1"), ("paraphrase", question))
+            for arm in ("no_artifact", "full")
+        ]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        return str(path)
+
+    files = [save("one"), save("two", right=True), save("three", question="different"),
+             save("copy", run_id="one"), save("other", judge_model="j2"),
+             save("replay", replayed=True), save("unknown", ref_digest=None),
+             save("different-key", answer_key_sha256="changed"),
+             save("panel", judge_panel={"judges": ["j", "k"], "rule": "majority"})]
+    out = tmp_path / "items.json"
+    args = build_parser().parse_args(["content", "novelty", "items", "--probes", *files, "--out", str(out)])
+    args.func(args)
+    block = json.loads(out.read_text(encoding="utf-8"))["repeat_stability"]
+    assert block["measured"]
+    assert {e["reason"] for e in block["excluded"]} == {
+        "missing_provenance", "duplicate", "no_matching_run", "cached_measurement",
+    }
+    group, = block["groups"]
+    assert group["n_runs"] == 3
+    assert set(group["sources"]) == set(files[:3])
+    assert group["n_compared"] == 2
+    assert group["n_incomplete"] == 2
+    assert group["n_atoms_compared"] == group["n_atoms_changed"] == 1
+    rows = {r["question"]: r for r in group["by_atom"]["a"]}
+    assert rows["q1"]["strict_counts"] == {"added": 2, "redundant": 1}
+    assert rows["q1"]["flip_rate"] == 0.6667
+    assert rows["q2"]["flip_rate"] == 1
+    assert rows["different"]["flip_rate"] is None
+    assert "changed for 2 of 2" in capsys.readouterr().out

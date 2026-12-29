@@ -107,6 +107,7 @@ def _kept(argv: list[str], work: Path) -> dict[str, Any]:
         artifact = json.loads((work / "out" / "novelty.json").read_text(encoding="utf-8"))
         run_config = dict(artifact["run_config"])
         run_config.pop("prompts_sha256")   # a prompt edit elsewhere is not this module's
+        assert run_config.pop("attribution_scoring") == "strict"
         return {"run_config": run_config, "warnings": artifact["warnings"]}
     if argv[2] == "atoms" and (work / "atoms.json").exists():
         saved = json.loads((work / "atoms.json").read_text(encoding="utf-8"))
