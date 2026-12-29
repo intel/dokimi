@@ -378,6 +378,14 @@ def test_export_sparse_question_columns(tmp_path, fmt, categories):
     ]
 
 
+@pytest.mark.parametrize("value", [True, "café"])
+def test_scalar_kind_distinguishes_boolean_and_text(value):
+    """Boolean and text columns need distinct, non-null Arrow kinds."""
+    from dokimi.datasets_export import _scalar_kind
+
+    assert _scalar_kind(value) is type(value)
+
+
 def _mixed_source_ref_questions() -> dict:
     """A valid questions.v2 set whose later-only ``source_ref`` mixes JSON scalar types."""
     return {
@@ -404,7 +412,7 @@ def test_export_jsonl_keeps_mixed_later_only_source_ref(tmp_path):
 
 @pytest.mark.skipif(not HAS_DATASETS, reason="datasets not installed")
 @pytest.mark.parametrize("fmt", ["parquet", "hf"])
-@pytest.mark.parametrize("second,third", [(42, "section-three"), (1, True), (True, 1.5)])
+@pytest.mark.parametrize("second,third", [(42, "café"), (1, True), (True, 1.5)])
 def test_export_mixed_later_only_source_ref(tmp_path, fmt, second, third):
     """#2330: mixed later-only scalars must export; incompatible values are JSON strings."""
     from datasets import load_from_disk
