@@ -18,6 +18,8 @@ from dokimi.digest import json_hex
 from .measure import ERRORED, LENIENT_CORRECT, STRICT_CORRECT, VERDICTS
 from .probes import anchors
 
+_WORKSHEET_FIELDS = ("source", "question", "expected", "response")
+
 
 @dataclass(frozen=True)
 class ReviewItem:
@@ -109,13 +111,20 @@ def worksheet(items: list[ReviewItem], path: Path, seed: int) -> None:
         raise ValueError("expected unique, nonempty review items")
     shuffled = items.copy()
     random.Random(seed).shuffle(shuffled)
+    limit = csv.field_size_limit()
+    rows = []
+    for item in shuffled:
+        fields = [_cell(getattr(item, name)) for name in _WORKSHEET_FIELDS]
+        for name, field in zip(_WORKSHEET_FIELDS, fields, strict=True):
+            if len(field) > limit:
+                raise ValueError(f"review item {item.item_id}: {name} exceeds the CSV field limit of {limit} "
+                                 "characters; use a probe run with shorter fields")
+        rows.append([item.item_id, *fields, "", ""])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8", errors="replace", newline="") as out:
         writer = csv.writer(out)
-        writer.writerow(["id", "source", "question", "expected", "response", "supported", "grade"])
-        for i in shuffled:
-            writer.writerow([i.item_id, _cell(i.source), _cell(i.question), _cell(i.expected),
-                             _cell(i.response), "", ""])
+        writer.writerow(["id", *_WORKSHEET_FIELDS, "supported", "grade"])
+        writer.writerows(rows)
 
 
 def read_labels(items: list[ReviewItem], path: Path) -> dict[str, tuple[str, str]]:
@@ -128,8 +137,7 @@ def read_labels(items: list[ReviewItem], path: Path) -> dict[str, tuple[str, str
             if key in labels or support not in ("yes", "no", "unclear") or grade not in VERDICTS:
                 raise ValueError(f"duplicate or invalid label for {key}")
             item = expected.get(key)
-            fields = ("source", "question", "expected", "response")
-            if item is None or any(row[name] != _cell(getattr(item, name)) for name in fields):
+            if item is None or any(row[name] != _cell(getattr(item, name)) for name in _WORKSHEET_FIELDS):
                 raise ValueError(f"changed or foreign worksheet row {key}")
             labels[key] = (support, grade)
     if labels.keys() != expected.keys():

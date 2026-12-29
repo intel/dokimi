@@ -1251,7 +1251,8 @@ calls before interpreting stability.
 
 Export two shuffled worksheets from the same saved atoms and probe run. Each reviewer
 works independently without seeing model names, experimental arms or the original grades.
-The audit rejects an atoms file with repeated atom or source span IDs.
+The audit rejects an atoms file with repeated atom or source span IDs. Export also refuses fields
+that calibration could not read under Python's CSV field limit (131,072 characters by default).
 
 ```bash
 python cli.py content novelty audit --atoms atoms.json --probes run1.json --seed 1 --out reviewer1.csv

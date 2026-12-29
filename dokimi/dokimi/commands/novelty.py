@@ -12,6 +12,7 @@ expensive stage can be paid for once and reused.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from collections.abc import Callable
@@ -490,7 +491,7 @@ def cmd_novelty_audit(args: argparse.Namespace) -> None:
             result = {"exported": len(items), "seed": args.seed, "unmatched_anchors": anchor_flags(items)}
         else:
             result = calibration(items, [Path(p) for p in args.reviews])
-    except (OSError, KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError, csv.Error) as exc:
         raise InputError(f"novelty audit: {exc}") from exc
     if args.json:
         from dokimi import cli_output

@@ -73,6 +73,35 @@ def test_review_round_trip(tmp_path, capsys):
         run("--reviews", str(paths[0]), str(paths[0]))
 
 
+def test_audit_rejects_an_unreadable_field_before_export(tmp_path):
+    atoms, probes = sample()
+    limit = csv.field_size_limit()
+    # The leading quote added for spreadsheets must fit too.
+    atoms["spans"][0]["text"] = "=" + "x" * (limit - 1)
+    items = review_items(atoms, probes)
+    path = tmp_path / "sheet.csv"
+
+    with pytest.raises(ValueError, match=rf"source exceeds the CSV field limit of {limit} characters"):
+        worksheet(items, path, 0)
+    assert not path.exists()
+
+
+def test_audit_reports_an_overlong_review_field_as_invalid_input(tmp_path):
+    atoms, probes = sample()
+    atoms_path, probes_path = tmp_path / "atoms.json", tmp_path / "probes.json"
+    atoms_path.write_text(json.dumps(atoms), encoding="utf-8")
+    probes_path.write_text(json.dumps(probes), encoding="utf-8")
+    long_review = tmp_path / "long.csv"
+    long_review.write_text("source\n" + "x" * (csv.field_size_limit() + 1), encoding="utf-8")
+    args = build_parser().parse_args([
+        "content", "novelty", "audit", "--atoms", str(atoms_path), "--probes", str(probes_path),
+        "--reviews", str(long_review), str(tmp_path / "other.csv"),
+    ])
+
+    with pytest.raises(InputError, match="novelty audit: field larger than field limit"):
+        args.func(args)
+
+
 def test_audit_rejects_empty_export_path(tmp_path):
     atoms, probes = sample()
     atoms_path, probes_path = tmp_path / "atoms.json", tmp_path / "probes.json"
