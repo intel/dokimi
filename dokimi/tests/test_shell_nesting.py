@@ -71,6 +71,12 @@ def test_a_shell_guard_retains_its_outer_text_and_the_following_read() -> None:
     assert shell_walk.shell_reads(command, "/w") == ["/w/README"]
 
 
+def test_an_unmatched_test_opener_leaves_the_following_command() -> None:
+    script = "[[ 1  2]\n [ 3  4]]\npip install scipy"
+    command = "pip install scipy"
+    assert shell_split.split_script(script)[-1] == shell_split.Part(command, "", False, command)
+
+
 def test_case_as_a_test_operand_does_not_open_a_case_block() -> None:
     substitution = 'echo $([[ (case == case) ]])'
     assert shell_split.substitution_end(substitution + '; pytest', 7) == len(substitution)

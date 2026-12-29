@@ -30,7 +30,7 @@ from dokimi.files import InputError
 from dokimi.harnesses.network_policy import redact as redact_url_credentials
 from dokimi.repos.shell_redirects import masked, without_redirects
 from dokimi.repos.shell_split import Part, split_script
-from dokimi.repos.shell_walk import unwrap_shell
+from dokimi.repos.shell_walk import unwrap_shell, without_heredocs
 from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 
 from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
@@ -537,8 +537,13 @@ def _install_parts(parts: list[Part], confirmed: bool) -> Iterator[Part]:
             start = end + 1
 
 
+def command_parts(script: str) -> list[Part]:
+    """Split a recorded install script after dropping its heredoc data."""
+    return split_script(without_heredocs(unwrap_shell(script), exact=True))
+
+
 def _script_invocations(script: str, confirmed: bool) -> Iterator[tuple[str, list[str], dict[str, str | None]]]:
-    parts = split_script(unwrap_shell(script))
+    parts = command_parts(script)
     included = {id(part) for part in _install_parts(parts, confirmed)}
     exported: dict[str, str | None] = {}
     previous = ""

@@ -33,7 +33,7 @@ from dokimi.repos.probes import command_words, python_run
 from dokimi.repos.shell_functions import FunctionBody
 from dokimi.repos.shell_redirects import masked, without_redirects, writes_output_file
 from dokimi.repos.shell_sed import sed_script_writes, sed_scripts
-from dokimi.repos.shell_split import close_of, split_script
+from dokimi.repos.shell_split import TEST_END, close_of, split_script
 from dokimi.repos.shell_walk import without_heredocs
 from dokimi.repos.shell_words import PYTHON, literal_shell_script
 from dokimi.text_spans import without_shell_continuations
@@ -329,7 +329,6 @@ def _outer_mask(text: str) -> str:
 
 
 _GUARD = re.compile(r"[\s{]*(?:(?:do|then|else|if|elif|while|until|time|!)\s+|\((?!\()[ \t]*)*(\[\[(?=\s)|(?:for\s+)?\(\()")
-_TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()`])")
 
 
 def _guard_end(scan: str, start: int = 0) -> int:
@@ -338,7 +337,7 @@ def _guard_end(scan: str, start: int = 0) -> int:
     if not guard:
         return start
     if guard[1] == "[[":
-        closing = _TEST_END.search(scan, guard.end())
+        closing = TEST_END.search(scan, guard.end())
         return closing.end() if closing else start
     end = close_of(scan, guard.end())
     return end + 2 if scan.startswith("))", end) else start

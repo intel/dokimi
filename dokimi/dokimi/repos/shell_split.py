@@ -14,6 +14,7 @@ from dokimi.text_spans import parenthesis_pairs
 _CASE_WORD = re.compile(r"case(?=[ \t\n])|esac(?=[\s;&|)`]|$)")
 _IN_END = re.compile(r"(?<![^\s;&|()`])in$")
 _KEYWORD_END = re.compile(r"(?<![^\s;&|()`])(?:if|then|else|elif|do|while|until|!|\{|time)$")
+TEST_END = re.compile(r"(?<=\s)\]\](?![^\s;&|<>()`])")
 
 
 class Part(NamedTuple):
@@ -122,6 +123,7 @@ class _Splitter:
         self.quote = ""
         self.opened: list[str] = []  # open parentheses, ``[[`` tests and, inside a ``$(``, ``case``, innermost last
         self.pairs: dict[int, int] | None = None  # matched once if we see a possible ``(( ... ))`` command
+        self.test_close = -1  # the next possible ``]]``, or len(script) when none follows
         self.framed: list[str] = []  # the frames of ``opened`` that are no ``(``, innermost last, so a ``case`` reads the innermost one without a scan of the stack (#1830)
         self.dollars = 0  # how many ``$(`` ``opened`` holds
         self.paren = False  # the part being built holds a parenthesis
@@ -186,9 +188,14 @@ class _Splitter:
         script = self.script
         pair, after = script[i:i + 2], script[i + 2:i + 3]
         if pair == "[[" and after.isspace() and self._command_word(i):
+            # Reuse the lookahead until we pass it, so repeated unmatched openers scan the tail only once.
+            if self.test_close < i:
+                match = TEST_END.search(script, i + 2)
+                self.test_close = match.start() if match else len(script)
+            if self.test_close == len(script):
+                return False
             self.open("[[")
-        elif (pair == "]]" and self.opened[-1:] == ["[["] and script[i - 1:i].isspace()
-              and (not after or after.isspace() or after in ";&|<>()`")):
+        elif pair == "]]" and self.opened[-1:] == ["[["] and TEST_END.match(script, i):
             self.close()
         else:
             return False
