@@ -8,6 +8,7 @@ from typing import Any
 
 from dokimi.llm import ChatModel
 from dokimi.visibility import scenario_ids, source_identity
+from dokimi.visibility_score import confirmed_intents, coverage_totals
 
 _INTENT_FIELDS = ('intent_id', 'realistic', 'grounded')
 _QUESTION_FIELDS = (*_INTENT_FIELDS, 'valid_control')
@@ -16,6 +17,14 @@ _REVIEW_FIELDS = (*_QUESTION_FIELDS, 'measurable_usage')
 
 def review_scenarios(bundle: dict[str, Any], reference: dict[str, Any], model: ChatModel, *,
                      second: ChatModel | None = None) -> dict[str, Any]:
+    intents, supported, prompts = scenario_review_inputs(bundle, reference)
+    intent_ids = set(intents)
+    rows = [dict(scenario_id=key, **_review_question(text, intent_ids, model, second)) for key, text in prompts]
+    return scenario_review_report(bundle, reference, rows, intents, supported, paired=second is not None)
+
+
+def scenario_review_inputs(bundle: dict[str, Any], reference: dict[str, Any]
+                           ) -> tuple[dict[str, Any], set[str], list[tuple[str, str]]]:
     if bundle['product'] != reference['product']:
         raise ValueError('Reference and scenario products must match')
     intents = {intent['id']: intent for intent in reference['intents']}
@@ -27,8 +36,7 @@ def review_scenarios(bundle: dict[str, Any], reference: dict[str, Any], model: C
     if not bundle['scenarios']:
         raise ValueError('Scenario bundle is empty')
 
-    intent_ids = set(intents)
-    rows = []
+    prompts = []
     for scenario_id, scenario in zip(scenario_ids(bundle), bundle['scenarios'], strict=True):
         paths = set(scenario['evidence_paths'])
         payload = {
@@ -37,13 +45,17 @@ def review_scenarios(bundle: dict[str, Any], reference: dict[str, Any], model: C
                          if k not in {'scenario_id', 'usage_task_id', 'generation_family', 'request_id'}},
             'excerpts': [source for source in bundle['evidence'] if source['path'] in paths],
         }
-        text = _review_prompt(payload, from_requests='request_id' in scenario)
-        rows.append(dict(scenario_id=scenario_id, **_review_question(text, intent_ids, model, second)))
+        prompts.append((scenario_id, _review_prompt(payload, from_requests='request_id' in scenario)))
+    return intents, supported, prompts
+
+
+def scenario_review_report(bundle: dict[str, Any], reference: dict[str, Any], rows: list[dict[str, Any]],
+                           intents: dict[str, Any], supported: set[str], *, paired: bool) -> dict[str, Any]:
 
     return {
         'product': bundle['product'], **source_identity(bundle),
         'context': bundle.get('context', 'graph'), 'reference': reference['reference'],
-        'results': rows, 'summary': _summarize(rows, intents, supported, paired=second is not None),
+        'results': rows, 'summary': _summarize(rows, intents, supported, paired=paired),
     }
 
 
@@ -56,13 +68,14 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
         row for row in agreed
         if row['realistic'] and row['grounded'] and row['valid_control'] and row['intent_id'] not in unsupported
     ]
-    covered = supported.intersection(row['intent_id'] for row in passing)
     errors = len(rows) - len(reviewed)
     matched = supported.intersection(
         row['intent_id'] for row in reviewed
         if row['realistic'] and row['grounded'] and not set(_INTENT_FIELDS).intersection(row.get('disagreements', []))
     )
     weights = {key: intents[key].get('weight', 1) for key in supported}
+    covered = confirmed_intents(weights, scenario_decisions({'results': rows}))
+    totals = coverage_totals(weights, covered)
     breakdown = {
         f'by_{field}': groups
         for field in ('family', 'capability')
@@ -72,7 +85,7 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
     if paired:
         disputes = {
             'disputed_questions': len(reviewed) - len(agreed),
-            'disputed_usage': sum('measurable_usage' in row['disagreements'] for row in reviewed),
+            'disputed_usage': sum('measurable_usage' in row.get('disagreements', []) for row in reviewed),
         }
     return {
         'reviewed': len(reviewed), 'errors': errors,
@@ -82,13 +95,31 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
         'unsupported_matches': sum(row['intent_id'] in unsupported for row in agreed),
         'unmapped': sum(row['intent_id'] is None for row in agreed),
         'covered_intents': sorted(covered), 'missing_intents': None if errors else sorted(supported - covered),
-        'coverage': None if errors else len(covered) / len(supported),
+        'coverage': None if errors else totals['coverage'],
         'matched_intents': sorted(matched),
         'intent_match_coverage': None if errors else len(matched) / len(supported),
         **breakdown,
         **disputes,
-        'weighted_coverage': None if errors else sum(weights[key] for key in covered) / sum(weights.values()),
+        'weighted_coverage': None if errors else totals['weighted_coverage'],
     }
+
+
+def scenario_decisions(review: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize a saved paired-scenario review under its original coverage policy."""
+    decisions = []
+    for row in review['results']:
+        decision: dict[str, Any] = {'question_id': row.get('scenario_id'), 'intent_id': None}
+        if not _reviewed(row):
+            decision['status'] = 'error'
+        elif set(_QUESTION_FIELDS).intersection(row.get('disagreements', [])):
+            decision['status'] = 'disputed'
+        elif row['intent_id'] is None:
+            decision['status'] = 'no_match'
+        else:
+            decision.update(status='matched', intent_id=row['intent_id'],
+                            eligible=row['realistic'] and row['grounded'] and row['valid_control'])
+        decisions.append(decision)
+    return decisions
 
 
 def _review_question(text: str, intent_ids: set[str], primary: ChatModel,
@@ -96,9 +127,14 @@ def _review_question(text: str, intent_ids: set[str], primary: ChatModel,
     row = _judge(primary, text, intent_ids)
     if second is not None:
         other = _judge(second, text, intent_ids)
-        row['second_review'] = other
-        if _reviewed(row):
-            row['disagreements'] = [field for field in _REVIEW_FIELDS if row[field] != other[field]]
+        return combine_scenario_reviews(row, other)
+    return row
+
+
+def combine_scenario_reviews(first: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    row = {**first, 'second_review': other}
+    if _reviewed(row):
+        row['disagreements'] = [field for field in _REVIEW_FIELDS if row[field] != other[field]]
     return row
 
 
@@ -108,7 +144,7 @@ def _reviewed(row: dict[str, Any]) -> bool:
 
 def _judge(model: ChatModel, text: str, intent_ids: set[str]) -> dict[str, Any]:
     try:
-        return _parse_review(model.invoke(text).content, intent_ids)
+        return parse_scenario_review(model.invoke(text).content, intent_ids)
     except Exception as exc:  # noqa: BLE001 - keep other trials runnable
         return {'error': str(exc) or type(exc).__name__}
 
@@ -147,7 +183,7 @@ def _review_prompt(payload: dict[str, Any], *, from_requests: bool) -> str:
     )
 
 
-def _parse_review(raw: str, intent_ids: set[str]) -> dict[str, Any]:
+def parse_scenario_review(raw: str, intent_ids: set[str]) -> dict[str, Any]:
     stripped = raw.strip()
     if stripped.startswith('```') and stripped.endswith('```'):
         stripped = stripped.partition('\n')[2][:-3].strip()

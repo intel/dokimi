@@ -32,6 +32,7 @@ from dokimi.harnesses.runner import is_errored
 from dokimi.measure import as_float, is_number, row_metrics
 from dokimi.provenance import UNKNOWN, status_of
 from dokimi.report import fmt
+from dokimi.report.completion import completion_section
 
 
 def _or_dash(value: object) -> object:
@@ -480,6 +481,7 @@ def render_task_runs_report(data: dict[str, Any]) -> str:
             lines.append("Dry run. No agent behavior was measured.")
             return "\n".join(lines)
     lines += _headline_section(c)
+    lines += completion_section(c.rows)
     tasks, cell = _aggregate_cells(c.rows)
     lines += _difficulty_section(c, tasks, cell)
     lines += _comparison_section(c)

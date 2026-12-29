@@ -11,18 +11,18 @@ import shlex
 import sys
 from pathlib import Path
 
-from dokimi import cli_output
+from dokimi import cli_output, markdown_blocks
 from dokimi.atomic_write import write_text_atomic
 from dokimi.commands.skill_init import create_workspace, validate_name
 from dokimi.files import InputError
 
 QUESTIONS = {
     "Intended users and recurring task": "What is one recent user request, in the user's words?",
-    "Observable success and current failure": "What went wrong and how can you verify success?",
+    "Observable success and current failure": "What went wrong without a skill and how can you verify success?",
     "Product and owner": "Which product and owner can confirm the workflow?",
     "Supported versions, environments, and prerequisites": "Which versions and prerequisites matter?",
     "Boundary or failure": "What change to the input or state would require different advice?",
-    "Out-of-scope work and stop conditions": "What similar request should the skill leave alone?",
+    "Out-of-scope work and stop conditions": "Which similar request should stay unaffected?",
     "Tool, workspace, publishing, and model-provider permissions": "What may the agent read, run, share or send?",
     "Sensitive inputs and approved substitutes": "What needs redaction and what can replace it?",
     "Evidence to verify": "Which approved sources and revisions can the agent check?",
@@ -31,9 +31,35 @@ QUESTIONS = {
 
 
 HANDOFF = (
-    "Read AUTHORING.md and brief.md. Verify the sources, resolve remaining questions and ask for "
-    "confirmation before drafting SKILL.md and evals.json. Ask before any paid calls."
+    "Read AUTHORING.md and brief.md. Verify the task without a skill. Ask for owner confirmation of the "
+    "Improvement target and scope before editing. Run skill status again. Fix a CLI, MCP tool, library or "
+    "documentation issue at its source. Draft SKILL.md and evals.json only for a remaining workflow need. "
+    "Ask before any paid calls."
 )
+
+_TARGET_LABEL = re.compile(
+    r"^(?:[ \t]*(?:[-+*]|[0-9]+[.)])[ \t]+)?(?:\*{1,2}|_{1,2}|`)?"
+    r"improvement[ \t]+target(?=[ \t]*(?::|\*|_|`|$))",
+    re.IGNORECASE,
+)
+
+
+def improvement_target(lines: list[str]) -> str:
+    """Return an empty target for undecided briefs. Legacy briefs keep the skill path."""
+    blocks = markdown_blocks.read("\n".join(lines))
+    excluded = markdown_blocks.fenced_lines(blocks.fences).union(*blocks.indented, *blocks.comments)
+    prose = [line for index, line in enumerate(lines) if index not in excluded]
+    prefix = "- Improvement target:"
+    if any(_TARGET_LABEL.match(line) and not line.startswith(prefix) for line in prose):
+        raise InputError("Use the exact field label '- Improvement target:' in the brief.")
+    values = [line.removeprefix(prefix).strip().casefold() for line in prose if line.startswith(prefix)]
+    if not values:
+        return "" if any(line.rstrip() in {"## Product baseline", "### Product baseline"} for line in prose) else "skill"
+    if values == [""]:
+        return ""
+    if len(values) != 1 or values[0] not in {"cli", "mcp", "library", "docs", "skill", "investigate"}:
+        raise InputError("Use one Improvement target field with cli, mcp, library, docs, skill or investigate.")
+    return values[0]
 
 
 def register_create(skill_sub) -> None:
@@ -93,7 +119,7 @@ def _agent_answer() -> str:
     if sys.stdin is None:
         raise InputError("No stdin for --answer-for. Pipe one sanitized line.")
     try:
-        lines = sys.stdin.read().splitlines()
+        lines = sys.stdin.read().splitlines()  # lines-ok: rejects line breaks in a stdin answer
     except (OSError, ValueError) as exc:
         raise InputError("Cannot read stdin for --answer-for. Pipe one sanitized line.") from exc
     if len(lines) != 1 or not lines[0].strip():
