@@ -559,10 +559,14 @@ annotating a [routing study](#routing-decisions).
 |---|---|
 | A request alone, even if the parent answers successfully | Child outcome unknown |
 | A matching tool result with async_launched, isAsync true and agentId | Background launch observed |
-| A system task_started and completed task_notification with the same tool_use_id, task_id and parent | Completion confirmed, even without agentType |
+| A system task_started and completed task_notification with matching tool_use_id and task_id | Completion confirmed, even without agentType |
 | A completed tool result with agentType | Named completion confirmed, with name_matches when the request named a specialist |
 | A failed tool result or matching failure notification | Failed handoff |
 | Conflicting task IDs, names for the same request or contradictory terminal states | Unknown outcome with conflict set |
+
+When a system event supplies a parent, it must match the request's parent.
+When the parent is absent, the tool call ID must identify a single request in
+the stream. Ambiguous matches provide no evidence.
 
 A completion counts once across both evidence sources. async_completed
 requires the launch acknowledgment and matching start and completion evidence.

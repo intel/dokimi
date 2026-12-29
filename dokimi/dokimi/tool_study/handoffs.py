@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -95,17 +96,23 @@ def _status(success: bool, failure: bool, conflict: bool) -> str:
 @dataclass
 class _Stream:
     evidence: dict[tuple[str | None, str], _Evidence] = field(default_factory=dict)
+    system_without_parent: dict[str, _Evidence] = field(default_factory=dict)
     slots: dict[str, int] = field(default_factory=dict)
     sessions: set[str] = field(default_factory=set)
     missing_ids: int = 0
 
-    def item(self, parent: str | None, value: object) -> _Evidence | None:
+    def call_id(self, value: object) -> str | None:
         call = _id(value)
         if not call:
             self.missing_ids += 1
             return None
         self.slots.setdefault(call, len(self.slots))
-        return self.evidence.setdefault((parent, call), _Evidence())
+        return call
+
+    def item(self, parent: str | None, value: object) -> _Evidence | None:
+        if call := self.call_id(value):
+            return self.evidence.setdefault((parent, call), _Evidence())
+        return None
 
     def assistant(self, parent: str | None, record: dict) -> None:
         for block in _blocks(record, "tool_use"):
@@ -137,13 +144,27 @@ class _Stream:
         elif kind == "user":
             self.user(parent, record)
         elif kind == "system" and record.get("subtype") in ("task_started", "task_notification"):
-            if item := self.item(parent, record.get("tool_use_id")):
+            if call := self.call_id(record.get("tool_use_id")):
+                if parent is None:
+                    item = self.system_without_parent.setdefault(call, _Evidence())
+                else:
+                    item = self.evidence.setdefault((parent, call), _Evidence())
                 item.system(record)
 
     def rows(self) -> list[dict]:
         tasks: dict[str, int] = {}
-        return [{"parent": self.slots[parent] if parent else None, "call": self.slots[call], **item.summary(tasks)}
-                for (parent, call), item in self.evidence.items() if item.requests]
+        requests = [(parent, call, item) for (parent, call), item in self.evidence.items() if item.requests]
+        matches = Counter(call for _, call, _ in requests)
+        rows = []
+        for parent, call, item in requests:
+            # SDK lifecycle events omit the parent. A unique request supplies its scope.
+            if matches[call] == 1 and (system := self.system_without_parent.get(call)):
+                item.starts.update(system.starts)
+                item.done.update(system.done)
+                item.failed.update(system.failed)
+            rows.append({"parent": self.slots[parent] if parent else None,
+                         "call": self.slots[call], **item.summary(tasks)})
+        return rows
 
 
 def _counts(rows: list[dict]) -> dict:

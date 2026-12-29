@@ -97,6 +97,27 @@ def test_nested_uses_its_own_parent_and_opaque_call_slots():
     assert outer["task"] is None
 
 
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_nested_system_events_can_omit_parent(status):
+    request = dict(_request(), parent_tool_use_id="outer")
+    ack = dict(ACK, parent_tool_use_id="outer")
+    result = handoffs([dict(DONE, status=status), _request("outer"), request, ack, START])
+    assert result["root"]["unknown"] == 1
+    assert result["nested"][status] == 1
+    assert result["nested"]["async_completed"] == (status == "completed")
+    outer, child = result["calls"]
+    assert child["started"]
+    assert child["parent"] == outer["call"]
+
+
+def test_parentless_system_events_cannot_choose_between_repeated_call_ids():
+    request = _request()
+    child = dict(request, parent_tool_use_id="outer")
+    result = handoffs([request, START, DONE, child])
+    assert result["root"]["unknown"] == result["nested"]["unknown"] == 1
+    assert not any(row["started"] for row in result["calls"])
+
+
 def test_unrelated_or_unattributable_results():
     result = handoffs([_request(name="Bash"), START, ACK, DONE, _request(None), _request([])])
     assert result["root"]["requested"] == result["nested"]["requested"] == 0
