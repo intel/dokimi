@@ -1029,7 +1029,8 @@ gold alone: an acceptable pick of another skill is still counted there. The rows
 (`lexical.per_query` and `model.noise.per_query`) keep `acceptable`; the rows of other queries do not get the key.
 
 **Comparing two saved runs.** `catalog routing-compare BASE.json OTHER.json [--arm lexical|model] [--out FILE]`
-reads two files `catalog routing` saved and makes no model call. Rows are paired by `(gold, query)`
+reads two files `catalog routing` saved and makes no model call; either can be the run of `catalog routing
+--out-dir` (its directory, `run_id` or name, [run-directories.md](run-directories.md)). Rows are paired by `(gold, query)`
 (a request listed twice for one gold pairs in order). `--arm lexical` (the default) reads
 `result.lexical.per_query`; `--arm model` reads `result.model.noise.per_query` and is refused when either run was
 made without `--model`. `--out` writes the comparison as JSON and creates a missing parent directory, as

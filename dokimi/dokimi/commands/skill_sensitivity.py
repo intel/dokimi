@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_routing_field
@@ -23,6 +23,9 @@ from dokimi.commands.novelty_routing_report import (
     stop_partial,
 )
 from dokimi.files import InputError
+
+if TYPE_CHECKING:
+    from dokimi.commands.routing_rundir import RoutingRun
 
 
 def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
@@ -76,11 +79,11 @@ def _emit(args: argparse.Namespace, state: dict, stop: SystemExit | None) -> Non
 
 
 def _sensitivity(args: argparse.Namespace, state: dict) -> None:
-    from dokimi.novelty import cost
-    from dokimi.novelty.client import roll_up_cost
+    from dokimi.commands.routing_rundir import refuse_run_files
     from dokimi.novelty.routing import check_field, tokenize
-    from dokimi.novelty.sensitivity import arm_plan, run_sensitivity
+    from dokimi.novelty.sensitivity import arm_plan
 
+    refuse_run_files(args)
     if not args.model:
         raise InputError("--model is required: sentence sensitivity is the model's choice from the cards")
     gold, body, competitors, left_out, conflicts = load_routing_field(args)
@@ -95,8 +98,27 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
     if args.estimate_only:
         state["estimate"] = _print_estimate(args, plan, queries)
         return
-    out = checked_out_path(args.out, "skill sensitivity", default=str(default_dir(args.artifact) / "sensitivity.json"))
-    out.parent.mkdir(parents=True, exist_ok=True)
+    from dokimi.commands.routing_rundir import cards, copy_out, routing_run
+
+    inputs = {"SKILL": cards([gold]), "--competitors": cards(competitors), "--queries": queries}
+    with routing_run(args, leaf="skill sensitivity", task=gold.name, inputs=inputs) as run:
+        _measure(args, state, run, gold, competitors, left_out, queries, queries_source, len(plan[0][1]))
+    copy_out(args, "skill_sensitivity", state["out"])
+
+
+def _measure(args: argparse.Namespace, state: dict, run: RoutingRun | None, gold: Any, competitors: list,
+             left_out: list[str], queries: list[str], queries_source: str | None, n_candidates: int) -> None:
+    """Every sentence arm and the baseline, saved in the run directory, ``--out`` or the default path."""
+    from dokimi.novelty import cost
+    from dokimi.novelty.client import roll_up_cost
+    from dokimi.novelty.sensitivity import run_sensitivity
+
+    if run is not None:
+        out = run.path("skill_sensitivity")
+    else:
+        out = checked_out_path(args.out, "skill sensitivity",
+                               default=str(default_dir(args.artifact) / "sensitivity.json"))
+        out.parent.mkdir(parents=True, exist_ok=True)
     selector = cost.client(args.model, args.provider, "selector", args)
     state["selector"] = selector
     result = run_sensitivity(gold, competitors, queries, client=selector, seed=args.seed,
@@ -111,7 +133,7 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
         "artifact": args.artifact,
         # the rates leave the failed calls out: not a finished measurement, as in skill routing
         "status": "failed" if failed else "partial" if lost else "ok",
-        "n_candidates": len(plan[0][1]),
+        "n_candidates": n_candidates,
         "queries_source": queries_source,
         "field": field_record(args, competitors, left_out, gold=gold),
         "sensitivity": result,
@@ -119,6 +141,10 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
     }
     out = save_result(payload, out, result, kind="skill_sensitivity")
     state.update(payload=payload, out=out)
+    if run is not None:
+        rate = baseline["selection_rate"]
+        run.saved(payload, f"baseline selection rate {rate}, {result['n_sentences']} sentence(s)",
+                  "model call failures left no shared queries for a measurement" if failed else lost)
     # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too, as in skill routing.
     stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]), lost)
     if failed:

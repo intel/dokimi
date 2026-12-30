@@ -15,7 +15,9 @@ A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
 The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and `benchmark run|batch` write one
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate`, `benchmark run|batch`,
+`eval personas discover --out-dir`, `eval questions ... --out-dir`, `skill routing --out-dir`, `catalog routing --out-dir`
+and `skill sensitivity --out-dir` write one
 (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
@@ -366,6 +368,47 @@ A question set (`questions`) is an input kind and carries no `run_id`
 that the run's own `run.json` lists. `eval questions analyze|refine|review --questions
 RUN` reads a run's `questions` and `eval questions generate --personas RUN` its
 `personas` ([runs.md](runs.md#reading-a-run---eval-run)).
+
+## `skill routing`, `catalog routing` and `skill sensitivity`
+
+`skill routing --out-dir DIR`, `catalog routing --out-dir DIR` and
+`skill sensitivity --out-dir DIR` run in the run directory `DIR`; without
+`--out-dir` each writes where it wrote before (`--out FILE`, else its default
+path; `catalog routing` takes `--out-dir` in place of the `--out` it needs). With
+`--out-dir`, `--out FILE` gets a copy of a finished result, written after the run
+has ended. A taken `--out-dir` and a `--out` file in a run directory, that would
+hold `DIR` or that cannot be written are refused (exit 2) before the field is
+read; `--dry-run` makes no directory.
+
+```text
+out/
+  run.json, plan.v1.json, result.v1.json
+  routing.v1.json                  skill routing and catalog routing
+  skill_sensitivity.v1.json        skill sensitivity
+```
+
+The plan has one cell: the leaf (arm and harness `"skill routing"`, ...) over the
+skill's name (the `ROOT` given to `catalog routing`) with its model
+(`PROVIDER/MODEL`; `null` for routing without `--model`, the lexical floor alone).
+Its subjects are the cards the selector sees, by flag (`SKILL` and
+`--competitors`, the competitors `--against` adds included; `ROOT`), and the
+queries (`--queries`, `--queries-by-skill`), pinned by a digest of their content;
+its grader by `--seed`, `--reps` and `--max-output-tokens`. A routing result is a
+report with no verdict, so the cell of a finished one is `inconclusive`, its detail
+what it measured: the rates of `skill routing` (`lexical recall@1 0.5, model selection
+rate 0.75`), the baseline rate and the sentence count of `skill sensitivity`, and the
+field and query counts of `catalog routing` (`2 skills in the field, 2 with queries`),
+whose rates are per skill, in the file. A result that failed
+model calls left `partial` is `infra_error` and exits 1, and the run ends `incomplete`
+by its cell; a sensitivity result they left `failed` (no shared queries) ends the run
+`failed`. Failed calls win over a cap that stopped the run too: the cell is
+`infra_error`, its detail the failed calls and the stop, and the leaf exits 1. A permanent provider
+error (#677) is `infra_error` too. A `--max-usd` stop alone ends the run `incomplete` with `stop.reason` `spend_cap` (or
+`no_price`, `call_cap`), the cell `not_run`, the partial result in `DIR` and no
+`--out` copy, and exits 3 as before. A `no_queries` record (#687) is kept in `DIR`
+and the run ends `failed` (exit 2). On Ctrl-C or a signal the cell is `not_run` and
+the run `incomplete`. `catalog routing-compare BASE OTHER` takes a `catalog routing`
+run for either file ([runs.md](runs.md#reading-a-run---eval-run)).
 
 ## `evaluate` and `benchmark`
 

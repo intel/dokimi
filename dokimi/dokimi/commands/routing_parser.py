@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
+from dokimi.commands.datagen_rundir import add_out_dir
 from dokimi.commands.novelty_routing import cmd_catalog_routing, cmd_skill_routing
 from dokimi.commands.skill_sensitivity import cmd_skill_sensitivity
 from dokimi.commands.novelty_run import add_spend_cap, stops_at_cap
@@ -81,6 +82,7 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
     cli_flags.add(sens_p, "dry_run", "--dry-run", action="store_true", dest="estimate_only",
                   help="Print the calls and list-price expected_usd of the run, as JSON, and make no call")
     sens_p.add_argument("--out", default=None, help="Path for the sentence sensitivity result JSON")
+    add_out_dir(sens_p, "skill_sensitivity.v1.json")
     add_spend_cap(sens_p)
     # Not offered here (headings would set the skill's own relevance); routing_queries reads the attribute.
     sens_p.add_argument("--json", action="store_true",
@@ -164,4 +166,5 @@ def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None
                                 "--model would make, as JSON, and make no call. Without "
                                 "--model the bill is zero")
     routing_p.add_argument("--out", default=None, help="Routing result JSON output path")
+    add_out_dir(routing_p, "routing.v1.json")
     add_spend_cap(routing_p)

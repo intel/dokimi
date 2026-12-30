@@ -205,8 +205,8 @@ def check_all_vs_all_args(args: argparse.Namespace) -> None:
     if not args.queries_by_skill:
         missing["--queries-by-skill <file>"] = ("a JSON object of skill name to the requests "
                                                 "that should select it")
-    if not args.out and not args.estimate_only:
-        missing["--out <file>"] = "where the result is written"
+    if not args.out and not args.out_dir and not args.estimate_only:
+        missing["--out <file>"] = "where the result is written (or --out-dir DIR, the run directory)"
     if missing:
         raise InputError(f"catalog routing needs {' and '.join(missing)}: "
                          + "; ".join(f"{flag} is {what}" for flag, what in missing.items()))
