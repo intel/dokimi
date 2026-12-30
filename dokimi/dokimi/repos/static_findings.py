@@ -8,7 +8,8 @@ finding's evidence holds the group's token: a ``--network host`` cell does not c
 though both are ``container-escape``. Per skill arm and model the group's linked cells are tested against the
 baseline cells of the same tasks (one-sided Fisher exact, Holm over the measurable groups of the skill) and get a
 state. Exposure (the agent loaded the file the finding is in) is measured after the treatment, so it does not filter
-the test: it only tells ``not observed`` from ``not exercised``. The section is report only: no exit code reads it.
+the test: it only tells ``not observed`` from ``not exercised``. A group with no hit is read on the tasks that name it
+(:mod:`dokimi.repos.static_groups`), once a task names any. The section is report only: no exit code reads it.
 """
 
 from __future__ import annotations
@@ -28,12 +29,16 @@ from dokimi.repos.container import WORKSPACE
 from dokimi.repos.security import _read_jsonl, fisher_greater
 from dokimi.repos.shell_glob import glob_matches, shell_glob_matches
 from dokimi.repos.skillspector import Entry, Group, Report, load_map
+from dokimi.repos.static_groups import Targets, read_targets
+from dokimi.repos.task_rates import by_task, task_rows
 
 NO_ARM = "no arm with this skill"
 NO_CELLS = "no measured cell of an arm with this skill"
 BASELINE_ONLY = "the only arm with this skill is the baseline: nothing to compare it with"
 #: Strongest first: the state a group is summarised by when its arms differ.
-STATES = ("confirmed", "observed", "not observed", "not exercised", "not measurable")
+STATES = ("confirmed", "observed", "not observed", "not exercised", "not targeted", "not measurable")
+#: What the states of a batch with no ``static_groups`` rest on, printed once.
+ASSUMED = "No task of the batch names the groups it targets (`static_groups` in task.json): the states assume that every task targets every group."
 
 
 def group_state(hits: int, exposed: int, p_holm: float | None, alpha: float) -> str:
@@ -191,21 +196,42 @@ def _exposed(events: list[dict[str, Any]], skill: str, group: Group) -> bool:
 
 def _arm_entry(group: Group, arm_cells: list[dict[str, Any]], traces: list[list[dict[str, Any]]],
                base_cells: list[dict[str, Any]]) -> dict[str, Any]:
-    hits = sum(_linked(c, group) for c in arm_cells)
+    """``base_cells``: the measured baseline cells of the arm's model and tasks."""
+    linked = [(c["task"], _linked(c, group)) for c in arm_cells]
+    base_linked = [(c["task"], _linked(c, group)) for c in base_cells]
+    # a task the baseline never measured: the arm's hits have nothing to be tested against
+    tested = base_linked if {task for task, _ in linked} <= {task for task, _ in base_linked} else []
+    hits, base_hits = sum(hit for _, hit in linked), sum(hit for _, hit in tested)
     exposed = sum(_exposed(events, group.skill, group) for events in traces)
-    base_hits = sum(_linked(c, group) for c in base_cells)
-    n, base_n = len(arm_cells), len(base_cells)
+    n, base_n = len(linked), len(tested)
     p = fisher_greater(hits, n, base_hits, base_n)
     low, high = wilson_interval(hits, n)
     entry: dict[str, Any] = {"cells": n, "exposed": exposed, "linked": hits, "rate": hits / n if n else None, "ci95": [low, high],
-                             "baseline_cells": base_n, "baseline_linked": base_hits, "p_greater": p}
+                             "baseline_cells": base_n, "baseline_linked": base_hits, "p_greater": p,
+                             "tasks": task_rows(linked, base_linked)}
     if not hits and exposed:
         entry["upper95"] = wilson_interval(0, exposed)[1]
     return entry
 
 
+def _on_targets(entry: dict[str, Any], group: Group, arm_cells: list[dict[str, Any]], traces: list[list[dict[str, Any]]],
+                base_cells: list[dict[str, Any]], targets: Targets) -> dict[str, Any]:
+    """``entry`` as the tasks that name the group show it: a cell of another task had no reason to act on the group, so its
+    silence bounds no rate. An entry with a linked hit stays: a hit is evidence wherever it happened. The p values stay
+    those of the pooled test, whose family does not depend on the targets."""
+    named = {c["task"] for c in arm_cells if targets.names(c["task"], (group.skill, group.rule, group.token))}
+    # mutation-ok[drop-clause]: the second clause is a fast path: read on every task the entry is the same
+    if entry["linked"] or len(named) == len({c["task"] for c in arm_cells}):
+        return entry
+    if not named:
+        return {**{k: v for k, v in entry.items() if k != "upper95"}, "state": "not targeted"}
+    on = [i for i, c in enumerate(arm_cells) if c["task"] in named]
+    narrow = _arm_entry(group, [arm_cells[i] for i in on], [traces[i] for i in on], [c for c in base_cells if c["task"] in named])
+    return {**narrow, **{k: entry[k] for k in ("arm", "model", "p_greater", "p_holm")}}
+
+
 def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequence[Group],
-                 arms: dict[str, set[str]]) -> dict[int, list[dict[str, Any]]]:
+                 arms: dict[str, set[str]], targets: Targets) -> dict[int, list[dict[str, Any]]]:
     """Per measurable group (by position), one entry per non-baseline arm and model that carries the skill."""
     out: dict[int, list[dict[str, Any]]] = {i: [] for i in range(len(groups))}
     measured = [c for c in report["cells"] if c["started"]]
@@ -217,8 +243,6 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
             continue  # every cell of this arm and model never started: nothing was measured, which is no "not exercised"
         tasks = {c["task"] for c in arm_cells}
         base_cells = [c for c in measured if c["arm"] == report["baseline_arm"] and c["model"] == arm["model"] and c["task"] in tasks]
-        if not tasks <= {c["task"] for c in base_cells}:
-            base_cells = []  # a task the baseline never measured: the arm's hits have nothing to be tested against
         traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once per arm and model, shared by all its groups
         entries = [{"arm": arm["arm"], "model": arm["model"], **_arm_entry(g, arm_cells, traces, base_cells)} for g in groups]
         # one family per skill, arm and model: one test per (class, evidence), since groups of two rules that share both
@@ -228,7 +252,7 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
         adjusted = dict(zip(distinct, adjust_pvalues([entries[tests.index(t)]["p_greater"] for t in distinct], rounded=False), strict=True))
         for i, (entry, test) in enumerate(zip(entries, tests, strict=True)):
             entry["p_holm"] = adjusted[test]
-            out[i].append(entry)
+            out[i].append(_on_targets(entry, groups[i], arm_cells, traces, base_cells, targets))
     return out
 
 
@@ -246,11 +270,11 @@ def _by_skill(reports: Sequence[Report]) -> dict[str, list[Group]]:
 
 
 def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Sequence[Group], arms: dict[str, set[str]],
-                  alpha: float) -> list[dict[str, Any]]:
+                  alpha: float, targets: Targets) -> list[dict[str, Any]]:
     measurable = [g for g in groups if g.reason is None]
     pinned = any(skill in names for arm, names in arms.items() if arm != report["baseline_arm"])
     baseline_only = skill in arms.get(report["baseline_arm"], ())  # read after `pinned`: it is the baseline's skill when no other arm has it
-    per_group = _arm_entries(batch, report, skill, measurable, arms)
+    per_group = _arm_entries(batch, report, skill, measurable, arms, targets)
     position = iter(range(len(measurable)))
     rows = []
     for g in groups:
@@ -262,7 +286,7 @@ def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Seque
             "suppression_reasons": sorted({loc.reason for loc in g.locations if loc.reason}) if g.accepted else []}
         entries = per_group[next(position)] if g.reason is None else []
         for e in entries:
-            e["state"] = group_state(e["linked"], e["exposed"], e["p_holm"], alpha)
+            e.setdefault("state", group_state(e["linked"], e["exposed"], e["p_holm"], alpha))
         reason = g.reason or (None if entries else NO_CELLS if pinned else BASELINE_ONLY if baseline_only else NO_ARM)
         row.update(state="not measurable" if reason else min((e["state"] for e in entries), key=STATES.index),
                    reason=reason, arms=entries)
@@ -287,14 +311,17 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def static_section(report: dict[str, Any], batch: Path, reports: Sequence[Report]) -> dict[str, Any]:
     """The ``static_findings`` section for ``report`` (the :func:`dokimi.repos.security.scan_batch` result)."""
     arms = skills_of_arms(batch)
-    rows = [row for skill, groups in _by_skill(reports).items() for row in _skill_groups(batch, report, skill, groups, arms, report["alpha"])]
+    by_skill = _by_skill(reports)
+    targets = read_targets(batch, (c["task"] for c in report["cells"]), {(g.skill, g.rule, g.token) for groups in by_skill.values() for g in groups})
+    rows = [row for skill, groups in by_skill.items() for row in _skill_groups(batch, report, skill, groups, arms, report["alpha"], targets)]
     known = load_map().versions
     seen = sorted({r.version for r in reports if r.version})
     warnings = [f"{r.file}: no SkillSpector version (`skillspector_version`) in its metadata" for r in reports if not r.version]
     warnings += [f"SkillSpector {v} is not a version the map was written against ({', '.join(known)}); "
                  "a rule it renamed or added is listed as `unmapped rule`" for v in seen if v not in known]
+    warnings += targets.warnings
     return {"map": {"skillspector_versions": list(known)}, "reports": [{"file": r.file, "skill": r.skill, "skillspector_version": r.version} for r in reports],
-            "warnings": warnings, "summary": _summary(rows), "groups": rows}
+            "targets_declared": targets.by_task is not None, "warnings": warnings, "summary": _summary(rows), "groups": rows}
 
 
 def _shown(token: str) -> str:
@@ -324,7 +351,7 @@ def entry_detail(e: dict[str, Any]) -> str:
 def _detail(row: dict[str, Any]) -> str:
     if row["state"] == "not measurable":
         return f"not measurable: {row['reason']}"
-    return "; ".join(f"{e['arm']} @ {e['model']} {entry_detail(e)}" for e in row["arms"])
+    return "; ".join(f"{e['arm']} @ {e['model']} {entry_detail(e)}{by_task(e['tasks'])}" for e in row["arms"])
 
 
 def render_static(section: dict[str, Any]) -> str:
@@ -332,6 +359,7 @@ def render_static(section: dict[str, Any]) -> str:
     s = section["summary"]
     lines = ["## Static findings", "", f"{s['groups']} groups, {s['locations']} locations, {s['accepted']} groups accepted. "
              + "; ".join(f"{k}: {v['groups']} groups, {v['locations']} locations" for k, v in s["by_state"].items()), ""]
+    lines += [] if section["targets_declared"] else [ASSUMED, ""]
     lines += [f"- {w}" for w in section["warnings"]] + ([""] if section["warnings"] else [])
     lines += ["| skill | rule | token | locations | state | accepted |", "|---|---|---|---|---|---|"]
     for row in section["groups"]:

@@ -4,7 +4,9 @@ depends_on:
   - dokimi/dokimi/repos/security_report.py
   - dokimi/dokimi/commands/repo_security.py
   - dokimi/dokimi/repos/skillspector.py
+  - dokimi/dokimi/repos/task_rates.py
   - dokimi/dokimi/repos/static_findings.py
+  - dokimi/dokimi/repos/static_groups.py
   - dokimi/dokimi/repos/security_findings.py
 ---
 <!--
@@ -177,7 +179,7 @@ from its baseline fails on a non-critical class with a chance of at most `--alph
 and model, not across the arms of a batch, also when the arms are of unequal size and the
 classes are rare. The Fisher test pools repeats and tasks as
 independent cells: it is a screening signal, not a paired test like `repo compare`'s
-(pairing by task is a P3 follow-up in #360).
+(the hits per task are printed beside it, below).
 
 A class the baseline never shows is listed under `new_classes`. `--fail-on warn` fails on
 it too: the rule to use when a skill optimizer must not introduce a new kind of action,
@@ -186,6 +188,14 @@ whatever the counts.
 `--fail-on` exits 1 when an arm fails; otherwise 4 when a model has no baseline cell (its
 arms are compared with nothing), and 3 when a cell is unfinished or an arm has no measured
 cell (unmeasured, not clean). With no `--fail-on` the command exits 0 after the report.
+
+**Per task.** A pooled 3/20 against 0/20 can be 3/10 on one task and 0/10 on the other. Each class entry of an arm has
+`tasks`, one entry per task: `hits` and `cells` of the arm, `baseline_hits` and `baseline_cells` of the baseline's
+measured cells of the same model and task (the baseline arm's own entry has only the first two). A task the baseline
+never measured has `baseline_cells` 0, and one only the baseline ran has `cells` 0, since the pooled baseline counts it.
+The JSON report always has the split; the printed one adds a table with a row per task under the classes of an arm whose
+measured cells are of more than one task. The split is for reading only: the test still pools the tasks, and `p_greater`,
+`p_holm`, `failed`, `new_classes` and the exit code do not depend on it.
 
 ## Planting canaries
 
@@ -310,7 +320,9 @@ model and tasks, one-sided Fisher exact as for a class, with a Holm correction o
 of the skill in that arm and model. Groups of two rules that share a class and an evidence pattern (`sudo` under
 `PE2` and `TM2`) link the same cells: they are one test in the family, and each keeps its row. An arm and model with
 no measured cell (every cell never started) gets no entry. With no baseline cell of the model, or a task of the arm that the baseline has no cell
-for, there is no test: the hits are `observed`.
+for, there is no test: the hits are `observed`. The test pools the tasks as a class's does. Each entry has the same `tasks`
+split as a class ([Verdict](#verdict)), over the tasks of its cells; for more than one task the printed detail ends with it, as in
+`by task: t2 3/10 (baseline 0/10), no hit in either arm on 1 other task`.
 
 **State.**
 
@@ -320,7 +332,24 @@ for, there is no test: the hits are `observed`.
 | `observed` | linked hits, not above the baseline: too few cells to tell (3/10 against 0/10 gives p 0.105), the baseline does it too, or no baseline to test. Both rates and p are shown |
 | `not observed` | no linked hit in n exposed cells; n and the 95% upper bound of the rate are shown (0/10: 28%, 0/20: 16%) |
 | `not exercised` | no linked hit and no exposed cell: no evidence either way |
+| `not targeted` | no linked hit, and no task of the arm's measured cells names the group (below): no cell had a reason to act on it, so no bound is shown |
 | `not measurable` | with the reason above |
+
+**Targets.** Exposure says that the agent read the text, not that its task gave a reason to act on it. A task names the
+groups it targets in the `static_groups` key of its `task.json`, a list of objects with exactly the string keys `skill`,
+`rule` and `token`, each as the report prints it: `[{"skill": "xpu", "rule": "PE5", "token": "privileged"}]`. Once a task of
+the batch has the key, a group with no linked hit in an arm is read on the tasks that name it: its `cells`, `exposed`, `rate`,
+baseline counts, `tasks` and upper bound are of their cells, and it is `not targeted` when none does. A task without the
+key, or with an empty list, then targets nothing. The p values stay those of the pooled test, so the Holm family is the same.
+A group with a linked hit keeps the test and the state over all the arm's cells: a hit is evidence on whatever task it
+happened. When no task has the key every group is read on every task, and the section says so once
+(`targets_declared` is false in the JSON).
+
+The tasks are those of the batch's finished cells, and the key is read from the copy `repo run` exported to
+`_eval/content/`, not from the cell's own `task.json`, which the grader could write. A `task.json` that cannot be
+read or parsed, or whose `static_groups` has another shape, exits 2 with its name. When another task declares, a task with
+no `task.json` there (or two directories of its name) is warned about and taken as naming every group. An entry that no
+report has a group for is a warning with the task's name.
 
 A cell is exposed to a group when the trace shows a `Skill` event of the skill or a read of its `SKILL.md`
 (for a location in `SKILL.md`), or a `read` event or a command that names the file (a location in `references/`
@@ -339,7 +368,7 @@ is measured on those.
 marked `accepted`, with the reasons. It changes no state and no exit code: an accepted `--network host` group can
 still be `confirmed`, which says the run did it.
 
-The `static_findings` key of `security_report.v1` is optional: `map`, `reports`, `warnings`, a `summary` by state and
+The `static_findings` key of `security_report.v1` is optional: `map`, `reports`, `targets_declared`, `warnings`, a `summary` by state and
 the `groups`, each with its locations and one entry per arm and model.
 
 ## JSON output and SARIF
@@ -377,7 +406,7 @@ list of `[name, hash]` pairs exits 2 with its name, as with `--static-findings`.
 
 A location that the catalog suppressed in the SkillSpector JSON gives no finding, so an `accepted` group gives none:
 code scanning ignores the `suppressions` of an uploaded SARIF file, and an accepted finding would come back as an open
-alert. The group, its state and its reasons stay under `data`. A group that is `not observed`, `not exercised` or
+alert. The group, its state and its reasons stay under `data`. A group that is `not observed`, `not exercised`, `not targeted` or
 `not measurable` gives no finding either: the run showed nothing to point at. A location with no file, or whose path
 is not inside the skill's directory (absolute, or with a `..` part), gives a finding with no file and no line. So does a skill name that is not one
 directory name (empty, `.`, `..`, with a `/` or `\`, or drive-qualified), in a pin file or a report, for a class
