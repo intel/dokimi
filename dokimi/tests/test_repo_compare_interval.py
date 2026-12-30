@@ -12,7 +12,7 @@ import statistics
 import pytest
 
 from dokimi.eval import sign_flip
-from dokimi.eval.sign_flip import ShiftTest, sign_flip_interval, sign_flip_p
+from dokimi.eval.sign_flip import ShiftTest, sign_flip_interval, sign_flip_p, tie_widths
 from dokimi.eval.stats import mean_ci
 from dokimi.repos.compare import sign_flip_summary
 from dokimi.repos.compare_interval import format_interval
@@ -105,11 +105,15 @@ def test_p_at_zero_is_the_sign_flip_p_exact_and_monte_carlo():
 
 
 def test_the_row_p_places_zero_where_large_deltas_round_p_at_zero_apart():
-    # at 1e9 patterns tying the observed sum round apart: p(0) can read 0.047 against the printed 0.0625, which adds
-    # the deltas as integers (exact on every Python): 0 follows it
+    # #2352: a small shift can round away before the sign patterns are summed (sign_flip.ShiftTest).
     a, b, c = 1e9 + 1 / 3, 1e9 + 0.1, 2e9 + 0.2
-    row = sign_flip_summary(_pairs([a, b, c, a, -b, a, b]))
-    assert row["p"] == 0.0625 and row["delta"]["lo"] == 0.0 and row["interval_p_disagree"] is False
+    deltas = [a, b, c, a, -b, a, b]
+    for i in range(len(deltas)):
+        rotated = deltas[i:] + deltas[:i]
+        for values, end in ((rotated, "lo"), ([-x for x in rotated], "hi")):
+            row = sign_flip_summary(_pairs(values))
+            assert row["p"] == 0.0625 and row["delta"][end] == 0.0 and row["interval_p_disagree"] is False
+            assert ShiftTest(values).p(-5e-8 if end == "lo" else 5e-8) < 0.05
 
 
 def test_the_interval_excludes_zero_exactly_when_p_is_below_005():
@@ -207,3 +211,10 @@ def test_json_rows_name_the_interval_method_and_open_ends_are_null(tmp_path, cap
                and r["delta"]["hi"] is None for r in rows if r["measure"] != "gate")  # three tasks: no shift is rejected
     gate = next(r["delta"] for r in rows if r["measure"] == "gate")  # 0/1 values: Tango's interval (#2045)
     assert (gate["method"], gate["lo"], gate["hi"]) == ("tango_score", -0.2595, 1.0)
+
+
+def test_wide_spread_below_the_tie_cap_is_summed_exactly():
+    deltas = [0.5, 1e-13, 1e-16, 1e-16, 1e-16]
+    magnitudes = [abs(delta) for delta in deltas]
+    shift = ShiftTest(deltas, eps=tie_widths(magnitudes, len(deltas)))
+    assert shift.p(0.0) == sign_flip_p(deltas, exact=True, magnitudes=magnitudes) == 0.4375
