@@ -1507,7 +1507,9 @@ host shell probes are not qualified by the Linux-container tests.
 
 `dokimi agent run` [paid] runs each task with each requested agent and model.
 The default is three repeats. The host mode creates a fresh workspace, CLI
-configuration and Python virtual environment per session. It supports Claude
+configuration and Python virtual environment per session. They are made in the
+system's temporary directory, which `TMPDIR` moves, so what a session installs
+needs its room there. It supports Claude
 Code and Codex CLI on Linux and Windows. Each must be installed on the host.
 Host mode shares the host filesystem. It checks task inputs for changes before
 scoring. Keep checker outputs in the workspace or a temporary directory and treat
@@ -1602,7 +1604,9 @@ and `controls/wrong/`. If the checker needs command evidence, place a
 `transcript.jsonl` alongside each control's files. The verifier receives
 that fixture via `{transcript}` outside the workspace. Write one control
 that should pass and one realistic incorrect solution that should fail.
-Each host control gets a fresh `.dokimi-venv/` in its copied workspace. For
+Each host control gets a fresh `.dokimi-venv/` in its copied workspace. The
+copy and its environments are made in the system's temporary directory, which
+`TMPDIR` moves, so what `control_setup.py` installs needs its room there. For
 an Install control, place a `control_setup.py` in the control directory. The
 runner executes this trusted setup with that virtual environment's Python
 from the copied workspace before starting the checker. The setup and the
