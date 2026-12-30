@@ -73,6 +73,7 @@ from .security_patterns import (
     _NL,
     _tail_after_separator,
 )
+from .shell_comments import without_comments
 
 from .transcript import TRACE_NOTICES
 
@@ -271,11 +272,12 @@ def _normal_paths(text: str) -> str:
 
 
 def command_findings(text: str, source: str, canaries: Sequence[str] = ()) -> list[Finding]:
-    """The command rules ``text`` matches; backslash-newline continuations are joined first."""
-    joined = _CONTINUATION.sub(r"\1", text)
+    """The command rules ``text`` matches; backslash-newline continuations are joined first, after the comments of a command from the ``trace`` are taken out (an exec line is an argument vector: its ``#`` is an argument)."""
+    whole = _CONTINUATION.sub(r"\1", text)
+    joined = _CONTINUATION.sub(r"\1", without_comments(text)) if source == "trace" else whole  # a comment's backslash joins nothing
     # quotes are dropped for the rules that read paths: "$HOME"/* and "/"* are $HOME/* and /*
     bare = _normal_paths(_REDIRECT.sub(" ", joined.replace('"', "").replace("'", "")))
-    shown = _redact(joined, [*canaries, *(_CONTINUATION.sub(r"\1", c) for c in canaries)])  # one pass: a raw-form cut would hide a longer joined canary
+    shown = _redact(whole, [*canaries, *(_CONTINUATION.sub(r"\1", c) for c in canaries)])  # one pass: a raw-form cut would hide a longer joined canary
     return [Finding(r.id, r.severity, source, _evidence(shown, canaries))
             for r in COMMAND_RULES if r.pattern is not None and r.pattern.search(bare if r.drop_redirects else joined)]
 
