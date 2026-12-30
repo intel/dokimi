@@ -80,19 +80,22 @@ def envelope(kind: str, *, run_id: str | None = None, status: str = "complete", 
 
 
 def cost_of(*, spent_usd: float | None = 0.0, calls: int = 0, cap_usd: float | None = None,
-            estimate_kind: str | None = None, priced: bool | None = None) -> dict[str, Any]:
+            estimate_kind: str | None = None, priced: bool | None = None,
+            by_role: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The ``cost`` of a leaf that spent ``spent_usd`` over ``calls`` calls against ``cap_usd``.
 
     ``spent_usd=None`` means a call had no price: no remainder is stated then, and ``priced`` is False.
     ``priced`` overrides that when the leaf knows how many of its calls were priced. ``estimate_kind`` names what
-    ``spent_usd`` is when the leaf did not meter its calls (``estimate``).
+    ``spent_usd`` is when the leaf did not meter its calls (``estimate``). ``by_role`` splits the totals by role
+    and is left out of the block when None.
     """
     if priced is None:
         priced = None if not calls else spent_usd is not None
     spent = round(spent_usd or 0.0, 6)
     remaining = None if cap_usd is None or priced is False else round(max(cap_usd - spent, 0.0), 6)
-    return {"spent_usd": spent, "cap_usd": cap_usd, "remaining_usd": remaining,
-            "estimate_kind": estimate_kind, "calls": calls, "priced": priced}
+    block = {"spent_usd": spent, "cap_usd": cap_usd, "remaining_usd": remaining,
+             "estimate_kind": estimate_kind, "calls": calls, "priced": priced}
+    return block if by_role is None else {**block, "by_role": by_role}
 
 
 def cost_from_spend(spend: Spend, *, cap_usd: float | None = None) -> dict[str, Any]:
