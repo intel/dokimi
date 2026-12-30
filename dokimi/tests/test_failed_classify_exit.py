@@ -42,7 +42,7 @@ def _responding(marker: str, *, raises: Exception | None = None, reply: str | No
 
 
 def _warnings(tmp_path) -> list[str]:
-    return json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))["warnings"]
+    return json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))["warnings"]
 
 
 def test_analyze_with_a_raised_value_call_writes_its_artifact_and_exits_1(tmp_path, monkeypatch, capsys):
@@ -68,7 +68,7 @@ def test_analyze_with_a_raised_conflict_call_writes_its_artifact_and_exits_1(tmp
 def test_analyze_with_an_unusable_value_or_conflict_reply_is_no_failed_call_and_exits_0(
         tmp_path, monkeypatch, marker, reply):
     assert _run(monkeypatch, _analyze_argv(tmp_path), _responding(marker, reply=reply)) == 0
-    assert (tmp_path / "out" / "novelty.json").exists()
+    assert (tmp_path / "out" / "novelty.v1.json").exists()
 
 
 def _atoms(n: int = 4) -> list[Atom]:

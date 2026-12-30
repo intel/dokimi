@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/runs/rundir.py
   - dokimi/dokimi/commands/pipeline_run.py
+  - dokimi/dokimi/commands/novelty_rundir.py
   - dokimi/dokimi/schemas/run.v1.json
 ---
 <!--
@@ -15,7 +16,7 @@ A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
 The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and `benchmark run|batch` write one
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `content novelty analyze --out-dir`, `evaluate` and `benchmark run|batch` write one
 (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
@@ -366,6 +367,62 @@ A question set (`questions`) is an input kind and carries no `run_id`
 that the run's own `run.json` lists. `eval questions analyze|refine|review --questions
 RUN` reads a run's `questions` and `eval questions generate --personas RUN` its
 `personas` ([runs.md](runs.md#reading-a-run---eval-run)).
+
+## `content novelty analyze`
+
+`content novelty analyze --out-dir DIR` runs in the run directory `DIR`; without
+`--out-dir` it writes `novelty.json` and the files beside it in
+`results/novelty/<artifact>` (or at `--out FILE`) as before, and `--dry-run` makes no
+directory. With `--out-dir`, `--out FILE` gets a copy of `novelty.v1.json`, written
+after the run has ended, and the `--json` document's `artifacts` name it (`copy`). An
+`--out-dir` that exists and is not an empty directory, a `--out` file in this run's
+directory or in another's (one holding a `run.json`), that would hold `DIR` or that
+cannot be written, and a judge that is the answering model (unless
+`--allow-self-judge`) are refused (exit 2) before the first model call.
+
+```text
+out/
+  run.json, plan.v1.json, result.v1.json
+  novelty.v1.json                  the analysis
+  novelty.v1.partial.json          what a --max-usd stop paid for, in place of novelty.v1.json
+  novelty.v1.md                    its report
+  novelty.v1.atom_verdicts.json    the per-atom verdicts (novelty_atoms.v1)
+  novelty.v1.atoms.json            the atoms and spans the run extracted
+  novelty.v1.judge_verdicts.json   with a judge panel, each judge's verdicts
+  annotated.html                   the view (annotated.md with --format md)
+```
+
+`run.json` lists `novelty.v1.json` and the atom verdicts; the other files have no
+artifact kind and are not listed. Nor is the partial file: it opens with `status`, not
+its `schema_version`, so `runs` never reads it as a finished analysis
+([skill-novelty.md](skill-novelty.md)), and `runs list`, `show` and `export` take a
+stopped run as its record, plan and result. `runs rm` removes the listed files, `run.json` and
+`novelty.v1.md`; the atoms, the judge verdicts, the view and a partial file belong to
+no run ([runs.md](runs.md#removing-runs-runs-rm-and-runs-gc)), so they stay, and the
+directory takes a new run only once they are removed too. `content novelty retest` reads a
+`novelty.v1.json` in a directory as it reads a `novelty.json`.
+
+A planned cell is one arm (`--arms`) over the artifact: its model the answerer
+(`PROVIDER/MODEL`), its task the `--artifact` reference. The plan's subject is the artifact, pinned by the
+digest of the files it measures; its suite, the probes the run makes from it, is pinned
+by that digest, the artifact's name, description and frontmatter (the extractor is sent
+the first two, a shortened candidate keeps the third), the extractor and the settings that decide them (`run_config`: the
+seed, the atom cap, the probe kinds, the arms, the prompts' digest, ...); its grader by
+the judges, `--judge-aggregate`, `--judge2` and the prompts' digest. An arm has no
+verdict of its own, so an arm that answered a probe is `inconclusive` (its detail
+`N of M probes answered`), one whose every probe failed `infra_error`, and one
+with no probe (the extractor found nothing to measure) `inconclusive`, `0 of 0`. The cells are
+recorded once `novelty.v1.json` and the files beside it are written. When `--max-usd`
+(or `--max-calls`, or a call with no price) stops the analysis, `novelty.v1.partial.json`
+keeps what it paid for, `run.json` is `incomplete` with `stop.reason` `spend_cap`
+(`call_cap`, `no_price`), every arm is `not_run`, and the command exits 3 (1 when a
+call failed earlier in the run). When the cap stops only the second judge (`--judge2`),
+`novelty.v1.json` is written with its `judge2.stopped`, the arms keep their statuses, and
+`run.json` is `incomplete` with the cap's `stop.reason`; the command exits 3. A stop for a provider error that every call would meet
+(`permanent_error`) exits 1 with its partial file, and the run ends `incomplete` by its
+cells, with no `stop`. A model call that failed while the run went on exits 1 once the
+run has ended as its cells say; a model failure that ends the analysis (exit 1) ends
+the run `failed`.
 
 ## `evaluate` and `benchmark`
 

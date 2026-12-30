@@ -144,7 +144,7 @@ def test_analyze_with_a_raised_retention_call_writes_its_artifact_and_exits_1(tm
     respond, asked = _analyzing(BROKEN)
     assert _run(monkeypatch, _analyze_argv(tmp_path), respond) == 1
     assert asked
-    artifact = json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))
     assert artifact["retention"]["llm_errors"] == len(asked)
     assert f"{len(asked)} retention call(s) failed (last error: retention call: Unforeseen" in capsys.readouterr().err
 
@@ -152,7 +152,7 @@ def test_analyze_with_a_raised_retention_call_writes_its_artifact_and_exits_1(tm
 def test_analyze_with_an_unusable_retention_reply_exits_0_and_counts_llm_errors(tmp_path, monkeypatch):
     respond, asked = _analyzing(None, reply="not json")
     assert _run(monkeypatch, _analyze_argv(tmp_path), respond) == 0
-    artifact = json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))
     assert asked and artifact["retention"]["llm_errors"] == len(asked)
 
 

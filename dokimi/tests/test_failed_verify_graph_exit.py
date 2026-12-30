@@ -68,7 +68,7 @@ def test_novelty_atoms_with_a_faithfulness_reply_naming_no_verdict_exits_0(tmp_p
 
 def test_novelty_analyze_with_a_raised_need_graph_call_writes_its_artifact_and_exits_1(tmp_path, monkeypatch, capsys):
     assert _run(monkeypatch, _analyze_argv(tmp_path), _responding(_is_graph, raises=BROKEN)) == 1
-    artifact = json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))
     assert any("faithfulness/need-graph call(s) failed (last error: need graph call: Unforeseen" in warning
                for warning in artifact["warnings"])
     assert any("the need graph is empty" in warning for warning in artifact["warnings"])
@@ -77,7 +77,7 @@ def test_novelty_analyze_with_a_raised_need_graph_call_writes_its_artifact_and_e
 
 def test_novelty_analyze_with_a_raised_faithfulness_call_writes_its_artifact_and_exits_1(tmp_path, monkeypatch, capsys):
     assert _run(monkeypatch, _analyze_argv(tmp_path), _responding(_is_verify, raises=BROKEN)) == 1
-    assert (tmp_path / "out" / "novelty.json").exists()
+    assert (tmp_path / "out" / "novelty.v1.json").exists()
     assert "(last error: faithfulness call: Unforeseen: the provider broke)" in capsys.readouterr().err
 
 
@@ -85,7 +85,7 @@ def test_novelty_analyze_with_a_raised_faithfulness_call_writes_its_artifact_and
 def test_novelty_analyze_with_an_unusable_need_graph_reply_still_warns_of_the_empty_graph_and_exits_0(
         tmp_path, monkeypatch, reply):
     assert _run(monkeypatch, _analyze_argv(tmp_path), _responding(_is_graph, reply=reply)) == 0
-    artifact = json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))
     assert any("the need graph is empty" in warning for warning in artifact["warnings"])
     assert not any("need-graph call(s) failed" in warning for warning in artifact["warnings"])
 
@@ -108,7 +108,7 @@ def test_novelty_analyze_the_cap_stopped_after_a_failed_faithfulness_call_exits_
     err = capsys.readouterr().err
     assert "the faithfulness check" in err
     assert "1 faithfulness/need-graph call(s) failed (last error: faithfulness call: Unforeseen" in err
-    partials = list((tmp_path / "out").glob("novelty.partial*.json"))
+    partials = list((tmp_path / "out").glob("novelty.v1.partial*.json"))
     assert partials
     saved = json.loads(partials[0].read_text(encoding="utf-8"))
     assert any("1 faithfulness/need-graph call(s) failed (last error: faithfulness call: Unforeseen" in warning

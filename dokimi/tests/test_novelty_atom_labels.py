@@ -140,15 +140,15 @@ def test_a_missing_or_undecodable_labels_file_is_an_input_error(tmp_path):
 
 def test_view_prints_the_shares_of_the_labels_joined_to_the_run(tmp_path, skill, mixed_models, capsys):
     out_dir = _analyze(tmp_path, skill)
-    sidecar = json.loads((out_dir / "novelty.atom_verdicts.json").read_text(encoding="utf-8"))
+    sidecar = json.loads((out_dir / "novelty.v1.atom_verdicts.json").read_text(encoding="utf-8"))
     first, second = sidecar["atoms"]
     labels = tmp_path / "labels.csv"
     labels.write_text(f"skill,atom_id,label\n{sidecar['artifact_ref']},{first['id']},setup\n"
                       f"{sidecar['artifact_ref']}/,{second['id']},api\n", encoding="utf-8")
     capsys.readouterr()
 
-    _run("content", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
-         str(out_dir / "novelty.atoms.json"), "--atom-verdicts", str(out_dir / "novelty.atom_verdicts.json"),
+    _run("content", "novelty", "view", "--novelty", str(out_dir / "novelty.v1.json"), "--atoms",
+         str(out_dir / "novelty.v1.atoms.json"), "--atom-verdicts", str(out_dir / "novelty.v1.atom_verdicts.json"),
          "--atom-labels", str(labels), "--format", "md", "--out", str(tmp_path / "v.md"))
     said = capsys.readouterr()
 
