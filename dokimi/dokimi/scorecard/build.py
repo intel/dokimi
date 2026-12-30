@@ -185,23 +185,46 @@ def _helpers(rows: list[dict[str, Any]], evidence: Evidence, component: str | No
     helpers = evidence.data.get("helpers")
     if not helpers:
         return
+    sessions, repeats = evidence.data["sessions"], evidence.data["repeats"]
     if component:
         from dokimi.agent_run.helpers import Helper, helper_effects
 
-        sessions = [r for r in evidence.data["sessions"] if r.get("component") == component]
+        sessions = [r for r in sessions if r.get("component") == component]
         names = {r["arm"] for r in sessions} - {"base"}
         if sessions:
-            helpers = helper_effects(sessions, tuple(Helper(name, Path()) for name in sorted(names)), evidence.data["repeats"])
+            helpers = helper_effects(sessions, tuple(Helper(name, Path()) for name in sorted(names)), repeats)
         else:
             return
     comparisons = helpers["comparisons"]
-    measurement = helpers.get("reason") or "; ".join(_effect(row) for row in comparisons)
+    measurement = helpers.get("reason") or "; ".join(_effect(row, sessions, repeats) for row in comparisons)
     _apply(rows, 7, helpers["status"], measurement, evidence.record)
 
 
-def _effect(row: dict[str, Any]) -> str:
+def _effect(row: dict[str, Any], sessions: list[dict[str, Any]], repeats: int) -> str:
     delta = f"{row['effect']:+.2f}" if row["effect"] is not None else "inconclusive"
-    return f"{row['helper']} on {_AGENT_NAMES.get(row['agent'], row['agent'])} {delta}"
+    text = f"{row['helper']} on {_AGENT_NAMES.get(row['agent'], row['agent'])} {delta}"
+    before, after = row.get("base_usage"), row.get("helper_usage")
+    detail = [f"{before:.2f} to {after:.2f}"] if before is not None and after is not None else []
+    if passed := _pair_passes(row, sessions, repeats):
+        detail.append(passed)
+    return f"{text} ({'; '.join(detail)})" if detail else text
+
+
+def _pair_passes(row: dict[str, Any], sessions: list[dict[str, Any]], repeats: int) -> str | None:
+    """Both arms' passes over the pairs behind a comparison; None when the record has no such helper session."""
+    from dokimi.agent_run.helpers import paired_usage
+
+    agent = row["agent"], row.get("model")
+    if not any((s["arm"], s["agent"], s["model"]) == (row["helper"], *agent) for s in sessions):
+        return None
+    # mutation-ok[flip-bool]: paired_usage gives one row per agent and model on each side, so the lengths match
+    for base, helped in zip(*paired_usage(sessions, row["helper"], repeats), strict=True):
+        if (base["agent"], base["model"]) == agent:
+            scored = base["passes"] + base["fails"]
+            text = f"{base['passes']}/{scored} and {helped['passes']}/{helped['passes'] + helped['fails']} sessions pass"
+            unscored = base["planned"] - scored
+            return f"{text}, {unscored} of {base['planned']} pairs not scored" if unscored else text
+    return None
 
 
 def _level(rows: list[dict[str, Any]]) -> int:

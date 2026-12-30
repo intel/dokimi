@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 import pytest
 
+from dokimi.agent_run.helpers import Helper, helper_effects
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli_types import positive_usd
 from dokimi.commands import agent_run
@@ -435,6 +436,14 @@ def _scorecard_authority(rank: float, _: float | None) -> Outcome:
     return of_flag(status == "PASS")
 
 
+def _helper_effect(value: float, _: float | None) -> Outcome:
+    sessions = [{"task": "fit", "group": "Core", "agent": "codex", "model": "m", "arm": arm, "repeat": 1,
+                 "verdict": "PASS", "claimed": True, "points": points}
+                for arm, points in (("base", 50), ("docs", 50 + 10 * value))]
+    status = helper_effects(sessions, (Helper("docs", Path()),), 1)["status"]
+    return "pass" if status == "PASS" else "fail" if status == "FAIL" else "not measured"
+
+
 def _input_saving(value: float, threshold: float | None) -> Outcome:
     from dokimi.tool_study.compare import saves_input
 
@@ -577,6 +586,9 @@ def _entries() -> list[Entry]:
               _cap_refusal, 0.5, 3.0, 1.0),
         Entry("agent_run.spend_stop", "dokimi.commands.agent_run._spend_stop (--max-usd before each session)", "ceiling",
               _agent_run_stop, 0.1, 2.0, 1.0),
+        Entry("helpers.effect_floor", "dokimi.agent_run.helpers.helper_effects (a helper's Usage difference of 0 or more)",
+              "floor", _helper_effect, 0.0, -0.01, None,
+              infinity={"value:+inf": "no record holds it: agent_run.v1 bounds a session's points to 100"}),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
               _scorecard_coverage, 0.7, 0.69, None),
         Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",

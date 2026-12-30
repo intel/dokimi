@@ -165,6 +165,13 @@ def helper_effects(rows: list[dict[str, Any]], helpers: tuple[Helper, ...], repe
 
 
 def _paired(rows: list[dict[str, Any]], helper: str, repeats: int) -> list[dict[str, Any]]:
+    before, after = paired_usage(rows, helper, repeats)
+    # mutation-ok[flip-bool]: paired_usage gives one row per agent and model on each side, so the lengths match
+    return [_delta(a, b, helper) for a, b in zip(before, after, strict=True)]
+
+
+def paired_usage(rows: list[dict[str, Any]], helper: str, repeats: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Usage rows of the base arm and of ``helper``, in the same agent and model order, over the pairs scored in both."""
     base = {_cell(r): r for r in rows if r["arm"] == "base"}
     treated = {_cell(r): r for r in rows if r["arm"] == helper}
     left, right = [], []
@@ -175,9 +182,7 @@ def _paired(rows: list[dict[str, Any]], helper: str, repeats: int) -> list[dict[
             with_helper = {**with_helper, "verdict": "INCONCLUSIVE", "points": None}
         left.append(row)
         right.append(with_helper)
-    before = usage_summary(left, repeats)
-    after = usage_summary(right, repeats)
-    return [_delta(a, b, helper) for a, b in zip(before, after, strict=True)]
+    return usage_summary(left, repeats), usage_summary(right, repeats)
 
 
 def _scored(row: dict[str, Any]) -> bool:
