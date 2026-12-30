@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.commands.lost_calls import exit_if_calls_lost, pipeline_calls
 from dokimi import cli_flags
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.exit_codes import EXIT_FAILURE
@@ -125,8 +126,10 @@ def _run_pipeline(pipeline, cells, cell, product: str) -> None:
             results = pipeline.run()
             cell.returned(results)
 
+        calls = pipeline_calls(pipeline)
         print("\n" + "="*80)
-        print("✅ Pipeline completed successfully!")
+        print("⚠ Pipeline finished, with model calls lost" if calls.lost else
+              "✅ Pipeline completed successfully!")
         print("="*80)
         print("\nOutput files:")
         if not results['steps']['personas'].get('skipped', False):
@@ -146,6 +149,7 @@ def _run_pipeline(pipeline, cells, cell, product: str) -> None:
                                              if summary["delta_avg"] is None else f"{summary['delta_avg']:+.1f}"))
 
         print(f"\n📊 View full report: cat {results['steps']['report']['path']}")
+        exit_if_calls_lost(calls, results["steps"]["report"]["path"])
 
     except InputError:  # a refused input (a missing --doc-source path, #1368) exits 2 through the CLI
         raise

@@ -602,7 +602,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
                 "embeddings": getattr(args, "embeddings", None)}
     with leaf_run(args, leaf="questions generate", model=f"{args.provider}/{args.model}", task=args.product,
                   inputs={"--personas": personas, "topics": topics}, settings=settings) as run:
-        questions, output_path = questions_rundir.generate_into(args, subject, personas, topics, run)
+        questions, output_path, calls = questions_rundir.generate_into(args, subject, personas, topics, run)
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
     copy_out(args, "questions", output_path)
     warning = label_overuse_warning(args.product, questions, subject=subject,
@@ -611,6 +611,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
         print(f"warning: {warning}", file=sys.stderr)
     print("note: these questions have no grading block, so `eval leak` cannot check them; bring expected "
           "answers in with `eval import` first")
+    exit_if_lost(calls.lost, calls.kept, "model call(s) failed", output_path)
 
 
 def register(eval_sub, positive_int) -> None:

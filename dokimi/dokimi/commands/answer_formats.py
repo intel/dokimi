@@ -22,6 +22,7 @@ from dokimi.files import InputError, read_json_input
 
 if TYPE_CHECKING:
     from dokimi.commands.score_rundir import PathOf, ScoreRun
+    from dokimi.eval.call_counts import Calls
 
 
 def cmd_questions_import(args: argparse.Namespace) -> None:
@@ -52,6 +53,7 @@ def _ask(args: argparse.Namespace):
 def cmd_eval_reference(args: argparse.Namespace) -> None:
     """Score answers against the questions' grading checks: in a run directory, or into the one file ``--out``
     names (docs/run-directories.md)."""
+    from dokimi.commands.lost_calls import exit_if_lost
     from dokimi.commands.score_rundir import refuse_run_flags, score_into, task_of
     from dokimi.questions.artifact import load_questions
 
@@ -67,8 +69,11 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
         warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score reference")
     _refuse_ungraded(args, data, questions)
 
+    saved: list[tuple[Calls, Path]] = []
+
     def scored(path_of: PathOf, scoring: ScoreRun | None) -> None:
-        result = _score_into(args, data, questions, path_of)
+        result, output = _score_into(args, data, questions, path_of)
+        saved.append((result.calls, output))
         if scoring is not None:
             count = sum(t.n for t in result.tally.values())  # an errored or unscored grade is not in n
             scoring.scored(count, f"{count} grades scored over {len(result.evaluations)} answers, "
@@ -77,6 +82,9 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
     judge = None if args.no_judge else f"{args.judge_provider}/{args.judge_model}"
     score_into(args, scored, leaf="reference", judge=judge, task=task_of(data, None, args.answers),
                inputs=[("--answers", args.answers), ("--questions", args.questions)])
+    if getattr(args, "exit_on_lost_calls", True):  # `skill pilot` runs this as a step and reports after it
+        calls, output = saved[0]  # counted by check: each judged check asks the judge twice
+        exit_if_lost(calls.lost, calls.kept, "judge check(s) failed", output)
 
 
 def _refuse_ungraded(args: argparse.Namespace, data, questions: list) -> None:
@@ -113,7 +121,7 @@ def _score_into(args: argparse.Namespace, data, questions: list, path_of: PathOf
     if result.missing:
         print(f"{len(result.missing)} answered questions had no grading block")
     print(f"Wrote {kind} artifact to {output}")
-    return result
+    return result, output
 
 
 def cmd_eval_native_import(args: argparse.Namespace) -> None:

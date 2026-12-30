@@ -192,7 +192,9 @@ def test_answers_generate_preserves_the_outcome_when_only_context_succeeded(tmp_
 
     monkeypatch.setattr(arm_runner_module, "llm_call_with_usage", call)
     out = tmp_path / "answers.json"
-    answers.cmd_answers_generate(_args(output=str(out)))
+    with pytest.raises(SystemExit) as stop:  # the baseline call is lost
+        answers.cmd_answers_generate(_args(output=str(out)))
+    assert stop.value.code == 1
     [row] = json.loads(out.read_text(encoding="utf-8"))["answers"]
     assert row["expected_outcome"] == "ask"
     assert row["with_docs"]["answer"] == REPLY

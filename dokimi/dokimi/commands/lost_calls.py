@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The exit code of a judge or gap-fill leaf that saved its report after model calls were lost (docs/quickstart.md, "Exit codes").
+"""The exit code of a leaf that saved its report after model calls were lost (docs/quickstart.md, "Exit codes").
 
 A leaf counts what it lost (a call that raised, or a reply that did not parse after the retries) and what it kept,
 and calls :func:`exit_if_lost` once its report is saved and its "saved" line printed.
@@ -14,7 +14,49 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from dokimi.commands.novelty_budget import exit_if_calls_failed
+from dokimi.eval.call_counts import Calls, total
 from dokimi.exit_codes import EXIT_FAILURE
+
+
+def exit_if_calls_lost(calls: Calls, path: Path) -> None:
+    """:func:`exit_if_lost` for the :class:`~dokimi.eval.call_counts.Calls` of a run."""
+    exit_if_lost(calls.lost, calls.kept, "model call(s) failed", path)
+
+
+def pipeline_calls(pipeline: Any) -> Calls:
+    """``pipeline.calls``; a stand-in pipeline (tests) may not have it."""
+    return getattr(pipeline, "calls", Calls())
+
+
+def finish_benchmark_run(name: str, passes: list[dict], run_dir: Path) -> None:
+    """The last line of ``benchmark run``: ``Done``, or exit 1 with the calls lost over every pass.
+
+    One pass names its report; several (``--reps``) name the run directory, which keeps a copy of each."""
+    calls = total(p.get("calls", Calls()) for p in passes if p)  # a stand-in pass (tests) may hold neither
+    if not calls.lost:
+        print(f"\n✅ Done: {name}")
+        return
+    exit_if_calls_lost(calls, passes[0]["report"] if len(passes) == 1 else run_dir)
+
+
+def finish_batch(results: list[dict], failed: list[dict], run_dir: Path) -> None:
+    """The summary of ``benchmark batch`` and its exit: 1 for a library that raised or that lost a model call."""
+    counted = [(r, r.get("calls", Calls())) for r in results]  # a stand-in result (tests) may not hold them
+    lost = [(r, calls) for r, calls in counted if calls.lost]
+    middle = f"{len(lost)} lost model calls, " if lost else ""
+    print(f"\n{'─'*50}")
+    print(f"Batch complete: {len(results) - len(lost)} succeeded, {middle}{len(failed)} failed")
+    for r, calls in counted:
+        if not calls.lost:
+            print(f"  ✅ {r['name']}")
+    for r, calls in lost:
+        print(f"  ⚠ {r['name']}: {calls.lost} of {calls.lost + calls.kept} model call(s) failed; "
+              f"see {r['report']}")
+    for f in failed:
+        print(f"  ❌ {f['name']}: {f['error']}")
+    exit_if_calls_lost(total(calls for _, calls in counted), run_dir)
+    if failed:  # the run ends incomplete by its cells: the failed ones are infra_error
+        sys.exit(EXIT_FAILURE)
 
 
 def judge_unscored_exit(unscored: Sequence[Any], path: Path) -> None:
