@@ -1,0 +1,18 @@
+{
+  "schema_version": "routing_study.v1",
+  "protocol": "release-v1",
+  "variant": "stock",
+  "catalog": [
+    {"id": "plan", "kind": "agent", "name": "Plan release"},
+    {"id": "apply", "kind": "agent", "name": "Publish release"}
+  ],
+  "rows": [
+    {"task": "publish", "model": "test", "rep": 1, "eligible": ["apply"],
+     "visible": ["plan", "apply"], "decision": "selected", "chosen": "apply",
+     "dispatch": {"requested": "apply", "resolved": "apply", "accepted": false,
+                  "parent_trace": "root", "child_trace": "child", "reason": "declined"},
+     "passed": false, "format_ok": true, "input_tokens": 150},
+    {"task": "unrelated", "model": "test", "rep": 1, "eligible": [],
+     "visible": ["apply", "plan"], "decision": "abstain", "format_ok": false, "dispatch": null}
+  ]
+}

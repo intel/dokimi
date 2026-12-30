@@ -140,6 +140,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("benchmark batch", "--name"),
     ("repo security", "--baseline"),
     ("repo security", "--skills-root"),  # a prefix of the paths it prints: nothing is read from it
+    ("tools variants", "--patch-path"),  # a repository-relative filename written into the patch
 }
 
 # A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
@@ -795,8 +796,10 @@ def _commit(target: Path) -> None:
     if not git:
         return
     identity = ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "commit.gpgsign=false"]
+    # CLI reach compares repo fetch output. Equal trees must keep the same commit ID across seconds.
+    env = dict(_git_env(), GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
     for words in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-q", "-m", "x"]):
-        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True, env=_git_env())
+        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True, env=env)
 
 
 def _git_env() -> dict[str, str]:
@@ -893,7 +896,7 @@ def _argv(command: str, target: Param | None, value: str | None, root: Path) -> 
         else:
             words = _filler(command, action, params, root)
         if action.option_strings:
-            options.extend([action.option_strings[0], *words])
+            options.extend([action.option_strings[0], *cli_fault_fixtures.PATH_PREFIXES.get((command, name), ()), *words])
         else:
             operands.extend(words)
     return [*command.split(), *options, *operands]

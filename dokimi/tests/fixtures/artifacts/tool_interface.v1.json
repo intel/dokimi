@@ -1,0 +1,9 @@
+{
+  "schema_version": "tool_interface.v1",
+  "interface": "cli",
+  "operations": [
+    {"id": "feeds", "name": "catalog feeds", "purpose": "Manage feeds"},
+    {"id": "compact", "name": "catalog compact", "purpose": "Collapse consecutive changes", "parent": "feeds"},
+    {"id": "unique", "name": "catalog unique", "purpose": "Remove every duplicate", "parent": "feeds"}
+  ]
+}

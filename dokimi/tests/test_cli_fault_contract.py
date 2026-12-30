@@ -508,3 +508,15 @@ def test_a_git_fixture_ignores_an_inherited_repository_override(monkeypatch, tmp
     monkeypatch.setattr(faults.cli, "main", lambda: seen.append(sorted(k for k in os.environ if k.startswith("GIT_"))))
     faults.run("repo scan", None)
     assert seen == [[]]
+
+
+def test_fault_fixture_commit_dates_are_stable(tmp_path):
+    """#1961 compares answers across runs, including the repository SHA printed by repo fetch."""
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git is not installed")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    faults._commit(tmp_path)
+    dates = subprocess.run([git, "-C", str(tmp_path), "show", "-s", "--format=%at %ct", "HEAD"],
+                           check=True, capture_output=True, text=True, env=faults._git_env())
+    assert dates.stdout.split() == ["1767225600"] * 2

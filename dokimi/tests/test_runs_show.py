@@ -85,6 +85,8 @@ CONTENTS = {
     "visibility_review.v1": {"results": 1},
     "visibility_journey.v1": {},
     "tool_study.v1": {"rows": 2},
+    "routing_study.v1": {"rows": 2, "catalog": 2},
+    "tool_interface.v1": {"operations": 3},
     "visibility_questions.v1": {"questions": 1, "evidence": 1},
     "visibility_decision.v1": {},
     "visibility_score.v1": {},
