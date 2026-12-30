@@ -113,6 +113,23 @@ def test_a_guidance_named_file_under_eval_dir_at_a_base_is_not_counted(tmp_path,
     assert out["guidance_by_base"] == {only_fixture: 1, fixture_only: 0}
 
 
+def test_an_alternative_a_base_has_is_no_warning_and_a_brace_glob_matching_nowhere_gets_one(tmp_path, capsys):
+    root = tmp_path / "toy"
+    _write(root, "AGENTS.md", "# guidance\n")
+    _write(root, "CLAUDE.md", "# guidance\n")
+    base = _commit_all(root, "both")
+    (root / "CLAUDE.md").unlink()
+    manifest = {**MANIFEST, "guidance": {"globs": ["{**/AGENTS.md,**/CLAUDE.md}", "{p,q}.md"]}}
+    _write(root, "dev/evals/Dockerfile", "FROM scratch\n")
+    _write(root, "dev/evals/repo-eval.yaml", yaml.safe_dump(manifest))
+    _task(root, "fix", base)
+    _commit_all(root, "evals")
+
+    _run_cli(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", "dev/evals/repo-eval.yaml", "--json"])
+    out = json.loads(capsys.readouterr().out)["data"]
+    assert out["warnings"] == ["guidance glob matches no file at the eval tree or at any task base: {p,q}.md"]
+
+
 def _workspace_files(ws: Path) -> list[str]:
     return sorted(p.relative_to(ws).as_posix() for p in ws.rglob("*") if p.is_file() and ".git" not in p.parts)
 

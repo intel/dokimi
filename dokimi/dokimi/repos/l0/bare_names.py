@@ -28,13 +28,13 @@ _DIR_SPAN = re.compile(r"/?[\w@+.][\w@+./-]*")  # a code span read as the name o
 def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] | None:
     """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``.
 
-    A glob of ``*`` is read as ``<under>/<name>`` (:func:`_glob_verdict`); a name with a ``?``, ``[``, ``<placeholder>`` or ``{brace}`` keeps its reading."""
-    if not under or "/" in name or any(c in name for c in "?[<>{"):
+    A glob of ``*`` or ``?`` is read as ``<under>/<name>`` (:func:`_glob_verdict`); a name with a ``[``, ``<placeholder>`` or ``{brace}`` keeps its reading."""
+    if not under or "/" in name or any(c in name for c in "[<>{"):
         return None
     path = posixpath.join(under, name)
     if sub := scan.submodule_of([path]):
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
-    if "*" in name:
+    if "*" in name or "?" in name:
         return _glob_verdict(scan, under, name, path)
     if scan.exists(path):
         scan.matched = path

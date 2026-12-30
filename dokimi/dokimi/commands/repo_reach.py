@@ -226,14 +226,18 @@ def _reach_plan(args: argparse.Namespace, tree, profile, kinds: tuple[str, ...],
 
     Exits as the run would: a bad manifest or scenario selection is a usage error and a failed git read a fetch
     failure (1); a tree with no guidance file, or whose every guidance file is a link that cannot be followed, is
-    run_reach's own refusal (1), before the scenarios are selected.
+    run_reach's own refusal (1), before the scenarios are selected. A guidance glob, or an alternative of its brace, that
+    matches no file is a ``warning:`` line on stderr, which changes neither the payload nor the exit code.
     """
     from dokimi.repos import ManifestError, SourceError
+    from dokimi.repos.guidance_globs import glob_warnings
     from dokimi.repos.reach import ReachError, check_files, followable, probe_files, scenarios, shadow_for
 
     try:  # the manifest and the files it selects
         manifest = load_manifest(tree, args, guidance_default=True)
         files = probe_files(tree, manifest, profile)
+        for warning in glob_warnings(manifest.written_globs, tree.files()):
+            print(f"warning: {warning}", file=sys.stderr)
     except (SourceError, ManifestError, ReachError) as exc:
         _refuse_tree_read(exc)
     try:  # what run_reach plans from, with its guards: a file to probe, no scenario for a link it drops

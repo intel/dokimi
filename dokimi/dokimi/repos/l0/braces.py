@@ -19,16 +19,34 @@ _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml
 # A comma is a path character only inside a closed brace (`gone.{h,cpp}`; `a,b/c` is prose); the atomic group
 # stops a `{` that opens no brace from also reading as a plain character, which keeps a match linear.
 _FLAT = re.compile(
-    rf"^(?:\.{{0,2}}/)?(?:[\w.@\-*<>}}]|(?>\{{(?:[\w.@\-*,]*+\}})?))+(?:/[\w.@\-*<>{{}},]*)+$"
-    rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})(?:\.src)?$"  # `.src`: a NumPy template (`loops.c.src`), only after an _EXT extension
-    rf"|^\{{[\w\-*.]+\.(?:{_EXT})(?:\.src)?(?:,[\w\-*.]+\.(?:{_EXT})(?:\.src)?)+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`, a template included
+    rf"^(?:\.{{0,2}}/)?(?:[\w.@\-*?<>}}]|(?>\{{(?:[\w.@\-*?,]*+\}})?))+(?:/[\w.@\-*?<>{{}},]*)+$"
+    rf"|^(?:[\w\-*?.]|\{{[\w\-*?.]*,[\w\-*?.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})(?:\.src)?$"  # `.src`: a NumPy template (`loops.c.src`), only after an _EXT extension
+    rf"|^\{{[\w\-*?.]+\.(?:{_EXT})(?:\.src)?(?:,[\w\-*?.]+\.(?:{_EXT})(?:\.src)?)+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`, a template included
 _MAX_DEPTH = MAX_DEPTH  # a span nested deeper is no brace expansion; a span with more than MAX_ALTERNATIVES is judged with each brace read as ``*``
 MIXED = "its alternatives are explained by different rules, so no one policy settles it"
+_BLANKS = re.compile(r"(?<=[{,])[ \t]+|(?<![ \t])[ \t]+(?=[,}])")  # a run is matched from its start only, which keeps a long one linear
+
+
+def without_blanks(span: str) -> str:
+    """``span`` without the blanks after a ``{`` or ``,`` and before a ``,`` or ``}`` of a closed brace that holds a comma (``src/{a, b}.h``, ``{ a ,b }``).
+
+    A blank before or after a brace, also a nested one (``src {a, b}.h``, ``{a,{b,c} d}``), inside a name (``{a b}``) or in an unclosed brace stays.
+    """
+    pairs = _pairs(span)
+    out, i = [], 0
+    while i < len(span):
+        end = pairs.get(i, i) + 1
+        part = span[i:end]
+        out.append(_BLANKS.sub("", part) if "," in part[1:] else part)
+        i = end
+    return "".join(out)
 
 
 def pathlike(span: str) -> bool:
-    """Whether ``span`` has the shape of a path claim, the braces inside a brace (``{src,{lib,include}}/a.h``) read as one level."""
-    return _pathlike(span, 0)
+    """Whether ``span`` has the shape of a path claim, the braces inside a brace (``{src,{lib,include}}/a.h``) read as one level and the blanks in a brace dropped (:func:`without_blanks`).
+
+    A ``?`` is a wildcard as ``*`` is; ``.*?`` is a regular expression's lazy quantifier, so a span with one is no path."""
+    return ".*?" not in span and _pathlike(without_blanks(span), 0)
 
 
 _PAIR = re.compile(r"^([A-Za-z_]\w*?)(?<!\d)(\d+)/(\d+)$")  # the stem ends in a non-digit, so a digit run is not retried at each of its digits

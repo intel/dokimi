@@ -381,7 +381,7 @@ def test_repo_reach_plan_scenario_read_that_fails_in_git_keeps_exit_1(tmp_path, 
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", lambda tree, args, **kwargs: SimpleNamespace())
+    monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", lambda tree, args, **kwargs: SimpleNamespace(written_globs=()))
     monkeypatch.setattr("dokimi.repos.reach.probe_files", lambda tree, manifest, profile: ["AGENTS.md"])
     monkeypatch.setattr("dokimi.repos.reach.followable", lambda tree, files: (files, {}, []))
     monkeypatch.setattr("dokimi.repos.reach.shadow_for", failing_shadow)

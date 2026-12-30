@@ -72,11 +72,12 @@ def _starts_in_package(name: str, file: str, is_file: Callable[[str], bool]) -> 
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = (),
-                 is_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+                 is_file: Callable[[str], bool] | None = None, headers: CHeaders | None = None) -> dict[str, Any]:
     """Apply the identifier policy and the ignores to ``claims`` in place; the ``scan_config`` block of the report.
 
     ``is_file`` tells whether a path is a file of the tree, as the scan does (a link to a directory included); without
-    it, ``files`` are the paths.
+    it, ``files`` are the paths. ``headers`` are those :func:`name_settler` read the scan's braces with, so the block's
+    warnings say once why they could not be read, whichever claim needed them first.
 
     A bare identifier the tree's code lacks but that names a tracked file (``bench_fftnd`` for ``bench_fftnd.py``)
     is ``ok_stem``; one that is a name of the running Python's ``builtins`` (``ImportError``) is ``ok_builtin``, with
@@ -93,7 +94,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     settled = dict.fromkeys(SETTINGS, 0)
     opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     listed = list(files)  # one pass: a one-shot iterable is read once
-    stems, dirs, headers = file_stems(listed), dir_names(listed), CHeaders()
+    stems, dirs, headers = file_stems(listed), dir_names(listed), headers or CHeaders()
     is_file = is_file or set(listed).__contains__
     for claim in claims:
         status = str(claim.get("status", ""))
@@ -168,6 +169,20 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs
         claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is declared by the CPython headers ({header})"
         return True
     return False
+
+
+def name_settler(files: list[str], headers: CHeaders) -> Callable[[str], tuple[str, str] | None]:
+    """``(status, why)`` of a missing bare name that :func:`_settle_name` settles, else ``None``: for the alternatives of
+    a brace, which :func:`apply_config` sees as one claim. ``files`` are read on the first lookup, once; ``headers`` are the scan's."""
+    facts: list[tuple[dict[str, str], dict[str, str]]] = []
+
+    def settle(name: str) -> tuple[str, str] | None:
+        if not facts:
+            facts.append((file_stems(files), dir_names(files)))
+        claim = {"kind": "identifier", "claim": name, "status": "fail"}
+        return (claim["status"], claim["why"]) if _settle_name(claim, "fail", *facts[0], headers) else None
+
+    return settle
 
 
 def _settler(claim: dict[str, Any], framework: bool, status: str, on: Iterable[str]) -> tuple[str, str] | None:
