@@ -8,7 +8,12 @@ file of the repository; these tests pin the fields its readers use.
 
 from __future__ import annotations
 
-from dokimi.markdown_blocks import Fence, Heading, fenced_lines, lines, read, read_fences
+from functools import partial
+
+import pytest
+
+from dokimi.markdown_blocks import Fence, Heading, code_spans, fenced_lines, lines, read, read_fences
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def test_a_closed_fence_gives_its_info_string_lines_and_content() -> None:
@@ -103,6 +108,20 @@ def test_a_fence_in_an_admonition_or_tab_body_is_read_with_its_indentation_remov
     assert [(f.start, f.end) for f in read_fences("!!! note\n```sh\nls\n```\n")] == [(1, 4)]
 
 
+def _nested(levels: int) -> str:
+    """A fence inside ``levels`` admonitions, each body indented one tab more."""
+    return "".join("\t" * k + "!!! a\n" for k in range(levels)) + "".join("\t" * levels + f"{s}\n" for s in ("```", "x", "```"))
+
+
+@pytest.mark.parametrize("html", [False, True])
+def test_admonition_bodies_are_read_to_99_levels_and_a_deeper_one_is_left_out_without_an_error(html: bool) -> None:
+    """#2261: an agent's answer is read, so its depth is no one's choice; `read` stops at the same level of quotes."""
+    assert [(f.start, f.end, f.content) for f in read_fences(_nested(99), html=html)] == [(99, 102, "x\n")]
+    assert read_fences(_nested(100), html=html) == ()
+    beside = read_fences("```\ny\n```\n\n" + _nested(1000), html=html)
+    assert [(f.start, f.content) for f in beside] == [(0, "y\n")]
+
+
 def test_an_indented_fence_that_no_admonition_opens_stays_indented_code() -> None:
     """The header must start a block outside code, and the body ends at the first line indented less."""
     assert read_fences("    ```python\n    x = 1\n    ```\n") == ()
@@ -122,3 +141,28 @@ def test_a_fence_in_an_html_block_is_read_only_when_asked() -> None:
     two = read_fences("<div>\n```a\nx\n```\n~~~b\ny\n</div>\n", html=True)
     assert [(f.start, f.end, f.info, f.closed) for f in two] == [(1, 4, "a", True), (4, 7, "b", False)]
     assert read_fences("<div>\n    ```a\nx\n```\n</div>\n", html=True)[0].start == 3
+    past_text = read_fences("<!--\n```a`b\n</p>\n```\nx\n```\n\n> ```\n> y\n-->\n", html=True)
+    assert [(f.start, f.end) for f in past_text] == [(3, 6)]  # a line that only looks like an opening line hides no fence
+
+
+def test_many_fences_in_one_html_block_are_read_in_linear_time() -> None:
+    """#2261: an agent's answer is read with html=True, so a long <details> must not cost a parse to its end per fence."""
+    ratio, found = growth(lambda n: partial(read_fences, "<details>\n" + "```\nx\n```\n" * n + "</details>\n", html=True), 40)
+    assert len(found) == 640 and ratio < GROWTH_LIMIT
+
+
+def test_code_spans_are_those_commonmark_reads_outside_code_blocks() -> None:
+    """#2261: a paragraph, a heading, a list item, a quote and a link text hold spans; a line end in one is a space."""
+    text = "# Use `a`\n\nThen `` b`c `` and `d\ne`.\n\n- `f`\n\n> [`g`](/u)\n"
+    assert code_spans(text) == ["a", "b`c", "d e", "f", "g"]
+    assert code_spans("```\n`a`\n```\n\n    `b`\n\n<div>\n`c`\n</div>\n") == []
+    assert code_spans("\\`a ``b [x](/`c`) ![`d`](/u)\n") == []
+    assert code_spans("[x][`a`]\n\n[`a`]: /u\n") == []
+    assert code_spans("[" * 5000 + "`a`") == ["a"]
+
+
+def test_code_spans_leave_out_the_lines_of_a_fence_commonmark_reads_as_text() -> None:
+    """The fence of a tight admonition body is paragraph text to CommonMark: read as a fence, it is no span too."""
+    text = "p `z`\n\n!!! note `a`\n    ```sh\n    ls\n    ```\n    or `b`\n"
+    assert [f.content for f in read_fences(text)] == ["ls\n"]
+    assert code_spans(text, read_fences(text)) == ["z", "a", "b"]
