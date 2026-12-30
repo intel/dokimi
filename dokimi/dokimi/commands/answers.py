@@ -14,6 +14,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
 from dokimi.commands._shared import ragas_path, resolve_top_k, require_ragas, run_ragas_eval
+from dokimi.commands.lost_calls import exit_if_calls_lost
 from dokimi.commands.score_rundir import refuse_run_flags
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
 from dokimi.records import BASELINE, CONTEXT, question_id, records
@@ -87,10 +88,12 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     arms = PipelineArms(mcp_client, library_id, product=args.product, model=args.model, provider=args.provider,
                         top_k=args.top_k, rerank_threshold=args.rerank_threshold, retrieval_tokens=args.max_tokens)
     if checkpoint is None:
-        _generate_in_run(args, arms, questions, docs_arm=mcp_client is not None)
-        return
-    output = _answer(args, arms, questions, Path(args.output), checkpoint)
-    _finish(args, arms, output, Path(args.output), len(questions), docs_arm=mcp_client is not None)
+        saved = _generate_in_run(args, arms, questions, docs_arm=mcp_client is not None)
+    else:
+        saved = Path(args.output)
+        output = _answer(args, arms, questions, saved, checkpoint)
+        _finish(args, arms, output, saved, len(questions), docs_arm=mcp_client is not None)
+    exit_if_calls_lost(arms.calls, saved)  # last: after the run directory's line
 
 
 def _checked_out(output_path: Path) -> _Partial:
@@ -107,9 +110,10 @@ def _checked_out(output_path: Path) -> _Partial:
     return checkpoint
 
 
-def _generate_in_run(args: argparse.Namespace, arms: PipelineArms, questions: list, *, docs_arm: bool) -> None:
+def _generate_in_run(args: argparse.Namespace, arms: PipelineArms, questions: list, *, docs_arm: bool) -> Path:
     """Answer in the run directory: its plan, one cell per arm, ``answers.v1.json`` and its checkpoint, each
-    cell's ``result.v1`` status once the answers file is saved. A stop ends it ``incomplete`` (docs/run-directories.md)."""
+    cell's ``result.v1`` status once the answers file is saved; returns that file. A stop ends it ``incomplete``
+    (docs/run-directories.md)."""
     from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.orchestrator.arm_answering import BASELINE_ARM, DOCS_ARM
     from dokimi.runs.arms_plan import arms_cell, record_arms
@@ -132,6 +136,7 @@ def _generate_in_run(args: argparse.Namespace, arms: PipelineArms, questions: li
             _finish(args, arms, output, output_path, len(questions), docs_arm=docs_arm)
         finally:
             print(f"OK Run directory: {run.path}")
+    return output_path
 
 
 #: An arm has no verdict of its own: an eval scores its answers.

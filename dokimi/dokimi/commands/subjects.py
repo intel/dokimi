@@ -16,6 +16,8 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags, llm_cli
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.commands._output import exit_on_unwritable, write_report_text
+from dokimi.commands.lost_calls import exit_if_calls_lost
+from dokimi.eval.call_counts import Calls, run_calls
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
@@ -162,18 +164,20 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
     _refuse_copies_into_a_run(args)
     _refuse_work_in_another_run(args, work_tasks)
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
-        scorecard = _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions,
-                                 work_tasks=work_tasks, novelty=(novelty_artifacts, novelty_sources))
+        scorecard, calls = _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions,
+                                        work_tasks=work_tasks, novelty=(novelty_artifacts, novelty_sources))
     # The copies are outside the run: a refused one exits 2, and the run stays recorded by its cells
     _save_scorecard(scorecard, Path(args.out_json) if args.out_json else None,
                     Path(args.out_md) if args.out_md else None)
     print(f"OK Run directory:           {run.path}")
+    exit_if_calls_lost(calls, run.artifact_path("subject_scorecard"))
 
 
 def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str, questions: list[str],
-                 work_tasks: list, novelty: tuple[list[dict], list[str]]) -> dict:
+                 work_tasks: list, novelty: tuple[list[dict], list[str]]) -> tuple[dict, Calls]:
     """The cells of a `subjects run` in its run directory: the plan, the awareness matrix per product,
-    the work, then the scorecard, saved there and returned (docs/run-directories.md)."""
+    the work, then the scorecard, saved there and returned with the model calls the matrices lost and
+    kept (docs/run-directories.md)."""
     from dokimi.artifacts import load_artifact, safe_file_name
     from dokimi.commands.arms import run_config_from_args, run_matrix
     from dokimi.eval.cells import load_matrix_cells
@@ -197,17 +201,18 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
                                 judge=f"{args.judge_provider}/{args.judge_model}" if args.judge else None))
 
     awareness_runs: list[dict] = []
+    outputs: list[dict] = []
     for product, questions_path in zip(descriptor.suite.products, questions, strict=True):
         run_dir = out_dir / safe_file_name(product)
         rollup_json = run_dir / "matrix-rollup.json"
         rollup_md = run_dir / "matrix-rollup.md"
         try:
-            run_matrix(
+            outputs += run_matrix(
                 run_config_from_args(args, product=product, baseline_arm=baseline_arm),
                 arms=",".join(awareness_arm_specs(descriptor)), questions=questions_path,
                 matrix_cells=str(matrix_path), out_dir=run_dir, out_json=rollup_json, out_md=rollup_md,
                 plugin_deltas=not args.no_plugin_deltas,
-            )
+            ) or []  # a stand-in matrix (tests) returns nothing
         except BaseException as exc:  # a stop in a later matrix cell keeps the cells saved before it measured
             try:  # and listed; a failure to record must not replace the error that ended the matrix
                 _record_product(run, product, cells, arms, run_dir)
@@ -247,7 +252,7 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
     )
     in_run = run.artifact_path("subject_scorecard")
     _save_scorecard(scorecard, in_run, in_run.with_suffix(".md"))
-    return scorecard
+    return scorecard, run_calls(outputs)
 
 
 def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:

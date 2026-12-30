@@ -21,13 +21,15 @@ from typing import Any, Literal
 
 import pytest
 
+from dokimi.agent_run.helpers import Helper, helper_effects
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli_types import positive_usd
 from dokimi.commands import agent_run
 from dokimi.commands import baseline_regression as br
 from dokimi.commands import eval_coverage
-from dokimi.commands.lost_calls import panel_lost_exit
+from dokimi.commands.lost_calls import exit_if_calls_lost, panel_lost_exit
 from dokimi.eval import arms_reps, grounding
+from dokimi.eval.call_counts import Calls
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_validity import _variant_passes
 from dokimi.eval.panel import JudgePanel, JudgeVote
@@ -434,6 +436,14 @@ def _scorecard_authority(rank: float, _: float | None) -> Outcome:
     return of_flag(status == "PASS")
 
 
+def _helper_effect(value: float, _: float | None) -> Outcome:
+    sessions = [{"task": "fit", "group": "Core", "agent": "codex", "model": "m", "arm": arm, "repeat": 1,
+                 "verdict": "PASS", "claimed": True, "points": points}
+                for arm, points in (("base", 50), ("docs", 50 + 10 * value))]
+    status = helper_effects(sessions, (Helper("docs", Path()),), 1)["status"]
+    return "pass" if status == "PASS" else "fail" if status == "FAIL" else "not measured"
+
+
 def _input_saving(value: float, threshold: float | None) -> Outcome:
     from dokimi.tool_study.compare import saves_input
 
@@ -451,6 +461,17 @@ def _panel_exit(valid: tuple[int, ...]) -> Outcome:
     except SystemExit as exc:
         if exc.code != 1:
             raise AssertionError(f"panel_lost_exit exited {exc.code!r}, not 1") from exc
+        return "fail"
+    return "pass"
+
+
+def _calls_exit(lost: int) -> Outcome:
+    """The exit of a leaf that counted ``lost`` lost model calls beside 5 kept."""
+    try:
+        exit_if_calls_lost(Calls(lost, 5), Path("answers.json"))
+    except SystemExit as exc:
+        if exc.code != 1:
+            raise AssertionError(f"exit_if_calls_lost exited {exc.code!r}, not 1") from exc
         return "fail"
     return "pass"
 
@@ -565,6 +586,9 @@ def _entries() -> list[Entry]:
               _cap_refusal, 0.5, 3.0, 1.0),
         Entry("agent_run.spend_stop", "dokimi.commands.agent_run._spend_stop (--max-usd before each session)", "ceiling",
               _agent_run_stop, 0.1, 2.0, 1.0),
+        Entry("helpers.effect_floor", "dokimi.agent_run.helpers.helper_effects (a helper's Usage difference of 0 or more)",
+              "floor", _helper_effect, 0.0, -0.01, None,
+              infinity={"value:+inf": "no record holds it: agent_run.v1 bounds a session's points to 100"}),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
               _scorecard_coverage, 0.7, 0.69, None),
         Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",
@@ -602,6 +626,8 @@ def _entries() -> list[Entry]:
               lambda value, _: _panel_exit((3, int(value))), 2, 1, None, value_side=False),
         Entry("panel.dead_panelist", "dokimi.commands.lost_calls.panel_lost_exit (a panelist with no valid vote)", "floor",
               lambda value, _: _panel_exit(tuple(3 if q < value else 2 for q in range(2))), 1, 0, None, value_side=False),
+        Entry("model_calls.lost", "dokimi.commands.lost_calls.exit_if_calls_lost (one lost model call)", "ceiling",
+              lambda value, _: _calls_exit(int(value)), 0, 1, None, value_side=False),
         Entry("verifier_reward.reward_file", "dokimi.harnesses.verifier_reward.reward_in_file (reward of 1.0)", "floor",
               _reward_file, 1.0, 0.0, None, refuses=(ValueError,)),
     ]

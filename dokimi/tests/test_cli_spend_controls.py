@@ -50,7 +50,6 @@ subjects run
 tasks run
 visibility generate
 visibility repair-controls
-visibility review
 visibility run
 visibility usage
 """.split("\n")

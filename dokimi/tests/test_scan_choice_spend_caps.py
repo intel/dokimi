@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 
@@ -13,8 +14,19 @@ import pytest
 
 from dokimi import cli
 from dokimi.artifacts import save_artifact
+from dokimi.llm import Reply
+from dokimi.llm_pricing import list_cost_usd
 from dokimi.metrics.usage import UsageRecord
-from dokimi.scorecard.choice import STOPPED_REASON, UNGRADED_REASON, Scan
+from dokimi.scorecard.choice import (
+    ANSWER_REPLY_TOKENS,
+    ANSWER_REPLY_TOKENS_HIGH,
+    JUDGE_REPLY_TOKENS,
+    JUDGE_REPLY_TOKENS_HIGH,
+    STOPPED_REASON,
+    UNGRADED_REASON,
+    RunCap,
+    Scan,
+)
 from dokimi.scorecard.web import WebAnswer
 
 MODELS = ["--model", "openai/gpt-4o", "--judge", "anthropic/claude-sonnet-4-5"]  # both have a list price
@@ -366,3 +378,238 @@ def test_the_refusal_of_a_partial_scan_gives_the_advice_for_its_reason(tmp_path,
     with pytest.raises(InputError) as refused:
         load_artifact("choice_scan", path, validate=False)
     assert str(refused.value).endswith(advice)
+
+
+def _billed(fake_llm, *answer_tokens, judge_tokens=JUDGE_REPLY_TOKENS):
+    """Each call is billed at list price for what it was sent and what came back, at four characters a token.
+
+    The answers take the given lengths in turn.
+    """
+    lengths = itertools.cycle(answer_tokens)
+
+    def respond(request):
+        sent = "\n".join(message["content"] for message in request.messages)
+        judging = "Grade the candidate" in sent
+        reply_tokens = judge_tokens if judging else next(lengths)
+        prompt_tokens = len(sent) // 4 + 1
+        usage = UsageRecord(prompt_tokens=prompt_tokens, completion_tokens=reply_tokens,
+                            total_tokens=prompt_tokens + reply_tokens, model=request.model, provider=request.provider,
+                            cost_usd=list_cost_usd(request.model, request.provider, prompt_tokens, reply_tokens))
+        return Reply(text=VERDICT if judging else "x" * (4 * reply_tokens), usage=usage, finish_reason="stop")
+
+    fake_llm.respond = respond
+
+
+def _estimate(monkeypatch, capsys, tmp_path, *extra):
+    """``data`` of a priced dry run: the estimate and the refusal."""
+    code, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "1000", "--dry-run", "--json", *extra)
+    assert code == 0
+    return json.loads(text.out)["data"]
+
+
+@pytest.mark.parametrize(("answer_tokens", "judge_tokens", "figure"), [
+    (ANSWER_REPLY_TOKENS, JUDGE_REPLY_TOKENS, "usd"),
+    (ANSWER_REPLY_TOKENS_HIGH, JUDGE_REPLY_TOKENS_HIGH, "usd_high"),
+])
+def test_a_run_whose_replies_have_the_assumed_length_costs_the_figure(tmp_path, monkeypatch, capsys, answer_key, fake_llm,
+                                                                      answer_tokens, judge_tokens, figure):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    _billed(fake_llm, answer_tokens, judge_tokens=judge_tokens)
+    _, doc, _ = _scan(monkeypatch, capsys, tmp_path)
+    assert doc["cost"]["spent_usd"] == pytest.approx(estimate[figure], abs=2e-6)
+    assert (estimate["assumed_answer_tokens"], estimate["assumed_answer_tokens_high"]) == (400, 2000)
+    assert (estimate["assumed_judge_tokens"], estimate["assumed_judge_tokens_high"]) == (30, 500)
+    assert estimate["usd"] < estimate["usd_high"] == round(estimate["usd_high"], 6)
+    assert set(estimate) == {"usd", "usd_high", "web_answers_unpriced", "assumed_answer_tokens",
+                             "assumed_answer_tokens_high", "assumed_judge_tokens", "assumed_judge_tokens_high"}
+
+
+def test_replies_shorter_than_assumed_cost_less_than_the_low_figure(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    _billed(fake_llm, 20, 100)
+    code, doc, _ = _scan(monkeypatch, capsys, tmp_path, "--max-usd", str(estimate["usd"]))
+    assert code == 0 and doc["cost"]["spent_usd"] < estimate["usd"]
+
+
+def test_longer_replies_pass_the_low_figure_and_stop_a_run_capped_between_the_two(
+        tmp_path, monkeypatch, capsys, answer_key, fake_llm, planned_answers):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    cap = round(estimate["usd"] * 1.5, 6)
+    _billed(fake_llm, 3 * ANSWER_REPLY_TOKENS, ANSWER_REPLY_TOKENS, 2 * ANSWER_REPLY_TOKENS)
+    code, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", str(cap), "--json")
+    doc = json.loads(text.out)  # stdout holds the one document; the warning is on stderr
+    assert code == 3 and doc["status"] == "budget_stopped" and "Warning" not in text.out
+    assert "may stop part of the way through" in text.err and f"--max-usd {cap:g}" in text.err
+    assert f"~${estimate['usd']:.6f}" in text.err and f"~${estimate['usd_high']:.6f}" in text.err
+    assert doc["data"]["partial"]["answers_done"] < planned_answers
+    assert estimate["usd"] < doc["cost"]["spent_usd"] < estimate["usd_high"]
+
+
+@pytest.mark.parametrize(("end", "offset", "outcome"), [
+    ("usd", -1e-6, "refused"),
+    ("usd", 0, "may stop"),
+    ("usd", 1e-6, "may stop"),
+    ("usd_high", -1e-6, "may stop"),
+    ("usd_high", 0, "within"),
+    ("usd_high", 1e-6, "within"),
+])
+def test_the_cap_is_held_to_both_figures_before_the_first_call(tmp_path, monkeypatch, capsys, answer_key, fake_llm,
+                                                              end, offset, outcome):
+    estimate = _estimate(monkeypatch, capsys, tmp_path)["estimate"]
+    cap = f"{estimate[end] + offset:.6f}"
+    figures = (f"~${estimate['usd']:.6f} at list prices for answers of 400 tokens (judge reply 30), "
+               f"~${estimate['usd_high']:.6f} for answers of 2000 tokens (judge reply 500)")
+    lines = {"refused": "Real run: refused before the first call (exit 3): ",
+             "may stop": "Real run: starts, but may stop mid-run: ", "within": "Real run: within --max-usd "}
+
+    code, dry = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", cap, "--dry-run")
+    assert code == 0 and f"Estimate: {figures}" in dry.out and "depends on the length of the answers" in dry.out
+    assert lines[outcome] in dry.out and dry.out.count("Real run:") == 1 and dry.err == ""
+    assert fake_llm.requests == []
+
+    _billed(fake_llm, 20)
+    code, real = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", cap)
+    assert (code, bool(fake_llm.requests)) == ((3, False) if outcome == "refused" else (0, True))
+    assert ("may stop part of the way through" in real.err) is (outcome == "may stop")
+    assert (figures in real.err) is (outcome != "within")
+    assert ("exceeds the cap" in real.err) is (outcome == "refused")
+
+
+@pytest.mark.parametrize("extra", [
+    ["--model", "openai/no-such-model-for-prices"],
+    ["--mode", "web", "--web-route", "openai=https://example.org/responses", "--web-key-env", "WEB_KEY"],
+])
+def test_a_scan_with_no_price_has_neither_figure(tmp_path, monkeypatch, capsys, answer_key, fake_llm, extra):
+    data = _estimate(monkeypatch, capsys, tmp_path, *extra)
+    assert data["estimate"]["usd"] is None and data["estimate"]["usd_high"] is None and data["refusal"]
+    _, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "5", "--dry-run", *extra)
+    assert "Estimate: no list price for every planned call" in text.out and "~$" not in text.out
+    assert "may stop" not in text.out + text.err and fake_llm.requests == []
+
+
+def _agrees_with_totals(cost):
+    rows = cost["by_role"]
+    assert sum(row["calls"] for row in rows) == cost["calls"]
+    assert sum(row["spent_usd"] for row in rows) == pytest.approx(cost["spent_usd"], abs=2e-6)
+    assert all(row["priced"] for row in rows) is cost["priced"]
+    return {row["role"]: row for row in rows}
+
+
+def test_the_cost_block_splits_a_stopped_run_by_role(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    cap = round(_estimate(monkeypatch, capsys, tmp_path)["estimate"]["usd"] * 1.5, 6)
+    _billed(fake_llm, 1200, 400, 800, judge_tokens=70)
+    code, doc, _ = _scan(monkeypatch, capsys, tmp_path, "--max-usd", str(cap))
+    assert code == 3 and doc["status"] == "budget_stopped"
+    roles = _agrees_with_totals(doc["cost"])  # the call that passed the cap is in its role's row
+    judged = [r for r in fake_llm.requests if "Grade the candidate" in r.messages[0]["content"]]
+    answered = len(fake_llm.requests) - len(judged)
+    assert (roles["choice-answer"]["calls"], roles["choice-judge"]["calls"]) == (answered, len(judged))
+    assert roles["choice-judge"]["completion_tokens"] == 70 * len(judged)
+    assert roles["choice-answer"]["completion_tokens"] == sum(itertools.islice(itertools.cycle((1200, 400, 800)), answered))
+    assert roles["choice-answer"]["prompt_tokens"] == sum(
+        len(r.messages[-1]["content"]) // 4 + 1 for r in fake_llm.requests if r not in judged)
+
+
+def test_several_answering_models_share_one_row(tmp_path, monkeypatch, capsys, answer_key, priced_calls, planned_answers):
+    _, doc, _ = _scan(monkeypatch, capsys, tmp_path, "--model", "openai/gpt-4o-mini")
+    roles = _agrees_with_totals(doc["cost"])
+    assert [row["role"] for row in doc["cost"]["by_role"]] == ["choice-answer", "choice-judge"]
+    assert roles["choice-answer"]["calls"] == roles["choice-judge"]["calls"] == 2 * planned_answers
+    assert (roles["choice-answer"]["prompt_tokens"], roles["choice-answer"]["completion_tokens"]) == (
+        20 * planned_answers, 10 * planned_answers)
+
+
+def _two_questions(**caps):
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    return Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, **caps)
+
+
+@pytest.mark.parametrize(("name", "status", "priced", "calls"), [
+    ("RateLimitError", 429, True, {"choice-answer": 3, "choice-judge": 2}),  # the refused attempt is a call at $0
+    ("InternalServerError", 500, False, {"choice-answer": 1}),  # it may have been billed, and it stops the run
+])
+def test_a_failed_attempt_is_counted_in_its_role(priced_calls, name, status, priced, calls):
+    priced_calls.push(type(name, (Exception,), {"status_code": status})(f"{name}: {status}"))
+    _, spend = _two_questions(max_usd=5.0).run_with_spend()
+    rows = spend.by_role()
+    assert {row["role"]: row["calls"] for row in rows} == calls and rows[0]["priced"] is priced
+    assert sum(row["calls"] for row in rows) == spend.calls
+    assert sum(row["spent_usd"] for row in rows) == pytest.approx(spend.spent_usd)
+
+
+def test_a_failed_attempt_reports_no_token_count(priced_calls):
+    priced_calls.push(type("RateLimitError", (Exception,), {"status_code": 429})("RateLimitError: 429"))
+    _, spend = _two_questions(max_calls=1).run_with_spend()
+    assert spend.by_role() == [{"role": "choice-answer", "calls": 1, "spent_usd": 0.0, "priced": True,
+                                "prompt_tokens": None, "completion_tokens": None}]
+
+
+def test_a_billed_reply_without_choices_is_counted_in_its_role(priced_calls):
+    from types import SimpleNamespace
+
+    priced_calls.push(Reply(text=None, usage=priced_calls.usage, response=SimpleNamespace(choices=[])))
+    _, spend = _two_questions().run_with_spend()
+    roles = {row["role"]: row for row in spend.by_role()}
+    assert (roles["choice-answer"]["calls"], roles["choice-judge"]["calls"]) == (2, 1)
+    assert sum(row["spent_usd"] for row in roles.values()) == pytest.approx(spend.spent_usd) == pytest.approx(1.2)
+
+
+def test_a_replayed_reply_is_a_call_at_no_cost_with_no_token_count(fake_llm):
+    fake_llm.usage = UsageRecord(prompt_tokens=10, completion_tokens=5, cost_usd=0.4, replayed=True)
+    fake_llm.respond = _reply
+    _, spend = _two_questions(max_calls=4).run_with_spend()
+    assert spend.by_role() == [
+        {"role": role, "calls": 2, "spent_usd": 0.0, "priced": True, "prompt_tokens": None, "completion_tokens": None}
+        for role in ("choice-answer", "choice-judge")]
+
+
+@pytest.mark.parametrize(("sent", "shown"), [
+    ((10, 0), (20, 0)),  # an empty completion
+    ((0, 7), (0, 14)),
+    ((0, 0), (None, None)),  # what a reply with no usage reads as
+])
+def test_a_zero_beside_a_reported_token_count_is_a_count(fake_llm, sent, shown):
+    fake_llm.usage = UsageRecord(prompt_tokens=sent[0], completion_tokens=sent[1], cost_usd=0.001)
+    fake_llm.respond = _reply
+    _, spend = _two_questions().run_with_spend()
+    assert [(row["prompt_tokens"], row["completion_tokens"]) for row in spend.by_role()] == [shown, shown]
+
+
+def test_a_web_search_is_counted_as_an_answering_call(searches, fake_llm):
+    fake_llm.respond = _reply
+    _, spend = _web_scan(searches).run_with_spend()
+    answered, judged = spend.by_role()
+    assert (answered["role"], answered["calls"], answered["priced"], answered["prompt_tokens"]) == (
+        "choice-answer", 2, False, None)
+    assert (judged["role"], judged["calls"]) == ("choice-judge", 2)
+
+
+def test_a_role_row_is_rounded_to_six_places(fake_llm):
+    fake_llm.usage = UsageRecord(prompt_tokens=10, completion_tokens=5, cost_usd=0.1234567)
+    fake_llm.respond = _reply
+    _, spend = _two_questions().run_with_spend()
+    assert [row["spent_usd"] for row in spend.by_role()] == [0.246913, 0.246913]
+
+
+def test_a_role_gives_back_the_call_slot_of_a_replayed_reply_as_the_cap_does():
+    cap = RunCap(None, max_calls=1, measure_less="measure less")
+    share = cap.shares["choice-answer"]
+    share.before_call("m")
+    share.record(UsageRecord(replayed=True), "m")
+    share.before_call("m")  # the slot is free again
+    assert cap.started_calls == 1
+
+
+def test_a_web_only_scan_with_no_route_prices_no_call():
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["web"], 1, {}, {}, 1, {})
+    assert (scan.priced_estimate()["usd"], scan.priced_estimate()["usd_high"]) == (0.0, 0.0)
+
+
+def test_the_help_names_the_assumed_answer_lengths(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--help"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    shown = " ".join(capsys.readouterr().out.split())
+    assert f"for answers of {ANSWER_REPLY_TOKENS} and of {ANSWER_REPLY_TOKENS_HIGH} tokens" in shown
+    assert "not a bound" in shown

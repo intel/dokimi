@@ -28,6 +28,7 @@ from dokimi.caching import is_empty_reply
 from dokimi.defaults import ANSWERING_METHOD_VERSION
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.eval.arms_adapter import to_binary
+from dokimi.eval.call_counts import Calls, answer_calls, judge_calls
 from dokimi.llm import check_caller_provider
 from dokimi.records import ASK, BASELINE, CONTEXT
 from dokimi.treatments.arms import BaselineTreatment, DocTreatment
@@ -67,6 +68,12 @@ class PipelineArms:
             "top_k": top_k, "rerank_threshold": rerank_threshold, "retrieval_tokens": retrieval_tokens}
         self.runner = ArmRunner(arms, model=model, provider=provider, retrieval=retrieval)
         self.records: List[Dict[str, Any]] = []
+        self.judged = Calls()  # the judge calls of eval_file, lost and kept
+
+    @property
+    def calls(self) -> Calls:
+        """The answer calls, and the judge calls once judged, that were lost and kept."""
+        return answer_calls(self.records) + self.judged
 
     def __len__(self) -> int:
         """The questions answered (all of them, unless a run-wide error stopped the run)."""
@@ -121,6 +128,7 @@ class PipelineArms:
               f"(concurrency={concurrency})", flush=True)
         evaluations = self.runner.judge(judge, self.product, self.records, baseline_arm=BASELINE_ARM,
                                         concurrency=concurrency, on_score=progress.report)
+        self.judged = judge_calls(evaluations)
         output = self._output(self.records, evaluations=evaluations, judge=judge)
         _, evaluation = to_binary(output, source="the pipeline's arms run")
         assert evaluation is not None  # a judged run has an evaluations list

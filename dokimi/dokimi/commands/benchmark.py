@@ -30,6 +30,7 @@ from dokimi.defaults import (
 )
 from dokimi.commands._shared import resolve_top_k
 from dokimi.commands.library import load_registry
+from dokimi.commands.lost_calls import finish_batch, finish_benchmark_run, pipeline_calls
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm_cli import SamplingError
 from dokimi.files import InputError, refuse_device, unlistable
@@ -107,7 +108,8 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
     result = pipeline.run(concurrency=concurrency)
     if cell is not None:
         cell.returned(result)
-    return {"library": entry.key, "name": entry.name, "status": "ok", "result": result}
+    return {"library": entry.key, "name": entry.name, "status": "ok", "result": result,
+            "calls": pipeline_calls(pipeline), "report": getattr(pipeline, "report_path", None)}
 
 
 def _key_error(provider: str) -> str | None:
@@ -568,21 +570,22 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
         if n_runs == 1:
             cell = cells.new_cell()
             with cells.measure(cell, entry.key):
-                _run_single_library(entry, output_dir=output_dir, force_regen=getattr(args, "force_regen", False),
-                                    questions_from=questions_from, cell=cell, **_library_kwargs(args, registry))
+                passes = [_run_single_library(
+                    entry, output_dir=output_dir, force_regen=getattr(args, "force_regen", False),
+                    questions_from=questions_from, cell=cell, **_library_kwargs(args, registry))]
         else:
-            _run_reps(entry, args, registry, cells, output_dir, n_runs)
+            passes = _run_reps(entry, args, registry, cells, output_dir, n_runs)
 
-    print(f"\n✅ Done: {entry.name}")
+    finish_benchmark_run(entry.name, passes, cells.run.path)
 
 
-def _run_reps(entry, args: argparse.Namespace, registry, cells, output_dir: str, n_runs: int) -> None:
+def _run_reps(entry, args: argparse.Namespace, registry, cells, output_dir: str, n_runs: int) -> list[dict]:
     """`benchmark run --reps N`: N passes, each in ``<out>_run<i>`` and in ``rep<i>/`` of the run directory."""
     import statistics as _stats
 
     questions_from = getattr(args, "questions_from", None)
     print(f"\n🔁 Multi-run mode: {n_runs} evaluation passes")
-    run_averages = []
+    run_averages, passes = [], []
     first_run_dir = f"{output_dir}_run1"
     for i in range(1, n_runs + 1):
         run_dir = f"{output_dir}_run{i}"
@@ -592,6 +595,7 @@ def _run_reps(entry, args: argparse.Namespace, registry, cells, output_dir: str,
         with cells.measure(cell, entry.key, i):
             r = _run_single_library(entry, output_dir=run_dir, force_regen=(getattr(args, "force_regen", False) and i == 1),
                                     questions_from=qfrom, cell=cell, **_library_kwargs(args, registry))
+        passes.append(r)
         try:
             eval_summary = r["result"]["steps"]["evaluation"]["summary"]
             run_averages.append(eval_summary["with_avg"])
@@ -603,6 +607,7 @@ def _run_reps(entry, args: argparse.Namespace, registry, cells, output_dir: str,
         print(f"\n📊 Multi-run summary ({n_runs} runs): context-arm avg {mean:.1f} ± {std:.2f}")
         if std > 5.0:
             print("   ⚠️  High variance — scores are unstable (std > 5)")
+    return passes
 
 
 def cmd_benchmark_batch(args: argparse.Namespace) -> None:
@@ -644,17 +649,7 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     _refuse_sources_in_the_run(targets, problems, getattr(args, "run_name", None))
     with _benchmark_run(args, targets) as cells:
         results, failed = _run_entries(entries, args, registry, cells, problems)
-
-        # Summary
-        print(f"\n{'─'*50}")
-        print(f"Batch complete: {len(results)} succeeded, {len(failed)} failed")
-        for r in results:
-            print(f"  ✅ {r['name']}")
-        for f in failed:
-            print(f"  ❌ {f['name']}: {f['error']}")
-
-        if failed:  # the run ends incomplete by its cells: the failed ones are infra_error
-            sys.exit(EXIT_FAILURE)
+        finish_batch(results, failed, cells.run.path)
 
 
 def _run_entries(entries: list, args: argparse.Namespace, registry, cells,

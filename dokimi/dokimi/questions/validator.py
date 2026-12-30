@@ -128,6 +128,9 @@ class QuestionValidator:
             Invoker(LLM(llm_model, llm_provider, api_key)) if LANGCHAIN_AVAILABLE else None
         )
         self.threshold = threshold
+        #: The scoring calls that gave a score, and that failed or gave none (the question passed unscored).
+        self.kept_calls = 0
+        self.failed_calls = 0
 
         # Pick the embedding backend before resolving its model/threshold, so a
         # fallback to the local encoder also moves the threshold with it.
@@ -328,10 +331,12 @@ class QuestionValidator:
             required = {"relevance", "answerability", "specificity", "aggregate"}
             if not required.issubset(score.keys()):
                 raise ValueError(f"Missing keys in validation response: {required - score.keys()}")
-            
+
+            self.kept_calls += 1
             return score
-            
-        except Exception as e:  # noqa: BLE001 - logged; the score is marked unscored, not graded
+
+        except Exception as e:  # noqa: BLE001 - logged and counted; the score is marked unscored, not graded
+            self.failed_calls += 1
             logger.error(f"Validation failed for question: {question_text[:50]}... — {e}")
             return {"relevance": 100, "answerability": 100, "specificity": 100,
                     "aggregate": 100, "unscored": True,

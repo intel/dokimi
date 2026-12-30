@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/visibility_review_checkpoint.v1.json",
+  "title": "Private review attempt checkpoint",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "visibility_review_checkpoint.v1"
+    },
+    "run_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "attempts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          },
+          "status": {
+            "enum": [
+              "reserved",
+              "complete",
+              "provider_failure",
+              "malformed_verdict"
+            ]
+          },
+          "reserved_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "verdict": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "status",
+          "cost_usd",
+          "verdict"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "complete"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "verdict": {
+                  "type": "object"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "verdict": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_sha256",
+    "attempts"
+  ],
+  "additionalProperties": false
+}

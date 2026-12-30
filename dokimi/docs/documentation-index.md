@@ -95,7 +95,7 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 - [evaluating-treatments.md](evaluating-treatments.md) — compare
   context-augmentation arms (docs, MCP, skills, agent persona prompts) with
   `cli.py arms run`.
-- [tool-study.md](tool-study.md) — diagnose CLI and MCP trials and compare variants.
+- [tool-study.md](tool-study.md) — diagnose CLI, MCP, library and skill trials and compare variants.
 - [tool-preference.md](tool-preference.md) — two equal tools per request: how
   much a name, wording or list position moves a model's choice
   (`cli.py tools preference`).

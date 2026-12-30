@@ -53,8 +53,9 @@ def rep_path(path: Path, k: int) -> Path:
 
 def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions: list[dict],
              out_json: Path, out_md: Path, io: Any, *, rep_json: Path,
-             on_rep: Callable[[int, dict], None]) -> None:
-    """Run *prepared* *reps* times, save each rep and the pooled comparison, and print the verdicts.
+             on_rep: Callable[[int, dict], None]) -> list[dict]:
+    """Run *prepared* *reps* times, save each rep and the pooled comparison, print the verdicts, and return
+    each rep's output.
 
     Each rep is saved as the ``.rep<k>`` sibling of *rep_json* (its report beside it), then handed with its
     number to *on_rep*; the pool goes to *out_json* and its report to *out_md*. A rep that fails raises
@@ -108,6 +109,7 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
     io._write_report(out_md, render_arms_reps_report(pooled))
     print(f"OK Saved pooled report:     {out_md}")
     print_pooled(pooled)
+    return outputs
 
 
 def _reset_judge_usage(judge: Any) -> None:

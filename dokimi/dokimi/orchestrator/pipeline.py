@@ -12,6 +12,7 @@ from pathlib import Path
 from dokimi.artifacts import save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
+from dokimi.eval.call_counts import Calls
 from dokimi.eval.stats import paired_summary
 from dokimi.mcp.factory import (
     create_doc_source_client,
@@ -144,6 +145,7 @@ class EvaluationPipeline:
         self.registry = settings.registry
         self.max_tokens_per_question = settings.max_tokens_per_question
         self.force_regen = settings.force_regen
+        self.calls = Calls()  # the model calls run() lost and kept, which the command's exit reads
 
         self._resolve_external_questions(settings.questions_from)
 
@@ -501,6 +503,8 @@ class EvaluationPipeline:
                 questions_per_topic=self.questions_per_topic,
             )
 
+        # mutation-ok[bump-int]: the default counts are only for a stand-in generator (tests) that has none.
+        self.calls += Calls(getattr(generator, "failed_calls", 0), getattr(generator, "kept_calls", 0))
         # Add source tracking
         for q in questions:
             q["source_type"] = "generated"
@@ -672,6 +676,7 @@ class EvaluationPipeline:
                             retrieval_tokens=self.max_tokens_per_question)
         arms.save_answers(questions, concurrency, self.answers_path, checkpoint=getattr(self, "checkpoint", None),
                           debug_retrieval=self.debug_retrieval, question_set_hash=question_set_hash)
+        self.calls += arms.calls
         if arms.stop_error is not None:
             raise RuntimeError(f"answers stopped after {len(arms)} of {len(questions)} questions: "
                                f"{arms.stop_error}")
@@ -684,6 +689,7 @@ class EvaluationPipeline:
 
         judge = Judge(model=self.judge_model, provider=self.judge_provider, temperature=self.judge_temperature)
         output = arms.eval_file(judge, concurrency)
+        self.calls += arms.judged
         output["run_metadata"].update(question_model=self.model, question_provider=self.provider,
                                       question_set_hash=question_set_hash)
         save_artifact("eval", output, self.eval_path)

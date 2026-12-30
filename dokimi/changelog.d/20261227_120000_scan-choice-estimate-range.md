@@ -1,0 +1,4 @@
+### Changed
+
+- **`dokimi scan choice` gives two estimates, for short and for long answers** — a `--dry-run` with `--max-usd` and a refusal print a list-price figure for answers of 400 tokens and one for answers of 2000 tokens, and `--json` adds `usd_high`, `assumed_answer_tokens_high`, `assumed_judge_tokens` and `assumed_judge_tokens_high` to `data.estimate`. A run whose first figure is over the cap is still refused before its first call; when only the second is over it, the run now warns on stderr that it may stop mid-run. Both lengths are assumptions, not a bound: the real cost depends on the length of the answers.
+- **`dokimi scan choice --json` records the spend by role** — the `cost` block gains `by_role`, with the calls, dollars and token counts of the answering models (`choice-answer`) and of the judge (`choice-judge`), so a run shows which of the two cost more than assumed.

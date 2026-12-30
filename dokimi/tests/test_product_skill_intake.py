@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.commands.skill_create import improvement_target
 from dokimi.questions.artifact import load_questions
 
 BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/dokimi-design-evals"
@@ -78,6 +79,9 @@ def test_worked_example_and_independent_case_use_real_offline_handoff(tmp_path, 
     """Check and hand off: export the worked notes and import both sets using the documented CLI."""
     example = BUNDLE / "references/product-skill-example.md"
     example_text = example.read_text(encoding="utf-8")
+    brief = example_text.split("## Example `brief.md` excerpt", 1)[1].split("## Example `skills/", 1)[0]
+    assert "- Improvement target: skill" in brief.splitlines()
+    assert improvement_target(brief.replace("- Improvement target: skill\n", "").splitlines()) == ""
     skill = tmp_path / "skills" / NAME
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(example_text.split("```markdown\n")[1].split("```", 1)[0], encoding="utf-8")

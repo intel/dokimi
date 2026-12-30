@@ -1,0 +1,121 @@
+{
+  "schema_version": "visibility_question_review.v1",
+  "questions": {
+    "schema_version": "visibility_questions.v1",
+    "product": "demo",
+    "locale": "en-US",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "Same-day leak detection is available."
+      }
+    ],
+    "questions": [
+      {
+        "id": "q0",
+        "text": "Who offers leak detection today?",
+        "evidence_ids": [
+          "e1"
+        ]
+      }
+    ]
+  },
+  "reference": {
+    "schema_version": "visibility_intents.v1",
+    "product": "demo",
+    "reference": "Synthetic buyer reference",
+    "intents": [
+      {
+        "id": "i2",
+        "problem": "Leak detection today",
+        "constraints": [
+          "today"
+        ],
+        "applicability": "supported",
+        "weight": 2
+      },
+      {
+        "id": "i5",
+        "problem": "Boiler repair today",
+        "constraints": [
+          "today"
+        ],
+        "applicability": "supported",
+        "weight": 1
+      },
+      {
+        "id": "i6",
+        "problem": "Leak detection tomorrow",
+        "constraints": [
+          "tomorrow"
+        ],
+        "applicability": "supported",
+        "weight": 1
+      },
+      {
+        "id": "i10",
+        "problem": "Roof repair today",
+        "constraints": [
+          "today"
+        ],
+        "applicability": "unsupported",
+        "weight": 1
+      }
+    ]
+  },
+  "reviewer": "openai/demo",
+  "second_reviewer": null,
+  "decisions": [
+    {
+      "schema_version": "visibility_decision.v1",
+      "question_id": "q0",
+      "rubric": "goal-constraints/v1",
+      "question_sha256": "c40c27f7fe4b200e09a12de971a7b5513a416b96ebbbfe876d58721b8a3c5d0a",
+      "evidence_sha256": "144178e9b8f5d0ceefd6e3e7746ffe6b12a1ba7d0ff402fc1386d6102f6680d8",
+      "reference_sha256": "4d5178c0d5f0561d56e72ac46a97f61c1bceff20d24f678776c8439c2fab5438",
+      "reviewer": {
+        "kind": "model",
+        "id": "openai/demo"
+      },
+      "status": "matched",
+      "intent_id": "i2",
+      "eligible": true
+    }
+  ],
+  "summary": {
+    "policy": "external-confirmed/v1",
+    "status": "complete",
+    "supported": 3,
+    "covered": 1,
+    "covered_weight": 2,
+    "total_weight": 4,
+    "coverage": 0.3333333333333333,
+    "weighted_coverage": 0.5,
+    "reviewed": 1,
+    "missing": 0,
+    "errors": 0,
+    "disputed": 0,
+    "unsupported_matches": 0,
+    "unmapped": 0,
+    "model_calls": 1,
+    "coverage_lower_bound": null,
+    "weighted_coverage_lower_bound": null
+  },
+  "control_reviewed": 0,
+  "control_passed": 0,
+  "usage_reviewed": 0,
+  "results": [
+    {
+      "question_id": "q0",
+      "primary": {
+        "intent_id": "i2",
+        "realistic": true,
+        "grounding": "supported",
+        "valid_control": null,
+        "reason": "Evidence supports the requirement."
+      },
+      "secondary": null,
+      "disagreements": []
+    }
+  ]
+}

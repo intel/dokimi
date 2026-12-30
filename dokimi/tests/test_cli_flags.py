@@ -745,3 +745,12 @@ def test_a_repeated_registry_metavar_matches_argparse_usage(nargs, metavar, clas
     parser.add_argument("--budget", metavar=metavar, nargs=nargs, type=float)
     concept = cli_flags.Concept(name="tokens", help="", canonical=(cli_flags.Flag("--budget", "F [F ...]", "float"),))
     assert bool(meaning_clashes(uses(parser), (concept,))) == clashes
+
+
+def test_optimize_batch_help_only_lists_flags_it_accepts(capsys):
+    with pytest.raises(SystemExit) as caught:
+        cli.build_parser().parse_args(["tools", "optimize-batch", "--help"])
+    assert caught.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--graph" in help_text
+    assert all(flag not in help_text for flag in ("--interface", "--operation-alias", "--competitor"))

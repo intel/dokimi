@@ -35,6 +35,8 @@ def visibility_actions(data: dict[str, Any], component: str | None, past: list[d
     if web.get("status") != "COMPLETE":
         if web.get("status") == "INCONCLUSIVE":
             outcome["actions"].append((8, "OPEN", "Web scan evidence is incomplete"))
+        elif (row := scores.get("training", {})).get("status", "NOT RUN") != "NOT RUN":
+            outcome["actions"].append((8, "NOT RUN", _training_only(row, training)))
         return outcome
     answers = [r for r in data.get("answers", []) if r["mode"] == "web" and (not component or r.get("component") == component)]
     complete = [r for r in answers if r["status"] == "COMPLETE"]
@@ -46,6 +48,13 @@ def visibility_actions(data: dict[str, Any], component: str | None, past: list[d
                           _pages(data, complete), _coverage(data, questions), _plans(data, complete),
                           _authority(data, choice, complete, previous[1] if previous is not None else None)]
     return outcome
+
+
+def _training_only(row: dict[str, Any], choice: float | None) -> str:
+    score = f"Choice {choice:.1f}" if choice is not None else "no Choice value"
+    answers, planned = row.get("answers"), row.get("planned")  # a component entry is not held to the score schema
+    counts = f", {answers}/{planned} answers" if isinstance(answers, int) and isinstance(planned, int) else ""
+    return f"Web scan not run; training-only scan: {score}{counts}"
 
 
 def _pages(data: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[int, str, str]:

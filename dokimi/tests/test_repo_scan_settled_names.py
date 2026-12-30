@@ -206,6 +206,19 @@ def test_without_python_h_a_c_api_name_keeps_its_verdict_and_the_scan_says_so_on
     assert warnings == [f"CPython headers not read: {include} has no Python.h, so a C API name keeps its verdict"]
 
 
+@pytest.mark.parametrize("agents", ["`PyDict_{GetItem,SetItem}`\n", "`PyDict_{GetItem,SetItem}` `PyDict_GetItemRef`\n"],
+                         ids=["a-brace", "a-brace-and-a-bare-name"])
+def test_without_python_h_a_scan_with_a_brace_of_c_api_names_says_so_once(tmp_path, monkeypatch, capsys, agents):
+    include = _include(tmp_path, monkeypatch, {"dictobject.h": HEADERS["dictobject.h"]})
+    root = _write(tmp_path / "repo", {"AGENTS.md": agents})
+    args = build_parser().parse_args(["repo", "scan", str(root), "--json"])
+    args.func(args)
+    data = json.loads(capsys.readouterr().out)["data"]
+    said = [f"CPython headers not read: {include} has no Python.h, so a C API name keeps its verdict"]
+    assert data["scan_config"]["warnings"] == said
+    assert [w for w in data["warnings"] if "headers" in w] == said
+
+
 def test_a_python_with_no_include_directory_keeps_the_verdict_and_says_so(monkeypatch):
     import sysconfig
 
