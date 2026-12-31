@@ -10,18 +10,20 @@ import json
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact, stamp
 from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
-from dokimi.spend import Spend
 from dokimi.spend_preview import cap_refusal
 
+if TYPE_CHECKING:
+    from dokimi.scorecard.choice import RunCap
 
-def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend: Spend | None = None) -> None:
+
+def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend: RunCap | None = None) -> None:
     if args.out:
         with exit_on_unwritable(args.out):
             payload = save_artifact("choice_scan", data, args.out)
@@ -31,7 +33,7 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend
     unavailable = stopped is not None or any(payload["scores"][mode]["status"] != "COMPLETE" for mode in args.mode)
     if args.json:
         cost = (cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, priced=not spend.unpriced_calls,
-                                   cap_usd=getattr(args, "max_usd", None))
+                                   cap_usd=getattr(args, "max_usd", None), by_role=spend.by_role())
                 if spend is not None and spend.calls else None)
         if stopped is not None:  # a spend cap stopped the run: the answers made are in --out, the document says why
             cli_output.emit(cli_output.stop_document(
@@ -71,14 +73,11 @@ def _choice(args: argparse.Namespace) -> None:
         raise InputError(refusal)
     scan = Scan(key, models, args.judge, args.mode, args.reps, web,
                 web_keys, args.human_sample, notes, args.max_usd, args.max_calls)
-    if args.dry_run or args.max_usd is not None:
-        planned = scan.planned_calls()
-        preview = _preview(scan, args.max_usd) if args.max_usd is not None else None
-        if args.dry_run:
-            _print_dry_run(args, planned, preview)
-            return
-        if preview is not None and preview["refusal"]:
-            _refuse(args, planned, preview)
+    if args.dry_run:
+        _print_dry_run(args, scan.planned_calls(), None if args.max_usd is None else _preview(scan, args.max_usd))
+        return
+    if args.max_usd is not None:
+        _hold_to_cap(args, scan.planned_calls(), _preview(scan, args.max_usd))
     data, spend = scan.run_with_spend()
     if index:
         data["freshness"]["Context7"] = index_observation(index)
@@ -86,20 +85,45 @@ def _choice(args: argparse.Namespace) -> None:
 
 
 def _preview(scan: Any, max_usd: float) -> dict[str, Any]:
-    """The list-price estimate of the planned calls and why ``--max-usd`` refuses the run before its first call, or None."""
+    """The list-price estimates of the planned calls and what ``--max-usd`` makes of them before the first call.
+
+    ``refusal`` says why the run does not start; ``may_stop`` that only the long-answer figure is over the cap.
+    """
     estimate = scan.priced_estimate()
+    may_stop = False
     if estimate["web_answers_unpriced"]:
         refusal: str | None = (f"--max-usd {max_usd:g} cannot be enforced on web-search answers: a web search reports "
                                "no price. Cap the scan with --max-calls N, or scan --mode training")
     else:
         refusal = cap_refusal(max_usd, estimate)
-    return {**estimate, "refusal": refusal}
+        if refusal is None:
+            may_stop = estimate["usd_high"] > max_usd
+        elif estimate["usd"] is not None:
+            refusal = f"{refusal}. Estimate: {_figures(estimate)}"
+    return {**estimate, "refusal": refusal, "may_stop": may_stop}
+
+
+def _figures(estimate: dict[str, Any]) -> str:
+    """Both estimates with the reply lengths each assumes, never one figure as the cost."""
+    return (f"~${estimate['usd']:.6f} at list prices for answers of {estimate['assumed_answer_tokens']} tokens "
+            f"(judge reply {estimate['assumed_judge_tokens']}), ~${estimate['usd_high']:.6f} for answers of "
+            f"{estimate['assumed_answer_tokens_high']} tokens (judge reply {estimate['assumed_judge_tokens_high']}). "
+            "These are assumptions, not a bound: the real cost depends on the length of the answers")
+
+
+def _hold_to_cap(args: argparse.Namespace, planned: dict[str, int], preview: dict[str, Any]) -> None:
+    """Refuse the run, or warn that the cap may stop it, before the first call."""
+    if preview["refusal"]:
+        _refuse(args, planned, preview)
+    if preview["may_stop"]:
+        print(f"Warning: the run may stop part of the way through at --max-usd {args.max_usd:g} (exit 3, the answers "
+              f"made are kept). Estimate: {_figures(preview)}", file=sys.stderr)
 
 
 def _plan_document(planned: dict[str, int], preview: dict[str, Any] | None) -> dict[str, Any]:
     if preview is None:
         return {"planned_calls": planned}
-    return {"planned_calls": planned, "estimate": {k: v for k, v in preview.items() if k != "refusal"},
+    return {"planned_calls": planned, "estimate": {k: v for k, v in preview.items() if k not in ("refusal", "may_stop")},
             "refusal": preview["refusal"]}
 
 
@@ -110,11 +134,18 @@ def _print_dry_run(args: argparse.Namespace, planned: dict[str, int], preview: d
     print(f"Planned calls before retries: {planned['training_answers']} training answers, "
           f"{planned['web_answers']} web answers, up to {planned['judge_calls_at_most']} judge calls.")
     if preview is not None:
-        usd = preview["usd"]
-        print(f"Estimate: {f'~${usd:.6f} at list prices' if usd is not None else 'no list price for every planned call'}")
-        print(f"Real run: refused before the first call (exit 3): {preview['refusal']}" if preview["refusal"] else
-              f"Real run: within --max-usd {args.max_usd:g}; the cap is still checked before each call "
-              "(a stop exits 3 and keeps the answers made)")
+        print(f"Estimate: {_figures(preview) if preview['usd'] is not None else 'no list price for every planned call'}")
+        print(_real_run_line(args.max_usd, preview))
+
+
+def _real_run_line(max_usd: float, preview: dict[str, Any]) -> str:
+    if preview["refusal"]:
+        return f"Real run: refused before the first call (exit 3): {preview['refusal']}"
+    if preview["may_stop"]:
+        return (f"Real run: starts, but may stop mid-run: the long-answer figure is over --max-usd {max_usd:g} "
+                "(a stop exits 3 and keeps the answers made)")
+    return (f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
+            "(a stop exits 3 and keeps the answers made)")
 
 
 def _refuse(args: argparse.Namespace, planned: dict[str, int], preview: dict[str, Any]) -> NoReturn:
@@ -235,7 +266,11 @@ def register(sub, positive_int) -> None:
     leaves = scan.add_subparsers(dest="scan_cmd", required=True)
     live = leaves.add_parser("choice", help="Scan training-only and web-search recommendations with a judge",
                              description="[paid] Exit 0 on completed requested modes, 2 for invalid input, "
-                                         "or 3 for missing or inconclusive evidence.")
+                                         "or 3 for missing or inconclusive evidence. Before its first call "
+                                         "--max-usd is compared with two list-price estimates, for answers of 400 and "
+                                         "of 2000 tokens (assumptions, not a bound): the lower one over the cap "
+                                         "refuses the run (exit 3), only the higher one over it warns that the run "
+                                         "may stop mid-run.")
     cli_flags.add(live, "visibility", "--answer-key", required=True, type=Path, help="Product owner's current answer_key.v1 record")
     cli_flags.add(live, "model", "--model", required=True, action="append", type=lambda value: _pair(value, "/"),
                   metavar="PROVIDER/MODEL", help="Answering model. Repeat to scan multiple models.")
@@ -253,7 +288,9 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "visibility", "--context7-index",
                   help="Look up the exact Context7 index path and record its last update date")
     add_spend_cap(live)
-    cli_flags.add(live, "dry_run", "--dry-run", action="store_true", help="Show model and web call counts before retries")
+    cli_flags.add(live, "dry_run", "--dry-run", action="store_true",
+                  help="Show model and web call counts before retries; with --max-usd also estimates for assumed "
+                       "short and long answers")
     cli_flags.add(live, "output", "--out", type=Path, help="Write the choice_scan.v1 evidence and response traces")
     cli_flags.add(live, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     live.set_defaults(func=_choice, emits_cli_output=True, cli_kind="scan choice")

@@ -197,6 +197,15 @@ def ok(run: dict[str, Any], what: str) -> dict[str, Any]:
     return run
 
 
+def scored(run: dict[str, Any], what: str, sc: Scenario) -> dict[str, Any]:
+    """A scenario with an empty answer has lost that call: the leaf exits 1 once its files are written."""
+    if not sc.empty:
+        return ok(run, what)
+    assert run["code"] == 1, f"{what} exited {run['code']}: {run['err'][-600:]}"
+    assert re.search(r"^1 of \d+ model call\(s\) failed; the result is in ", run["err"], re.M), run["err"][-600:]
+    return run
+
+
 # ── The writers: the context mean, the baseline mean and the delta each one prints ────────────────────────
 
 
@@ -359,10 +368,10 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
     docs, questions = write_inputs(root, sc.planted)
     pipeline_dir, runs = root / "pipeline", root / "runs"
     runs.mkdir()
-    ev = ok(run_cli(["evaluate", "--product", PRODUCT, "--description", "A fictional accelerator SDK",
+    ev = scored(run_cli(["evaluate", "--product", PRODUCT, "--description", "A fictional accelerator SDK",
                      "--questions", str(questions), "--doc-source", f"local:{docs}", "--out-dir", str(pipeline_dir),
                      "--name", "ev", "--model", "openai/answer-m", "--judge", "openai/judge-m"],
-                    KnownAnswerModel(sc.empty)), "evaluate")
+                    KnownAnswerModel(sc.empty)), "evaluate", sc)
     eval_file, questions_file = artifact(runs / "ev", "eval"), artifact(runs / "ev", "questions")
     writers, report_eval_md = eval_writers(eval_file, questions_file, pipeline_dir, root / "w")
     writers["pipeline"] = printed_by_pipeline(ev["out"])
@@ -375,10 +384,10 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
                                                                   root / "pointwise.json", model)}
     baselines, swapped_baselines = printed_by_baseline(eval_file, "b"), printed_by_baseline(swapped, "s")
 
-    run = ok(run_cli(["arms", "run", "--product", PRODUCT, "--questions", str(questions), "--arm",
+    run = scored(run_cli(["arms", "run", "--product", PRODUCT, "--questions", str(questions), "--arm",
                       f"baseline,docs:local:{docs}", "--model", "openai/answer-m", "--judge", "--judge-model",
                       "judge-m", "--judge-provider", "openai", "--concurrency", "2", "--out-dir",
-                      str(root / "arms"), "--out-md", str(root / "arms.md")], KnownAnswerModel(sc.empty)), "arms run")
+                      str(root / "arms"), "--out-md", str(root / "arms.md")], KnownAnswerModel(sc.empty)), "arms run", sc)
     arms_file = artifact(root / "arms", "arms")
     arms_md = (root / "arms.md").read_text(encoding="utf-8")
     (root / "mc").mkdir()

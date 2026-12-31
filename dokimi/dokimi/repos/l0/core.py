@@ -262,7 +262,7 @@ class Scan:
         """
         self.matched = self.glob_hit = self.glob_rel = ""
         self.glob_files: list[str] = []  # what a glob matched: `resolved_to` records it
-        p = raw.strip().rstrip(".,:;")
+        p = braces.without_blanks(raw.strip().rstrip(".,:;"))
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
@@ -288,7 +288,7 @@ class Scan:
         held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = glob_verdict(self, bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
+        verdict = glob_verdict(self, bases, rel, file, near) if any(c in rel for c in "*?<>{") else self._lookup(file, p, rel, cands, near)
         return self._as_branch(p, verdict)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:

@@ -3,6 +3,7 @@ depends_on:
   - dokimi/dokimi/harnesses/**
   - dokimi/dokimi/commands/tasks.py
   - dokimi/dokimi/report/task_runs_report.py
+  - dokimi/dokimi/report/completion.py
   - dokimi/dokimi/eval/binary_stats.py
   - dokimi/dokimi/schemas/task_runs.v1.json
 ---
@@ -1148,7 +1149,8 @@ python cli.py tasks run --tasks-root <content-checkout>/evaluation/harbor/tasks 
 
 `tasks run` writes a Markdown report next to `--out` (override with
 `--out-md`), rendered by `dokimi/report/task_runs_report.py` — the same
-package the Q&A `arms`/`eval` reports live in. Sections: headline, difficulty
+package the Q&A `arms`/`eval` reports live in. The headline is followed by solver
+endings and task verdicts when a harness reports endings, then the difficulty
 rollup, per-harness comparison, per-task pass/cost, and a per-cell answer detail
 that puts the verifier verdict next to the model's own `solver.json` self-report
 (⚠️ flags cells the model claimed it solved but the verifier scored 0 — typically
@@ -1187,6 +1189,38 @@ python cli.py tasks run --tasks <task-name> \
   --tasks-root <checkout>/evaluation/harbor/tasks \
   --harness docker-oracle --out results/oracle-check.json
 ```
+
+#### Solver endings and task verdicts
+
+A solver can edit the right files and then stop without a final reply.
+For each harness with at least one recorded ending, the report groups
+passes, failures and ungraded attempts by `metrics.terminal_reason`.
+A solver timeout takes precedence and appears as `solver_timeout`.
+An absent, blank or non-string reason appears as **Unreported**.
+Dry runs are omitted. Harness errors, solver errors and rows without a
+boolean verdict count as ungraded. The report uses the saved task verdict
+and never infers correctness from prose.
+
+To estimate the cost in lost passes of requiring a particular ending,
+replay an extra condition on the same rows. Choose the accepted reasons
+for your own client. In this example the host accepts two exact spellings.
+
+```python
+import json
+from dokimi.report.completion import completion_counts, replay_completion
+
+with open("results/skill-task-arms.json", encoding="utf-8") as stream:
+    rows = json.load(stream)["results"]
+for harness, counts in completion_counts(rows).items():
+    print(harness, replay_completion(counts, accepted={"completed", "success"}))
+```
+
+For three passing tasks ending in `success`, `no_result` and an unreported
+reason, this yields `CompletionReplay(kept=1, lost=1, unknown=1)`.
+A failed task ending in `success` stays failed and contributes to none
+of these three counts. The replay result is immutable. No files or verdicts change. This calculation
+holds the agent's actions fixed. To test a different verifier on saved
+files, use the separate regrading workflow.
 
 ## Output Artifact
 
@@ -1473,7 +1507,9 @@ host shell probes are not qualified by the Linux-container tests.
 
 `dokimi agent run` [paid] runs each task with each requested agent and model.
 The default is three repeats. The host mode creates a fresh workspace, CLI
-configuration and Python virtual environment per session. It supports Claude
+configuration and Python virtual environment per session. They are made in the
+system's temporary directory, which `TMPDIR` moves, so what a session installs
+needs its room there. It supports Claude
 Code and Codex CLI on Linux and Windows. Each must be installed on the host.
 Host mode shares the host filesystem. It checks task inputs for changes before
 scoring. Keep checker outputs in the workspace or a temporary directory and treat
@@ -1568,7 +1604,9 @@ and `controls/wrong/`. If the checker needs command evidence, place a
 `transcript.jsonl` alongside each control's files. The verifier receives
 that fixture via `{transcript}` outside the workspace. Write one control
 that should pass and one realistic incorrect solution that should fail.
-Each host control gets a fresh `.dokimi-venv/` in its copied workspace. For
+Each host control gets a fresh `.dokimi-venv/` in its copied workspace. The
+copy and its environments are made in the system's temporary directory, which
+`TMPDIR` moves, so what `control_setup.py` installs needs its room there. For
 an Install control, place a `control_setup.py` in the control directory. The
 runner executes this trusted setup with that virtual environment's Python
 from the copied workspace before starting the checker. The setup and the

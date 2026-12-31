@@ -102,7 +102,10 @@ class QuestionGenerator:
 
         check_caller_provider(provider)
         self.llm: ChatModel = Invoker(LLM(model, provider, api_key))
-        
+        #: The generation calls (one persona and topic, or one doc chunk) that gave a reply, and that failed.
+        self.kept_calls = 0
+        self.failed_calls = 0
+
         logger.info(f"QuestionGenerator initialized: {provider}/{model}")
     
     def generate_questions(
@@ -229,6 +232,8 @@ class QuestionGenerator:
         )
         chunk_result = chunk_gen.generate(library_name, doc_url, n_chunk_actual)
         chunk_qs = to_question_dicts(chunk_result)
+        self.kept_calls += chunk_result.kept_calls
+        self.failed_calls += chunk_result.failed_calls
 
         # ── Merge, normalize, assign IDs ─────────────────────────────────────
         all_questions = normalize_questions(persona_qs + chunk_qs)
@@ -265,7 +270,7 @@ class QuestionGenerator:
                     topic=topic,
                     count=questions_per_topic
                 )
-                
+
                 for text in questions_text:
                     persona_questions.append({
                         "text": text,
@@ -278,8 +283,10 @@ class QuestionGenerator:
                             "provider": self.provider
                         }
                     })
-                    
-            except Exception as e:  # noqa: BLE001 - logged; one failed persona x topic does not lose the rest
+                self.kept_calls += 1
+
+            except Exception as e:  # noqa: BLE001 - logged and counted; one failed persona x topic does not lose the rest
+                self.failed_calls += 1
                 logger.error(
                     f"Failed to generate questions for {persona['name']} × {topic}: {e}"
                 )

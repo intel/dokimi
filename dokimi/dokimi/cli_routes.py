@@ -162,8 +162,8 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "scan"), FREE),
     Leaf(("release", "check"), FREE),
     Leaf(("scan", "choice"), PAID),
-    *(Leaf(("visibility", name), PAID) for name in ("generate", "repair-controls", "review", "run", "usage")),
-    *(Leaf(("visibility", name), FREE) for name in ("import-queries", "qualify", "report")),
+    *(Leaf(("visibility", name), PAID) for name in ("generate", "repair-controls", "review", "review-questions", "run", "usage")),
+    *(Leaf(("visibility", name), FREE) for name in ("import-queries", "qualify", "report", "score", "review-sheet")),
     *(Leaf(("scan", name), FREE) for name in ("review", "replay")),
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
@@ -217,7 +217,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
     *(Leaf(("tools", name), FREE) for name in (
-        "inspect", "collect", "benchmark", "diagnose", "suggest", "compare", "optimize",
+        "inspect", "collect", "benchmark", "diagnose", "suggest", "compare", "optimize", "variants", "optimize-batch", "replay-names", "routing", "handoffs",
     )),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (

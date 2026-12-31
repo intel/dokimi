@@ -26,15 +26,8 @@ from dokimi.files import InputError
 
 from .release_blocks import quickstart_block
 from .release_sources import EvidenceError, is_html_document, page_lead, read_source, source_url
-from .run_output import joined, log_tail
+from .run_output import ENVIRONMENT_ERROR, joined, log_tail
 
-_ENV_ERROR = re.compile(
-    r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
-    r"temporary failure in name resolution|could not resolve host|network is unreachable|"
-    r"(?:missing|no) (?:available |required )?(?:gpu|docker)|no cuda-capable device|"
-    r"cannot connect to the docker daemon|(?:gpu|docker) (?:is )?not available",
-    re.I,
-)
 _RETIRED = re.compile(
     r"\b(?:deprecated|retired|retirement|(?:is(?: now)?|has been) archived|superseded|"
     r"no longer maintained|replaced (?:by|with))\b", re.I,
@@ -303,7 +296,7 @@ def _require_success(result: process.Completed, name: str, workspace: Path, *, i
     if result.ok:
         return
     tail = _output_tail(result, workspace)
-    if result.timed_out or (infer_environment and _ENV_ERROR.search(result.stderr + result.stdout)):
+    if result.timed_out or (infer_environment and ENVIRONMENT_ERROR.search(result.stderr + result.stdout)):
         raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}", location=location, log_tail=tail)
     raise EvidenceError("FAIL", f"{name} exited {result.returncode}", location=location, log_tail=tail)
 

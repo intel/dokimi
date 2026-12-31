@@ -182,6 +182,52 @@
             "boolean",
             "null"
           ]
+        },
+        "by_role": {
+          "description": "The same calls and dollars split by the role that made them, for a leaf that records it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "role",
+              "calls",
+              "spent_usd",
+              "priced",
+              "prompt_tokens",
+              "completion_tokens"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "calls": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "spent_usd": {
+                "type": "number",
+                "minimum": 0
+              },
+              "priced": {
+                "type": "boolean"
+              },
+              "prompt_tokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "completion_tokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     },

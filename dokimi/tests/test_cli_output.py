@@ -670,6 +670,7 @@ LEAVES_WITH_NEXT = {("tools", "benchmark"), ("tools", "diagnose"), ("skill", "st
                     ("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("tools", "inspect"), ("tools", "collect"), ("tools", "compare"), ("tools", "suggest"), ("tools", "optimize"),
+    ("tools", "variants"), ("tools", "optimize-batch"), ("tools", "replay-names"), ("tools", "routing"), ("tools", "handoffs"),
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
@@ -694,7 +695,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
     # The next visibility stage depends on which artifacts the user wants to evaluate.
-    *(("visibility", name) for name in ("generate", "import-queries", "repair-controls", "review", "run", "usage", "qualify", "report")),
+    *(("visibility", name) for name in ("generate", "import-queries", "repair-controls", "review", "run", "usage",
+                                        "qualify", "report", "score", "review-sheet", "review-questions")),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
     ("content", "novelty", "analyze"), ("skill", "sensitivity"),

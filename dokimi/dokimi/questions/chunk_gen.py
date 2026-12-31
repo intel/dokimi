@@ -152,6 +152,8 @@ class ChunkQuestionResult:
     total_chunks: int = 0
     chunks_used: int = 0
     source_url: str = ""
+    kept_calls: int = 0  # generation calls that gave a reply
+    failed_calls: int = 0
 
 
 # ── Generator ────────────────────────────────────────────────────────────────
@@ -208,6 +210,7 @@ class ChunkBasedQuestionGenerator:
 
         all_questions: List[ChunkQuestion] = []
         remaining = total_questions
+        kept = failed = 0
 
         for idx in selected:
             if remaining <= 0:
@@ -220,7 +223,9 @@ class ChunkBasedQuestionGenerator:
                 qs = self._gen_from_chunk(library_name, chunk, doc_url, idx, count)
                 all_questions.extend(qs)
                 remaining -= len(qs)
-            except Exception as exc:  # noqa: BLE001 - logged; one failed chunk does not lose the rest
+                kept += 1
+            except Exception as exc:  # noqa: BLE001 - logged and counted; one failed chunk does not lose the rest
+                failed += 1
                 logger.warning(f"Chunk {idx} failed: {exc}")
 
         return ChunkQuestionResult(
@@ -228,6 +233,8 @@ class ChunkBasedQuestionGenerator:
             total_chunks=total_chunks,
             chunks_used=len(selected),
             source_url=doc_url,
+            kept_calls=kept,
+            failed_calls=failed,
         )
 
     def _gen_from_chunk(

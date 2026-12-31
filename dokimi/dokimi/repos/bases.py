@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from dokimi import process
 
-from .guidance_globs import glob_selects, matches_guidance
+from .guidance_globs import alternative_warnings, glob_selects, matches_guidance
 from .manifest import RepoCheckReport, RepoManifest, unreadable_guidance
 from .overlays import overlay_of
 from .source import GitTree, RepoTree, SourceError, isolated_git_env
@@ -110,6 +110,13 @@ def _unreadable_at_base(base_tree: RepoTree, found: list[str], base: str) -> lis
     return [f"guidance file not scanned at base {base!r}: {m}: {why}" for m, why in whys.items() if why]
 
 
+def _glob_warnings(manifest: RepoManifest, nowhere: list[str], seen: set[str], where: str) -> list[str]:
+    """A warning for each glob of ``nowhere``, which matches at no tree, then for each alternative of another written glob
+    that matches none of ``seen``, the files of every tree."""
+    return [f"guidance glob matches no file{where}: {p}" for p in nowhere] + [
+        w for p in manifest.written_globs if p not in nowhere for w in alternative_warnings(p, seen, where=where)]
+
+
 def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
                 unmatched_at_eval_tree: list[str], tree: RepoTree) -> None:
     """Resolve each distinct task base and record what the guidance globs match there; ``tree`` holds the tasks."""
@@ -118,6 +125,7 @@ def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
     failed: set[str] = set()
     matched_somewhere: set[str] = set()
     overlaid: set[str] = set()
+    seen = set(tree.files())  # the eval tree's files and each base's, for the alternatives of a glob
     for task in report.tasks:
         if task.base in by_base or task.base in failed:
             continue
@@ -128,6 +136,7 @@ def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
             report.errors.append(f"task {task.id}: base {task.base!r} does not resolve in {report.tree}: {exc}")
             failed.add(task.base)
             continue
+        seen.update(f for f in files if not manifest.in_eval_dir(f))
         found: list[str] = []
         for pattern in manifest.guidance_globs:
             matched = [f for f in files
@@ -146,10 +155,8 @@ def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
 
     report.guidance_by_base = {base: len(found) for base, found in by_base.items()}
     where = f"any of the {len(by_base)} task base(s) that resolved" if failed else "any task base"
-    report.warnings.extend(
-        f"guidance glob matches no file at the eval tree or at {where}: {p}"
-        for p in unmatched_at_eval_tree if p not in matched_somewhere
-    )
+    nowhere = [p for p in unmatched_at_eval_tree if p not in matched_somewhere]
+    report.warnings.extend(_glob_warnings(manifest, nowhere, seen, f" at the eval tree or at {where}"))
     bare = sorted(t.id for t in report.tasks if report.guidance_by_base.get(t.base) == 0 and t.base not in overlaid
                   and not setup_writes_guidance(tree, manifest, t.setup_patches))  # they apply before the arm
     if bare:

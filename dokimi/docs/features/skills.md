@@ -228,6 +228,11 @@ Run the existing skill/catalog validation before paid evaluation; structural war
 
 ## Check a product skill before paid evaluation
 
+[Choose what to improve](../start/product-skill.md#choose-what-to-improve) with the owner.
+For new briefs, readiness pauses until the Improvement target is `skill`.
+When the product needs a fix, follow `dokimi skill status` and retest the product first.
+The readiness check is advisory. The pilot command accepts a standalone skill and questions.
+
 Run the offline readiness check to review a draft before sending eval prompts
 to a model. It exits 0 when it finds no local blockers, or 1 with findings on
 stderr. A `--root` it cannot open is an input error (exit 2).
@@ -342,6 +347,7 @@ importer assigns the same expected skill for selection scoring to every row.
 - Supported versions, environments, and prerequisites: Desktop 2.4 with read access.
 - Out-of-scope work and stop conditions: Stop on versions without CSV. Import requests are outside scope.
 - Tool, workspace, publishing, and model-provider permissions: Synthetic IDs approved for the pilot.
+- Improvement target: skill
 - Owner-confirmed scope and date: The reporting lead approved this scope on 2026-12-10.
 
 ## Source register

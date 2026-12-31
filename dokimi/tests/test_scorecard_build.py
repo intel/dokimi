@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from dokimi.agent_run.helpers import Helper, helper_effects
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.eval_coverage import Mapping, coverage_report
 
@@ -153,6 +154,9 @@ def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, c
     assert [row["status"] for row in card["actions"][:6]] == ["FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "PASS", "PASS"]
     assert load_artifact("agent_run", out / "agent-run.json")["pilot_usage"][0]["usage"] == 10.0
     assert load_artifact("choice_scan", out / "choice-scan.json")["scores"]["web"]["status"] == "NOT RUN"
+    scan_row = card["actions"][7]
+    assert (scan_row["status"], scan_row["record"]) == ("NOT RUN", "choice-scan.json")
+    assert scan_row["measurement"] == "Web scan not run; training-only scan: Choice 6.1, 10/10 answers"
 
 
 def test_unmeasured_false_success_rate_keeps_action_six_open():
@@ -305,6 +309,201 @@ def test_incomplete_modes_do_not_contribute_choice(tmp_path, status, action):
     assert card["choice"] is None
     assert card["choice_modes"] == {"training": None, "web": None}
     assert card["actions"][7]["status"] == action
+
+
+def _training(answered, unanswered=0, *, component=None, status="INCONCLUSIVE"):
+    rank = [True] + [False] * (answered - 1)  # Choice 10 for the first answer, 8 for each other one
+    rows = [{"id": f"t{i}", "question": "fit", "component": component, "mode": "training", "status": "COMPLETE",
+             "checks": {"recall": True, "rank": first, "current": True, "no_retired": True}}
+            for i, first in enumerate(rank[:answered])]
+    rows += [{"id": f"u{i}", "question": "fit", "component": component, "mode": "training", "status": status}
+             for i in range(unanswered)]
+    return report("Example", rows, 1, {})
+
+
+def _action_eight(card):
+    [line] = [line for line in markdown(card).splitlines() if line.startswith("| 8. ")]
+    return card["actions"][7], line
+
+
+@pytest.mark.parametrize(("answered", "unanswered", "said"), [
+    (3, 1, "Choice 8.7, 3/4 answers"),
+    (1, 2, "no Choice value, 1/3 answers"),
+    (0, 2, "no Choice value, 0/2 answers"),
+])
+def test_training_only_scan_shows_on_action_eight(tmp_path, answered, unanswered, said):
+    path = tmp_path / "choice.json"
+    save_artifact("choice_scan", _training(answered, unanswered), path)
+
+    card = build(_ready(Evidence(load_artifact("choice_scan", path), "choice.json")))
+    row, line = _action_eight(card)
+
+    measurement = f"Web scan not run; training-only scan: {said}"
+    assert (row["status"], row["measurement"], row["record"]) == ("NOT RUN", measurement, "choice.json")
+    assert line == f"| 8. Watch the visibility scans | {measurement} | NOT RUN | [Evidence](choice.json) |"
+    assert card["choice"] is None and card["badge"].endswith("Choice NOT RUN")
+    assert {other["measurement"] for other in card["actions"][8:]} == {"No evidence supplied"}
+
+
+def test_training_score_without_a_value_is_not_given_one():
+    scan = _training(3)
+    scan["scores"]["training"]["choice"] = None
+
+    row, _ = _action_eight(build(_ready(Evidence(scan, "choice.json"))))
+
+    assert row["measurement"] == "Web scan not run; training-only scan: no Choice value, 3/3 answers"
+
+
+def test_training_only_scan_shows_on_the_cards_of_the_components_it_covers():
+    ready = _ready(Evidence(_training(3, component="fit"), "choice.json"))
+
+    covered, _ = _action_eight(build(replace(ready, component="fit")))
+    other, _ = _action_eight(build(replace(ready, component="serve")))
+
+    assert covered["measurement"] == "Web scan not run; training-only scan: Choice 8.7, 3/3 answers"
+    assert covered["record"] == "choice.json"
+    assert (other["measurement"], other["record"]) == ("No evidence supplied", None)
+
+
+@pytest.mark.parametrize("counts", [{}, {"answers": 3}, {"planned": 3}])
+def test_component_score_without_both_counts_leaves_them_out(counts):
+    scan = {**_training(3), "components": {"fit": {"training": {"status": "COMPLETE", "choice": 5.2, **counts}}}}
+
+    row, _ = _action_eight(build(replace(_ready(Evidence(scan, "choice.json")), component="fit")))
+
+    assert row["measurement"] == "Web scan not run; training-only scan: Choice 5.2"
+
+
+def test_scan_with_neither_mode_run_supplies_no_action_eight_evidence():
+    row, _ = _action_eight(build(_ready(Evidence(_training(0, 2, status="NOT RUN"), "choice.json"))))
+
+    assert (row["status"], row["measurement"], row["record"]) == ("NOT RUN", "No evidence supplied", None)
+
+
+@pytest.mark.parametrize(("web_status", "status", "measurement"), [
+    ("COMPLETE", "PASS", "1/1 web answers"),
+    ("INCONCLUSIVE", "OPEN", "Web scan evidence is incomplete"),
+])
+def test_web_scan_keeps_action_eight_when_training_ran_too(web_status, status, measurement):
+    scan = _search(True)
+    scan["scores"]["training"] = _training(3)["scores"]["training"]
+    scan["scores"]["web"]["status"] = web_status
+
+    row, _ = _action_eight(build(_ready(Evidence(scan, "choice.json"))))
+
+    assert (row["status"], row["measurement"]) == (status, measurement)
+
+
+def test_blocking_finding_on_an_unrun_action_eight_keeps_the_scan_record():
+    finding = {"id": "F-1", "type": "content", "severity": "blocker", "status": "new", "action": 8, "symptom": "Unseen"}
+    findings = Evidence({"product": "Example", "profile": "Linux wheel", "findings": [finding]}, "findings.json")
+    ready = replace(_ready(Evidence(_training(3), "choice.json")), findings=findings)
+
+    row, line = _action_eight(build(ready))
+
+    assert (row["status"], row["measurement"], row["record"]) == ("FAIL", "Unseen", "choice.json")
+    assert line.endswith("| [Evidence](choice.json) · [F-1](findings.md#F-1) |")
+
+
+_POINTS = {("base", "PASS"): 88, ("base", "FAIL"): 30}  # any other arm scores one point more than the base
+
+
+def _arm(arm, verdicts, agent="codex", model="m", component="fit"):
+    """One session per letter: P passes, F fails, U is unscored; three repeats to a task."""
+    named = {"P": "PASS", "F": "FAIL", "U": "INCONCLUSIVE"}
+    return [{"task": f"{component}{i // 3}", "group": "Core", "agent": agent, "model": model, "arm": arm,
+             "repeat": i % 3 + 1, "verdict": named[letter], "claimed": True, "false_success": False, "transcript": None,
+             "points": None if letter == "U" else _POINTS.get((arm, named[letter]), _POINTS["base", named[letter]] + 1),
+             "component": component}
+            for i, letter in enumerate(verdicts)]
+
+
+def _helper_card(tmp_path, sessions, *names, component=None):
+    helpers = helper_effects(sessions, tuple(Helper(name, tmp_path) for name in names), 3)
+    path = tmp_path / "agents.json"
+    save_artifact("agent_run", {"mode": "host", "repeats": 3, "sessions": sessions, "usage": [], "helpers": helpers}, path)
+    agents = Evidence(load_artifact("agent_run", path), "agents.json")
+    return build(replace(_ready(Evidence()), agents=agents, component=component))
+
+
+@pytest.mark.parametrize(("base", "helped", "status", "said"), [
+    ("PPPPPP", "PPPPPP", "PASS", "+0.10 (8.80 to 8.90; 6/6 and 6/6 sessions pass)"),
+    ("FFFFFF", "FFFFFF", "PASS", "+0.10 (3.00 to 3.10; 0/6 and 0/6 sessions pass)"),
+    ("PPPPPPFFF", "PPPPPPPPP", "PASS", "+2.03 (6.87 to 8.90; 6/9 and 9/9 sessions pass)"),
+    ("PPPPPPPPF", "PPPPPPPPU", "PASS", "+0.10 (8.80 to 8.90; 8/8 and 8/8 sessions pass, 1 of 9 pairs not scored)"),
+    ("PPPPPPPPP", "PPPPPUUUU", "OPEN", "inconclusive (5/5 and 5/5 sessions pass, 4 of 9 pairs not scored)"),
+    ("UUUPPPPPP", "PPPPPPUUU", "OPEN", "inconclusive (3/3 and 3/3 sessions pass, 6 of 9 pairs not scored)"),
+])
+def test_helper_row_shows_both_usage_figures_and_the_scored_pairs(tmp_path, base, helped, status, said):
+    card = _helper_card(tmp_path, _arm("base", base) + _arm("docs", helped), "docs")
+
+    row = card["actions"][6]
+    assert (row["status"], row["measurement"]) == (status, f"docs on Codex {said}")
+    assert f"| {row['measurement']} | {status} | [Evidence](agents.json) |" in markdown(card)
+
+
+def test_helper_row_counts_each_helper_agent_and_model_on_its_own(tmp_path):
+    sessions = []
+    for agent, model, base, docs, index in [("claude-code", "m", "PPP", "PPF", "PPP"),
+                                            ("codex", "a", "FPP", "FPP", "FFP"), ("codex", "b", "FFF", "FFF", "FFF")]:
+        for arm, verdicts in (("base", base), ("docs", docs), ("index", index)):
+            sessions += _arm(arm, verdicts, agent=agent, model=model)
+
+    measurement = _helper_card(tmp_path, sessions, "docs", "index")["actions"][6]["measurement"]
+
+    assert [part.split(" (")[0].rsplit(" ", 1)[0] for part in measurement.split("); ")] == [
+        "docs on Claude Code", "docs on Codex", "docs on Codex",
+        "index on Claude Code", "index on Codex", "index on Codex"]
+    assert [part.split("; ")[-1].rstrip(")") for part in measurement.split("); ")] == [
+        "3/3 and 2/3 sessions pass", "2/3 and 2/3 sessions pass", "0/3 and 0/3 sessions pass",
+        "3/3 and 3/3 sessions pass", "2/3 and 1/3 sessions pass", "0/3 and 0/3 sessions pass"]
+
+
+def test_component_card_counts_the_passes_of_its_own_sessions(tmp_path):
+    sessions = [row for component, verdicts in (("fit", "PPPPPP"), ("serve", "FFF"))
+                for arm in ("base", "docs") for row in _arm(arm, verdicts, component=component)]
+
+    said = {component: _helper_card(tmp_path, sessions, "docs", component=component)["actions"][6]["measurement"]
+            for component in ("fit", "serve")}
+
+    assert said == {"fit": "docs on Codex +0.10 (8.80 to 8.90; 6/6 and 6/6 sessions pass)",
+                    "serve": "docs on Codex +0.10 (3.00 to 3.10; 0/3 and 0/3 sessions pass)"}
+
+
+def test_agent_without_a_helper_session_gets_no_pass_counts(tmp_path):
+    sessions = _arm("base", "PPP") + _arm("docs", "PPP") + _arm("base", "PPP", agent="claude-code")
+
+    measurement = _helper_card(tmp_path, sessions, "docs")["actions"][6]["measurement"]
+
+    assert measurement == ("docs on Claude Code inconclusive; "
+                           "docs on Codex +0.10 (8.80 to 8.90; 3/3 and 3/3 sessions pass)")
+
+
+@pytest.mark.parametrize(("extra", "said"), [
+    ({}, ""),
+    ({"base_usage": 9.0}, ""),
+    ({"helper_usage": 9.0}, ""),
+    ({"base_usage": 9.0, "helper_usage": 9.0, "model": "m"}, " (9.00 to 9.00)"),
+])
+def test_hand_written_comparison_shows_only_what_it_holds(extra, said):
+    ready = _ready(Evidence())
+    ready.agents.data["helpers"]["comparisons"][0].update(extra)
+
+    assert build(ready)["actions"][6]["measurement"] == f"docs on Codex +0.00{said}"
+
+
+def test_comparison_of_a_model_with_no_base_session_gets_no_pass_counts():
+    ready = _ready(Evidence())
+    ready.agents.data["sessions"] += [{**row, "arm": "docs", "model": "other"} for row in ready.agents.data["sessions"]]
+    ready.agents.data["helpers"]["comparisons"][0]["model"] = "other"
+
+    assert build(ready)["actions"][6]["measurement"] == "docs on Codex +0.00"
+
+
+def test_missing_helper_reason_stands_alone(tmp_path):
+    row = _helper_card(tmp_path, _arm("base", "PPP"))["actions"][6]
+
+    assert (row["status"], row["measurement"]) == ("FAIL", "no shipping helper declared")
 
 
 @pytest.mark.parametrize(("product", "owner_sources", "citations", "expected"), [
