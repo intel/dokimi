@@ -140,12 +140,13 @@ independently, record the gap and treat all visible cases as dev.
 
 ## Check and hand off
 
-From the Dokimi project directory in a source checkout, use the Dokimi Python
-environment and substitute the actual `WORKSPACE` path and skill `NAME`. Use the
-bundled [offline exporter](../scripts/export_answer_cases.py)
+From the target workspace, use the same Python environment as the installed
+`dokimi` command. Set `SKILL_DIR` to the absolute path of this installed skill
+(the directory containing `SKILL.md`). Substitute the actual `WORKSPACE` path
+and skill `NAME`. Run the bundled [offline exporter](../scripts/export_answer_cases.py)
 to collect reviewed cases into skill-creator `evals.json`.
 
-`python data/skills/dokimi-design-evals/scripts/export_answer_cases.py WORKSPACE/scenarios.md --skill-name NAME --out WORKSPACE/evals.json`
+`python "$SKILL_DIR/scripts/export_answer_cases.py" WORKSPACE/scenarios.md --skill-name NAME --out WORKSPACE/evals.json`
 
 The exporter reads UTF-8 notes and a nonblank skill name. It requires at least
 one complete case fence. It reports misplaced or malformed case fences,
@@ -169,9 +170,9 @@ file. Replace overlapping cases before the holdout run. Review scenario
 independence, answerability and the quality of the expectations by hand.
 
 ```bash
-python cli.py skill check --root WORKSPACE NAME --strict
-python cli.py eval import WORKSPACE/evals.json --format skill-creator-evals --out WORKSPACE/questions.json
-python cli.py eval leak WORKSPACE/skills/NAME WORKSPACE/questions.json
+dokimi skill check --root WORKSPACE NAME --strict
+dokimi eval import WORKSPACE/evals.json --format skill-creator-evals --out WORKSPACE/questions.json
+dokimi eval leak WORKSPACE/skills/NAME WORKSPACE/questions.json
 ```
 
 Check the import report for skipped rows. Compare the questions, IDs and judge

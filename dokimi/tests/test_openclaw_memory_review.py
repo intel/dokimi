@@ -352,3 +352,8 @@ def test_reject_pre_upgrade_ticket(workspace, tmp_path):
     with pytest.raises(ValueError, match="rejected"):
         command(root, "approve", ticket=ticket)
     assert transport.call_count == 1
+
+
+def test_plugin_api_declares_a_minimum_without_capping_host_upgrades():
+    package = json.loads((PLUGIN / "package.json").read_text(encoding="utf-8"))
+    assert package["openclaw"]["compat"]["pluginApi"] == ">=2026.12.18-beta.2"

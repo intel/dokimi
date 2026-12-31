@@ -17,7 +17,7 @@ from dokimi.cli import build_parser
 from dokimi.commands.skill_create import improvement_target
 from dokimi.questions.artifact import load_questions
 
-BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/dokimi-design-evals"
+BUNDLE = Path(__file__).resolve().parents[1] / "data/skills/design-agent-evals"
 EXPORT = BUNDLE / "scripts/export_answer_cases.py"
 NAME = "dokimi-answer-import"
 

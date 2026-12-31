@@ -385,10 +385,17 @@ rollback as review steps in that workflow. Dokimi exits 1 for a rejected
 proposal or a conflicting snapshot, 2 for invalid input or a filesystem error, and 3 when the Dream
 price estimate exceeds the configured cap or is unavailable.
 
-For an on-demand Dream from Hermes, copy the [Dokimi Hermes Dream skill](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/dokimi-hermes-dream) into the active profile’s `skills/` directory. Keep its `scripts/` subdirectory. The helper uses the installed Dokimi CLI to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki.
+Install the on-demand Dream skill with Hermes Skills Hub:
+
+```bash
+hermes skills install intel/dokimi/dokimi/data/skills/hermes-memory-review
+```
+
+The hub installs the helper alongside the instructions. On Linux or macOS, install the Dokimi CLI in an active Python 3.11+ environment with `python -m pip install dokimi==0.3.0`. With that environment on PATH, use the skill to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki. [Skill source](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/hermes-memory-review)
 
 ## Review an OpenClaw daily note
 
 The standalone [OpenClaw memory review plugin](https://github.com/intel/dokimi/tree/main/dokimi/integrations/openclaw-memory-review)
 compares a daily note with the standing report-format preference in a private file workspace.
 Its owner-facing CLI prepares a diff, checks the reviewed inputs on approval and supports undo.
+For the plugin runtime, install `dokimi==0.3.0` and the [plugin requirements](https://github.com/intel/dokimi/blob/main/dokimi/integrations/openclaw-memory-review/requirements.txt) into the Python environment selected by `DOKIMI_PYTHON`.

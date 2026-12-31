@@ -4,9 +4,9 @@ Write this report by hand, in the suite's README and in the PR that adds or
 changes the suite. `python -m dokimi.coverage` prints only a product x
 awareness/work task count.
 
-`python cli.py eval coverage <evals> --graph need_graph.json` adds the part
+`dokimi eval coverage <evals> --graph need_graph.json` adds the part
 a script can check. It needs a need graph (what users of the subject need,
-built from its name and description only; `python cli.py eval graph <skill>
+built from its name and description only; `dokimi eval graph <skill>
 --out need_graph.json` builds one and never overwrites it). It maps each eval
 to the graph nodes it grades, with one model call per eval it has not mapped
 before. The map is a `coverage-map.json` dokimi writes beside the graph; no

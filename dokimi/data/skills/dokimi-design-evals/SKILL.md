@@ -4,12 +4,21 @@ description: Design, review or repair evals for a skill or repository before a D
 ---
 # Design evals that measure the user's work
 
+Run the `dokimi` commands from the target workspace with Dokimi on PATH. If
+needed, install it in an active Python 3.11+ environment with
+`python -m pip install dokimi`. If the installed version lacks a command the
+workflow needs, install a matching Dokimi checkout with
+`python -m pip install "$DOKIMI_ROOT/dokimi"`, where `DOKIMI_ROOT` is the
+absolute repository root. The reference guides identify the source-only
+comparison helper.
+
 To author a product skill, follow the [product skill intake](references/product-skill-intake.md).
 Interview the owner, inspect product evidence, and record approved scenarios
 outside the skill directory. Test the task without guidance first. If the CLI,
 MCP tool, library or published example fails, verify a fix there with the same
 task and controls. Stop if it solves the problem. For a remaining workflow
-decision, use the corrected product as the baseline. Export the reviewed scenarios to `evals.json` and
+decision, use the corrected product as the baseline.
+Export the reviewed scenarios to `evals.json` and
 have an independent reviewer reserve cases before tuning. Use the task workflow
 below when success requires a verifiable change to a workspace.
 
@@ -41,7 +50,7 @@ only from it test whether the agent repeats the skill, not whether it helps.
 Record the source of every scenario. A scenario you inferred from code or docs
 is a **hypothesis** for the user to confirm, not confirmed user intent.
 
-`python cli.py repo inspect <source>` lists a tree's instruction files, build
+`dokimi repo inspect <source>` lists a tree's instruction files, build
 and check entry points and risks without a model call; use it to find the
 workflows a repository offers.
 
@@ -66,7 +75,7 @@ in [references/example-scenario.md](references/example-scenario.md).
 Prefer deterministic checks: tests, file and diff assertions, exit codes,
 parsed output. Use an LLM judge only for qualities no check can capture; then
 use a written rubric, calibrate it
-(`python cli.py eval judge validate --answers <answers.json> --sequential --strict`),
+(`dokimi eval judge validate --answers <answers.json> --sequential --strict`),
 and keep a human review of a sample. The command calibrates only dokimi's own
 answer judge (rows with `question_id`), not a task's rubric judge; check that one
 by hand.

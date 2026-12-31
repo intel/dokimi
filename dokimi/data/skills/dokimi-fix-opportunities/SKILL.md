@@ -14,12 +14,20 @@ SPDX-License-Identifier: Apache-2.0
 `execution_prompt`. Keep each before-and-after comparison tied to the same
 source repository or input.
 
+Run these commands from the repository you are fixing with the `dokimi`
+executable on PATH. If needed, install Dokimi in an active Python 3.11+
+environment with `python -m pip install dokimi`. For pilot proposals, check
+that `dokimi skill propose --help` lists `--training-questions`. If it
+doesn't, install the matching source version with
+`python -m pip install "$DOKIMI_ROOT/dokimi"`, where `DOKIMI_ROOT` is the
+absolute path to the Dokimi checkout.
+
 ## Workflow
 
 1. **Before.** Build the queue from the finding files you were given and keep it:
 
    ```bash
-   python cli.py report opportunities static.json --format json --out before.json
+   dokimi report opportunities static.json --format json --out before.json
    ```
 
    When several inputs produce the same key, keep a before and after queue for
@@ -46,7 +54,7 @@ source repository or input.
    a configured optimizer model, and an interpreter with SkillOpt installed:
 
    ```bash
-   python cli.py skill propose "$SEED" --training "$TRAINING" \
+   dokimi skill propose "$SEED" --training "$TRAINING" \
      --skillopt-python "$SKILLOPT_PYTHON" --model "$OPTIMIZER" --out-dir "$DRAFT_DIR"
    ```
 
@@ -78,7 +86,7 @@ source repository or input.
    different keys.
 
    ```bash
-   python cli.py report opportunities static.json --format json --out after.json
+   dokimi report opportunities static.json --format json --out after.json
    ```
 
 5. **Report** one row per picked item: `source_key`, title, what you changed,

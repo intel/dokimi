@@ -54,5 +54,5 @@ reproduce: >
 in the task's `task.toml` `[metadata]` table, or as extra `task.json` keys,
 and in the suite's README, so the record travels with the task.
 
-Format references, in the dokimi project: `docs/contributing-terminal-bench-task.md`
-(Harbor) and `docs/repo-evaluation-contract.md` §3 (`task.json`).
+See the [Harbor task guide](https://intel.github.io/dokimi/contributing-terminal-bench-task/)
+and the [repository evaluation contract](https://intel.github.io/dokimi/repo-evaluation-contract/) §3 for `task.json`.
