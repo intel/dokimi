@@ -29,7 +29,7 @@ from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
 
 from .adapters import Adapter, ClaudeCode, Codex, Route, Unavailable, adapter_for
-from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
+from .checker import SYSTEM_ENV, check, inconclusive, session_env, validate_host_checker
 from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
 from .diagnostics import unavailable_reason
@@ -157,7 +157,7 @@ class Run:
         if self.output.resolve().is_relative_to(task.path.resolve()):
             raise InputError("--out-dir must be outside the task directories")
         if self.mode == "host":
-            refuse_workspace_checker(task)
+            validate_host_checker(task)
             UsageProcess.load(task.name, task.verifier)
         try:
             timeouts = (task.timeout_sec, float(task.verifier.get("timeout_sec", 120)))

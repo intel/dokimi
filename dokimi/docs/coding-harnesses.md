@@ -1574,8 +1574,24 @@ the checker found. A failed session keeps it as `reason` in `session.json`,
 redacted like the transcript and cut to 1000 characters with the marker
 ` [reason cut]` at the end. A passed session keeps no reason, and an empty or
 whitespace-only `reason`, and `"reason": null`, count as absent. A `reason`
-that is not a string and not `null` makes the session INCONCLUSIVE. If the environment is unavailable, it can print
-`{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
+that is not a string and not `null` makes the session INCONCLUSIVE.
+
+Keep the checker outside `workspace/`. Read trusted service addresses and
+expected results from the task directory, using `{task_path}` or the checker's
+own location. Treat the session workspace as the agent's output. For a
+service-backed task, have the checker probe the trusted address before and
+after running the agent's script. Base `{"verdict":"INCONCLUSIVE"}` on the
+checker's own evidence of an unavailable environment. If the service is
+healthy and the script fails, including when it calls the wrong address, grade
+the script as a failure regardless of the error it reports.
+
+List required unchanged starter files in `verifier.unchanged_files` in
+`task.toml`, for example `unchanged_files = ["config/defaults.json"]` under
+`[verifier]`. Use paths with `/` separators relative to the task's
+`workspace/`. Each must name a regular starter file. Before launching the
+checker, Dokimi compares the session's file contents against the task's copies.
+A missing file, different contents, or a path replaced with a directory or link
+gets `FAIL` with zero points and the file named in the reason.
 
 A host task can opt in to harness-observed process points with a
 `[verifier.usage_process]` table. Give it `max_seconds`, `max_output_tokens`,
@@ -1604,6 +1620,9 @@ and `controls/wrong/`. If the checker needs command evidence, place a
 `transcript.jsonl` alongside each control's files. The verifier receives
 that fixture via `{transcript}` outside the workspace. Write one control
 that should pass and one realistic incorrect solution that should fail.
+If the task uses `unchanged_files`, include those starter files in both
+controls, except when the wrong control deliberately changes or omits one.
+For numeric boundaries, exercise the exact cutoff when testing the checker.
 Each host control gets a fresh `.dokimi-venv/` in its copied workspace. The
 copy and its environments are made in the system's temporary directory, which
 `TMPDIR` moves, so what `control_setup.py` installs needs its room there. For

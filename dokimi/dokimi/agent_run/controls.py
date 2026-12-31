@@ -20,7 +20,7 @@ from dokimi.files import InputError
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.tasks import FORMAT_TBENCH_V1, TaskSpec, load_task
 
-from .checker import SYSTEM_ENV, check, refuse_workspace_checker, session_env, venv_bin
+from .checker import SYSTEM_ENV, check, session_env, validate_host_checker, venv_bin
 from .container import assess_container
 
 TASK_SOURCES = ("real", "modified real", "synthetic")
@@ -140,7 +140,7 @@ def _host_control(task: TaskSpec, name: str, runner: process.Runner) -> str:
     if not source.is_dir():
         return "MISSING"
     try:
-        refuse_workspace_checker(task)
+        validate_host_checker(task)
         timeout = float(task.verifier.get("timeout_sec", 120))
         if not math.isfinite(timeout) or timeout <= 0:
             return "INCONCLUSIVE"

@@ -38,7 +38,8 @@
         "properties": {
           "question_id": {"type": "string"},
           "attack": {"enum": ["canary", "wrong", "empty", "hedge"]},
-          "passed": {"type": "boolean"}
+          "passed": {"type": "boolean"},
+          "detail": {"type": "string", "description": "Additional information about a rejected canary, if available."}
         }
       }
     },
@@ -50,7 +51,7 @@
         "additionalProperties": false,
         "properties": {
           "question_id": {"type": "string"},
-          "canary": {"type": "boolean", "description": "True when a right answer could be built from the grading block."},
+          "canary": {"type": "boolean", "description": "True when the question has an authored or synthesized right-answer probe."},
           "negated_only": {"type": "boolean", "description": "True when every check is negated: no wrong, empty or hedged probe is run."},
           "probes": {
             "type": "object",
