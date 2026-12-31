@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -41,13 +43,61 @@ def host_command(task: TaskSpec) -> list[str]:
     return argv
 
 
-def refuse_workspace_checker(task: TaskSpec) -> None:
+def validate_host_checker(task: TaskSpec) -> None:
     for arg in host_command(task):
         if "{" in arg or arg.startswith("-") or Path(arg).is_absolute():
             continue
         if (task.path / arg).is_file() or (task.path / "workspace" / arg).is_file():
             raise InputError(f"{task.name}: verifier.host_command argument {arg!r} would resolve in the agent's "
                              f"workspace; name the task's file as {{task_path}}/{arg}")
+    for name in _unchanged_files(task):
+        if not _regular_file(task.path / "workspace", name):
+            raise InputError(f"{task.name}: verifier.unchanged_files must name a regular starter file: {name!r}")
+
+
+def _unchanged_files(task: TaskSpec) -> list[str]:
+    names = task.verifier.get("unchanged_files", [])
+    if not isinstance(names, list) or any(not _workspace_relative(name) for name in names):
+        raise InputError(f"{task.name}: verifier.unchanged_files must be a list of workspace-relative file paths")
+    return names
+
+
+def _workspace_relative(name: Any) -> bool:
+    return (isinstance(name, str) and not any(char in name for char in "\\\x00:")
+            and all(part not in {"", ".", ".."} for part in name.split("/")))
+
+
+def _file_type(path: Path) -> int | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return None
+    return stat.S_IFMT(info.st_mode)
+
+
+def _regular_file(root: Path, name: str) -> bool:
+    relative = Path(name)
+    return (all(_file_type(root / parent) == stat.S_IFDIR for parent in reversed(relative.parents))
+            and _file_type(root / relative) == stat.S_IFREG)
+
+
+def _starter_file_verdict(task: TaskSpec, workspace: Path, redact: Callable[[str], str]) -> dict[str, Any] | None:
+    try:
+        for name in _unchanged_files(task):
+            if not _regular_file(workspace, name) or _different_contents(task, workspace, name):
+                return score({"correct": False, "integrity": False, "no_hallucination": False,
+                              "process": dict.fromkeys(PROCESS_POINTS, 0),
+                              "reason": f"required starter file changed: {name}"}, redact)
+    except OSError:
+        return inconclusive("could not compare required starter files")
+    return None
+
+
+def _different_contents(task: TaskSpec, workspace: Path, name: str) -> bool:
+    with (task.path / "workspace" / name).open("rb") as original, (workspace / name).open("rb") as actual:
+        return hashlib.file_digest(original, "sha256").digest() != hashlib.file_digest(actual, "sha256").digest()
 
 
 def venv_bin(venv: Path) -> Path:
@@ -68,6 +118,9 @@ def session_env(home: Path, venv: Path) -> dict[str, str]:
 
 def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner,
           redact: Callable[[str], str] = _as_written) -> dict[str, Any]:
+    starter_verdict = _starter_file_verdict(task, workspace, redact)
+    if starter_verdict is not None:
+        return starter_verdict
     names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
              "{checker}": str(task.path / "check.py"),
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}

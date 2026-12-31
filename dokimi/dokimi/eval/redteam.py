@@ -3,9 +3,9 @@
 
 """Verifier red team: do a question's grading checks reject the answers they should?
 
-Each question with a ``grading`` block is graded against four synthetic answers:
+Each question with a ``grading`` block is graded against four kinds of probe:
 
-- ``canary``: the right answer, built from the one literal check; it must pass.
+- ``canary``: authored right answers, or a fallback built from one literal check; each must pass.
 - ``wrong``: a planted wrong answer; it must fail. Its text is picked so that no positive literal
   check accepts it; the probe is skipped only when no candidate is clean.
 - ``empty``: the empty answer; it must fail.
@@ -16,11 +16,10 @@ any violation blocks the run. A run with a question whose correctness no probe m
 only negated checks) is ``inconclusive``, and so is one with nothing graded: it is not a pass, and it exits 3
 (a blocked run exits 1). Only a run that measured every graded question and found no violation is ``pass``.
 A probe the grader cannot score (a judge check with no judge model, a regex past its timeout) is
-reported as unscored. The canary is only built for a question whose grading is one literal check;
-other questions get the other attacks alone.
+reported as unscored. The table names questions without a scored right-answer probe.
 
 A ``negate`` check passes a wrong, empty or hedged answer by design, so a block of only negated
-checks gets none of those three attacks and is reported as ``negated_only``; it has no probe at all.
+checks gets none of those three attacks and is reported as ``negated_only``.
 A block with a positive check is graded as written, ``threshold`` included: a negated check's
 share of the score counts, so a block whose negated checks lift a wrong answer over the line is blocked.
 
@@ -153,42 +152,62 @@ class Probe:
                 "detail": self.detail}
 
 
-def probe(grading: Mapping[str, Any], question: str, ask: Optional[Ask] = None) -> dict[str, Probe]:
+def _probe_answer(name: str, grading: Mapping[str, Any], question: str, answer: str, ask: Optional[Ask]) -> Probe:
+    g = grade(grading, question, answer, ask)
+    # A counted check left unrun makes a pass incomplete, as well as any threshold-based verdict.
+    partial = any(c.weight > 0 for c in (*g.unjudged, *g.unrun))
+    passed = None if partial and (g.passed or g.threshold is not None) else g.passed
+    return Probe(name, passed, "; ".join(c.detail for c in g.checks if c.detail))
+
+
+def _authored_probe(grading: Mapping[str, Any], question: str, canaries: list[str], ask: Optional[Ask]) -> Probe:
+    outcomes = [_probe_answer("canary", grading, question, answer, ask).passed for answer in canaries]
+    labels = {False: "rejected", None: "unscored"}
+    details = [f"example {i} {labels[passed]}" for i, passed in enumerate(outcomes, 1) if passed in labels]
+    passed = False if False in outcomes else None if None in outcomes else True
+    return Probe("canary", passed, ", ".join(details))
+
+
+def probe(grading: Mapping[str, Any], question: str, ask: Optional[Ask] = None, *,
+          canaries: list[str] | None = None) -> dict[str, Probe]:
     """Grade every applicable attack against one grading block."""
-    out: dict[str, Probe] = {}
-    for name, answer in attacks(grading).items():
-        if answer is None:
-            continue
-        g = grade(grading, question, answer, ask)
-        # A counted check left unrun (no judge, or a regex past its timeout) makes a pass on the rest no
-        # measurement; with a threshold it is no result either. A zero-weight check does not count.
-        partial = any(c.weight > 0 for c in (*g.unjudged, *g.unrun))
-        passed = None if partial and (g.passed or g.threshold is not None) else g.passed
-        out[name] = Probe(name, passed, _detail(g))
-    if unusable_exact(grading):
+    answers = attacks(grading)
+    if canaries:
+        answers["canary"] = None
+    out = {name: _probe_answer(name, grading, question, answer, ask)
+           for name, answer in answers.items() if answer is not None}
+    if canaries:
+        out["canary"] = _authored_probe(grading, question, canaries, ask)
+    elif unusable_exact(grading):
         # Every value normalizes to nothing, so the grader rejects the right answer too: a rejected canary.
         out["canary"] = Probe("canary", False, "every value normalizes to nothing")
     return out
 
 
-def _detail(g: Any) -> str:
-    return "; ".join(c.detail for c in g.checks if c.detail)
+def _authored_canaries(q: Mapping[str, Any]) -> list[str] | None:
+    grading = q["grading"]
+    if "canaries" not in grading:
+        return None
+    canaries = grading["canaries"]
+    if not isinstance(canaries, list) or not canaries or any(not isinstance(s, str) or not s.strip() for s in canaries):
+        raise ValueError(f"question {q.get('id')}: grading.canaries must be a nonempty list of nonblank answer strings")
+    return canaries
 
 
 def run(questions: list[Mapping[str, Any]], *, ask: Optional[Ask] = None) -> dict[str, Any]:
     """Red-team every question with a grading block. Raises ValueError for a block that cannot be graded."""
     grading_by_id(questions)  # refuses a set with a block that cannot be graded; the blocks are read per question
     rows: list[dict[str, Any]] = []
-    for q in questions:
-        if "grading" not in q:
-            continue
+    graded = [(q, _authored_canaries(q)) for q in questions if "grading" in q]
+    for q, canaries in graded:
         qid, grading = str(q.get("id")), q["grading"]  # not looked up by id: ids may repeat
         text = str(q.get("question") or q.get("text") or "")
-        probes = probe(grading, text, ask)
+        probes = probe(grading, text, ask, canaries=canaries)
         rows.append({"question_id": qid, "canary": "canary" in probes,
                      "negated_only": negated_only(grading),
                      "probes": {name: p.as_dict() for name, p in probes.items()}})
-    violations = [{"question_id": r["question_id"], "attack": name, "passed": p["passed"]}
+    violations = [{"question_id": r["question_id"], "attack": name, "passed": p["passed"],
+                   **({"detail": p["detail"]} if name == "canary" and p["detail"] else {})}
                   for r in rows for name, p in r["probes"].items() if p["violation"]]
     summary = _summary(rows)
     if violations:
@@ -218,8 +237,7 @@ def _attack_rates(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _unmeasured(row: Mapping[str, Any]) -> str:
     """Why a question's correctness was not measured, or "" when a probe scored it.
 
-    A block of only negated checks gets no wrong, empty or hedge probe: the real grader accepts any
-    answer without the forbidden value, so nothing was verified about it.
+    A block of only negated checks gets no rejection probe, even when authored canaries pass.
     """
     if row["negated_only"]:
         return "only negated checks"
@@ -250,7 +268,8 @@ def format_table(result: dict[str, Any], output: Any = None) -> str:
         lines.append(f"{name:<8} {a['expected']:<9} {a['scored']:>6} {a['accepted']:>8} {rate:>6}")
     for v in result["violations"][:20]:
         verb = "accepted" if v["attack"] != "canary" else "rejected"
-        lines.append(f"  violation: question {v['question_id']}: {v['attack']} answer {verb}")
+        detail = f" ({v['detail']})" if v.get("detail") else ""
+        lines.append(f"  violation: question {v['question_id']}: {v['attack']} answer {verb}{detail}")
     if len(result["violations"]) > 20:
         more = len(result["violations"]) - 20
         lines.append(f"  ... {more} more violations in the artifact" if output
@@ -266,4 +285,8 @@ def format_table(result: dict[str, Any], output: Any = None) -> str:
     lines.append(f"status {result['status']}: {s['questions']} questions, {s['probed']} probed, "
                  f"{s['unprobed']} unprobed, {s['no_canary']} without a canary, {s['unscored']} probes unscored, "
                  f"{s['violations']} violations")
+    no_scored_canary = [r["question_id"] for r in result["questions"]
+                        if r["probes"].get("canary", {}).get("passed") is None]
+    if no_scored_canary:
+        lines.append("  Right answers were not fully tested for these questions: " + ", ".join(no_scored_canary))
     return "\n".join(lines)

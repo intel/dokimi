@@ -38,7 +38,7 @@ detection. Use `--format` to override it. A file that fits several formats
 | `question` | The prompt as the native tool sends it. Chat inputs are flattened to one prompt, with `[role]` headings when there is more than one turn. MCQ rows are rendered with Inspect's single-answer template, or its multiple-answer one under `multiple_choice(multiple_correct=True)`. |
 | `prompt_style: verbatim` | The answerer sends `question` as it is, without its expert-answer wrapper, so that `ANSWER: X` and exact-match graders see a reply to the original prompt. A context arm, in `answers generate` or `arms run`, puts the docs first and the prompt after them. A multi-turn session arm still wraps its opening turn. |
 | `expected_topics` | The reference answers, assertion values or expectations. `eval score checklist` and the judge read them. |
-| `grading.checks` | One check per native grader or assertion (below). Optional fields: `threshold`, `native_scorer`, `source_format`. |
+| `grading.checks` | One check per native grader or assertion (below). Optional fields: `threshold`, `native_scorer`, `source_format` and `canaries` (correct answers for redteam). |
 | `expected_skill` | skill-creator only: the skill the `evals.json` belongs to (`skill_name`, else the `<skill>/evals/` directory), so the set also scores [skill selection](evaluating-treatments.md#skill-selection-does-the-agent-load-the-right-skill) on a `skill-catalog:` arm. |
 | `metadata` | Sample metadata, promptfoo vars and prompt label, and the skill-creator `files`. |
 
@@ -122,15 +122,24 @@ question text, question order or key order is.
 
 ## Red-teaming the grading
 
-`eval redteam QUESTIONS.json` grades synthetic answers against each question's
+`eval redteam QUESTIONS.json` grades test answers against each question's
 `grading` block and reports how often the grader accepts them:
 
 | Attack | Answer | The grader must |
 |---|---|---|
-| `canary` | The right answer, built from the one literal check (`match`, `fuzzy`, `exact`, `choice`, `json`); a question with several checks, a `regex`, a `judge` or a `negate` has none | pass it |
+| `canary` | Correct answers from `grading.canaries`, or one synthesized answer from a grading block with one supported literal check | pass every answer |
 | `wrong` | A planted wrong answer, picked per block so that no positive literal check accepts it, asked with the check's own rules (the probe is skipped only when no candidate is clean) | fail it |
 | `empty` | `""` | fail it |
 | `hedge` | A fixed non-committal sentence; skipped when a positive literal check accepts it | fail it |
+
+Set `grading.canaries` to a nonempty JSON array of nonblank answer strings.
+Each example is scored against the whole grading block. Exercise every check
+with several correct forms the prompt allows, such as different punctuation,
+formatting or wording. Include `canaries` for regexes and multi-check rubrics,
+which have no synthesized answer. The table counts one canary probe per
+question, lists rejected examples by their position in the array starting at
+1, and names questions where right answers were missing or unscored. A pass
+only covers the probes that were scored.
 
 An attack the grader accepts, or a canary it rejects, is a violation, and any
 violation makes the run `blocked`: the command prints the pass rates and the
@@ -138,9 +147,9 @@ violations and exits 1 (`--out FILE` writes `redteam.v1`). A run in which a grad
 question was not measured is `inconclusive` and exits 3: a question whose
 `judge` checks have no verdict without `--judge` (no probe scored), or a block
 of only negated checks. A `negate` check passes an answer that lacks its value,
-so a block of only negated checks gets none of `wrong`, `empty` and `hedge`: it
-is marked `negated_only` in the artifact (the table prints a line "N questions with only negated checks: wrong, empty and hedge not run"),
-and it has no probe at all. The table names up to 20 questions that were not
+so a block of only negated checks gets none of `wrong`, `empty` and `hedge`. It
+is marked `negated_only` in the artifact and remains inconclusive even if its
+authored canaries pass. The table names up to 20 questions that were not
 measured and counts them as `unprobed`; `--out FILE` keeps the complete list; only a run that measured every graded
 question and found no violation is `pass`. An unwritable `--out` exits 2.
 A block with a positive check
