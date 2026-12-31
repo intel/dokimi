@@ -57,8 +57,6 @@ NO_ROW_UNCAPPED: dict[str, str] = {
                            "model call (#2388): tests/test_visibility_workflow.py",
     "visibility repair-controls": "needs a scenario bundle and a review of it, and exits 5 with a traceback on a "
                                   "failed model call (#2388): tests/test_visibility_workflow.py",
-    "visibility review": "needs a scenario bundle and reference intents; it exits 1 on a failed review: "
-                         "tests/test_visibility_workflow.py",
     "visibility run": "needs a scenario bundle; it exits 1 on a failed trial: tests/test_visibility_workflow.py",
     "visibility usage": "runs agent harnesses over a task suite, which the fake model does not stand behind (#2253)",
 }

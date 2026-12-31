@@ -190,7 +190,7 @@ def test_a_module_something_else_provides_stays_gone(tmp_path, capsys, module, a
     ("http", ("http/__init__.py", "http/__main__.py"), 1),
     ("timeit.repo_tool", ("timeit/__init__.py", "timeit/repo_tool.py"), 1),
     ("http.server", ("http/__init__.py", "http/server.py"), 0),
-    ("sqlite3", ("sqlite3/__init__.py", "sqlite3/__main__.py"), 0),
+    ("venv", ("venv/__init__.py", "venv/__main__.py"), 0),
 ], ids=["no-such-submodule", "package-with-no-main", "below-a-plain-module", "submodule", "package-with-a-main"])
 def test_the_standard_library_explains_only_a_module_it_can_run(tmp_path, capsys, module, files, failed):
     root = _tree(tmp_path, f"Run `python -m {module}`.\n", *files)

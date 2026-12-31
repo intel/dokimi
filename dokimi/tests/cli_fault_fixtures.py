@@ -38,6 +38,7 @@ def _tool_batch() -> dict[str, str]:
 
 # The model reply of a command whose answer to the good file shows only after a usable reply (`{}` otherwise).
 RESPONSES: dict[str, str] = {
+    "eval score reference": "YES",
     "memory dream": '{"operations":[{"op":"archive","path":"notes.md","reason":"r"}]}',
 }
 # A good file the command runs as a program.
